@@ -1,0 +1,5 @@
+{"type":"system","subtype":"ui_invalidate","session_id":"claude-session"}
+{"type":"control_response","response":{"subtype":"success","request_id":"init"}}
+{"type":"system","subtype":"init","session_id":"claude-session"}
+{"type":"assistant","session_id":"claude-session","message":{"content":[{"type":"text","text":"redacted"}]}}
+{"type":"result","subtype":"success","is_error":false,"session_id":"claude-session","usage":{"input_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":0}}

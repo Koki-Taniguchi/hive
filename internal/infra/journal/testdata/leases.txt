@@ -1,0 +1,4 @@
+0 false true true
+1 false true false
+2 false true false
+0 true false false

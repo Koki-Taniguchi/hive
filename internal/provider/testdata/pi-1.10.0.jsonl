@@ -1,0 +1,2 @@
+{"type":"response","id":"state","command":"get_state","success":true,"data":{"sessionFile":"/fixture/native-pi.jsonl","model":{"contextWindow":0}}}
+{"type":"response","id":"turn","command":"prompt","success":false}

@@ -1,0 +1,6 @@
+{"id":1,"result":{"userAgent":"redacted"}}
+{"id":2,"result":{"thread":{"id":"thread-recorded"}}}
+{"id":3,"result":{}}
+{"id":4,"result":{"turn":{"id":"turn-recorded","status":"inProgress"}}}
+{"method":"turn/started","params":{"threadId":"thread-recorded","turn":{"id":"turn-recorded","status":"inProgress"}}}
+{"method":"turn/completed","params":{"threadId":"thread-recorded","turn":{"id":"turn-recorded","status":"failed"}}}

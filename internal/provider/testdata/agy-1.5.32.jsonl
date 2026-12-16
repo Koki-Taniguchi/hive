@@ -1,0 +1,2 @@
+{"jsonrpc":"2.0","result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true,"sessionCapabilities":{"resume":{},"close":{},"load":{},"list":{},"additionalDirectories":{},"fork":{}}}},"id":1}
+{"jsonrpc":"2.0","id":2,"error":{"code":-32603}}

@@ -1,0 +1,5 @@
+name = "hive-spec"
+defaultTargets = ["HiveSpec"]
+
+[[lean_lib]]
+name = "HiveSpec"

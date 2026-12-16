@@ -1,0 +1,149 @@
+package provider
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"hive/internal/agent"
+)
+
+// A replay runs the public registry/driver path without spawning an installed
+// CLI or reading a profile. Outbound JSON is decoded just as a real peer would.
+type replay struct {
+	in     *json.Decoder
+	sent   []object
+	launch Launch
+	calls  int
+}
+
+func (f *replay) Exchange(_ context.Context, l Launch, fn func(Wire) error) error {
+	f.calls++
+	f.launch = l
+	return fn(f)
+}
+func (f *replay) Send(msg any) error {
+	b, err := json.Marshal(msg)
+	if err != nil {
+		return err
+	}
+	var decoded object
+	if err := json.Unmarshal(b, &decoded); err != nil {
+		return err
+	}
+	f.sent = append(f.sent, decoded)
+	return nil
+}
+func (f *replay) Receive(msg any) error { return f.in.Decode(msg) }
+func (f *replay) run(t *testing.T, name string, r agent.Request, h agent.Hooks) (agent.Result, error) {
+	t.Helper()
+	reg := New(f, []string{
+		"HOME=/h", "PRIVATE_TOKEN=no", "PATH=/tools",
+		"CODEX_HOME=/codex", "PI_CODING_AGENT_DIR=/pi",
+		"CLAUDE_CONFIG_DIR=/claude", "ANTIGRAVITY_DATA_DIR=/agy",
+		"OPENAI_API_KEY=dummy",
+		"ANTHROPIC_API_KEY=dummy",
+	})
+	conn, err := reg.Resolve(name, r.Model)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return conn.Driver.Run(t.Context(), r, h)
+}
+
+func request() agent.Request {
+	return agent.Request{Key: "request", Dir: "/workspace", Prompt: "offline probe"}
+}
+
+func TestRecordedCLI(t *testing.T) {
+	for _, tt := range []struct {
+		name, file string
+		expectErr  string
+		methods    []string
+		profile    string
+	}{
+		{"codex", "codex-0.177.4", "status \"failed\"", []string{"initialize", "initialized", "thread/start", "thread/inject_items", "turn/start"}, "CODEX_HOME=/codex"},
+		{"claude", "claude-2.1.346", "", []string{"control_request", "user"}, "CLAUDE_CONFIG_DIR=/claude"},
+		{"agy", "agy-1.5.32", "session/new rejected by provider (code -32603)", []string{"initialize", "session/new"}, "ANTIGRAVITY_DATA_DIR=/agy"},
+		{"pi", "pi-1.10.0", "rejected prompt", []string{"get_state", "prompt"}, "PI_CODING_AGENT_DIR=/pi"},
+	} {
+		t.Run(tt.file, func(t *testing.T) {
+			input, err := os.Open(filepath.Join("testdata", tt.file+".jsonl"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer input.Close()
+			f := &replay{in: json.NewDecoder(input)}
+			r := request()
+			if tt.name == "claude" {
+				r.Prompt = "/usage"
+			}
+			if tt.name == "codex" {
+				r.Context = "local context"
+			}
+			out, err := f.run(t, tt.name, r, agent.Hooks{})
+			if (tt.expectErr == "") != (err == nil) || err != nil && !strings.Contains(err.Error(), tt.expectErr) {
+				t.Fatalf("error=%v, output=%+v", err, out)
+			}
+			if err := f.Receive(new(any)); err != io.EOF {
+				t.Fatal("unread recorded response", err)
+			}
+			if f.calls != 1 || f.launch.Binary != tt.name || f.launch.Dir != r.Dir || len(f.launch.Env) != 3 || !slices.Contains(f.launch.Env, tt.profile) {
+				t.Fatal(f.calls, f.launch)
+			}
+			var methods []string
+			for _, m := range f.sent {
+				field := "method"
+				if tt.name == "pi" || tt.name == "claude" {
+					field = "type"
+				}
+				methods = append(methods, m[field].(string))
+			}
+			if !slices.Equal(tt.methods, methods) {
+				t.Fatal(methods)
+			}
+			switch tt.name {
+			case "claude":
+				if out.Session != "claude-session" || out.Text != "redacted" || out.Usage.Tokens == nil || *out.Usage.Tokens != 0 {
+					t.Fatal(out)
+				}
+			case "codex":
+				if out.Session != "thread-recorded" {
+					t.Fatal(out)
+				}
+				if !slices.Equal(f.launch.Args, []string{"app-server", "--stdio"}) {
+					t.Fatal(f.launch)
+				}
+				p := f.sent[2]["params"].(object)
+				if p["cwd"] != r.Dir || p["sandbox"] != "read-only" || p["approvalPolicy"] != "on-request" || p["developerInstructions"] != nil || p["ephemeral"] != nil {
+					t.Fatal(p)
+				}
+				p = f.sent[3]["params"].(object)
+				item := p["items"].([]any)[0].(object)
+				block := item["content"].([]any)[0].(object)
+				if p["threadId"] != out.Session || item["type"] != "message" || item["role"] != "user" || block["type"] != "input_text" || block["text"] != agent.ContextLabel+r.Context {
+					t.Fatal(p)
+				}
+			case "pi":
+				if out.Session != "/fixture/native-pi.jsonl" || out.Usage.Capacity != nil {
+					t.Fatal(out)
+				}
+				for _, arg := range []string{"--no-tools", "--no-extensions", "--no-mcp", "--no-approve", "--no-skills", "--no-prompt-templates"} {
+					if !slices.Contains(f.launch.Args, arg) {
+						t.Fatal(f.launch)
+					}
+				}
+			case "agy":
+				p := f.sent[1]["params"].(object)
+				if p["cwd"] != r.Dir || p["mcpServers"] == nil || f.sent[1]["jsonrpc"] != "2.0" {
+					t.Fatal(p)
+				}
+			}
+		})
+	}
+}

@@ -1,0 +1,92 @@
+package provider
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"hive/internal/agent"
+)
+
+func TestExplicitRefusalIsBinding(t *testing.T) {
+	var asked []agent.Approval
+	h := agent.Hooks{Confirm: func(a agent.Approval) bool {
+		asked = append(asked, a)
+		return false
+	}}
+	f := script(`
+ {"id":1,"result":{"protocolVersion":1}}
+ {"id":2,"result":{"sessionId":"s"}}
+ {"id":"early","method":"session/request_permission","params":{"sessionId":"s","toolCall":{"title":"early"},"options":[{"kind":"allow_once","optionId":"bad"}]}}
+ {"id":3,"result":{}}
+ {"id":"once","method":"session/request_permission","params":{"sessionId":"s","toolCall":{"title":"change","rawInput":{"path":"x"}},"options":[{"kind":"allow_once","optionId":"Y"},{"kind":"reject_once","optionId":"N"}]}}
+ {"id":"invalid","method":"session/request_permission","params":{"sessionId":"s","toolCall":{},"options":[{"kind":"allow_once","optionId":"Y"}]}}
+ {"id":"broken","method":"session/request_permission","params":{"sessionId":"s","toolCall":{"title":"broken"},"options":[{"kind":"allow_once","optionId":"Y"},42]}}
+ {"id":4,"result":{"stopReason":"end_turn"}}
+ `)
+	r := request()
+	r.Model = "test"
+	if _, err := f.run(t, "agy", r, h); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.sent) != 8 {
+		t.Fatal(f.sent)
+	}
+	checkWire(t, f.sent[3:4], `{"jsonrpc":"2.0","id":"early","result":{"outcome":{"outcome":"cancelled"}}}`)
+	checkWire(t, f.sent[5:], `
+ {"jsonrpc":"2.0","id":"once","result":{"outcome":{"outcome":"selected","optionId":"N"}}}
+ {"jsonrpc":"2.0","id":"invalid","result":{"outcome":{"outcome":"cancelled"}}}
+ {"jsonrpc":"2.0","id":"broken","result":{"outcome":{"outcome":"cancelled"}}}
+ `)
+	if len(asked) != 1 || asked[0].Action != "agy change" || asked[0].Details != `{"path":"x"}` {
+		t.Fatal(asked)
+	}
+	f = script(`
+ {"type":"control_response","response":{"request_id":"different","subtype":"error"}}
+ {"type":"control_response","response":{"request_id":"init","subtype":"success"}}
+ {"type":"control_request","request_id":"bad","request":{"subtype":"can_use_tool","input":{}}}
+ {"type":"control_request","request_id":"real","request":{"subtype":"can_use_tool","tool_name":"Edit","input":{"file":"x"}}}
+ {"type":"rate_limit_event","rate_limit_info":{"rateLimitType":"week","utilization":0.5,"resetsAt":0}}
+ {"type":"result","subtype":"success"}
+ `)
+	out, err := f.run(t, "claude", r, h)
+	if err != nil || len(asked) != 2 || asked[1].Action != "claude Edit" || len(out.Usage.Limits) != 1 || out.Usage.Limits[0].UsedPercent != 50 || out.Usage.Limits[0].ResetsAt.Unix() != 0 {
+		t.Fatal(asked, out, err)
+	}
+	for _, msg := range f.sent[2:] {
+		resp := msg["response"].(object)["response"].(object)
+		if resp["behavior"] != "deny" || resp["updatedInput"] != nil {
+			t.Fatal(resp)
+		}
+	}
+	s := codexTurn{req: r, thread: "thread", turn: "turn", hooks: h}
+	params := json.RawMessage(`{"threadId":"thread","turnId":"turn","command":"pwd","cwd":"/dir","kind":"command","networkApprovalContext":null,"availableDecisions":["accept","decline"]}`)
+	for _, method := range []string{"item/commandExecution/requestApproval", "item/fileChange/requestApproval"} {
+		res, ok := s.approval(packet{Method: method, Params: params})
+		if !ok || res.(object)["decision"] != "decline" {
+			t.Fatal(method, res)
+		}
+	}
+	if len(asked) != 3 || asked[2].Action != "codex command" || asked[2].Details != "/dir\npwd" {
+		t.Fatal(asked)
+	}
+	s.hooks.Confirm = func(agent.Approval) bool { return true }
+	res, ok := s.approval(packet{Method: "item/commandExecution/requestApproval", Params: params})
+	if !ok || res.(object)["decision"] != "accept" {
+		t.Fatal(res)
+	}
+}
+
+func TestPiDeclinesExtensionUI(t *testing.T) {
+	for _, method := range []string{"input", "editor", "confirm", "select"} {
+		f := script(`{"type":"response","id":"state","success":true,"data":{"sessionFile":"relative","model":{"contextWindow":1}}}
+   {"type":"extension_ui_request","method":"` + method + `","id":"q"}
+   {"type":"agent_settled"}
+   {"type":"response","id":"turn","success":false}`)
+		out, err := f.run(t, "pi", request(), agent.Hooks{Confirm: func(agent.Approval) bool { t.Fatal("pi asked for elevated permissions"); return true }})
+		if err == nil || !strings.Contains(err.Error(), "rejected") || out.Session != "" || *out.Usage.Capacity != 1 {
+			t.Fatal(out, err)
+		}
+		checkWire(t, f.sent[2:], `{"type":"extension_ui_response","id":"q","cancelled":true}`)
+	}
+}
