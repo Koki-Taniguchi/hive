@@ -36,38 +36,78 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 	var h host.Events
 	var streamed strings.Builder
 	var progress bool
+	var spin *spinner
+	titleLabel := q.Thread
+	if titleLabel == "" {
+		titleLabel = q.Submit.Thread
+	}
 	if !machine {
+		st := c.style()
+		waiting := q.Op == host.Send && !q.Detach || q.Op == host.Follow
+		if waiting {
+			setWindowTitle(c.Err, c.ANSI, "実行中", titleLabel)
+			spin = startSpinner(c.Err, st, c.ANSI, "応答待ち", 0)
+			defer spin.stop()
+		}
 		if interactive != nil {
-			h.Confirm = interactive.Confirm
-			h.Input = interactive.Input
+			if interactive.Confirm != nil {
+				h.Confirm = func(ctx context.Context, a agent.Approval) agent.Decision {
+					spin.pause()
+					setWindowTitle(c.Err, c.ANSI, "承認待ち", titleLabel)
+					d := interactive.Confirm(ctx, a)
+					setWindowTitle(c.Err, c.ANSI, "実行中", titleLabel)
+					spin.resume("処理中")
+					return d
+				}
+			}
+			if interactive.Input != nil {
+				h.Input = func(ctx context.Context, q agent.Question) []string {
+					spin.pause()
+					setWindowTitle(c.Err, c.ANSI, "回答待ち", titleLabel)
+					ans := interactive.Input(ctx, q)
+					setWindowTitle(c.Err, c.ANSI, "実行中", titleLabel)
+					spin.resume("処理中")
+					return ans
+				}
+			}
 			if q.Op == host.Send && !q.Submit.Plan && !q.Detach && agent.Targets(q.Submit.Text) != "" {
 				q.Submit.Delegate = true
 			}
 		}
-		st := c.style()
 		h.Started = func(thread, key string) {
+			spin.pause()
 			fmt.Fprintf(c.Err, "%s %s  %s\n", st.dim("["+field(thread)+"]"), st.cyan("開始"), st.dim("request="+field(key)))
+			spin.resume("思考中")
 		}
 		if mode := c.activityMode(); mode != "none" && mode != "final" {
 			h.Details = c.Verbose && q.Op == host.Send && !q.Detach
 			h.Activity = func(e activity.Event) {
+				spin.pause()
 				progress = true
 				c.progress(c.Err, e)
 			}
 		}
 		if c.activityMode() != "final" {
 			h.Text = func(text string) {
+				spin.pause()
 				streamed.WriteString(text)
 				fmt.Fprint(c.Out, Safe(text))
 			}
 		}
 	}
 	r, err := c.API.Call(ctx, q, h)
+	spin.stop()
 	if streamed.Len() != 0 && !strings.HasSuffix(streamed.String(), "\n") {
 		fmt.Fprintln(c.Out)
 	}
 	if err != nil {
+		if !machine && (q.Op == host.Send && !q.Detach || q.Op == host.Follow) {
+			setWindowTitle(c.Err, c.ANSI, "エラー", titleLabel)
+		}
 		return r, err
+	}
+	if !machine && (q.Op == host.Send && !q.Detach || q.Op == host.Follow) {
+		setWindowTitle(c.Err, c.ANSI, "待機", titleLabel)
 	}
 	if !responseMatches(q, r) {
 		return host.Response{}, usecase.ErrChanged

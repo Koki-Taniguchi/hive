@@ -72,6 +72,7 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 		d.applied(host.Send, v)
 	}
 	for ctx.Err() == nil {
+		setWindowTitle(c.Out, c.ANSI, "待機", d.label())
 		fmt.Fprint(c.Out, st.prompt(d.label(), d.choice()))
 		line, err := in.ReadLine(ctx)
 		if errors.Is(err, io.EOF) {
