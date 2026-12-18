@@ -270,3 +270,31 @@ func TestLayoutWidthHasAFloor(t *testing.T) {
 		}
 	}
 }
+
+func TestSubagentDelegateTreeAndSpinnerCount(t *testing.T) {
+	api := fakeAPI(func(_ context.Context, _ host.Request, h host.Events) (host.Response, error) {
+		h.Activity(activity.Event{Item: activity.Item{Number: 10001, Kind: activity.Delegate, State: activity.Running}, Input: "claude/opus [high] · テスト実装"})
+		h.Activity(activity.Event{Item: activity.Item{Number: 10002, Kind: activity.Delegate, State: activity.Running}, Input: "agy/gemini-4-hydrogen-low [low] · 仕様調査"})
+		h.Activity(activity.Event{Item: activity.Item{Number: 10002, Kind: activity.Delegate, State: activity.Completed}, Input: "agy/gemini-4-hydrogen-low [low] · 仕様調査"})
+		h.Activity(activity.Event{Item: activity.Item{Number: 10001, Kind: activity.Delegate, State: activity.Completed}, Input: "claude/opus [high] · テスト実装"})
+		return host.Response{}, context.Canceled
+	})
+	var out, logs strings.Builder
+	// Default activity mode ("") still shows delegated subagents on a styled terminal.
+	c := Client{API: api, ANSI: true, Out: &out, Err: &logs}
+	if _, err := c.call(t.Context(), host.Request{Op: host.Send}, false, nil); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	got := withoutSGR(logs.String())
+	for _, want := range []string{
+		"● 委任(claude/opus [high] · テスト実装)",
+		"● 委任(agy/gemini-4-hydrogen-low [low] · 仕様調査)",
+		"  ⎿ 完了",
+		"2 agents",
+		"1 agent",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("missing %q in:\n%s", want, got)
+		}
+	}
+}

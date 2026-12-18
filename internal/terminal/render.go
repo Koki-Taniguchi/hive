@@ -90,14 +90,29 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 		}
 		if mode := c.activityMode(); mode != "none" && mode != "final" {
 			h.Details = c.Verbose && q.Op == host.Send && !q.Detach
+			var activeAgents int
 			h.Activity = func(e activity.Event) {
 				spin.pause()
 				progress = true
 				c.progressAt(c.Err, e, &last)
-				if e.Item.State == activity.Running {
+				if e.Item.Kind == activity.Delegate {
+					if e.Item.State == activity.Running {
+						activeAgents++
+					} else if activeAgents > 0 {
+						activeAgents--
+					}
+				}
+				switch {
+				case activeAgents == 1:
+					spin.setDetail("1 agent")
+					spin.resume("")
+				case activeAgents > 1:
+					spin.setDetail(fmt.Sprintf("%d agents", activeAgents))
+					spin.resume("")
+				case e.Item.State == activity.Running:
 					spin.setDetail(kindNames[e.Item.Kind])
 					spin.resume("")
-				} else {
+				default:
 					spin.setDetail("")
 				}
 			}

@@ -39,7 +39,8 @@ hive providers
 | `hive --resume` または `/resume` | 一覧から選んで再開。ID やタイトルも指定可能 |
 | `/clear` | 画面を消し、同じ作業先で新しい会話を開始。前の会話は再開可能 |
 | `/compact` | [これまでの会話を短く引き継ぐ](docs/usage.md#履歴を圧縮する)。元の履歴は保持 |
-| `/model` | [候補から選択](docs/usage.md#モデルを選ぶ)。`/model --refresh` で更新 |
+| `/model` | [候補から選択](docs/usage.md#モデルを選ぶ)。`/model --refresh` で更新（固定モデルへ切替） |
+| `/orch`・`/team`・`/effort` | [ロール別の自動モデル選択・自律並列委任](docs/usage.md#対話画面の入力と表示機能)（既定 ON、`--no-orch` で無効化）・推論 effort 設定 |
 | `/mention src/main.go#L12-L20` | [ファイルの一部を次の依頼に添付](docs/usage.md#ファイルや行にコメントを付けて送る)。後ろに ` -- コメント` を追加可能 |
 | `/plan` | [計画を依頼](docs/usage.md#計画を依頼する)（Codex・Claude Code）。`/permissions default` で通常の作業に戻る |
 | `/permissions` | [編集やコマンド実行の権限](docs/usage.md#権限を選ぶ)を確認・変更 |

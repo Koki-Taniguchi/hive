@@ -38,14 +38,15 @@ func (c Client) progress(w io.Writer, e activity.Event) {
 func (c Client) progressAt(w io.Writer, e activity.Event, last *int) {
 	mode := c.activityMode()
 	v := e.Item
-	if mode == "none" || mode == "final" || mode == "failures" && (v.State == activity.Running || v.State == activity.Completed) {
+	st := c.style()
+	showDelegate := st.on && v.Kind == activity.Delegate && mode != "none" && mode != "final"
+	if mode == "none" || mode == "final" || !showDelegate && mode == "failures" && (v.State == activity.Running || v.State == activity.Completed) {
 		return
 	}
 	kind, state := kindNames[v.Kind], stateNames[v.State]
 	if kind == "" || state == "" {
 		return
 	}
-	st := c.style()
 	if st.on {
 		c.toolTree(w, e, kind, state, last)
 		return
@@ -79,7 +80,7 @@ func (c Client) progressAt(w io.Writer, e activity.Event, last *int) {
 func (c Client) toolTree(w io.Writer, e activity.Event, kind, state string, last *int) {
 	st, v := c.style(), e.Item
 	head := st.bold(kind)
-	if c.Verbose && e.Input != "" {
+	if (c.Verbose || v.Kind == activity.Delegate) && e.Input != "" {
 		head += st.dim("(" + truncateCells(field(e.Input), 72) + ")")
 	}
 	var rows []string
