@@ -130,7 +130,7 @@ func TestREPLDraftPopAndResumedPromptHistory(t *testing.T) {
 	if !slices.Equal(sent, []string{"previous question", "hello world"}) {
 		t.Fatalf("sent = %v", sent)
 	}
-	if !strings.Contains(out.String(), "\033[1;36m# Title") || !strings.Contains(out.String(), "\033[36mfmt.Println()") {
+	if !strings.Contains(out.String(), "\033[1;4;36mTitle") || !strings.Contains(out.String(), "fmt.Println()") {
 		t.Fatalf("expected styled markdown in output: %q", out.String())
 	}
 }

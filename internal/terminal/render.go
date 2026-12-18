@@ -37,12 +37,20 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 	var streamed strings.Builder
 	var progress bool
 	var spin *spinner
+	var md *markdownStream
 	titleLabel := q.Thread
 	if titleLabel == "" {
 		titleLabel = q.Submit.Thread
 	}
 	if !machine {
 		st := c.style()
+		width := 80
+		if c.Width != nil {
+			if w := c.Width(); w >= 40 {
+				width = w
+			}
+		}
+		md = newMarkdownStream(c.Out, st, width)
 		waiting := q.Op == host.Send && !q.Detach || q.Op == host.Follow
 		if waiting {
 			setWindowTitle(c.Err, c.ANSI, "実行中", titleLabel)
@@ -91,14 +99,14 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 			h.Text = func(text string) {
 				spin.pause()
 				streamed.WriteString(text)
-				fmt.Fprint(c.Out, Safe(text))
+				md.Write(text)
 			}
 		}
 	}
 	r, err := c.API.Call(ctx, q, h)
 	spin.stop()
-	if streamed.Len() != 0 && !strings.HasSuffix(streamed.String(), "\n") {
-		fmt.Fprintln(c.Out)
+	if streamed.Len() != 0 {
+		md.Flush()
 	}
 	if err != nil {
 		if !machine && (q.Op == host.Send && !q.Detach || q.Op == host.Follow) {

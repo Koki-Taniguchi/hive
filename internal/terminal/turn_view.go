@@ -19,7 +19,7 @@ func (c Client) renderTurn(result *usecase.Outcome, streamed string) {
 		if streamed != "" {
 			fmt.Fprintln(w, st.dim("[確定した応答]"))
 		}
-		fmt.Fprintln(w, st.markdown(text))
+		fmt.Fprintln(w, c.renderMarkdown(text))
 	}
 	label := string(t.Status)
 	if t.Plan {
@@ -105,7 +105,7 @@ func (c Client) renderTimeline(op host.Op, v *usecase.Timeline, pending *domain.
 			if c.activityMode() == "final" && turn.Status == domain.Completed && op != host.Show {
 				text = turn.Reply.FinalText()
 			}
-			fmt.Fprintln(w, st.markdown(text))
+			fmt.Fprintln(w, c.renderMarkdown(text))
 		}
 		if turn.CaptureError != "" {
 			fmt.Fprintln(w, "チェックポイント取得失敗", Safe(turn.CaptureError))
