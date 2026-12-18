@@ -111,13 +111,16 @@ func (e *Editor) EditWithInitial(ctx context.Context, prompt, initial string) (s
 			switch k.Kind {
 			case KeyPasteEnd:
 				st.pasting = false
+				st.commitPaste()
+				st.popupDismissed = false
+				e.refreshPopup(&st)
 				st.render(e.Out)
 			case KeyEnter, KeyAltEnter:
-				st.insertRune('\n')
+				st.pasteBuf = append(st.pasteBuf, '\n')
 			case KeyTab:
-				st.insertRune('\t')
+				st.pasteBuf = append(st.pasteBuf, '\t')
 			case KeyRune:
-				st.insertRune(k.Rune)
+				st.pasteBuf = append(st.pasteBuf, k.Rune)
 			}
 			continue
 		}
@@ -207,7 +210,7 @@ func (e *Editor) EditWithInitial(ctx context.Context, prompt, initial string) (s
 			st.placeholder = ""
 			st.render(e.Out)
 			fmt.Fprint(e.Out, "\r\n")
-			return string(st.buf), nil
+			return st.expandPastes(), nil
 		case KeyAltEnter:
 			st.insertRune('\n')
 			st.popupDismissed = false
@@ -425,6 +428,9 @@ type editState struct {
 	histIdx        int
 	draft          string
 	pasting        bool
+	pasteBuf       []rune
+	pasteSeq       int
+	pastes         []pasteBlock
 	ansi           bool
 	chrome         bool
 	placeholder    string
