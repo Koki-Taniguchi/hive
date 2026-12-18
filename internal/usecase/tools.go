@@ -86,10 +86,24 @@ func (s *Service) CallTool(ctx context.Context, g agent.Grant, tool string, a ag
 	if err != nil {
 		return nil, err
 	}
-	if tool == "delegate_task" {
+	switch tool {
+	case "delegate_task":
 		if s.Relay == nil || !a.CanDelegate(access.Targets) {
 			return nil, ErrToolDenied
 		}
+		a.Op = ""
+		return s.Relay(ctx, a)
+	case "spawn_agent":
+		if s.Relay == nil || !a.CanDelegate(access.Targets) {
+			return nil, ErrToolDenied
+		}
+		a.Op = "spawn"
+		return s.Relay(ctx, a)
+	case "wait_agents":
+		if s.Relay == nil || access.Targets == "" || !a.CanWait() {
+			return nil, ErrToolDenied
+		}
+		a.Op = "wait"
 		return s.Relay(ctx, a)
 	}
 	if tool == "memory_write" {

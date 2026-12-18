@@ -1,5 +1,7 @@
 package agent
 
+import "github.com/Koki-Taniguchi/hive/internal/policy"
+
 // ToolSet contains only local command lines. Upstream credentials and the
 // active grant are never provider arguments.
 type ToolCommand struct {
@@ -19,19 +21,22 @@ const MemoryGuide = "Project memory is enabled. When project_note_index is prese
 // ToolInput has no fields for the caller identity, a filesystem path, or a
 // provider session. Those are resolved by the owner of the active turn.
 type ToolInput struct {
-	Target     string  `json:"target,omitempty"`
-	Task       string  `json:"task,omitempty"`
-	Worktree   bool    `json:"worktree,omitempty"`
-	Name       string  `json:"name,omitempty"`
-	Scope      string  `json:"scope,omitempty"`
-	Text       string  `json:"text,omitempty"`
-	Query      string  `json:"query,omitempty"`
-	Revision   *uint64 `json:"revision,omitempty"`
-	Thread     string  `json:"thread,omitempty"`
-	Offset     int     `json:"offset,omitempty"`
-	Request    string  `json:"request,omitempty"`
-	Role       string  `json:"role,omitempty"`
-	ByteOffset int     `json:"byte_offset,omitempty"`
+	Op         string        `json:"op,omitempty"`
+	Target     string        `json:"target,omitempty"`
+	Task       string        `json:"task,omitempty"`
+	Worktree   bool          `json:"worktree,omitempty"`
+	Effort     policy.Effort `json:"effort,omitempty"`
+	Threads    []string      `json:"threads,omitempty"`
+	Name       string        `json:"name,omitempty"`
+	Scope      string        `json:"scope,omitempty"`
+	Text       string        `json:"text,omitempty"`
+	Query      string        `json:"query,omitempty"`
+	Revision   *uint64       `json:"revision,omitempty"`
+	Thread     string        `json:"thread,omitempty"`
+	Offset     int           `json:"offset,omitempty"`
+	Request    string        `json:"request,omitempty"`
+	Role       string        `json:"role,omitempty"`
+	ByteOffset int           `json:"byte_offset,omitempty"`
 }
 
 // ValidRead distinguishes a page of visible turns from a chunk of one

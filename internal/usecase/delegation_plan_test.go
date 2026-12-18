@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"reflect"
 	"testing"
 
 	"github.com/Koki-Taniguchi/hive/internal/agent"
@@ -124,7 +125,7 @@ func TestInvalidDelegationDoesNotReachApproval(t *testing.T) {
 		hooks := agent.Hooks{Confirm: func(agent.Approval) agent.Decision { t.Fatal("unexpected approval", kind); return agent.Decision{} }}
 		got, err := new(Service).delegate(ctx, p, th, hooks, a)
 		cancel()
-		if err == nil || got != (agent.Child{}) {
+		if err == nil || !reflect.DeepEqual(got, agent.Child{}) {
 			t.Fatal(kind, got, err)
 		}
 	}
@@ -135,7 +136,7 @@ func TestCancellationDuringApprovalPreventsChildDispatch(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	h := agent.Hooks{Confirm: func(agent.Approval) agent.Decision { cancel(); return agent.Decision{Allow: true} }}
-	if v, err := new(Service).delegate(ctx, p, th, h, a); !errors.Is(err, ErrToolDenied) || v != (agent.Child{}) {
+	if v, err := new(Service).delegate(ctx, p, th, h, a); !errors.Is(err, ErrToolDenied) || !reflect.DeepEqual(v, agent.Child{}) {
 		t.Fatal(v, err)
 	}
 }

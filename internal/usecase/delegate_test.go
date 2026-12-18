@@ -3,12 +3,16 @@ package usecase_test
 import (
 	"context"
 	"errors"
+	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"unicode/utf8"
 
+	"github.com/Koki-Taniguchi/hive/internal/activity"
 	"github.com/Koki-Taniguchi/hive/internal/agent"
 	"github.com/Koki-Taniguchi/hive/internal/domain"
+	"github.com/Koki-Taniguchi/hive/internal/policy"
 	"github.com/Koki-Taniguchi/hive/internal/usecase"
 )
 
@@ -87,7 +91,7 @@ func TestDelegateToAnotherCLI(t *testing.T) {
 				if child.Thread == "" || child.Status == "failed" && (child.Text != "" || mode != "fail") || child.Status != "failed" && (child.Status != "completed" || !child.Truncated || !utf8.ValidString(child.Text) || len(child.Text) > 32768) {
 					t.Fatal(child.Status, len(child.Text))
 				}
-				if same, err := late(ctx, task); err != nil || same != child {
+				if same, err := late(ctx, task); err != nil || !reflect.DeepEqual(same, child) {
 					t.Fatal(err)
 				}
 				return agent.Result{}, nil
@@ -170,5 +174,172 @@ func TestParentCancellationStopsChild(t *testing.T) {
 		if got := assertContext(t, s, id, id); got.Active != "" {
 			t.Fatal(got)
 		}
+	}
+}
+
+func TestAutoDelegatePermissionCapEffortAndParallelFanOut(t *testing.T) {
+	ctx, fixture := t.Context(), newStore(t)
+	another := open(t, fixture, nil)
+	var mu sync.Mutex
+	seenEfforts := map[string]policy.Effort{}
+	seenPerms := map[string]policy.Permission{}
+	started := make(chan string, 4)
+	release := make(chan struct{})
+	var events []activity.Event
+
+	s := open(t, fixture, func(run context.Context, r agent.Request, h agent.Hooks) (agent.Result, error) {
+		if r.Key != "root" {
+			mu.Lock()
+			seenEfforts[r.Prompt] = r.Effort
+			seenPerms[r.Prompt] = r.Permission
+			mu.Unlock()
+			if r.Prompt == "parallel-a" || r.Prompt == "parallel-b" {
+				started <- r.Prompt
+				select {
+				case <-release:
+				case <-run.Done():
+					return agent.Result{}, run.Err()
+				}
+			}
+			if r.Prompt == "fail-spawn" {
+				return agent.Result{}, errors.New("boom")
+			}
+			return agent.Result{Text: "done:" + r.Prompt}, nil
+		}
+		another.Relay = *r.Delegate
+
+		// Invalid spawn/wait calls are rejected before reaching the pool.
+		if _, err := another.CallTool(ctx, r.Grant, "spawn_agent", agent.ToolInput{Target: "pi", Task: "bad"}); !errors.Is(err, usecase.ErrToolDenied) {
+			t.Fatal("expected ErrToolDenied for unapproved spawn target", err)
+		}
+		if _, err := another.CallTool(ctx, r.Grant, "wait_agents", agent.ToolInput{}); !errors.Is(err, usecase.ErrToolDenied) {
+			t.Fatal("expected ErrToolDenied for empty wait", err)
+		}
+		if _, err := another.CallTool(ctx, r.Grant, "wait_agents", agent.ToolInput{Threads: []string{"unknown"}}); !errors.Is(err, usecase.ErrToolDenied) {
+			t.Fatal("expected ErrToolDenied for unknown thread", err)
+		}
+
+		// Sync delegate_task with effort and AutoDelegate permission cap:
+		// Parent runs in Auto mode on codex -> claude child gets Auto, agy child downgrades to Default ("").
+		syncRes, err := another.CallTool(ctx, r.Grant, "delegate_task", agent.ToolInput{
+			Target: "claude/opus", Task: "sync-coding " + strings.Repeat("x", 60), Effort: policy.EffortHigh,
+		})
+		if err != nil || syncRes.(agent.Child).Status != "completed" {
+			t.Fatal("sync delegate failed:", syncRes, err)
+		}
+
+		// Spawn two children in parallel: claude (supports Auto) and agy (does NOT support Auto -> must cap to Default).
+		aRes, err := another.CallTool(ctx, r.Grant, "spawn_agent", agent.ToolInput{Target: "claude/opus", Task: "parallel-a", Effort: policy.EffortHigh})
+		if err != nil || aRes.(agent.Child).Status != "running" {
+			t.Fatal("spawn a:", aRes, err)
+		}
+		bRes, err := another.CallTool(ctx, r.Grant, "spawn_agent", agent.ToolInput{Target: "agy/gemini-4-hydrogen-low", Task: "parallel-b", Effort: policy.EffortLow})
+		if err != nil || bRes.(agent.Child).Status != "running" {
+			t.Fatal("spawn b:", bRes, err)
+		}
+		// Idempotent re-spawn while running returns running without consuming another slot.
+		dupRes, err := another.CallTool(ctx, r.Grant, "spawn_agent", agent.ToolInput{Target: "claude/opus", Task: "parallel-a", Effort: policy.EffortHigh})
+		if err != nil || dupRes.(agent.Child).Thread != aRes.(agent.Child).Thread || dupRes.(agent.Child).Status != "running" {
+			t.Fatal("dup spawn:", dupRes, err)
+		}
+		// Both children must be running simultaneously before release!
+		<-started
+		<-started
+		// Wait with already-canceled call context returns context.Canceled.
+		cctx, cancel := context.WithCancel(ctx)
+		cancel()
+		if _, err := another.CallTool(cctx, r.Grant, "wait_agents", agent.ToolInput{Threads: []string{aRes.(agent.Child).Thread}}); !errors.Is(err, context.Canceled) {
+			t.Fatal("expected canceled wait:", err)
+		}
+		close(release)
+
+		waitRes, err := another.CallTool(ctx, r.Grant, "wait_agents", agent.ToolInput{Threads: []string{aRes.(agent.Child).Thread, bRes.(agent.Child).Thread}})
+		if err != nil {
+			t.Fatal("wait_agents:", err)
+		}
+		wc := waitRes.(agent.Child)
+		if wc.Status != "completed" || len(wc.Children) != 2 || wc.Children[0].Text != "done:parallel-a" || wc.Children[1].Text != "done:parallel-b" {
+			t.Fatalf("unexpected wait result: %+v", wc)
+		}
+		// Re-spawning an already completed task returns its completed result directly.
+		again, err := another.CallTool(ctx, r.Grant, "spawn_agent", agent.ToolInput{Target: "claude/opus", Task: "parallel-a", Effort: policy.EffortHigh})
+		if err != nil || again.(agent.Child).Status != "completed" {
+			t.Fatalf("completed re-spawn = (%+v, %v)", again, err)
+		}
+		// Spawn a failing child and verify wait returns status="completed" with child failed status.
+		fRes, err := another.CallTool(ctx, r.Grant, "spawn_agent", agent.ToolInput{Target: "agy/gemini-4-hydrogen-low", Task: "fail-spawn"})
+		if err != nil {
+			t.Fatal("spawn fail:", err)
+		}
+		wf, err := another.CallTool(ctx, r.Grant, "wait_agents", agent.ToolInput{Threads: []string{fRes.(agent.Child).Thread}})
+		if err != nil || len(wf.(agent.Child).Children) != 1 || wf.(agent.Child).Children[0].Status != "failed" {
+			t.Fatalf("wait fail = (%+v, %v)", wf, err)
+		}
+		return agent.Result{Text: "orchestrated"}, nil
+	})
+	s.Home = testHome
+
+	in := first("root")
+	in.Provider = "codex"
+	in.Permission = policy.Auto
+	in.Delegate = true
+	in.AutoDelegate = true
+	in.DelegateTargets = "claude/opus,agy/gemini-4-hydrogen-low"
+	in.Text = "run parallel specialists"
+	var confirms int
+	v, err := s.Send(ctx, in, agent.Hooks{
+		Confirm: func(agent.Approval) agent.Decision {
+			confirms++
+			return agent.Decision{Allow: false}
+		},
+		Activity: func(e activity.Event) {
+			events = append(events, e)
+		},
+	})
+	if err != nil || v.Turn.Status != domain.Completed || confirms != 0 {
+		t.Fatalf("send = (%+v, %v), confirms=%d", v, err, confirms)
+	}
+	if seenEfforts["parallel-a"] != policy.EffortHigh || seenEfforts["parallel-b"] != policy.EffortLow {
+		t.Fatalf("efforts = %+v", seenEfforts)
+	}
+	if seenPerms["parallel-a"] != policy.Auto || seenPerms["parallel-b"] != "" {
+		t.Fatalf("SUB-05 permission cap failed: %+v", seenPerms)
+	}
+	if len(events) < 8 {
+		t.Fatalf("expected delegate start/finish activity events, got %d", len(events))
+	}
+}
+
+func TestSpawnAgentConcurrencyLimitAndParentCleanup(t *testing.T) {
+	ctx, fixture := t.Context(), newStore(t)
+	another := open(t, fixture, nil)
+	block := make(chan struct{})
+	s := open(t, fixture, func(run context.Context, r agent.Request, _ agent.Hooks) (agent.Result, error) {
+		if r.Key != "root" {
+			select {
+			case <-block:
+				return agent.Result{Text: "ok"}, nil
+			case <-run.Done():
+				return agent.Result{}, run.Err()
+			}
+		}
+		another.Relay = *r.Delegate
+		for i := range 4 {
+			if _, err := another.CallTool(ctx, r.Grant, "spawn_agent", agent.ToolInput{Target: "claude/opus", Task: "job-" + string(rune('a'+i))}); err != nil {
+				t.Fatalf("spawn %d: %v", i, err)
+			}
+		}
+		// 5th concurrent spawn exceeds maxParallelSubagents (4).
+		if _, err := another.CallTool(ctx, r.Grant, "spawn_agent", agent.ToolInput{Target: "claude/opus", Task: "job-e"}); !errors.Is(err, usecase.ErrToolDenied) {
+			t.Fatalf("expected ErrToolDenied on 5th concurrent spawn, got %v", err)
+		}
+		// Return without waiting; invoke() must cancel and reap all 4 spawned children cleanly.
+		return agent.Result{Text: "parent done"}, nil
+	})
+	s.Home = testHome
+	in := first("root")
+	in.Delegate, in.AutoDelegate, in.DelegateTargets = true, true, "claude/opus"
+	if v, err := s.Send(ctx, in, agent.Hooks{}); err != nil || v.Turn.Status != domain.Completed {
+		t.Fatalf("send = (%+v, %v)", v, err)
 	}
 }

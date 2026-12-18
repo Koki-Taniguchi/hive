@@ -8,12 +8,14 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/Koki-Taniguchi/hive/internal/activity"
 	"github.com/Koki-Taniguchi/hive/internal/agent"
 	"github.com/Koki-Taniguchi/hive/internal/catalog"
 	"github.com/Koki-Taniguchi/hive/internal/domain"
 	"github.com/Koki-Taniguchi/hive/internal/domain/tx"
+	"github.com/Koki-Taniguchi/hive/internal/policy"
 )
 
 type threadReader interface {
@@ -64,9 +66,42 @@ func serializeHooks(h agent.Hooks, ioGate sync.Locker) agent.Hooks {
 	return h
 }
 
+const maxParallelSubagents = 4
+
+type spawnedChild struct {
+	done   chan struct{}
+	result agent.Child
+	err    error
+}
+
+type subagentPool struct {
+	mu   sync.Mutex
+	jobs map[string]*spawnedChild
+	sem  chan struct{}
+	wg   sync.WaitGroup
+	seq  atomic.Int32
+}
+
+func newSubagentPool() *subagentPool {
+	return &subagentPool{
+		jobs: make(map[string]*spawnedChild),
+		sem:  make(chan struct{}, maxParallelSubagents),
+	}
+}
+
+func (p *subagentPool) nextActivityNumber() int {
+	return 10000 + int(p.seq.Add(1))
+}
+
 func (s *Service) bindDelegation(ctx context.Context, d *dispatch, h agent.Hooks, ioGate sync.Locker) agent.Hooks {
+	hooks, _ := s.bindDelegationWithCleanup(ctx, d, h, ioGate)
+	return hooks
+}
+
+func (s *Service) bindDelegationWithCleanup(ctx context.Context, d *dispatch, h agent.Hooks, ioGate sync.Locker) (agent.Hooks, func()) {
 	hooks := serializeHooks(h, ioGate)
 	turn, thread := d.outcome.Turn, d.before
+	pool := newSubagentPool()
 	deliver := agent.Delegate(func(call context.Context, a agent.ToolInput) (agent.Child, error) {
 		run, cancel := context.WithCancel(ctx)
 		defer cancel()
@@ -75,14 +110,35 @@ func (s *Service) bindDelegation(ctx context.Context, d *dispatch, h agent.Hooks
 		if call.Err() != nil {
 			return agent.Child{}, call.Err()
 		}
-		return s.delegate(run, turn, thread, hooks, a)
+		switch a.Op {
+		case "spawn":
+			return s.spawnSubagent(ctx, run, pool, turn, thread, hooks, a)
+		case "wait":
+			return pool.waitSubagents(run, a.Threads)
+		default:
+			return s.delegateWithSeq(run, pool.nextActivityNumber(), turn, thread, hooks, a)
+		}
 	})
 	d.request.Delegate = &deliver
-	return hooks
+	return hooks, func() { pool.wg.Wait() }
+}
+
+// capChildPermission enforces t3code SUB-05: a delegated child never receives
+// a stronger permission mode than its parent turn, and downgrades to Default
+// when the child provider does not support the parent's exact mode.
+func capChildPermission(parent policy.Permission, childProvider string) policy.Permission {
+	if parent == "" || parent == policy.Default {
+		return ""
+	}
+	if parent.Validate(childProvider) == nil {
+		return parent
+	}
+	return ""
 }
 
 // Derive the exact submission and the approval shown to the user together.
-// Neither the parent prompt nor its permissions are copied to the child.
+// Neither the parent prompt nor elevated permissions beyond the parent are
+// copied to the child.
 func planChild(parent domain.Turn, t domain.Thread, a agent.ToolInput) (Submit, agent.Approval, error) {
 	if !a.CanDelegate(parent.At.Tools.Targets) || domain.ValidatePrompt(a.Task) != nil {
 		return Submit{}, agent.Approval{}, ErrToolDenied
@@ -93,7 +149,12 @@ func planChild(parent domain.Turn, t domain.Thread, a agent.ToolInput) (Submit, 
 		return Submit{}, agent.Approval{}, errors.New("scratch cannot be forked as a Git worktree")
 	}
 	// Identical tool retries in the same parent run use the same receipt.
-	digest := sha256.Sum256(fmt.Appendf(nil, "%s\x00%s\x00%t\x00%s", parent.Key, a.Target, isolated, a.Task))
+	var digest [32]byte
+	if a.Effort == "" {
+		digest = sha256.Sum256(fmt.Appendf(nil, "%s\x00%s\x00%t\x00%s", parent.Key, a.Target, isolated, a.Task))
+	} else {
+		digest = sha256.Sum256(fmt.Appendf(nil, "%s\x00%s\x00%t\x00%s\x00%s", parent.Key, a.Target, isolated, a.Task, a.Effort))
+	}
 	id := "child-" + hex.EncodeToString(digest[:16])
 	dir := t.Dir()
 	base := ""
@@ -102,7 +163,11 @@ func planChild(parent domain.Turn, t domain.Thread, a agent.ToolInput) (Submit, 
 		dir = "new Git worktree from " + t.Project
 	}
 	action := fmt.Sprintf("delegate_task %s [%s]", a.Target, id)
-	child := Submit{Parent: t.ID, Key: id, Provider: provider, Model: model, Text: a.Task, SkipMemory: true, Worktree: isolated, Base: base}
+	var perm policy.Permission
+	if parent.At.Tools.AutoDelegate {
+		perm = capChildPermission(parent.At.Permission, provider)
+	}
+	child := Submit{Parent: t.ID, Key: id, Provider: provider, Model: model, Effort: a.Effort, Permission: perm, Text: a.Task, SkipMemory: true, Worktree: isolated, Base: base}
 	return child, agent.Approval{Run: parent.Key, Action: action, Details: dir + "\n" + a.Task}, nil
 }
 
@@ -118,22 +183,159 @@ func childHooks(h agent.Hooks, approval agent.Approval) agent.Hooks {
 		}}
 }
 
-func (s *Service) delegate(ctx context.Context, parent domain.Turn, t domain.Thread, h agent.Hooks, a agent.ToolInput) (agent.Child, error) {
+func delegateSummary(a agent.ToolInput) string {
+	label := a.Target
+	if a.Effort != "" {
+		label += " [" + string(a.Effort) + "]"
+	}
+	brief := strings.Join(strings.Fields(a.Task), " ")
+	if len(brief) > 48 {
+		brief = textPrefix(brief, 48) + "…"
+	}
+	if brief != "" {
+		label += " · " + brief
+	}
+	return label
+}
+
+func emitDelegateActivity(h agent.Hooks, num int, state activity.State, summary string) {
+	if h.Activity == nil {
+		return
+	}
+	h.Activity(activity.Event{
+		Item:  activity.Item{Number: num, Kind: activity.Delegate, State: state},
+		Input: summary,
+	})
+}
+
+func turnActivityState(status domain.Status) activity.State {
+	switch status {
+	case domain.Completed:
+		return activity.Completed
+	case domain.Interrupted:
+		return activity.Interrupted
+	default:
+		return activity.Failed
+	}
+}
+
+func (s *Service) authorizeChild(ctx context.Context, parent domain.Turn, t domain.Thread, h agent.Hooks, a agent.ToolInput) (Submit, agent.Approval, error) {
 	if ctx.Err() != nil {
-		return agent.Child{}, ErrToolDenied
+		return Submit{}, agent.Approval{}, ErrToolDenied
 	}
 	child, approval, err := planChild(parent, t, a)
 	if err != nil {
-		return agent.Child{}, err
+		return Submit{}, agent.Approval{}, err
 	}
-	if !h.Review(approval).Allow || ctx.Err() != nil {
-		return agent.Child{}, ErrToolDenied
+	if !parent.At.Tools.AutoDelegate {
+		if !h.Review(approval).Allow || ctx.Err() != nil {
+			return Submit{}, agent.Approval{}, ErrToolDenied
+		}
 	}
-	result, err := s.send(ctx, child, childHooks(h, approval), "", domain.Effect{Thread: t.ID, Key: parent.Key})
+	return child, approval, nil
+}
+
+func (s *Service) delegate(ctx context.Context, parent domain.Turn, t domain.Thread, h agent.Hooks, a agent.ToolInput) (agent.Child, error) {
+	return s.delegateWithSeq(ctx, 10001, parent, t, h, a)
+}
+
+func (s *Service) delegateWithSeq(ctx context.Context, num int, parent domain.Turn, t domain.Thread, h agent.Hooks, a agent.ToolInput) (agent.Child, error) {
+	child, approval, err := s.authorizeChild(ctx, parent, t, h, a)
 	if err != nil {
 		return agent.Child{}, err
 	}
+	summary := delegateSummary(a)
+	emitDelegateActivity(h, num, activity.Running, summary)
+	result, err := s.send(ctx, child, childHooks(h, approval), "", domain.Effect{Thread: t.ID, Key: parent.Key})
+	if err != nil {
+		emitDelegateActivity(h, num, activity.Failed, summary)
+		return agent.Child{}, err
+	}
+	emitDelegateActivity(h, num, turnActivityState(result.Turn.Status), summary)
 	return childResult(result.Turn), nil
+}
+
+func (s *Service) spawnSubagent(parentCtx, callCtx context.Context, pool *subagentPool, parent domain.Turn, t domain.Thread, h agent.Hooks, a agent.ToolInput) (agent.Child, error) {
+	child, approval, err := s.authorizeChild(callCtx, parent, t, h, a)
+	if err != nil {
+		return agent.Child{}, err
+	}
+	pool.mu.Lock()
+	if existing, ok := pool.jobs[child.Key]; ok {
+		pool.mu.Unlock()
+		select {
+		case <-existing.done:
+			if existing.err != nil {
+				return agent.Child{}, existing.err
+			}
+			return existing.result, nil
+		default:
+			return agent.Child{Thread: child.Key, Status: "running"}, nil
+		}
+	}
+	select {
+	case pool.sem <- struct{}{}:
+	default:
+		pool.mu.Unlock()
+		return agent.Child{}, ErrToolDenied
+	}
+	job := &spawnedChild{done: make(chan struct{})}
+	pool.jobs[child.Key] = job
+	num := pool.nextActivityNumber()
+	summary := delegateSummary(a)
+	pool.wg.Add(1)
+	pool.mu.Unlock()
+
+	emitDelegateActivity(h, num, activity.Running, summary)
+	go func() {
+		defer pool.wg.Done()
+		defer func() { <-pool.sem }()
+		defer close(job.done)
+		result, runErr := s.send(parentCtx, child, childHooks(h, approval), "", domain.Effect{Thread: t.ID, Key: parent.Key})
+		if runErr != nil {
+			job.err = runErr
+			emitDelegateActivity(h, num, activity.Failed, summary)
+			return
+		}
+		job.result = childResult(result.Turn)
+		emitDelegateActivity(h, num, turnActivityState(result.Turn.Status), summary)
+	}()
+	return agent.Child{Thread: child.Key, Status: "running"}, nil
+}
+
+func (p *subagentPool) waitSubagents(ctx context.Context, threads []string) (agent.Child, error) {
+	jobs := make([]*spawnedChild, len(threads))
+	p.mu.Lock()
+	for i, id := range threads {
+		job, ok := p.jobs[id]
+		if !ok {
+			p.mu.Unlock()
+			return agent.Child{}, ErrToolDenied
+		}
+		jobs[i] = job
+	}
+	p.mu.Unlock()
+
+	children := make([]agent.Child, 0, len(jobs))
+	var failed bool
+	for i, job := range jobs {
+		select {
+		case <-job.done:
+			if job.err != nil {
+				failed = true
+				children = append(children, agent.Child{Thread: threads[i], Status: "failed"})
+				continue
+			}
+			children = append(children, job.result)
+		case <-ctx.Done():
+			return agent.Child{}, ctx.Err()
+		}
+	}
+	status := "completed"
+	if failed {
+		status = "partial"
+	}
+	return agent.Child{Status: status, Children: children}, nil
 }
 
 func childResult(v domain.Turn) agent.Child {

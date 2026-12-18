@@ -22,10 +22,16 @@ var (
 // post-run checkpoint or completion transaction starts.
 func (s *Service) invoke(ctx context.Context, d *dispatch, h agent.Hooks, turn *domain.Turn) (agent.Result, error) {
 	live, stop := context.WithCancel(ctx)
-	defer stop()
+	var stopChildren func()
+	defer func() {
+		stop()
+		if stopChildren != nil {
+			stopChildren()
+		}
+	}()
 	h = h.ForTurn(live, turn.Key, turn.Plan)
 	if turn.At.Tools.Targets != "" {
-		h = s.bindDelegation(live, d, h, new(sync.Mutex))
+		h, stopChildren = s.bindDelegationWithCleanup(live, d, h, new(sync.Mutex))
 	}
 	driver, request := d.connection.Driver, d.request
 	publish := h.Steering

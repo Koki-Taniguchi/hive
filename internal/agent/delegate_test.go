@@ -38,6 +38,12 @@ func TestDelegationTargets(t *testing.T) {
 	if a.CanDelegate("") {
 		t.Fatal("missing target")
 	}
+	if (ToolInput{}).CanWait() || (ToolInput{Threads: []string{" "}}).CanWait() || (ToolInput{Threads: make([]string, 9)}).CanWait() {
+		t.Fatal("invalid CanWait accepted")
+	}
+	if !(ToolInput{Threads: []string{"child-1", "child-2"}}).CanWait() {
+		t.Fatal("valid CanWait rejected")
+	}
 }
 func TestNoImplicitDelegationProperty(t *testing.T) {
 	testprop.Config{Cases: 100}.Check(t, func(s string) bool { return Targets(strings.ReplaceAll(s, "@", "")) == "" })

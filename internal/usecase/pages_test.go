@@ -122,7 +122,7 @@ func TestChildResultLimitsOnlyTheSharedCopy(t *testing.T) {
 		v := domain.Turn{Key: "run", At: policy.Anchor{Thread: "child"}, Status: domain.Completed, Reply: agent.Result{Text: body, Session: "local"}}
 		got := childResult(v)
 		want := agent.Child{Thread: "child", Status: "completed", Text: body[:tc.end], Truncated: tc.cut}
-		if got != want || !utf8.ValidString(got.Text) {
+		if !reflect.DeepEqual(got, want) || !utf8.ValidString(got.Text) {
 			t.Fatal(tc, len(got.Text), got.Truncated)
 		}
 	}

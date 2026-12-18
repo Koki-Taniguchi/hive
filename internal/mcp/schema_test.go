@@ -44,7 +44,7 @@ func TestToolVisibilityForEveryGrant(t *testing.T) {
 				want = append(want, "memory_write")
 			}
 			if p.Targets != "" {
-				want = append(want, "delegate_task")
+				want = append(want, "delegate_task", "spawn_agent", "wait_agents")
 			}
 			slices.Sort(want)
 			if got := slices.Sorted(maps.Keys(tools)); !slices.Equal(got, want) {
@@ -90,6 +90,15 @@ func TestPublishedToolArguments(t *testing.T) {
 		{"delegate_task", []string{"target", "task"}, map[string]object{
 			"target": {"type": "string", "enum": []string{"agy", "claude/opus"}},
 			"task":   {"type": "string", "minLength": 1, "maxLength": 16384}, "worktree": {"type": "boolean"},
+			"effort": {"type": "string", "enum": []string{"low", "medium", "high", "xhigh", "max"}},
+		}},
+		{"spawn_agent", []string{"target", "task"}, map[string]object{
+			"target": {"type": "string", "enum": []string{"agy", "claude/opus"}},
+			"task":   {"type": "string", "minLength": 1, "maxLength": 16384}, "worktree": {"type": "boolean"},
+			"effort": {"type": "string", "enum": []string{"low", "medium", "high", "xhigh", "max"}},
+		}},
+		{"wait_agents", []string{"threads"}, map[string]object{
+			"threads": {"type": "array", "items": str, "minItems": 1, "maxItems": 8},
 		}},
 		{"thread_list", nil, map[string]object{}},
 		{"thread_read", nil, map[string]object{
@@ -130,6 +139,8 @@ func TestRequiredAndNullableFieldsCannotReachBackend(t *testing.T) {
 		{"memory_write", object{"name": "n", "revision": 0, "text": "body"}},
 		{"memory_read", object{"name": "n"}},
 		{"delegate_task", object{"target": "pi", "task": "analyze"}},
+		{"spawn_agent", object{"target": "pi", "task": "analyze"}},
+		{"wait_agents", object{"threads": []string{"child-1"}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			parse := func(args object) (string, bool) {
@@ -164,6 +175,11 @@ func TestInvalidCallReturnsNoSelectedTool(t *testing.T) {
 		"[", `{"name":"unknown"}`, `{"name":"memory_search","arguments":null}`, `{"name":"memory_search","arguments":[]}`,
 		`{"name":"memory_search","arguments":{"query":null}}`, `{"name":"memory_search","arguments":{"scope":"project"}}`,
 		`{"name":"memory_read","arguments":{"name":""}}`, `{"name":"delegate_task","arguments":{"task":"task","target":"codex"}}`,
+		`{"name":"delegate_task","arguments":{"task":"task","target":"pi","effort":"bogus"}}`,
+		`{"name":"spawn_agent","arguments":{"task":"task","target":"pi","effort":"bogus"}}`,
+		`{"name":"wait_agents","arguments":{"threads":[]}}`,
+		`{"name":"wait_agents","arguments":{"threads":[""]}}`,
+		`{"name":"wait_agents","arguments":{"threads":["a","b","c","d","e","f","g","h","i"]}}`,
 		`{"name":"thread_read","arguments":{"role":"user"}}`, `{"name":"thread_read","arguments":{"offset":0,"request":"r","role":"user"}}`,
 		`{"name":"thread_read","arguments":{"offset":-1}}`,
 	} {
