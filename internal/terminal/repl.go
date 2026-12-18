@@ -70,9 +70,11 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 		resumedPrompts = prompts
 	}
 	d := newDialogue(initial)
-	orch := newOrchestratorState(domain.DefaultTeam(), initial.orch)
-	if initial.orch {
+	orchOn := initial.orch || (c.DefaultOrch && !initial.noOrch && initial.provider == "" && initial.model == "" && !initial.resume)
+	orch := newOrchestratorState(domain.DefaultTeam(), orchOn)
+	if orchOn {
 		orch.roles = c.settings(false).Team(d.dir)
+		orch.loaded = true
 	}
 	fmt.Fprint(c.Out, st.banner(initial.dir, d.choice(), c.width()))
 	var info statusSummary
@@ -256,6 +258,10 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 			if err := c.chooseModel(ctx, &d, arg, in); err != nil {
 				return err
 			}
+			if orch.enabled && arg != "--refresh" {
+				orch.enabled = false
+				fmt.Fprintln(c.Err, st.dim("モデルを固定したためオーケストレーションを一時オフにしました（/orch on で再開）"))
+			}
 			continue
 		case "/effort":
 			c.handleEffort(&d, arg, ctx, in)
@@ -264,7 +270,7 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 			c.handleOrch(&orch, &d, arg)
 			continue
 		case "/team":
-			c.handleTeam(&orch, &d, arg)
+			c.handleTeam(ctx, &orch, &d, arg)
 			continue
 		case "/diff", "/git", "/context", "/fork", "/rewind", "/history", "/stop", "/compact", "/follow":
 			if cmd == "/follow" {
@@ -385,8 +391,11 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 				continue
 			}
 			var orchTargets, orchGuide string
+			var routedRole domain.RoleSpec
+			var routed bool
 			if orch.enabled && !q.Detach {
-				orchTargets, orchGuide = c.routeOrchestrated(ctx, &d, &orch, line)
+				routedRole, orchTargets, orchGuide = c.routeOrchestrated(ctx, &d, &orch, line)
+				routed = routedRole.ID != ""
 			}
 			q, err = c.routeMessage(ctx, d, line, q.Detach)
 			if err != nil {
@@ -395,8 +404,21 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 			}
 			if orchTargets != "" && q.Op == host.Send {
 				q.Submit.Delegate = true
+				q.Submit.AutoDelegate = true
 				q.Submit.DelegateTargets = orchTargets
 				q.Submit.TeamGuide = orchGuide
+			}
+			if routed && q.Op == host.Send {
+				r, err := c.sendWithFallback(ctx, &d, &orch, routedRole, q, submissionOptions{key: newID(), directFork: cmd == "/fork", budget: initial.budget, mcp: initial.mcp, configured: c.Settings != nil}, &events)
+				if err != nil {
+					fmt.Fprintln(c.Err, st.errorLine(err.Error()))
+					continue
+				}
+				d.applied(q.Op, r)
+				if r.Outcome != nil {
+					info.observeTurn(r.Outcome.Turn)
+				}
+				continue
 			}
 		}
 		if q.Op == host.Steer && d.access.plan {

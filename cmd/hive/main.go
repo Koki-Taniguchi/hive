@@ -187,6 +187,10 @@ func (e endpoints) run(ctx context.Context, args []string, in *os.File, out, std
 		ui.Width = term.Width
 	}
 	ui.Settings = func() (domain.Settings, error) { return readSettings(dir) }
+	ui.SaveRole = func(ctx context.Context, roleID string, spec *domain.MemberSpec) error {
+		return saveTeamRole(ctx, dir, roleID, spec)
+	}
+	ui.DefaultOrch = true
 	ui.Connect = func(ctx context.Context, persistent bool) (host.Executor, error) {
 		if e.connect != nil {
 			return e.connect(dir)

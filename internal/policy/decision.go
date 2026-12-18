@@ -12,14 +12,15 @@ type Target struct {
 // Tools are capabilities for one execution. Authorization changes must also
 // discard native state that was acquired under the previous permissions.
 type Tools struct {
-	UpstreamID string `json:"upstream_id,omitempty"`
-	Targets    string `json:"targets,omitempty"`
-	AutoSince  uint64 `json:"auto_since,omitempty"`
-	Enabled    bool   `json:"enabled"`
-	Project    bool   `json:"project,omitempty"`
-	Global     bool   `json:"global,omitempty"`
-	Write      bool   `json:"write,omitempty"`
-	Threads    bool   `json:"threads,omitempty"`
+	UpstreamID   string `json:"upstream_id,omitempty"`
+	Targets      string `json:"targets,omitempty"`
+	AutoSince    uint64 `json:"auto_since,omitempty"`
+	Enabled      bool   `json:"enabled"`
+	AutoDelegate bool   `json:"auto_delegate,omitempty"`
+	Project      bool   `json:"project,omitempty"`
+	Global       bool   `json:"global,omitempty"`
+	Write        bool   `json:"write,omitempty"`
+	Threads      bool   `json:"threads,omitempty"`
 }
 
 // Anchor identifies the exact conversation prefix a native session represents.

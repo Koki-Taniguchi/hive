@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -91,5 +92,51 @@ func TestPrivateSettingsWithEveryCLI(t *testing.T) {
 	}
 	if _, err := readSettings(home); !errors.Is(err, domain.ErrSettings) {
 		t.Fatal(err)
+	}
+}
+
+func TestSaveTeamRolePersistence(t *testing.T) {
+	home := t.TempDir()
+	ctx := context.Background()
+	// Pre-populate another user preference to ensure it is preserved.
+	dir := filepath.Join(home, "userdata")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(`{"defaults":{"instructions":"keep me"}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	spec := domain.MemberSpec{Provider: "agy", Model: "gemini-4-neon-xhigh", Effort: policy.EffortXHigh}
+	if err := saveTeamRole(ctx, home, "coding", &spec); err != nil {
+		t.Fatal(err)
+	}
+	got, err := readSettings(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Defaults.Instructions != "keep me" {
+		t.Fatalf("lost existing preference: %+v", got)
+	}
+	if r := got.Defaults.Team.Roles["coding"]; r.Primary != spec {
+		t.Fatalf("saved role = %+v, want %+v", r, spec)
+	}
+	// Invalid member spec must fail validation without corrupting file.
+	bad := domain.MemberSpec{Provider: "unknown"}
+	if err := saveTeamRole(ctx, home, "coding", &bad); !errors.Is(err, domain.ErrSettings) {
+		t.Fatalf("expected ErrSettings, got %v", err)
+	}
+	// Delete single role, then reset all.
+	if err := saveTeamRole(ctx, home, "coding", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := saveTeamRole(ctx, home, "writer", &spec); err != nil {
+		t.Fatal(err)
+	}
+	if err := saveTeamRole(ctx, home, "", nil); err != nil {
+		t.Fatal(err)
+	}
+	got, err = readSettings(home)
+	if err != nil || len(got.Defaults.Team.Roles) != 0 || got.Defaults.Instructions != "keep me" {
+		t.Fatalf("after reset = %+v, err=%v", got, err)
 	}
 }

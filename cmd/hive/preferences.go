@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"io/fs"
 	"path/filepath"
@@ -22,4 +23,38 @@ func readSettings(home string) (domain.Settings, error) {
 		return domain.Settings{}, domain.ErrSettings
 	}
 	return v, nil
+}
+
+// saveTeamRole persists a single role assignment into userdata/settings.json
+// under an exclusive file lock while preserving every other user preference.
+func saveTeamRole(ctx context.Context, home, roleID string, spec *domain.MemberSpec) error {
+	dir := filepath.Join(home, "userdata")
+	return (private.Store{Dir: dir}).Locked(ctx, "settings.json", func(doc private.Document) error {
+		var v domain.Settings
+		if err := doc.Read(&v); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		if spec == nil {
+			if roleID == "" {
+				v.Defaults.Team.Roles = nil
+			} else {
+				delete(v.Defaults.Team.Roles, roleID)
+			}
+		} else {
+			if v.Defaults.Team.Roles == nil {
+				v.Defaults.Team.Roles = make(map[string]domain.RoleSpec)
+			}
+			role := v.Defaults.Team.Roles[roleID]
+			role.ID = roleID
+			role.Primary = *spec
+			if !role.Valid() {
+				return domain.ErrSettings
+			}
+			v.Defaults.Team.Roles[roleID] = role
+		}
+		if err := v.Validate(); err != nil {
+			return err
+		}
+		return doc.Write(v)
+	})
 }

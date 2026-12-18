@@ -2,14 +2,17 @@ package terminal
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
 
+	"github.com/Koki-Taniguchi/hive/internal/agent"
 	"github.com/Koki-Taniguchi/hive/internal/domain"
 	"github.com/Koki-Taniguchi/hive/internal/host"
 	"github.com/Koki-Taniguchi/hive/internal/models"
 	"github.com/Koki-Taniguchi/hive/internal/policy"
+	"github.com/Koki-Taniguchi/hive/internal/usecase"
 )
 
 type orchestratorState struct {
@@ -82,9 +85,9 @@ func (c Client) saturatedProviders(ctx context.Context) map[string]bool {
 
 // routeOrchestrated selects the best specialist role/model/effort for a turn
 // and populates autonomous delegation targets when orchestration mode is on.
-func (c Client) routeOrchestrated(ctx context.Context, d *dialogue, orch *orchestratorState, prompt string) (targets, guide string) {
+func (c Client) routeOrchestrated(ctx context.Context, d *dialogue, orch *orchestratorState, prompt string) (role domain.RoleSpec, targets, guide string) {
 	if !orch.enabled || len(orch.roles) == 0 {
-		return "", ""
+		return domain.RoleSpec{}, "", ""
 	}
 	roleID, reason := domain.ClassifyRole(prompt, d.access.plan)
 	role, ok := domain.RoleByID(orch.roles, roleID)
@@ -109,9 +112,68 @@ func (c Client) routeOrchestrated(ctx context.Context, d *dialogue, orch *orches
 	fmt.Fprintln(c.Err, st.dim(summary))
 
 	if d.access.plan {
-		return "", ""
+		return role, "", ""
 	}
-	return domain.DelegationRoster(orch.roles, d.provider, d.model)
+	targets, guide = domain.DelegationRoster(orch.roles, d.provider, d.model)
+	return role, targets, guide
+}
+
+func shouldFallback(r host.Response, err error) bool {
+	if err != nil {
+		if errors.Is(err, agent.ErrNotInstalled) || errors.Is(err, usecase.ErrProviderDisabled) {
+			return true
+		}
+		var lim *agent.StopLimit
+		if errors.As(err, &lim) {
+			return true
+		}
+		msg := err.Error()
+		return strings.Contains(msg, agent.ErrNotInstalled.Error()) || strings.Contains(msg, usecase.ErrProviderDisabled.Error())
+	}
+	return r.Outcome != nil && r.Outcome.Turn.Reply.Usage.Limit != nil && r.Outcome.Turn.Status != domain.Completed
+}
+
+// sendWithFallback submits an orchestrated turn and, when the selected CLI is
+// unavailable or stops on a rate/usage limit, automatically retries with the
+// role's next configured fallback candidate.
+func (c Client) sendWithFallback(ctx context.Context, d *dialogue, orch *orchestratorState, role domain.RoleSpec, base host.Request, opts submissionOptions, events *host.Events) (host.Response, error) {
+	tried := map[string]bool{}
+	attempt := func() (host.Response, error) {
+		tried[d.provider+"/"+d.model] = true
+		q := base
+		if err := d.prepareSubmission(&q, opts); err != nil {
+			return host.Response{}, err
+		}
+		return c.call(ctx, q, false, events)
+	}
+	r, err := attempt()
+	if !shouldFallback(r, err) || ctx.Err() != nil {
+		return r, err
+	}
+	cfg := c.settings(false)
+	st := c.style()
+	candidates := append([]domain.MemberSpec{role.Primary}, role.Fallback...)
+	for _, m := range candidates {
+		p := policy.CanonicalProvider(m.Provider)
+		if tried[p+"/"+m.Model] || cfg.Choose(d.dir, p).Disabled {
+			continue
+		}
+		prev := d.provider
+		d.provider, d.model, d.effort = p, m.Model, m.Effort
+		if d.access.plan && !c.supportsPlan(d.provider) {
+			d.access.plan = false
+		}
+		if base.Submit.Delegate && !d.access.plan {
+			base.Submit.DelegateTargets, base.Submit.TeamGuide = domain.DelegationRoster(orch.roles, d.provider, d.model)
+		}
+		fmt.Fprintln(c.Err, st.yellow(fmt.Sprintf("↻ %s が利用不可/上限のため %s へフォールバックします", field(prev), m.String())))
+		opts.key = newID()
+		r, err = attempt()
+		if !shouldFallback(r, err) || ctx.Err() != nil {
+			return r, err
+		}
+	}
+	return r, err
 }
 
 func parseMemberSpec(spec string, effortArg string) (domain.MemberSpec, error) {
@@ -195,7 +257,7 @@ func (c Client) handleOrch(orch *orchestratorState, d *dialogue, arg string) {
 	fmt.Fprintln(c.Out, st.dim("オーケストレーションモードをオフにしました（現在のモデル "+d.provider+" を固定使用）"))
 }
 
-func (c Client) handleTeam(orch *orchestratorState, d *dialogue, arg string) {
+func (c Client) handleTeam(ctx context.Context, orch *orchestratorState, d *dialogue, arg string) {
 	if !orch.loaded {
 		orch.roles = c.settings(false).Team(d.dir)
 		orch.loaded = true
@@ -224,7 +286,7 @@ func (c Client) handleTeam(orch *orchestratorState, d *dialogue, arg string) {
 			}
 			fmt.Fprintf(c.Out, "  %-13s %s  %s%s\n", st.bold(r.ID), st.provider(r.Primary.String()), st.dim(r.Label), fbText)
 		}
-		fmt.Fprintln(c.Out, st.dim("/orch on で自動ルーティング＆自律委任  /team set coding claude/opus xhigh で変更  /team use review で即切替"))
+		fmt.Fprintln(c.Out, st.dim("/orch on で自動ルーティング＆自律委任  /team set coding claude/opus xhigh で永続変更  /team use writer で即切替"))
 	case "set":
 		fields := strings.Fields(rest)
 		if len(fields) < 2 || len(fields) > 3 {
@@ -244,7 +306,15 @@ func (c Client) handleTeam(orch *orchestratorState, d *dialogue, arg string) {
 			fmt.Fprintf(c.Err, "ロール %q が見つかりません。/team で一覧を確認できます\n", field(fields[0]))
 			return
 		}
-		fmt.Fprintf(c.Out, "%s の担当を %s に更新しました\n", st.bold(fields[0]), st.provider(spec.String()))
+		saved := ""
+		if c.SaveRole != nil {
+			if err := c.SaveRole(ctx, fields[0], &spec); err != nil {
+				fmt.Fprintln(c.Err, st.yellow("設定ファイルの保存に失敗しました: "+Safe(err.Error())))
+			} else {
+				saved = " " + st.dim("(保存済)")
+			}
+		}
+		fmt.Fprintf(c.Out, "%s の担当を %s に更新しました%s\n", st.bold(fields[0]), st.provider(spec.String()), saved)
 	case "use":
 		role, ok := domain.RoleByID(orch.roles, rest)
 		if !ok {
@@ -262,6 +332,11 @@ func (c Client) handleTeam(orch *orchestratorState, d *dialogue, arg string) {
 			return
 		}
 		orch.roles = domain.DefaultTeam()
+		if c.SaveRole != nil {
+			if err := c.SaveRole(ctx, "", nil); err != nil {
+				fmt.Fprintln(c.Err, st.yellow("設定ファイルのリセットに失敗しました: "+Safe(err.Error())))
+			}
+		}
 		fmt.Fprintln(c.Out, st.green("チーム編成を既定値に戻しました"))
 	default:
 		fmt.Fprintln(c.Err, "/team [list | set <role> <provider[/model]> [effort] | use <role> | reset]")

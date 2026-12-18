@@ -121,6 +121,8 @@ type Client struct {
 	Projects     Projects
 	Files        mention.Reader
 	ListFiles    func(dir string) []string
+	SaveRole     func(ctx context.Context, roleID string, spec *domain.MemberSpec) error
+	DefaultOrch  bool
 	ANSI         bool
 	NoColor      bool
 	Raw          func() (func(), error)

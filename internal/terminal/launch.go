@@ -23,6 +23,7 @@ type launch struct {
 	plan                                       bool
 	dangerous                                  bool
 	orch                                       bool
+	noOrch                                     bool
 	verbose                                    bool
 	initialPermission                          policy.Permission
 	budget                                     int
@@ -163,6 +164,8 @@ func parseLaunch(projects Projects, args []string) (launch, error) {
 				l.dangerous = true
 			case "--orch":
 				l.orch = true
+			case "--no-orch":
+				l.noOrch = true
 			default:
 				return l, errLaunch
 			}

@@ -136,6 +136,7 @@ type Submission struct {
 	Permission         policy.Permission `json:"permission_mode,omitempty"`
 	Effort             policy.Effort     `json:"effort,omitempty"`
 	Delegate           bool              `json:"delegate,omitempty"`
+	AutoDelegate       bool              `json:"auto_delegate,omitempty"`
 	DelegateTargets    string            `json:"delegate_targets,omitempty"`
 	TeamGuide          string            `json:"team_guide,omitempty"`
 	WorkspaceOnly      bool              `json:"workspace_only,omitempty"`

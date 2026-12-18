@@ -9,8 +9,8 @@ import (
 
 func TestDefaultTeamAndOverrides(t *testing.T) {
 	team := DefaultTeam()
-	if len(team) != 5 {
-		t.Fatalf("expected 5 default roles, got %d", len(team))
+	if len(team) != 6 {
+		t.Fatalf("expected 6 default roles, got %d", len(team))
 	}
 	for _, r := range team {
 		if !r.Valid() {
@@ -100,6 +100,7 @@ func TestClassifyRoleAndDelegationRoster(t *testing.T) {
 	}{
 		{"設計案を作って", true, "orchestrator"},
 		{"このPRの差分をレビューしてバグを見つけて", false, "review"},
+		{"READMEと設計書をわかりやすい日本語で書いて", false, "writer"},
 		{"auth.go のエラーハンドリングを実装してテスト追加", false, "coding"},
 		{"最新の日本のニュース教えて", false, "search"},
 		{"Goのスライスとは？", false, "search"},

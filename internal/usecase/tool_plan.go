@@ -42,6 +42,7 @@ func (c Submit) selectTools(thread domain.Thread, auto uint64, plan bool, select
 		tools.Targets = targets
 		if tools.Targets != "" {
 			tools.Enabled = true
+			tools.AutoDelegate = c.AutoDelegate
 		}
 	}
 	if selectServers == nil {
