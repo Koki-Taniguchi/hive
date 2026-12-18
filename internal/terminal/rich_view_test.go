@@ -284,10 +284,10 @@ func TestSubagentDelegateTreeAndSpinnerCount(t *testing.T) {
 		h.Activity(activity.Event{Parent: 10001, Agent: "claude/opus", Item: activity.Item{Number: 10001002, Kind: activity.Command, State: activity.Failed, ExitCode: &exitCode}, Input: "go test"})
 		h.Activity(activity.Event{Item: activity.Item{Number: 10002, Kind: activity.Delegate, State: activity.Completed}, Input: "agy/gemini-4-hydrogen-low [low] · 仕様調査"})
 		h.Activity(activity.Event{Item: activity.Item{Number: 10001, Kind: activity.Delegate, State: activity.Completed}, Input: "claude/opus [high] · テスト実装"})
-		h.Activity(activity.Event{Item: activity.Item{Number: 2, Kind: activity.Search, State: activity.Running}})
-		h.Activity(activity.Event{Item: activity.Item{Number: 3, Kind: activity.Edit, State: activity.Running}})
-		h.Activity(activity.Event{Item: activity.Item{Number: 2, Kind: activity.Search, State: activity.Completed}})
-		h.Activity(activity.Event{Item: activity.Item{Number: 3, Kind: activity.Edit, State: activity.Completed}})
+		h.Activity(activity.Event{Item: activity.Item{Number: 2, Kind: activity.Search, State: activity.Running}, Tool: "WebSearch"})
+		h.Activity(activity.Event{Item: activity.Item{Number: 3, Kind: activity.MCP, State: activity.Running}, Tool: "mcp__github__create_issue"})
+		h.Activity(activity.Event{Item: activity.Item{Number: 2, Kind: activity.Search, State: activity.Completed}, Tool: "WebSearch"})
+		h.Activity(activity.Event{Item: activity.Item{Number: 3, Kind: activity.MCP, State: activity.Completed}, Tool: "mcp__github__create_issue"})
 		h.Text("All done.\n")
 		return host.Response{}, context.Canceled
 	})
@@ -312,8 +312,10 @@ func TestSubagentDelegateTreeAndSpinnerCount(t *testing.T) {
 		"Delegating",
 		"Thinking",
 		"Responding",
+		"● Web Search",
+		"● github · create_issue (MCP)",
+		"Running github · create_issue (MCP)",
 		"Searching",
-		"Editing",
 	} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("missing %q in:\n%s", want, got)

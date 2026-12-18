@@ -60,6 +60,7 @@ func (l Log) Clone() Log {
 // Event details are transient. The journal only accepts the smaller Log.
 type Event struct {
 	Item      Item   `json:"item"`
+	Tool      string `json:"tool,omitempty"`
 	Parent    int    `json:"parent,omitempty"`
 	Agent     string `json:"agent,omitempty"`
 	Input     string `json:"input,omitempty"`
@@ -81,9 +82,22 @@ type Trace struct {
 	Observe      func(Event)
 	Details      bool
 	slots        map[string]int
+	names        []string
 	log          Log
 	used, deltas int
 	closed       bool
+}
+
+func clipToolName(name string) string {
+	const maxTool = 64
+	if len(name) <= maxTool {
+		return name
+	}
+	n := maxTool
+	for n > 0 && !utf8.RuneStart(name[n]) {
+		n--
+	}
+	return name[:n]
 }
 
 func (t *Trace) locate(id string, k Kind) (int, bool) {
@@ -106,11 +120,17 @@ func (t *Trace) locate(id string, k Kind) (int, bool) {
 	}
 	t.slots[id] = n
 	t.log.Items = append(t.log.Items, Item{Number: n + 1, Kind: k, State: Running})
+	t.names = append(t.names, "")
 	return n, true
 }
 
 func (t *Trace) Start(id string, k Kind, input string) {
+	t.StartNamed(id, k, "", input)
+}
+
+func (t *Trace) StartNamed(id string, k Kind, tool, input string) {
 	if i, created := t.locate(id, k); created {
+		t.names[i] = clipToolName(tool)
 		t.emit(i, input, "", false)
 	}
 }
@@ -118,6 +138,10 @@ func (t *Trace) Start(id string, k Kind, input string) {
 // A completion can be the first observed event. A mismatched kind cannot
 // close a different call. An empty kind can only refer to an existing call.
 func (t *Trace) End(id string, k Kind, state State, code *int, input, output string) {
+	t.EndNamed(id, k, "", state, code, input, output)
+}
+
+func (t *Trace) EndNamed(id string, k Kind, tool string, state State, code *int, input, output string) {
 	switch state {
 	case Completed, Failed, Declined, Interrupted, Unknown:
 	default:
@@ -130,6 +154,9 @@ func (t *Trace) End(id string, k Kind, state State, code *int, input, output str
 	v := &t.log.Items[i]
 	if v.State != Running || k != "" && k != v.Kind {
 		return
+	}
+	if created || t.names[i] == "" && tool != "" {
+		t.names[i] = clipToolName(tool)
 	}
 	v.State = state
 	if v.Kind == Command && code != nil {
@@ -175,7 +202,7 @@ func (t *Trace) emit(i int, input, output string, delta bool) {
 	if t.Observe == nil {
 		return
 	}
-	e := Event{Item: t.log.Items[i].Clone(), Delta: delta}
+	e := Event{Item: t.log.Items[i].Clone(), Tool: t.names[i], Delta: delta}
 	if t.Details {
 		var a, b bool
 		e.Input, a = t.clip(input)

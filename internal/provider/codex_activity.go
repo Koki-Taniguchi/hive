@@ -58,18 +58,35 @@ func (v codexItem) state() activity.State {
 	return activity.Unknown
 }
 
+func (v codexItem) toolName() string {
+	switch v.Type {
+	case "commandExecution":
+		return "Bash"
+	case "fileChange":
+		return "Edit"
+	case "webSearch":
+		return "WebSearch"
+	case "imageView":
+		return "ImageView"
+	case "mcpToolCall", "dynamicToolCall", "collabAgentToolCall", "collabToolCall":
+		return v.Tool
+	}
+	return ""
+}
+
 func (s *codexTurn) activityItem(v codexItem, end bool) {
 	k, detail := v.detail()
 	if k == "" {
 		return
 	}
+	tool := v.toolName()
 	if !end {
-		s.out.trace.Start(v.ID, k, detail)
+		s.out.trace.StartNamed(v.ID, k, tool, detail)
 		return
 	}
 	var output string
 	if k == activity.Command && !s.outputSent[v.ID] {
 		output = v.AggregatedOutput
 	}
-	s.out.trace.End(v.ID, k, v.state(), v.ExitCode, detail, output)
+	s.out.trace.EndNamed(v.ID, k, tool, v.state(), v.ExitCode, detail, output)
 }

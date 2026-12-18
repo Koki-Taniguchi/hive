@@ -69,6 +69,9 @@ func (c Client) progressAt(w io.Writer, e activity.Event, last *int) {
 	if kind == "" || state == "" {
 		return
 	}
+	if e.Tool != "" {
+		kind = field(toolLabel(e.Tool))
+	}
 	if st.on {
 		c.toolTree(w, e, kind, state, last)
 		return

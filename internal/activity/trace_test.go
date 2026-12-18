@@ -141,6 +141,15 @@ func TestLimits(t *testing.T) {
 	if len(last.Input) != 4095 || !last.Truncated || !utf8.ValidString(last.Input) {
 		t.Fatal(last)
 	}
+	longTool := strings.Repeat("a", 63) + "🍎"
+	tr.StartNamed("named", Search, longTool, "")
+	if last.Tool != strings.Repeat("a", 63) || !utf8.ValidString(last.Tool) {
+		t.Fatalf("clipped tool = %q", last.Tool)
+	}
+	tr.EndNamed("named", Search, "", Completed, nil, "", "")
+	if last.Tool != strings.Repeat("a", 63) {
+		t.Fatalf("end tool = %q", last.Tool)
+	}
 	for range 15 {
 		tr.Delta("x", strings.Repeat("x", 4096))
 		if len(last.Output) != 4096 || last.Truncated {

@@ -32,6 +32,9 @@ func TestUnknownItemCannotCloseACommandWithTheSameID(t *testing.T) {
 	if v.out.trace.CommandRunning("x") {
 		t.Fatal("missing completion")
 	}
+	if (codexItem{Type: "webSearch"}).toolName() != "WebSearch" || (codexItem{Type: "imageView"}).toolName() != "ImageView" || (codexItem{Type: "unknown"}).toolName() != "" {
+		t.Fatal("unexpected codex toolName")
+	}
 }
 
 func TestCodexLiveCommand(t *testing.T) {

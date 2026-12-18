@@ -53,6 +53,12 @@ func TestToolActivityAcrossCLIs(t *testing.T) {
 			done, failed := start, read
 			done.State, failed.State = activity.Completed, activity.Failed
 			want := []activity.Event{{Item: start}, {Item: read}, {Item: done}, {Item: failed}}
+			switch name {
+			case "claude":
+				want[0].Tool, want[1].Tool, want[2].Tool, want[3].Tool = "Bash", "Read", "Bash", "Read"
+			case "pi":
+				want[0].Tool, want[1].Tool, want[2].Tool, want[3].Tool = "bash", "read", "bash", "read"
+			}
 			if details {
 				want[0].Input = "pwd"
 				want[1].Input = "README.md"

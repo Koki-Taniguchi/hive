@@ -117,7 +117,11 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 				case activeAgents > 1:
 					spin.setPhase("Delegating", fmt.Sprintf("%d agents", activeAgents))
 				case e.Item.State == activity.Running:
-					spin.setPhase(phaseVerb(e.Item.Kind), "")
+					verb := phaseVerb(e.Item.Kind)
+					if e.Tool != "" && (e.Item.Kind == activity.Other || e.Item.Kind == activity.MCP) {
+						verb = "Running " + toolLabel(e.Tool)
+					}
+					spin.setPhase(verb, "")
 				case len(runningTools) > 0:
 					for _, k := range runningTools {
 						spin.setPhase(phaseVerb(k), "")

@@ -61,7 +61,7 @@ func startTool(trace *activity.Trace, id, name string, raw json.RawMessage) {
 			detail = name
 		}
 	}
-	trace.Start(id, k, detail)
+	trace.StartNamed(id, k, name, detail)
 }
 
 func commandText(raw json.RawMessage) string {
@@ -142,7 +142,7 @@ func (m piPacket) toolEvent(trace *activity.Trace) {
 		if m.ToolName != "" {
 			k = namedTool(m.ToolName)
 		}
-		trace.End(m.ToolCallID, k, s, nil, m.ToolName, toolOutput(trace, m.ToolCallID, result.Content))
+		trace.EndNamed(m.ToolCallID, k, m.ToolName, s, nil, m.ToolName, toolOutput(trace, m.ToolCallID, result.Content))
 	}
 }
 
