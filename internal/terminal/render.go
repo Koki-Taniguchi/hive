@@ -44,8 +44,9 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 				q.Submit.Delegate = true
 			}
 		}
+		st := c.style()
 		h.Started = func(thread, key string) {
-			fmt.Fprintf(c.Err, "[%s] 開始  request=%s\n", field(thread), field(key))
+			fmt.Fprintf(c.Err, "%s %s  %s\n", st.dim("["+field(thread)+"]"), st.cyan("開始"), st.dim("request="+field(key)))
 		}
 		if mode := c.activityMode(); mode != "none" && mode != "final" {
 			h.Details = c.Verbose && q.Op == host.Send && !q.Detach
@@ -137,18 +138,19 @@ func target(v policy.Target) string {
 
 func (c Client) render(op host.Op, r host.Response, streamed string) {
 	w := c.Out
+	st := c.style()
 	switch op {
 	case host.Models:
 		renderModels(w, *r.Models)
 	case host.Inspect:
 		if r.Output != "" {
-			fmt.Fprintln(w, Safe(r.Output))
+			fmt.Fprintln(w, st.diffText(r.Output))
 		}
 	case host.Steer:
 		v := r.Steered
 		fmt.Fprintf(w, "[%s] request=%s  steer=%s  %s\n", field(v.Thread), field(v.Run), field(v.Key), field(string(v.Delivery)))
 	case host.Status:
-		renderStatus(w, r.Status, time.Now())
+		renderStatusStyled(w, r.Status, time.Now(), st)
 	case host.Enqueue:
 		v := r.Enqueued
 		label := "キューに登録"
@@ -160,14 +162,14 @@ func (c Client) render(op host.Op, r host.Response, streamed string) {
 		case v.Replayed:
 			label = "登録済み"
 		}
-		fmt.Fprintf(w, "[%s] %s  request=%s\n", field(v.Thread), label, field(v.Key))
+		fmt.Fprintf(w, "[%s] %s  request=%s\n", field(v.Thread), st.cyan(label), field(v.Key))
 	case host.Queue:
 		renderQueue(w, r.Queue)
 	case host.List:
-		renderThreads(w, r.Threads)
+		renderThreadsStyled(w, r.Threads, st)
 	case host.Send, host.Follow:
 		if r.Accepted != nil {
-			fmt.Fprintf(w, "[%s] 受理  request=%s\n", field(r.Accepted.Thread), field(r.Accepted.Key))
+			fmt.Fprintf(w, "[%s] %s  request=%s\n", field(r.Accepted.Thread), st.cyan("受理"), field(r.Accepted.Key))
 			return
 		}
 		c.renderTurn(r.Outcome, streamed)
@@ -185,7 +187,7 @@ func (c Client) render(op host.Op, r host.Response, streamed string) {
 		}
 		now := time.Now()
 		for _, u := range r.Usage {
-			renderUsage(w, u, now)
+			renderUsageStyled(w, u, now, st)
 		}
 	case host.Stop:
 		fmt.Fprintln(w, "停止を要求しました")

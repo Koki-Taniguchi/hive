@@ -179,7 +179,7 @@ func (e endpoints) run(ctx context.Context, args []string, in *os.File, out, std
 		}
 		return 0
 	}
-	ui := terminal.Client{Projects: localProjects{}, Files: mentionfs.Reader{}, ANSI: canClearScreen(out), Capabilities: provider.Capabilities, Activity: os.Getenv("HIVE_ACTIVITY"), In: in, Out: out, Err: stderr, Interactive: terminalFile(in)}
+	ui := terminal.Client{Projects: localProjects{}, Files: mentionfs.Reader{}, ANSI: canClearScreen(out), NoColor: os.Getenv("NO_COLOR") != "", Capabilities: provider.Capabilities, Activity: os.Getenv("HIVE_ACTIVITY"), In: in, Out: out, Err: stderr, Interactive: terminalFile(in)}
 	ui.Settings = func() (domain.Settings, error) { return readSettings(dir) }
 	ui.Connect = func(ctx context.Context, persistent bool) (host.Executor, error) {
 		if e.connect != nil {

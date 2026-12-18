@@ -49,7 +49,8 @@ const moreCommands = `/new [provider]    新しい会話           /threads [状
 `
 
 func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
-	fmt.Fprintf(c.Out, "hive  %s  /help で操作一覧\n", field(initial.dir))
+	st := c.style()
+	fmt.Fprint(c.Out, st.banner(initial.dir))
 	events := host.Events{
 		Input: func(ctx context.Context, q agent.Question) []string { return c.ask(ctx, in, q) },
 		Confirm: func(ctx context.Context, a agent.Approval) agent.Decision {
@@ -71,7 +72,7 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 		d.applied(host.Send, v)
 	}
 	for ctx.Err() == nil {
-		fmt.Fprintf(c.Out, "[%s %s] › ", field(d.label()), field(d.choice()))
+		fmt.Fprint(c.Out, st.prompt(d.label(), d.choice()))
 		line, err := in.ReadLine(ctx)
 		if errors.Is(err, io.EOF) {
 			return nil
@@ -131,14 +132,14 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 		case "/resume":
 			t, e := c.resumeDialogue(ctx, d.dir, arg, in)
 			if e != nil {
-				fmt.Fprintln(c.Err, "hive:", Safe(e.Error()))
+				fmt.Fprintln(c.Err, st.errorLine(e.Error()))
 				continue
 			}
 			d.resume(t, initial.skip)
 			continue
 		case "/mention":
 			if err := c.mention(ctx, &d, arg); err != nil {
-				fmt.Fprintln(c.Err, "hive:", Safe(err.Error()))
+				fmt.Fprintln(c.Err, st.errorLine(err.Error()))
 			}
 			continue
 		case "/permissions":
@@ -242,7 +243,7 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 			}
 			q, err = c.routeMessage(ctx, d, line, q.Detach)
 			if err != nil {
-				fmt.Fprintln(c.Err, "hive:", Safe(err.Error()))
+				fmt.Fprintln(c.Err, st.errorLine(err.Error()))
 				continue
 			}
 		}
@@ -261,13 +262,13 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 		}
 		r, err := c.call(ctx, q, false, &events)
 		if err != nil {
-			fmt.Fprintln(c.Err, "hive:", Safe(err.Error()))
+			fmt.Fprintln(c.Err, st.errorLine(err.Error()))
 			continue
 		}
 		d.applied(q.Op, r)
 		if q.Op == host.Status {
 			if _, e := c.call(ctx, host.Request{Op: host.Usage, Thread: d.id}, false, nil); e != nil {
-				fmt.Fprintln(c.Err, "hive:", Safe(e.Error()))
+				fmt.Fprintln(c.Err, st.errorLine(e.Error()))
 			}
 		}
 		if r.Accepted != nil && d.scratch {

@@ -38,13 +38,14 @@ func (c Client) progress(w io.Writer, e activity.Event) {
 	if kind == "" || state == "" {
 		return
 	}
+	st := c.style()
 	if !e.Delta {
-		fmt.Fprintf(w, "  #%d %s  %s", v.Number, kind, state)
+		fmt.Fprintf(w, "  %s %s  %s", st.dim(fmt.Sprintf("#%d", v.Number)), kind, st.state(state))
 		if v.ExitCode != nil {
 			fmt.Fprintf(w, "  exit=%d", *v.ExitCode)
 		}
 		if c.Verbose && e.Input != "" {
-			fmt.Fprintf(w, "  %s", field(e.Input))
+			fmt.Fprintf(w, "  %s", st.dim(field(e.Input)))
 		}
 		fmt.Fprintln(w)
 	}
@@ -53,11 +54,11 @@ func (c Client) progress(w io.Writer, e activity.Event) {
 	}
 	if e.Output != "" {
 		for row := range strings.SplitSeq(strings.TrimSuffix(e.Output, "\n"), "\n") {
-			fmt.Fprintf(w, "  #%d │ %s\n", v.Number, Safe(row))
+			fmt.Fprintf(w, "  %s %s %s\n", st.dim(fmt.Sprintf("#%d", v.Number)), st.dim("│"), Safe(row))
 		}
 	}
 	if e.Truncated {
-		fmt.Fprintf(w, "  #%d │ 詳細の一部を省略しました\n", v.Number)
+		fmt.Fprintf(w, "  %s %s\n", st.dim(fmt.Sprintf("#%d │", v.Number)), st.yellow("詳細の一部を省略しました"))
 	}
 }
 

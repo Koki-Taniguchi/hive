@@ -117,6 +117,7 @@ type Client struct {
 	Projects     Projects
 	Files        mention.Reader
 	ANSI         bool
+	NoColor      bool
 	Capabilities func(string) agent.Capabilities
 	Activity     string
 	Verbose      bool

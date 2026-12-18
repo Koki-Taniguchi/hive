@@ -10,14 +10,14 @@ import (
 )
 
 func (c Client) renderTurn(result *usecase.Outcome, streamed string) {
-	w, t := c.Out, result.Turn
+	w, t, st := c.Out, result.Turn, c.style()
 	text := t.Reply.Text
 	if c.activityMode() == "final" && t.Status == domain.Completed {
 		text = t.Reply.FinalText()
 	}
 	if text != "" && text != streamed {
 		if streamed != "" {
-			fmt.Fprintln(w, "[確定した応答]")
+			fmt.Fprintln(w, st.dim("[確定した応答]"))
 		}
 		fmt.Fprintln(w, Safe(text))
 	}
@@ -31,33 +31,34 @@ func (c Client) renderTurn(result *usecase.Outcome, streamed string) {
 	if result.Replayed {
 		label += " (再送)"
 	}
-	fmt.Fprintf(c.Err, "[%s] %s  %s  %s  request=%s\n", field(t.At.Thread), field(label), target(t.At.Target), field(string(t.Route)), field(t.Key))
+	fmt.Fprintf(c.Err, "%s %s  %s  %s  %s\n",
+		st.dim("["+field(t.At.Thread)+"]"), st.state(field(label)), st.provider(target(t.At.Target)), st.dim(field(string(t.Route))), st.dim("request="+field(t.Key)))
 	if t.Excerpt {
-		fmt.Fprintf(c.Err, "引き継ぎに直前のやりとりの抜粋を使用しました（全文を省いたターン %d 件）\n", t.Omitted)
+		fmt.Fprintln(c.Err, st.yellow(fmt.Sprintf("引き継ぎに直前のやりとりの抜粋を使用しました（全文を省いたターン %d 件）", t.Omitted)))
 	} else if t.Omitted != 0 {
-		fmt.Fprintf(c.Err, "引き継ぎで省略したターン %d 件\n", t.Omitted)
+		fmt.Fprintln(c.Err, st.dim(fmt.Sprintf("引き継ぎで省略したターン %d 件", t.Omitted)))
 	}
 	if t.SettingsWarning {
-		fmt.Fprintln(c.Err, "userdata/settings.json を読み込めず、既定値で実行しました。設定と権限を確認してください。")
+		fmt.Fprintln(c.Err, st.yellow("userdata/settings.json を読み込めず、既定値で実行しました。設定と権限を確認してください。"))
 	}
 	if t.ToolWarning != "" {
-		fmt.Fprintln(c.Err, "MCP", Safe(t.ToolWarning))
+		fmt.Fprintln(c.Err, st.yellow("MCP"), Safe(t.ToolWarning))
 	}
 	if t.MemoryNote != "" {
-		fmt.Fprintf(c.Err, "メモを保存  %s  /memory で確認できます\n", field(t.MemoryNote))
+		fmt.Fprintf(c.Err, "%s  %s  %s\n", st.green("メモを保存"), field(t.MemoryNote), st.dim("/memory で確認できます"))
 	}
 	if t.MemorySkipped {
-		fmt.Fprintln(c.Err, "メモの上限に達したため自動保存を見送りました")
+		fmt.Fprintln(c.Err, st.yellow("メモの上限に達したため自動保存を見送りました"))
 	}
 	if t.CaptureError != "" {
-		fmt.Fprintln(c.Err, "チェックポイント取得失敗", Safe(t.CaptureError))
+		fmt.Fprintln(c.Err, st.yellow("チェックポイント取得失敗"), Safe(t.CaptureError))
 	}
-	renderFailure(c.Err, t)
+	renderFailureStyled(c.Err, t, st)
 }
 
 func (c Client) renderTimeline(op host.Op, v *usecase.Timeline, pending *domain.Turn) {
-	w := c.Out
-	fmt.Fprintf(w, "[%s] %s  %s  %s\n", field(v.Thread.ID), field(v.Thread.Title), target(v.Thread.Target), field(v.Thread.Dir()))
+	w, st := c.Out, c.style()
+	fmt.Fprintf(w, "%s %s  %s  %s\n", st.dim("["+field(v.Thread.ID)+"]"), st.bold(field(v.Thread.Title)), st.provider(target(v.Thread.Target)), st.dim(field(v.Thread.Dir())))
 	if origin := v.Thread.Import; origin.Provider != "" {
 		fmt.Fprintf(w, "%s から %d 件取り込み（省略 %d 件）\n", field(origin.Provider), origin.Read-origin.Omitted, origin.Omitted)
 	}
@@ -78,19 +79,19 @@ func (c Client) renderTimeline(op host.Op, v *usecase.Timeline, pending *domain.
 		if epoch != turn.At.Epoch || source != turn.At.Thread {
 			source = turn.At.Thread
 			epoch = turn.At.Epoch
-			fmt.Fprintf(w, "--- 会話 %d ---\n", epoch)
+			fmt.Fprintln(w, st.dim(fmt.Sprintf("--- 会話 %d ---", epoch)))
 		}
 		if turn.Route == policy.Imported {
-			fmt.Fprintf(w, "[取り込み %s / %s]\n", target(turn.At.Target), field(turn.Key))
+			fmt.Fprintf(w, "%s\n", st.dim(fmt.Sprintf("[取り込み %s / %s]", target(turn.At.Target), field(turn.Key))))
 			if turn.Prompt != "" {
-				fmt.Fprintf(w, "› %s\n", Safe(turn.Prompt))
+				fmt.Fprintf(w, "%s %s\n", st.boldCyan("›"), Safe(turn.Prompt))
 			}
 		} else {
 			mode := ""
 			if turn.Plan {
 				mode = " plan"
 			}
-			fmt.Fprintf(w, "› %s\n[%s%s / %s / %s]\n", Safe(turn.Prompt), target(turn.At.Target), mode, field(string(turn.Status)), field(turn.Key))
+			fmt.Fprintf(w, "%s %s\n[%s%s / %s / %s]\n", st.boldCyan("›"), Safe(turn.Prompt), st.provider(target(turn.At.Target)), mode, st.state(field(string(turn.Status))), st.dim(field(turn.Key)))
 		}
 		for _, ref := range turn.Files {
 			fmt.Fprintf(w, "  ↳ 添付 %s\n", fileLabel(ref))
@@ -109,7 +110,7 @@ func (c Client) renderTimeline(op host.Op, v *usecase.Timeline, pending *domain.
 		if turn.CaptureError != "" {
 			fmt.Fprintln(w, "チェックポイント取得失敗", Safe(turn.CaptureError))
 		}
-		renderFailure(w, turn)
+		renderFailureStyled(w, turn, st)
 	}
 	if v.Thread.Active != "" && pending == nil && op == host.Context {
 		fmt.Fprintf(w, "実行中 request=%s  実行元の端末で進捗を確認してください\n", field(v.Thread.Active))

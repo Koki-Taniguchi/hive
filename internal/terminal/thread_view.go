@@ -12,6 +12,10 @@ import (
 )
 
 func renderStatus(w io.Writer, v *usecase.ThreadStatus, now time.Time) {
+	renderStatusStyled(w, v, now, style{})
+}
+
+func renderStatusStyled(w io.Writer, v *usecase.ThreadStatus, now time.Time, st style) {
 	run := "待機"
 	if v.Thread.Active != "" {
 		run = "実行中 request=" + field(v.Thread.Active)
@@ -31,11 +35,11 @@ func renderStatus(w io.Writer, v *usecase.ThreadStatus, now time.Time) {
 	} else if v.Once {
 		state = "（先頭のみ実行）"
 	}
-	fmt.Fprintf(w, "[%s] %s  %s  未送信 %d 件%s\n", field(v.Thread.ID), target(v.Thread.Target), run, v.Waiting, state)
+	fmt.Fprintf(w, "%s %s  %s  未送信 %d 件%s\n", st.dim("["+field(v.Thread.ID)+"]"), st.provider(target(v.Thread.Target)), st.state(run), v.Waiting, state)
 	if v.Limit != nil {
-		renderLimit(w, v.Limit, "直前の停止  ")
+		renderLimitStyled(w, v.Limit, "直前の停止  ", st)
 		if at, ok := v.Limit.Reset(); ok && now.Before(at) {
-			fmt.Fprintln(w, "/snooze reset でリセットまで一覧から隠せます")
+			fmt.Fprintln(w, st.dim("/snooze reset でリセットまで一覧から隠せます"))
 		}
 	}
 	if v.Thread.CompactedThrough != "" {
@@ -70,8 +74,12 @@ func renderQueue(w io.Writer, v *usecase.QueueView) {
 }
 
 func renderThreads(w io.Writer, threads []domain.Thread) {
+	renderThreadsStyled(w, threads, style{})
+}
+
+func renderThreadsStyled(w io.Writer, threads []domain.Thread, st style) {
 	if len(threads) == 0 {
-		fmt.Fprintln(w, "スレッドはありません")
+		fmt.Fprintln(w, st.dim("スレッドはありません"))
 	}
 	for _, v := range threads {
 		state := "待機"
@@ -93,7 +101,8 @@ func renderThreads(w io.Writer, threads []domain.Thread) {
 		if v.Layout.Pinned {
 			title = "★ " + title
 		}
-		fmt.Fprintf(w, "%s  %s  %s  %d件  %s  %s  %s\n", field(v.ID), v.Updated.Local().Format("01-02 15:04"), target(v.Target), v.Head, state, title, field(v.Dir()))
+		fmt.Fprintf(w, "%s  %s  %s  %d件  %s  %s  %s\n",
+			st.bold(field(v.ID)), st.dim(v.Updated.Local().Format("01-02 15:04")), st.provider(target(v.Target)), v.Head, st.state(state), title, st.dim(field(v.Dir())))
 	}
 }
 

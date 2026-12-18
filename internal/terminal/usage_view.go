@@ -17,15 +17,23 @@ func number(n *int64) string {
 	return strconv.FormatInt(*n, 10)
 }
 func renderFailure(w io.Writer, t domain.Turn) {
+	renderFailureStyled(w, t, style{})
+}
+
+func renderFailureStyled(w io.Writer, t domain.Turn, st style) {
 	if l := t.Reply.Usage.Limit; l != nil {
-		renderLimit(w, l, "")
+		renderLimitStyled(w, l, "", st)
 	} else if t.Failure != "" {
-		fmt.Fprintln(w, Safe(t.Failure))
+		fmt.Fprintln(w, st.red(Safe(t.Failure)))
 	}
 }
 
 func renderLimit(w io.Writer, l *agent.StopLimit, prefix string) {
-	fmt.Fprintln(w, prefix+l.Error())
+	renderLimitStyled(w, l, prefix, style{})
+}
+
+func renderLimitStyled(w io.Writer, l *agent.StopLimit, prefix string, st style) {
+	fmt.Fprintln(w, st.red(prefix+l.Error()))
 	if len(l.Windows) == 0 {
 		fmt.Fprintln(w, "  リセット時刻は不明です")
 	}
@@ -39,18 +47,22 @@ func renderLimit(w io.Writer, l *agent.StopLimit, prefix string) {
 }
 
 func renderUsage(w io.Writer, v usecase.Observation, now time.Time) {
+	renderUsageStyled(w, v, now, style{})
+}
+
+func renderUsageStyled(w io.Writer, v usecase.Observation, now time.Time, st style) {
 	u := v.Usage
 	if u.Model != "" {
 		v.Target.Model = u.Model
 	}
 	if v.Ended.IsZero() {
-		fmt.Fprintf(w, "%s  [%s]\n", target(v.Target), field(v.Target.Profile[:min(len(v.Target.Profile), 8)]))
+		fmt.Fprintf(w, "%s  %s\n", st.provider(target(v.Target)), st.dim("["+field(v.Target.Profile[:min(len(v.Target.Profile), 8)])+"]"))
 	} else {
-		fmt.Fprintf(w, "%s  [%s]  %s\n", target(v.Target), field(v.Thread), v.Ended.Local().Format(time.RFC3339))
+		fmt.Fprintf(w, "%s  %s  %s\n", st.provider(target(v.Target)), st.dim("["+field(v.Thread)+"]"), st.dim(v.Ended.Local().Format(time.RFC3339)))
 		fmt.Fprintf(w, "  ターン %s  CLI累計 %s  文脈 %s/%s tokens\n", number(u.Tokens), number(u.SessionTokens), number(u.Context), number(u.Capacity))
 	}
 	if u.Limit != nil {
-		renderLimit(w, u.Limit, "  前回の実行  ")
+		renderLimitStyled(w, u.Limit, "  前回の実行  ", st)
 	}
 	if v.Check != "" {
 		msg := refreshMessage(v.Check)
@@ -88,7 +100,7 @@ func renderUsage(w io.Writer, v usecase.Observation, now time.Time) {
 		} else if q.UsedPercent >= 100 {
 			state = "（上限到達）"
 		}
-		fmt.Fprintf(w, "  %s  使用 %.1f%%  残り %.1f%%  リセット %s%s\n", field(q.Name), q.UsedPercent, max(0, 100-q.UsedPercent), when, state)
+		fmt.Fprintf(w, "  %s  %s使用 %.1f%%  残り %.1f%%  リセット %s%s\n", field(q.Name), st.usageBar(q.UsedPercent), q.UsedPercent, max(0, 100-q.UsedPercent), when, st.yellow(state))
 	}
 }
 

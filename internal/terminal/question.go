@@ -13,13 +13,14 @@ func (c Client) ask(ctx context.Context, in lineReader, q agent.Question) []stri
 	if ctx.Err() != nil || !q.Valid() {
 		return nil
 	}
-	fmt.Fprintf(c.Err, "\n【質問 %s · %s】 %s\n%s\n", field(q.Run), field(q.Origin), field(q.Header), field(q.Text))
+	st := c.style()
+	fmt.Fprintf(c.Err, "\n%s %s\n%s\n", st.boldCyan(fmt.Sprintf("【質問 %s · %s】", field(q.Run), field(q.Origin))), st.bold(field(q.Header)), field(q.Text))
 	for i, o := range q.Options {
-		fmt.Fprintf(c.Err, "  %d. %q  %s\n", i+1, o.Label, field(o.Description))
+		fmt.Fprintf(c.Err, "  %s %q  %s\n", st.bold(fmt.Sprintf("%d.", i+1)), o.Label, st.dim(field(o.Description)))
 	}
-	fmt.Fprintln(c.Err, "空欄で質問全体を辞退します。秘密情報は入力しないでください。")
+	fmt.Fprintln(c.Err, st.dim("空欄で質問全体を辞退します。秘密情報は入力しないでください。"))
 	if q.ConfirmSend {
-		fmt.Fprintln(c.Err, "Codex は外部アプリの操作確認にもこの形式を使います。回答の送信前に再確認します。")
+		fmt.Fprintln(c.Err, st.yellow("Codex は外部アプリの操作確認にもこの形式を使います。回答の送信前に再確認します。"))
 	}
 	hint := "回答"
 	if len(q.Options) != 0 {
