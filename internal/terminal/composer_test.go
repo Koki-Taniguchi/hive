@@ -8,20 +8,31 @@ import (
 
 	"github.com/Koki-Taniguchi/hive/internal/agent"
 	"github.com/Koki-Taniguchi/hive/internal/domain"
+	"github.com/Koki-Taniguchi/hive/internal/host"
 	"github.com/Koki-Taniguchi/hive/internal/lineinput"
 	"github.com/Koki-Taniguchi/hive/internal/mention"
 	"github.com/Koki-Taniguchi/hive/internal/policy"
+	"github.com/Koki-Taniguchi/hive/internal/usecase"
 )
 
 func TestComposerPromptAndFooter(t *testing.T) {
 	c := Client{ANSI: true}
-	if got := (Client{}).composerPrompt(dialogue{}); got != "› " {
+	if got := (Client{}).composerPrompt(dialogue{}, statusSummary{}); got != "› " {
 		t.Fatalf("plain prompt = %q", got)
 	}
-	if got := c.composerPrompt(dialogue{access: permissionChoice{plan: true}}); !strings.Contains(got, "plan › ") {
+	if got := (Client{}).composerPrompt(dialogue{}, statusSummary{activeRun: "r1"}); got != "実行中 › " {
+		t.Fatalf("plain active prompt = %q", got)
+	}
+	if got := c.composerPrompt(dialogue{access: permissionChoice{plan: true}}, statusSummary{}); !strings.Contains(got, "plan › ") {
 		t.Fatalf("plan prompt = %q", got)
 	}
-	if got := c.composerPrompt(dialogue{}); !strings.Contains(got, "› ") {
+	if got := c.composerPrompt(dialogue{}, statusSummary{activeRun: "r1", canSteer: true}); !strings.Contains(got, "実行中(追加指示可) › ") {
+		t.Fatalf("steer prompt = %q", got)
+	}
+	if got := c.composerPrompt(dialogue{}, statusSummary{activeRun: "r1"}); !strings.Contains(got, "実行中 › ") {
+		t.Fatalf("active prompt = %q", got)
+	}
+	if got := c.composerPrompt(dialogue{}, statusSummary{}); !strings.Contains(got, "› ") {
 		t.Fatalf("ansi prompt = %q", got)
 	}
 
@@ -113,5 +124,97 @@ func TestEditorChromePlaceholderAndFooter(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "hint") || !strings.Contains(out.String(), strings.Repeat("─", 30)) {
 		t.Fatalf("missing plain chrome/placeholder: %q", out.String())
+	}
+}
+
+func TestMidTurnSteerFollowStopAndRunningFooter(t *testing.T) {
+	c := Client{ANSI: true}
+	var info statusSummary
+	info.observeStatus(nil)
+	info.observeStatus(&usecase.ThreadStatus{
+		Thread:   domain.Thread{ID: "t1", Active: "run-1"},
+		CanSteer: true,
+		Waiting:  2,
+	})
+	f1 := c.composerFooter(dialogue{id: "t1", provider: "codex", busy: "reject"}, info, 0, 160)
+	if !strings.Contains(f1, "● 実行中(steer可)") || !strings.Contains(f1, "待機2") || !strings.Contains(f1, "/steer 本文") {
+		t.Fatalf("running steer footer = %q", f1)
+	}
+	info.canSteer = false
+	f2 := c.composerFooter(dialogue{id: "t1", provider: "claude", busy: "reject"}, info, 0, 160)
+	if !strings.Contains(f2, "/queue add 本文") {
+		t.Fatalf("running non-steer footer = %q", f2)
+	}
+
+	var out, errOut bytes.Buffer
+	var steeredRun, steeredText, stoppedRun, followedRun string
+	active := ""
+	api := fakeAPI(func(_ context.Context, q host.Request, _ host.Events) (host.Response, error) {
+		switch q.Op {
+		case host.Send:
+			active = q.Submit.Key
+			threadID := q.Submit.Thread
+			if threadID == "" {
+				threadID = q.Submit.Key
+			}
+			return host.Response{Accepted: &domain.Effect{Thread: threadID, Key: q.Submit.Key}}, nil
+		case host.Status:
+			return host.Response{Status: &usecase.ThreadStatus{
+				Thread:   domain.Thread{ID: q.Thread, Project: "/repo", Active: active, Target: policy.Target{Provider: "codex"}},
+				CanSteer: active != "",
+				Waiting:  1,
+			}}, nil
+		case host.Steer:
+			steeredRun, steeredText = q.Key, q.Submit.Text
+			return host.Response{Steered: &host.SteerResult{Thread: q.Submit.Thread, Run: q.Key, Key: q.Submit.Key, Delivery: agent.Accepted}}, nil
+		case host.Enqueue:
+			return host.Response{Enqueued: &usecase.EnqueueResult{Thread: q.Submit.Thread, Key: q.Submit.Key, Waiting: true}}, nil
+		case host.Follow:
+			followedRun = q.Key
+			active = ""
+			return host.Response{Outcome: &usecase.Outcome{
+				Turn: domain.Turn{Key: q.Key, Status: domain.Completed, Route: policy.Fresh, At: policy.Anchor{Thread: q.Thread, Target: policy.Target{Provider: "codex"}}, Reply: agent.Result{Text: "done"}},
+			}}, nil
+		case host.Stop:
+			stoppedRun = q.Key
+			active = ""
+			return host.Response{}, nil
+		}
+		return host.Response{}, nil
+	})
+	script := strings.Join([]string{
+		"/follow",
+		"/bg start work",
+		"/steer focus",
+		"/queue add next step",
+		"/follow",
+		"/bg second job",
+		"/stop",
+		"/follow",
+		"/exit",
+	}, "\r") + "\r"
+	client := Client{
+		Projects:    fixtureProjects{},
+		API:         api,
+		ANSI:        true,
+		Interactive: true,
+		In:          strings.NewReader(script),
+		Out:         &out,
+		Err:         &errOut,
+		Raw:         func() (func(), error) { return func() {}, nil },
+		Width:       func() int { return 120 },
+	}
+	in := lineinput.New(client.In, client.Err)
+	if err := client.repl(context.Background(), launch{dir: "/repo", provider: "codex"}, in); err != nil {
+		t.Fatal(err)
+	}
+	if steeredRun == "" || steeredText != "focus" {
+		t.Fatalf("steer = (%q, %q), err=%q", steeredRun, steeredText, errOut.String())
+	}
+	if followedRun != steeredRun || stoppedRun == "" {
+		t.Fatalf("follow=%q stop=%q steer=%q", followedRun, stoppedRun, steeredRun)
+	}
+	if !strings.Contains(errOut.String(), "先にスレッドを開いてください") || !strings.Contains(errOut.String(), "実行中の依頼はありません") {
+		t.Fatalf("unexpected stderr: %q", errOut.String())
 	}
 }

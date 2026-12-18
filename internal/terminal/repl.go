@@ -41,8 +41,8 @@ const moreCommands = `/new [provider]    新しい会話           /threads [状
 /memory on|off|list|undo                /memory auto on|off
 /memory show 名前 | search 検索語 | set 名前 本文 | remove 名前
 /global-memory on|off|list              全体メモの共有・表示
-/bg 本文           常駐中に別送         /stop リクエストID  実行を停止
-/steer リクエストID 本文               実行中に追加指示
+/bg 本文           常駐中に別送         /follow             実行中の応答を表示
+/stop [ID]         実行を停止           /steer [ID] 本文    実行中に追加指示
 /busy reject|queue|steer                実行中の通常入力の扱いを選択
 /queue             待機列を表示         /queue add 本文  次のターンに登録
 /queue edit リクエストID 本文          /queue cancel リクエストID
@@ -116,11 +116,20 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 		}
 	}
 	for ctx.Err() == nil {
-		setWindowTitle(c.Out, c.ANSI, "待機", d.label())
+		if ed != nil && d.id != "" && (info.activeRun != "" || info.waiting > 0) {
+			if stRes, err := c.checkedStatus(ctx, d.id); err == nil {
+				info.observeStatus(stRes)
+			}
+		}
+		if info.activeRun != "" {
+			setWindowTitle(c.Out, c.ANSI, "実行中", d.label())
+		} else {
+			setWindowTitle(c.Out, c.ANSI, "待機", d.label())
+		}
 		var line string
 		var err error
 		if ed != nil {
-			line, err = ed.EditWithInitial(ctx, c.composerPrompt(d), nextInitial)
+			line, err = ed.EditWithInitial(ctx, c.composerPrompt(d, info), nextInitial)
 			nextInitial = ""
 		} else {
 			fmt.Fprint(c.Out, st.prompt(d.label(), d.choice()))
@@ -224,7 +233,29 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 				return err
 			}
 			continue
-		case "/diff", "/git", "/context", "/fork", "/rewind", "/history", "/stop", "/compact":
+		case "/diff", "/git", "/context", "/fork", "/rewind", "/history", "/stop", "/compact", "/follow":
+			if cmd == "/follow" {
+				if d.id == "" {
+					fmt.Fprintln(c.Err, "先にスレッドを開いてください")
+					continue
+				}
+				run := arg
+				if run == "" {
+					stRes, e := c.checkedStatus(ctx, d.id)
+					if e != nil || stRes.Thread.Active == "" {
+						fmt.Fprintln(c.Err, "実行中の依頼はありません")
+						continue
+					}
+					run = stRes.Thread.Active
+				}
+				q = host.Request{Op: host.Follow, Thread: d.id, Key: run}
+				break
+			}
+			if cmd == "/stop" && arg == "" && d.id != "" {
+				if stRes, e := c.checkedStatus(ctx, d.id); e == nil && stRes.Thread.Active != "" {
+					arg = stRes.Thread.Active
+				}
+			}
 			q, err = d.threadCommand(cmd, arg)
 			if err != nil {
 				fmt.Fprintln(c.Err, err)
@@ -255,6 +286,11 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 			continue
 		case "/steer", "/queue":
 			if cmd == "/steer" {
+				if arg != "" && d.id != "" {
+					if _, body := split(arg); body == "" && info.activeRun != "" {
+						arg = info.activeRun + " " + arg
+					}
+				}
 				q, err = steerCommand(d.id, arg)
 			} else {
 				q, err = queueCommand(d.id, arg)
@@ -340,11 +376,21 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 			continue
 		}
 		d.applied(q.Op, r)
+		if r.Accepted != nil {
+			info.activeRun = r.Accepted.Key
+		}
+		if r.Enqueued != nil && r.Enqueued.Waiting {
+			info.waiting++
+		}
 		if r.Outcome != nil {
 			info.observeTurn(r.Outcome.Turn)
 		}
 		if r.Status != nil {
-			info.observeThread(r.Status.Thread)
+			info.observeStatus(r.Status)
+		}
+		if q.Op == host.Stop {
+			info.activeRun = ""
+			info.canSteer = false
 		}
 		if q.Op == host.Status {
 			if _, e := c.call(ctx, host.Request{Op: host.Usage, Thread: d.id}, false, nil); e != nil {

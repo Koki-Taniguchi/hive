@@ -11,7 +11,7 @@ import (
 
 var slashCommands = []string{
 	"/archive", "/bg", "/busy", "/clear", "/compact", "/context", "/diff", "/draft", "/exit",
-	"/fork", "/git", "/global-memory", "/help", "/history", "/memory", "/mention",
+	"/follow", "/fork", "/git", "/global-memory", "/help", "/history", "/memory", "/mention",
 	"/model", "/new", "/permissions", "/pin", "/plan", "/queue", "/rename",
 	"/restore", "/resume", "/retitle", "/rewind", "/scratch", "/search", "/settle",
 	"/snooze", "/status", "/steer", "/stop", "/threads", "/undo-state", "/unpin",

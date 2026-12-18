@@ -7,13 +7,17 @@ import (
 
 	"github.com/Koki-Taniguchi/hive/internal/domain"
 	"github.com/Koki-Taniguchi/hive/internal/lineinput"
+	"github.com/Koki-Taniguchi/hive/internal/usecase"
 )
 
 type statusSummary struct {
-	branch   string
-	used     int64
-	capacity int64
-	hasCtx   bool
+	branch    string
+	used      int64
+	capacity  int64
+	hasCtx    bool
+	activeRun string
+	canSteer  bool
+	waiting   int
 }
 
 func (s *statusSummary) observeTurn(t domain.Turn) {
@@ -23,18 +27,39 @@ func (s *statusSummary) observeTurn(t domain.Turn) {
 		s.capacity = *u.Capacity
 		s.hasCtx = true
 	}
+	s.activeRun = ""
+	s.canSteer = false
 }
 
 func (s *statusSummary) observeThread(t domain.Thread) {
 	if t.Workspace.Branch != "" {
 		s.branch = t.Workspace.Branch
 	}
+	s.activeRun = t.Active
 }
 
-func (c Client) composerPrompt(d dialogue) string {
+func (s *statusSummary) observeStatus(v *usecase.ThreadStatus) {
+	if v == nil {
+		return
+	}
+	s.observeThread(v.Thread)
+	s.canSteer = v.CanSteer
+	s.waiting = v.Waiting
+}
+
+func (c Client) composerPrompt(d dialogue, info statusSummary) string {
 	st := c.style()
 	if !st.on {
+		if info.activeRun != "" {
+			return "実行中 › "
+		}
 		return "› "
+	}
+	if info.activeRun != "" {
+		if info.canSteer {
+			return st.boldCyan("実行中(追加指示可) › ")
+		}
+		return st.boldCyan("実行中 › ")
 	}
 	if d.access.plan {
 		return st.boldYellow("plan › ")
@@ -88,6 +113,16 @@ func (c Client) composerFooter(d dialogue, info statusSummary, drafts int, width
 	if !d.files.Empty() {
 		left = append(left, st.cyan(fmt.Sprintf("+添付%d", d.files.Len())))
 	}
+	if info.activeRun != "" {
+		badge := "● 実行中"
+		if info.canSteer {
+			badge += "(steer可)"
+		}
+		left = append(left, st.cyan(badge))
+	}
+	if info.waiting > 0 {
+		left = append(left, st.yellow(fmt.Sprintf("待機%d", info.waiting)))
+	}
 	if drafts > 0 {
 		left = append(left, st.dim(fmt.Sprintf("下書き%d", drafts)))
 	}
@@ -97,6 +132,13 @@ func (c Client) composerFooter(d dialogue, info statusSummary, drafts int, width
 
 	leftText := strings.Join(left, st.dim(" · "))
 	rightHint := st.dim("/ コマンド · @ 委任 · Ctrl+R 履歴")
+	if info.activeRun != "" {
+		if info.canSteer {
+			rightHint = st.dim("/steer 本文 · /queue add · /follow · /stop")
+		} else {
+			rightHint = st.dim("/queue add 本文 · /follow · /stop")
+		}
+	}
 	lw := lineinput.VisibleWidth(leftText)
 	rw := lineinput.VisibleWidth(rightHint)
 	if width >= lw+rw+2 {
