@@ -155,3 +155,33 @@ func (s style) errorLine(msg string) string {
 	}
 	return s.boldRed("hive:") + " " + s.red(Safe(msg))
 }
+
+// markdown applies lightweight terminal styling to headings, blockquotes, and
+// fenced code blocks when ANSI styling is enabled.
+func (s style) markdown(text string) string {
+	safe := Safe(text)
+	if !s.on {
+		return safe
+	}
+	lines := strings.Split(safe, "\n")
+	inFence := false
+	for i, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "```") {
+			inFence = !inFence
+			lines[i] = s.dim(line)
+			continue
+		}
+		if inFence {
+			lines[i] = s.cyan(line)
+			continue
+		}
+		switch {
+		case strings.HasPrefix(line, "# "), strings.HasPrefix(line, "## "), strings.HasPrefix(line, "### "):
+			lines[i] = s.boldCyan(line)
+		case strings.HasPrefix(line, "> "):
+			lines[i] = s.dim(line)
+		}
+	}
+	return strings.Join(lines, "\n")
+}

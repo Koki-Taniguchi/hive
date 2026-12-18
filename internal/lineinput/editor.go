@@ -64,6 +64,12 @@ func (e *Editor) KeyDecoder() *KeyDecoder {
 // Edit displays prompt and reads one submission. When Raw is unavailable or
 // fails, it falls back cleanly to cooked-mode ReadLine.
 func (e *Editor) Edit(ctx context.Context, prompt string) (string, error) {
+	return e.EditWithInitial(ctx, prompt, "")
+}
+
+// EditWithInitial displays prompt pre-populated with initial text when raw
+// mode is active.
+func (e *Editor) EditWithInitial(ctx context.Context, prompt, initial string) (string, error) {
 	if e.Raw == nil {
 		fmt.Fprint(e.Out, prompt)
 		return e.Reader.ReadLine(ctx)
@@ -82,6 +88,9 @@ func (e *Editor) Edit(ctx context.Context, prompt string) (string, error) {
 		width:       e.termWidth(),
 		histIdx:     len(e.history),
 		ansi:        e.ANSI,
+	}
+	if initial != "" {
+		st.setText(initial)
 	}
 	st.render(e.Out)
 

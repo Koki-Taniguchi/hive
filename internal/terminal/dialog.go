@@ -20,31 +20,47 @@ func clearScreen(out io.Writer, ansi bool) {
 }
 
 func (c Client) resumeDialogue(ctx context.Context, dir, arg string, in lineReader) (domain.Thread, error) {
+	t, _, err := c.resumeDialogueWithPrompts(ctx, dir, arg, in)
+	return t, err
+}
+
+func (c Client) resumeDialogueWithPrompts(ctx context.Context, dir, arg string, in lineReader) (domain.Thread, []string, error) {
 	l := launch{dir: dir, selector: arg}
 	if arg == "--all" {
 		l.all, l.selector = true, ""
 	}
 	t, err := c.selectThread(ctx, l, in)
 	if err != nil || t.ID == "" {
-		return t, err
+		return t, nil, err
 	}
-	return c.openSelected(ctx, t)
+	return c.openSelectedWithPrompts(ctx, t)
 }
 
 func (c Client) openSelected(ctx context.Context, t domain.Thread) (domain.Thread, error) {
+	opened, _, err := c.openSelectedWithPrompts(ctx, t)
+	return opened, err
+}
+
+func (c Client) openSelectedWithPrompts(ctx context.Context, t domain.Thread) (domain.Thread, []string, error) {
 	if err := ctx.Err(); err != nil {
-		return domain.Thread{}, err
+		return domain.Thread{}, nil, err
 	}
 	v, err := c.API.Call(ctx, host.Request{Op: host.Context, Thread: t.ID}, host.Events{})
 	if err != nil {
-		return domain.Thread{}, err
+		return domain.Thread{}, nil, err
 	}
 	if err := ctx.Err(); err != nil {
-		return domain.Thread{}, err
+		return domain.Thread{}, nil, err
 	}
 	t, err = resolveSelection(t, v)
 	if err != nil {
-		return domain.Thread{}, err
+		return domain.Thread{}, nil, err
+	}
+	var prompts []string
+	for _, turn := range v.Timeline.Turns {
+		if turn.Prompt != "" {
+			prompts = append(prompts, turn.Prompt)
+		}
 	}
 	c.render(host.Context, v, "")
 	if p := v.Pending; p != nil {
@@ -53,11 +69,12 @@ func (c Client) openSelected(ctx context.Context, t domain.Thread) (domain.Threa
 		fmt.Fprintf(c.Out, "› %s\n[%s] 実行中の応答を表示します。Ctrl+C で表示を終了できます\n", Safe(p.Prompt), field(p.Key))
 		r, err := c.call(ctx, host.Request{Op: host.Follow, Thread: t.ID, Key: t.Active}, false, nil)
 		if err != nil {
-			return domain.Thread{}, err
+			return domain.Thread{}, nil, err
 		}
-		return completedSelection(t, r.Outcome.Turn)
+		done, err := completedSelection(t, r.Outcome.Turn)
+		return done, prompts, err
 	}
-	return t, nil
+	return t, prompts, nil
 }
 
 // A turn may finish after the picker read its list. Accept exactly that

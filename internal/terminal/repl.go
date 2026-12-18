@@ -33,6 +33,7 @@ const commands = `/resume [ID・名前]   会話を再開（--all で別のプ�
 `
 
 const moreCommands = `/new [provider]    新しい会話           /threads [状態]  一覧
+/draft save|pop    下書きと添付を退避・復元
 /worktree [分岐元] 専用ブランチ         /scratch         一時的な作業先
 /history           すべての履歴         /context         現在の会話履歴
 /search 検索語     会話と本文を検索     /git             Git の状態
@@ -57,14 +58,18 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 		Confirm: func(ctx context.Context, a agent.Approval) agent.Decision {
 			return c.review(ctx, in, a)
 		}}
+	var resumedPrompts []string
 	if initial.resume {
-		opened, err := c.openSelected(ctx, initial.selected)
+		opened, prompts, err := c.openSelectedWithPrompts(ctx, initial.selected)
 		if err != nil {
 			return err
 		}
 		initial.selected = opened
+		resumedPrompts = prompts
 	}
 	d := newDialogue(initial)
+	var drafts draftBox
+	var nextInitial string
 	var ed *lineinput.Editor
 	if reader, ok := in.(*lineinput.Reader); ok && c.Raw != nil {
 		ed = &lineinput.Editor{
@@ -74,6 +79,9 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 			Width:    c.Width,
 			ANSI:     c.ANSI,
 			Complete: func(prefix string) lineinput.Completion { return c.complete(d, prefix) },
+		}
+		for _, p := range resumedPrompts {
+			ed.AddHistory(p)
 		}
 	}
 	if initial.prompt != "" {
@@ -92,7 +100,8 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 		var line string
 		var err error
 		if ed != nil {
-			line, err = ed.Edit(ctx, prompt)
+			line, err = ed.EditWithInitial(ctx, prompt, nextInitial)
+			nextInitial = ""
 		} else {
 			fmt.Fprint(c.Out, prompt)
 			line, err = in.ReadLine(ctx)
@@ -156,12 +165,27 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 			q.Op, q.Thread = host.Organize, d.id
 			q.Edit = usecase.ThreadChange{Action: cmd[1:], Value: arg}
 		case "/resume":
-			t, e := c.resumeDialogue(ctx, d.dir, arg, in)
+			t, prompts, e := c.resumeDialogueWithPrompts(ctx, d.dir, arg, in)
 			if e != nil {
 				fmt.Fprintln(c.Err, st.errorLine(e.Error()))
 				continue
 			}
 			d.resume(t, initial.skip)
+			if ed != nil {
+				for _, p := range prompts {
+					ed.AddHistory(p)
+				}
+			}
+			continue
+		case "/draft":
+			restored, err := c.handleDraft(&d, &drafts, arg, ed != nil)
+			if err != nil {
+				fmt.Fprintln(c.Err, st.errorLine(err.Error()))
+				continue
+			}
+			if restored != "" {
+				nextInitial = restored
+			}
 			continue
 		case "/mention":
 			if err := c.mention(ctx, &d, arg); err != nil {
