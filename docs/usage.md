@@ -194,7 +194,11 @@ Codex がファイル変更を求めると、同じ実行の差分を `│` 付�
 - **ライン編集と履歴**: `↑` / `↓`（`Ctrl+P` / `Ctrl+N`）で入力履歴や再開したスレッドの過去プロンプトを呼び出せます。`←` / `→`、`Ctrl+A` / `Ctrl+E`、`Alt+B` / `Alt+F`、`Ctrl+W` / `Ctrl+U` / `Ctrl+K`、`Ctrl+L`（画面再描画）に対応しています。
 - **複数行入力と長文ペースト**: `Alt+Enter`、`Shift+Enter`、行末の `\` + `Enter` で改行できます。ブラケットペーストで 4 行以上または長文を貼り付けると `[Pasted #1: N lines]` として入力欄をコンパクトに保ち、送信時に全文を展開します。
 - **選択オーバーレイ**: 承認要求（`y` / `n` / `r`）や質問（数字キー・`↑` / `↓` + `Enter`）、`/permissions` の権限モード選択をカード型オーバーレイから操作できます。`/resume` と `/model` も `↑` / `↓` と文字入力で絞り込めます。
-- **Auto / Dangerous モード**: `/auto`（または `--auto`）でプロバイダの自動審査モード、`/dangerous`（または `--dangerous` / `--dangerously-skip-permissions`）でセッション中ずっと確認なしで実行するモードを切り替えられます。解除は `/dangerous off` または `/permissions default` です。
+- **Auto / Dangerous モード**: `/auto`（または `--auto`）でプロバイダの自動審査モード、`/dangerous`（または `--dangerous` / `--dangerously-skip-permissions`）でセッション中ずっと確認なしで実行するモードを切り替えられます。`Shift+Tab` でも `default → auto → dangerous → plan` を順に切り替えられます。解除は `/dangerous off` または `/permissions default` です。
+- **Effort（推論の強さ）とロール別オーケストレーション**:
+  - `/effort`（または `--effort low|medium|high|xhigh|max`）で推論レベルを指定できます（Claude は `--effort`、Codex は `turn/start` の `effort`、Pi は `--thinking`、Antigravity はモデル ID の effort サフィックスへ自動変換）。
+  - `/orch on`（または `hive --orch`）で、t3code に倣ったロール別の自動ルーティング＆自律委任が有効になります。既定編成は `orchestrator`/`review` = `codex/gpt-6.3-astra (xhigh)`、`coding` = `claude/opus (high)`（フォールバック `agy/gemini-4-neon-high`）、`search` = `agy/gemini-4-hydrogen-low (low)`（フォールバック `claude/haiku` → `codex/gpt-6.0-luna` → `pi/deepseek/deepseek-chat`）、`fast` = `claude/haiku (low)` です。利用枠が 95% 以上または上限停止中の CLI は自動でフォールバック先へ切り替わります。
+  - `/team` で編成とフォールバックを確認、`/team set <role> <provider[/model]> [effort]` でその時期の最強モデルへ即変更、`/team use <role>` で手動切替できます。`userdata/settings.json` の `defaults.team.roles` / `projects.<path>.team.roles` に永続設定も書けます。
 - **実行中の操作と下書き**: `/bg 本文` でバックグラウンド実行しつつ、`/steer 本文`（実行ID省略可）・`/queue add 本文`・`/follow`（ライブ追従）・`/stop`（実行ID省略可）で制御できます。`/draft save 本文` で本文と `/mention` 添付を退避し、`/draft pop [番号]` で入力欄へ復元できます（最大100件）。
 - **リッチ Markdown ビューと視覚フィードバック**: ストリーミング中も含め、応答の Markdown（見出し・罫線・太字/斜体/取消線・インラインコード・リンク・箇条書き・チェックリスト・引用・罫線テーブル・言語ラベルと構文色分け付きコードブロック）を整形表示します。プロバイダ・状態・差分（`/diff` と承認差分）・利用枠プログレスバーも色分けし、応答待ち中はスピナーと端末タイトル（OSC 0）を更新します。
 

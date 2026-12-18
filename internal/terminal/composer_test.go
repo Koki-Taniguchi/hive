@@ -55,7 +55,7 @@ func TestComposerPromptAndFooter(t *testing.T) {
 		files:    batch,
 		busy:     "queue",
 	}
-	wide := c.composerFooter(d, info, 2, 160)
+	wide := c.composerFooter(d, info, orchestratorState{}, 2, 160)
 	for _, want := range []string{"claude/opus", "acceptEdits", "th1", "⎇ feat/ui", "ctx 90%", "+メモ", "+全体メモ", "+添付1", "下書き2", "busy=queue", "/ コマンド"} {
 		if !strings.Contains(wide, want) {
 			t.Errorf("wide footer missing %q in %q", want, wide)
@@ -67,16 +67,16 @@ func TestComposerPromptAndFooter(t *testing.T) {
 
 	// Medium context (yellow) and low context (dim) and worktree/scratch/dir variants.
 	info.observeTurn(domain.Turn{Reply: agent.Result{Usage: agent.Usage{Context: new(int64(70)), Capacity: new(int64(100))}}})
-	med := c.composerFooter(dialogue{provider: "codex", worktree: true, busy: "reject"}, info, 0, 120)
+	med := c.composerFooter(dialogue{provider: "codex", worktree: true, busy: "reject"}, info, orchestratorState{}, 0, 120)
 	if !strings.Contains(med, "worktree") || !strings.Contains(med, "\033[33mctx 70%") {
 		t.Fatalf("med footer = %q", med)
 	}
 	info.observeTurn(domain.Turn{Reply: agent.Result{Usage: agent.Usage{Context: new(int64(20)), Capacity: new(int64(100))}}})
-	low := c.composerFooter(dialogue{provider: "pi", scratch: true, busy: "reject"}, info, 0, 120)
+	low := c.composerFooter(dialogue{provider: "pi", scratch: true, busy: "reject"}, info, orchestratorState{}, 0, 120)
 	if !strings.Contains(low, "scratch") || !strings.Contains(low, "\033[2mctx 20%") {
 		t.Fatalf("low footer = %q", low)
 	}
-	narrow := c.composerFooter(dialogue{provider: "agy", dir: "/work/my-long-project-name", busy: "reject"}, statusSummary{}, 0, 20)
+	narrow := c.composerFooter(dialogue{provider: "agy", dir: "/work/my-long-project-name", busy: "reject"}, statusSummary{}, orchestratorState{}, 0, 20)
 	for row := range strings.SplitSeq(narrow, "\n") {
 		if lineinput.VisibleWidth(row) > 20 {
 			t.Fatalf("narrow footer row exceeded width: %d (%q)", lineinput.VisibleWidth(row), row)
@@ -97,7 +97,7 @@ func TestComposerPromptAndFooter(t *testing.T) {
 	if !dc.access.plan || dc.access.dangerous {
 		t.Fatalf("expected plan, got %+v", dc.access)
 	}
-	if got := cPlan.composerFooter(dc, statusSummary{}, 0, 120); !strings.Contains(got, "plan mode on") {
+	if got := cPlan.composerFooter(dc, statusSummary{}, orchestratorState{}, 0, 120); !strings.Contains(got, "plan mode on") {
 		t.Fatalf("plan footer = %q", got)
 	}
 	cPlan.cycleMode(&dc) // plan -> default
@@ -169,12 +169,12 @@ func TestMidTurnSteerFollowStopAndRunningFooter(t *testing.T) {
 		CanSteer: true,
 		Waiting:  2,
 	})
-	f1 := c.composerFooter(dialogue{id: "t1", provider: "codex", busy: "reject"}, info, 0, 160)
+	f1 := c.composerFooter(dialogue{id: "t1", provider: "codex", busy: "reject"}, info, orchestratorState{}, 0, 160)
 	if !strings.Contains(f1, "● 実行中(steer可)") || !strings.Contains(f1, "待機2") || !strings.Contains(f1, "/steer 本文") {
 		t.Fatalf("running steer footer = %q", f1)
 	}
 	info.canSteer = false
-	f2 := c.composerFooter(dialogue{id: "t1", provider: "claude", busy: "reject"}, info, 0, 160)
+	f2 := c.composerFooter(dialogue{id: "t1", provider: "claude", busy: "reject"}, info, orchestratorState{}, 0, 160)
 	if !strings.Contains(f2, "/queue add 本文") {
 		t.Fatalf("running non-steer footer = %q", f2)
 	}

@@ -19,6 +19,9 @@ const commands = `/resume [ID・名前]   会話を再開（--all で別のプ�
 /clear              画面を消し、新しい会話を始める
 /compact            これまでの会話を短く引き継ぐ
 /model [モデル名]    CLI とモデルを選択（--refresh で候補を更新）
+/effort [レベル]     推論の強さを選択（default|low|medium|high|xhigh|max）
+/orch [on|off]       ロール別の自動モデル選択＆自律委任を切替
+/team [set|use]      ロールごとのモデル・effort 編成を表示・変更
 /mention パス[#L行]  次の依頼に添付。/mention で一覧と操作を表示
 /permissions        権限モードを確認・変更（/auto・/dangerous ショートカット対応）
 /status             実行状況、作業先、文脈と利用枠
@@ -67,6 +70,10 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 		resumedPrompts = prompts
 	}
 	d := newDialogue(initial)
+	orch := newOrchestratorState(domain.DefaultTeam(), initial.orch)
+	if initial.orch {
+		orch.roles = c.settings(false).Team(d.dir)
+	}
 	fmt.Fprint(c.Out, st.banner(initial.dir, d.choice(), c.width()))
 	var info statusSummary
 	info.observeThread(initial.selected)
@@ -94,7 +101,7 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 			ANSI:        c.ANSI,
 			Chrome:      true,
 			Placeholder: "依頼を入力（/ でコマンド · @ で委任/ファイル · Ctrl+R 履歴）",
-			Footer:      func(w int) string { return c.composerFooter(d, info, len(drafts.items), w) },
+			Footer:      func(w int) string { return c.composerFooter(d, info, orch, len(drafts.items), w) },
 			Complete:    func(prefix string) lineinput.Completion { return c.complete(d, prefix) },
 			Popup:       func(prefix string) lineinput.Popup { return c.popup(d, prefix, filesFor) },
 			OnBackTab: func() string {
@@ -250,6 +257,15 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 				return err
 			}
 			continue
+		case "/effort":
+			c.handleEffort(&d, arg, ctx, in)
+			continue
+		case "/orch":
+			c.handleOrch(&orch, &d, arg)
+			continue
+		case "/team":
+			c.handleTeam(&orch, &d, arg)
+			continue
 		case "/diff", "/git", "/context", "/fork", "/rewind", "/history", "/stop", "/compact", "/follow":
 			if cmd == "/follow" {
 				if d.id == "" {
@@ -368,10 +384,19 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 				fmt.Fprintln(c.Err, "未対応の操作です。/help で一覧を表示できます")
 				continue
 			}
+			var orchTargets, orchGuide string
+			if orch.enabled && !q.Detach {
+				orchTargets, orchGuide = c.routeOrchestrated(ctx, &d, &orch, line)
+			}
 			q, err = c.routeMessage(ctx, d, line, q.Detach)
 			if err != nil {
 				fmt.Fprintln(c.Err, st.errorLine(err.Error()))
 				continue
+			}
+			if orchTargets != "" && q.Op == host.Send {
+				q.Submit.Delegate = true
+				q.Submit.DelegateTargets = orchTargets
+				q.Submit.TeamGuide = orchGuide
 			}
 		}
 		if q.Op == host.Steer && d.access.plan {

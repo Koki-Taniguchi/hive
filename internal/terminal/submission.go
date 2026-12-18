@@ -92,7 +92,7 @@ func (d *dialogue) prepareSubmission(q *host.Request, opts submissionOptions) er
 	}
 	s.Files = d.files
 	s.Key = opts.key
-	s.Provider, s.Model = d.provider, d.model
+	s.Provider, s.Model, s.Effort = d.provider, d.model, d.effort
 	s.IncludeMemory, s.IncludeGlobal, s.SkipMemory = d.share, d.global, d.skip
 	s.Plan, s.HistoryBudget, s.MCP = d.access.plan, opts.budget, opts.mcp
 	if q.Op == host.Enqueue {

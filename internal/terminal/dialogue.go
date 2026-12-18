@@ -16,6 +16,7 @@ type dialogue struct {
 	id, dir             string
 	files               mention.Batch
 	provider, model     string
+	effort              policy.Effort
 	access              permissionChoice
 	busy                string
 	share, global, skip bool
@@ -27,7 +28,7 @@ type dialogue struct {
 
 func newDialogue(l launch) dialogue {
 	t := l.selected
-	d := dialogue{files: l.files, id: t.ID, dir: l.dir, provider: t.Target.Provider, model: t.Target.Model, busy: "reject", skip: l.skip, fork: l.fork}
+	d := dialogue{files: l.files, id: t.ID, dir: l.dir, provider: t.Target.Provider, model: t.Target.Model, effort: l.effort, busy: "reject", skip: l.skip, fork: l.fork}
 	if d.provider == "" {
 		d.provider = "codex"
 	}
@@ -65,6 +66,9 @@ func (d dialogue) choice() string {
 	if d.model != "" {
 		v += "/" + d.model
 	}
+	if d.effort != "" {
+		v += " [" + string(d.effort) + "]"
+	}
 	if mode := d.access.display(); mode != "" {
 		v += " " + mode
 	}
@@ -88,7 +92,7 @@ func (d *dialogue) clear(skip bool) {
 	if d.id != "" {
 		reuse = d.id
 	}
-	*d = dialogue{dir: d.dir, provider: d.provider, model: d.model, busy: d.busy, skip: skip,
+	*d = dialogue{dir: d.dir, provider: d.provider, model: d.model, effort: d.effort, busy: d.busy, skip: skip,
 		reuse: reuse, scratch: d.scratch, access: permissionChoice{next: policy.Default}}
 }
 

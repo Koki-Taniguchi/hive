@@ -22,11 +22,13 @@ type launch struct {
 	choices                                    []string
 	plan                                       bool
 	dangerous                                  bool
+	orch                                       bool
 	verbose                                    bool
 	initialPermission                          policy.Permission
 	budget                                     int
 	mcp                                        bool
 	permission                                 policy.Permission
+	effort                                     policy.Effort
 	dir, provider, model, selector, prompt     string
 	resume, last, all, fork, print, json, skip bool
 	selected                                   domain.Thread
@@ -63,7 +65,7 @@ func parseLaunch(projects Projects, args []string) (launch, error) {
 		}
 		opt, val, inline := strings.Cut(a, "=")
 		switch opt {
-		case "--file", "--history-budget", "--permission-mode", "--provider", "--model", "-m", "-C", "--cd", "--output-format":
+		case "--file", "--history-budget", "--permission-mode", "--effort", "--provider", "--model", "-m", "-C", "--cd", "--output-format":
 			if !inline && i+1 < len(args) {
 				valueAt = i + 1
 				val = args[valueAt]
@@ -93,6 +95,15 @@ func parseLaunch(projects Projects, args []string) (launch, error) {
 				} else {
 					l.permission = policy.Permission(val)
 				}
+			case "--effort":
+				if l.effort != "" {
+					return l, errLaunch
+				}
+				eff := policy.Effort(val)
+				if err := eff.Validate(); err != nil {
+					return l, err
+				}
+				l.effort = eff
 			case "--provider":
 				l.choices = append(l.choices, val)
 			case "-m", "--model":
@@ -150,6 +161,8 @@ func parseLaunch(projects Projects, args []string) (launch, error) {
 				}
 				l.permission = policy.Bypass
 				l.dangerous = true
+			case "--orch":
+				l.orch = true
 			default:
 				return l, errLaunch
 			}
@@ -202,7 +215,7 @@ func (l launch) planning() bool {
 }
 
 func (l launch) request() host.Request {
-	s := usecase.Submit{Files: l.files, Plan: l.planning(), MCP: l.mcp, HistoryBudget: l.budget, Permission: l.permission, Key: newID(), Text: l.prompt, Provider: l.provider, Model: l.model, SkipMemory: l.skip}
+	s := usecase.Submit{Files: l.files, Plan: l.planning(), MCP: l.mcp, HistoryBudget: l.budget, Permission: l.permission, Effort: l.effort, Key: newID(), Text: l.prompt, Provider: l.provider, Model: l.model, SkipMemory: l.skip}
 	switch {
 	case l.fork:
 		s.Parent = l.selected.ID

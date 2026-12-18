@@ -110,15 +110,25 @@ func (c Client) cycleMode(d *dialogue) {
 	}
 }
 
-func (c Client) composerFooter(d dialogue, info statusSummary, drafts int, width int) string {
+func (c Client) composerFooter(d dialogue, info statusSummary, orch orchestratorState, drafts int, width int) string {
 	st := c.style()
 	var line1 []string
 
+	if orch.enabled {
+		badge := "✦ orch"
+		if orch.lastRole != "" {
+			badge += ":" + orch.lastRole
+		}
+		line1 = append(line1, st.boldCyan(badge))
+	}
 	prov := d.provider
 	if d.model != "" {
 		prov += "/" + d.model
 	}
 	line1 = append(line1, st.provider(field(prov)))
+	if d.effort != "" {
+		line1 = append(line1, st.dim("effort:"+string(d.effort)))
+	}
 
 	if d.id != "" {
 		line1 = append(line1, st.dim(field(d.label())))

@@ -10,11 +10,11 @@ import (
 )
 
 var slashCommands = []string{
-	"/archive", "/auto", "/bg", "/busy", "/clear", "/compact", "/context", "/dangerous", "/diff", "/draft", "/exit",
+	"/archive", "/auto", "/bg", "/busy", "/clear", "/compact", "/context", "/dangerous", "/diff", "/draft", "/effort", "/exit",
 	"/follow", "/fork", "/git", "/global-memory", "/help", "/history", "/memory", "/mention",
-	"/model", "/new", "/permissions", "/pin", "/plan", "/queue", "/rename",
+	"/model", "/new", "/orch", "/permissions", "/pin", "/plan", "/queue", "/rename",
 	"/restore", "/resume", "/retitle", "/rewind", "/scratch", "/search", "/settle",
-	"/snooze", "/status", "/steer", "/stop", "/threads", "/undo-state", "/unpin",
+	"/snooze", "/status", "/steer", "/stop", "/team", "/threads", "/undo-state", "/unpin",
 	"/usage", "/worktree",
 }
 
@@ -28,14 +28,17 @@ var subcommandCandidates = map[string][]string{
 	"/dangerous":     {"off", "on"},
 	"/diff":          {"--ignore-space", "--path", "--revision", "--search", "--source"},
 	"/draft":         {"drop", "list", "pop", "save"},
+	"/effort":        {"default", "high", "low", "max", "medium", "xhigh"},
 	"/global-memory": {"list", "off", "on", "remove", "search", "set", "show", "undo"},
 	"/help":          {"all"},
 	"/memory":        {"auto", "list", "off", "on", "remove", "search", "set", "show", "undo"},
 	"/mention":       {"--clear", "--remove", "--show"},
 	"/model":         {"--refresh", "agy", "claude", "codex", "pi"},
+	"/orch":          {"off", "on"},
 	"/queue":         {"add", "cancel", "edit", "list", "now", "pause", "resume"},
 	"/resume":        {"--all"},
 	"/snooze":        {"30m", "2h", "forever", "reset"},
+	"/team":          {"list", "reset", "set", "use"},
 	"/threads":       {"active", "all", "archived", "pinned", "running", "settled", "snoozed"},
 	"/usage":         {"--all", "--model", "--provider", "--refresh", "--since"},
 }

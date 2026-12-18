@@ -16,6 +16,9 @@ type commandDoc struct {
 
 var popupCommands = []commandDoc{
 	{"/model", "CLI とモデルを選択", true},
+	{"/effort", "推論 Effort (low/medium/high/xhigh/max) を選択", true},
+	{"/orch", "ロール別自動ルーティング＆自律委任を切替", true},
+	{"/team", "ロールごとのモデル・effort 編成を表示・変更", true},
 	{"/resume", "会話を一覧から再開", true},
 	{"/status", "実行状況・作業先・利用枠を表示", true},
 	{"/usage", "トークン使用量と利用枠を確認", true},

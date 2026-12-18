@@ -106,14 +106,14 @@ func TestAutoAndDangerousFlagsAndModes(t *testing.T) {
 	if got := c.composerPrompt(dAuto, statusSummary{}); !strings.Contains(got, "auto › ") {
 		t.Fatalf("auto prompt = %q", got)
 	}
-	if got := c.composerFooter(dAuto, statusSummary{}, 0, 120); !strings.Contains(got, "auto mode on") {
+	if got := c.composerFooter(dAuto, statusSummary{}, orchestratorState{}, 0, 120); !strings.Contains(got, "auto mode on") {
 		t.Fatalf("auto footer = %q", got)
 	}
 	dDanger := dialogue{provider: "claude", access: permissionChoice{dangerous: true, next: policy.Bypass}, busy: "reject"}
 	if got := c.composerPrompt(dDanger, statusSummary{}); !strings.Contains(got, "DANGEROUS › ") {
 		t.Fatalf("dangerous prompt = %q", got)
 	}
-	if got := c.composerFooter(dDanger, statusSummary{}, 0, 120); !strings.Contains(got, "⚠ DANGEROUS mode on") {
+	if got := c.composerFooter(dDanger, statusSummary{}, orchestratorState{}, 0, 120); !strings.Contains(got, "⚠ DANGEROUS mode on") {
 		t.Fatalf("dangerous footer = %q", got)
 	}
 }

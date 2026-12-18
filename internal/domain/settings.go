@@ -22,6 +22,7 @@ type Preferences struct {
 	Provider      string                         `json:"provider,omitempty"`
 	HistoryBudget int                            `json:"history_budget,omitempty"`
 	Providers     map[string]ProviderPreferences `json:"providers,omitempty"`
+	Team          TeamConfig                     `json:"team,omitempty"`
 }
 
 type ProviderPreferences struct {
@@ -66,6 +67,12 @@ func (v Preferences) valid() bool {
 			return false
 		}
 		if ValidateModel(p.Model) != nil || !models.ValidLabels(p.Models) {
+			return false
+		}
+	}
+	for id, r := range v.Team.Roles {
+		r.ID = id
+		if !r.Valid() {
 			return false
 		}
 	}
