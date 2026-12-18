@@ -275,6 +275,8 @@ func TestSubagentDelegateTreeAndSpinnerCount(t *testing.T) {
 	exitCode := 1
 	api := fakeAPI(func(_ context.Context, _ host.Request, h host.Events) (host.Response, error) {
 		h.Text("Checking repository state first.")
+		h.Thinking("**Checking** `git status`\nInspecting recent commits")
+		h.Thinking(strings.Repeat("x", 1100) + "\nReviewing final diff")
 		h.Activity(activity.Event{Item: activity.Item{Number: 1, Kind: activity.Command, State: activity.Running}})
 		h.Activity(activity.Event{Item: activity.Item{Number: 1, Kind: activity.Command, State: activity.Completed}})
 		h.Activity(activity.Event{Item: activity.Item{Number: 10001, Kind: activity.Delegate, State: activity.Running}, Input: "claude/opus [high] · テスト実装"})
@@ -321,9 +323,31 @@ func TestSubagentDelegateTreeAndSpinnerCount(t *testing.T) {
 			t.Fatalf("missing %q in:\n%s", want, got)
 		}
 	}
-	// Pre-tool partial text was flushed onto its own line before post-tool text.
-	if !strings.Contains(withoutSGR(out.String()), "Checking repository state first.\nAll done.\n") {
-		t.Fatalf("unexpected stdout: %q", out.String())
+	// Pre-tool partial text was flushed, followed by a dim divider before post-tool text.
+	plainOut := withoutSGR(out.String())
+	if !strings.Contains(plainOut, "Checking repository state first.\n\n────────────────────") || !strings.Contains(plainOut, "\n\nAll done.\n") {
+		t.Fatalf("unexpected stdout with divider: %q", plainOut)
+	}
+	if !strings.Contains(got, "Inspecting recent commits") || !strings.Contains(got, "Reviewing final diff") {
+		t.Fatalf("missing live thinking snippet in spinner output:\n%s", got)
+	}
+	// Non-streamed turn with tool activity also emits divider before final response.
+	var nonStreamOut, nonStreamErr strings.Builder
+	cNS := Client{
+		ANSI: true, Interactive: true, Out: &nonStreamOut, Err: &nonStreamErr,
+		API: fakeAPI(func(_ context.Context, q host.Request, h host.Events) (host.Response, error) {
+			h.Activity(activity.Event{Item: activity.Item{Number: 1, Kind: activity.Search, State: activity.Completed}, Tool: "WebSearch"})
+			return answerFor(q, domain.Turn{Status: domain.Completed, Reply: agent.Result{Text: "Final answer"}}), nil
+		}),
+	}
+	if _, err := cNS.call(t.Context(), host.Request{Op: host.Send, Submit: usecase.Submit{Key: "k1"}}, false, nil); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(withoutSGR(nonStreamOut.String()), "────────────────────") {
+		t.Fatalf("expected divider before non-streamed reply: %q", nonStreamOut.String())
+	}
+	if latestThoughtSnippet("   \n  ", 40) != "" {
+		t.Fatal("blank thought should produce empty snippet")
 	}
 	// Verify all phaseVerb branches and interactive activityMode default + override.
 	for k, want := range map[activity.Kind]string{
@@ -340,7 +364,8 @@ func TestSubagentDelegateTreeAndSpinnerCount(t *testing.T) {
 	if (Client{Interactive: true, ANSI: true, Activity: "failures"}).activityMode() != "failures" {
 		t.Fatal("explicit Activity=failures should override interactive default")
 	}
-	// Nil spinner setPhase is a safe no-op.
+	// Nil spinner setPhase and addThought are safe no-ops.
 	var nilSpin *spinner
 	nilSpin.setPhase("Thinking", "")
+	nilSpin.addThought("hello")
 }

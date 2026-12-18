@@ -39,6 +39,7 @@ type frame struct {
 	Activity *activity.Event `json:"activity,omitempty"`
 	Started  *domain.Effect  `json:"started,omitempty"`
 	Text     string          `json:"text,omitempty"`
+	Thinking string          `json:"thinking,omitempty"`
 	Question *agent.Question `json:"question,omitempty"`
 	Ask      *agent.Approval `json:"ask,omitempty"`
 	Nonce    string          `json:"nonce,omitempty"`
@@ -162,6 +163,13 @@ func (s *Server) handle(ctx context.Context, c net.Conn) {
 	if cmd.Progress && !detach && (cmd.Request.Op == host.Send || cmd.Request.Op == host.Follow) {
 		sink := host.Events{Details: cmd.Details && cmd.Request.Op == host.Send, Activity: func(e activity.Event) { send(frame{Activity: &e}) }}
 		events.Details, events.Activity = sink.Details, sink.Report
+		if cmd.Request.Op == host.Send {
+			events.Thinking = func(text string) {
+				if text != "" {
+					send(frame{Thinking: text})
+				}
+			}
+		}
 	}
 	// A read-only follower has no responses to send. Closing its connection
 	// releases only its subscription, never the provider's context.
@@ -238,6 +246,10 @@ func (r Remote) Call(ctx context.Context, q host.Request, h host.Events) (host.R
 		case m.Activity != nil:
 			if progress && (q.Op == host.Follow || started != nil) {
 				h.Report(*m.Activity)
+			}
+		case m.Thinking != "":
+			if started != nil && h.Thinking != nil {
+				h.Thinking(m.Thinking)
 			}
 		case m.Text != "":
 			if started == nil && q.Op != host.Follow {

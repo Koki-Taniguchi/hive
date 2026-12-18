@@ -119,6 +119,7 @@ type Events struct {
 	Activity func(activity.Event)
 	Started  func(thread, key string)
 	Text     func(string)
+	Thinking func(string)
 	Confirm  func(context.Context, agent.Approval) agent.Decision
 	Input    func(context.Context, agent.Question) []string
 }
@@ -377,6 +378,7 @@ func (l *Local) execute(ctx context.Context, events Events, attempt func(context
 				events.Text(text)
 			}
 		},
+		Thinking: events.Thinking,
 		Steering: func(send agent.SteerFunc) {
 			l.mu.Lock()
 			if handle, ok := l.running[owned]; ok {

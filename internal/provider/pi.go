@@ -171,6 +171,9 @@ func piRun(w Wire, r agent.Request, h agent.Hooks, out *answer) error {
 				start = out.body.Len()
 			}
 		case "message_update":
+			if sent && m.AssistantMessageEvent.Type == "thinking_delta" {
+				h.Think(m.AssistantMessageEvent.Delta)
+			}
 			if sent && m.AssistantMessageEvent.Type == "text_delta" {
 				if err := appendText(out, h, m.AssistantMessageEvent.Delta); err != nil {
 					return err

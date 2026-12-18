@@ -20,20 +20,26 @@ func TestInputAndHooks(t *testing.T) {
 		t.Fatal("missing approval client")
 	}
 	h.Write("no client")
-	var text strings.Builder
+	h.Think("no client")
+	var text, thought strings.Builder
 	h.Text = func(s string) {
 		if s == "" {
 			t.Fatal("empty chunk")
 		}
 		text.WriteString(s)
 	}
+	h.Thinking = func(s string) {
+		thought.WriteString(s)
+	}
 	h.Write("")
 	h.Write("one")
 	h.Write("two")
+	h.Think("")
+	h.Think("plan")
 	h.Confirm = func(a Approval) Decision {
 		return Decision{Allow: a == (Approval{Run: "k", Action: "tool", Details: "run"})}
 	}
-	if !h.Ask("k", "tool", "run") || h.Ask("other", "tool", "run") || text.String() != "onetwo" {
+	if !h.Ask("k", "tool", "run") || h.Ask("other", "tool", "run") || text.String() != "onetwo" || thought.String() != "plan" {
 		t.Fatal("hook payload mismatch")
 	}
 }

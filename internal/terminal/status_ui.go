@@ -41,20 +41,22 @@ func setWindowTitle(w io.Writer, ansi bool, state, label string) {
 // waiting for provider output, including elapsed time and streamed output
 // estimates. Every method is nil-safe so non-ANSI runs do zero work.
 type spinner struct {
-	mu      sync.Mutex
-	w       io.Writer
-	st      style
-	label   string
-	detail  string
-	tokens  int
-	started time.Time
-	frame   int
-	tick    int
-	paused  bool
-	drawn   bool
-	stopped bool
-	quit    chan struct{}
-	done    chan struct{}
+	mu         sync.Mutex
+	w          io.Writer
+	st         style
+	label      string
+	detail     string
+	thought    string
+	thoughtBuf strings.Builder
+	tokens     int
+	started    time.Time
+	frame      int
+	tick       int
+	paused     bool
+	drawn      bool
+	stopped    bool
+	quit       chan struct{}
+	done       chan struct{}
 }
 
 func startSpinner(w io.Writer, st style, enabled bool, label string, interval time.Duration) *spinner {
@@ -142,6 +144,9 @@ func (s *spinner) drawLocked() {
 	if s.detail != "" {
 		meta += " · " + field(s.detail)
 	}
+	if s.thought != "" {
+		meta += " · " + field(s.thought)
+	}
 	fmt.Fprintf(s.w, "\r\033[2K%s %s %s", glyph, s.shimmer(verb+"…"), s.st.dim("("+meta+" · ctrl+c to cancel)"))
 	s.drawn = true
 }
@@ -175,12 +180,56 @@ func (s *spinner) setPhase(label, detail string) {
 	if !s.stopped {
 		if label != "" {
 			s.label = label
+			if label != "Thinking" {
+				s.thought = ""
+				s.thoughtBuf.Reset()
+			}
 		}
 		s.detail = detail
 		s.paused = false
 		s.drawLocked()
 	}
 	s.mu.Unlock()
+}
+
+// addThought streams a reasoning snippet into the active spinner line so the
+// user can see what the model is currently thinking about in real time.
+func (s *spinner) addThought(delta string) {
+	if s == nil || delta == "" {
+		return
+	}
+	s.mu.Lock()
+	if !s.stopped {
+		s.thoughtBuf.WriteString(delta)
+		if s.thoughtBuf.Len() > 1024 {
+			tail := s.thoughtBuf.String()
+			tail = tail[len(tail)-512:]
+			s.thoughtBuf.Reset()
+			s.thoughtBuf.WriteString(tail)
+		}
+		if snippet := latestThoughtSnippet(s.thoughtBuf.String(), 48); snippet != "" {
+			s.label = "Thinking"
+			s.thought = snippet
+			s.paused = false
+			s.drawLocked()
+		}
+	}
+	s.mu.Unlock()
+}
+
+func latestThoughtSnippet(raw string, maxCells int) string {
+	lines := strings.Split(Safe(raw), "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		line := strings.TrimSpace(lines[i])
+		line = strings.TrimLeft(line, "#>-* ")
+		line = strings.ReplaceAll(line, "**", "")
+		line = strings.ReplaceAll(line, "`", "")
+		line = strings.Join(strings.Fields(line), " ")
+		if line != "" {
+			return truncateCells(line, maxCells)
+		}
+	}
+	return ""
 }
 
 func (s *spinner) addOutputBytes(n int) {

@@ -97,9 +97,10 @@ type Hooks struct {
 	// The sender may run concurrently with the stream reader.
 	Steering func(SteerFunc)
 	// The reply is a one-time local decision. A missing client means decline.
-	Confirm func(Approval) Decision
-	Input   func(Question) []string
-	Text    func(string)
+	Confirm  func(Approval) Decision
+	Input    func(Question) []string
+	Text     func(string)
+	Thinking func(string)
 }
 
 func (h Hooks) Ask(key, action, details string) bool {
@@ -116,6 +117,12 @@ func (h Hooks) Review(a Approval) Decision {
 func (h Hooks) Write(s string) {
 	if s != "" && h.Text != nil {
 		h.Text(s)
+	}
+}
+
+func (h Hooks) Think(s string) {
+	if s != "" && h.Thinking != nil {
+		h.Thinking(s)
 	}
 }
 

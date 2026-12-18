@@ -117,6 +117,14 @@ func agyRun(w Wire, r agent.Request, h agent.Hooks, out *answer) error {
 		case "tool_call", "tool_call_update":
 			// Notifications are installed only after model selection, for session/prompt.
 			m.Update.record(&out.trace)
+		case "agent_thought_chunk":
+			var content struct{ Type, Text string }
+			if err := decode(m.Update.Content, &content); err != nil {
+				return err
+			}
+			if content.Type == "text" || content.Type == "" {
+				h.Think(content.Text)
+			}
 		case "agent_message_chunk":
 			var content struct{ Type, Text string }
 			if err := decode(m.Update.Content, &content); err != nil {

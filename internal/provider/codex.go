@@ -229,7 +229,7 @@ func (s *codexTurn) notice(p packet) error {
 		return nil
 	}
 	switch p.Method {
-	case "error", "turn/started", "turn/completed", "item/started", "item/commandExecution/outputDelta", "item/fileChange/patchUpdated", "item/agentMessage/delta", "item/completed", "thread/tokenUsage/updated":
+	case "error", "turn/started", "turn/completed", "item/started", "item/commandExecution/outputDelta", "item/fileChange/patchUpdated", "item/agentMessage/delta", "item/reasoning/summaryTextDelta", "item/reasoning/textDelta", "item/completed", "thread/tokenUsage/updated":
 	default:
 		return nil
 	}
@@ -300,6 +300,8 @@ func (s *codexTurn) notice(p packet) error {
 	case "item/agentMessage/delta":
 		s.streamed[n.ItemID] = true
 		return appendText(s.out, s.hooks, n.Delta)
+	case "item/reasoning/summaryTextDelta", "item/reasoning/textDelta":
+		s.hooks.Think(n.Delta)
 	case "item/completed":
 		s.activityItem(n.Item, true)
 		s.patches.take(n.Item.ID)

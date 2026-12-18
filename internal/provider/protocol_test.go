@@ -243,3 +243,55 @@ func TestRegistryAndTransportBounds(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestThinkingStreamIsTransientAcrossAllCLIs(t *testing.T) {
+	cases := map[string]string{
+		"claude": `
+{"type":"control_response","response":{"request_id":"init","subtype":"success"}}
+{"type":"assistant","message":{"content":[{"type":"thinking","thinking":"Checking news"},{"type":"text","text":"OK"}]}}
+{"type":"result","subtype":"success","result":"OK"}
+`,
+		"codex": `
+{"id":1,"result":{}}
+{"id":2,"result":{"thread":{"id":"n"}}}
+{"id":3,"result":{"turn":{"id":"T"}}}
+{"method":"turn/started","params":{"threadId":"n","turn":{"id":"T"}}}
+{"method":"item/reasoning/summaryTextDelta","params":{"threadId":"n","turnId":"T","itemId":"r","delta":"Checking "}}
+{"method":"item/reasoning/textDelta","params":{"threadId":"n","turnId":"T","itemId":"r","delta":"news"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"n","turnId":"T","itemId":"m","delta":"OK"}}
+{"method":"turn/completed","params":{"threadId":"n","turn":{"id":"T","status":"completed"}}}
+`,
+		"agy": `
+{"id":1,"result":{"protocolVersion":1}}
+{"id":2,"result":{"sessionId":"s"}}
+{"method":"session/update","params":{"sessionId":"s","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"Checking news"}}}}
+{"method":"session/update","params":{"sessionId":"s","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"OK"}}}}
+{"id":3,"result":{"stopReason":"end_turn"}}
+`,
+		"pi": `
+{"type":"response","id":"state","success":true,"data":{"sessionId":"s","messageCount":0,"pendingMessageCount":0,"isStreaming":false}}
+{"type":"message_start","message":{"role":"assistant"}}
+{"type":"message_update","assistantMessageEvent":{"type":"thinking_delta","delta":"Checking news"}}
+{"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"OK"}}
+{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"OK"}],"usage":{"totalTokens":1}}}
+{"type":"agent_settled","aborted":false}
+{"type":"response","id":"turn","success":true}
+`,
+	}
+	for name, stream := range cases {
+		var thought strings.Builder
+		out, err := script(stream).run(t, name, request(), agent.Hooks{Thinking: func(s string) { thought.WriteString(s) }})
+		if err != nil || out.Text != "OK" || thought.String() != "Checking news" {
+			t.Fatalf("%s: err=%v text=%q thought=%q", name, err, out.Text, thought.String())
+		}
+	}
+	badAgy := `
+{"id":1,"result":{"protocolVersion":1}}
+{"id":2,"result":{"sessionId":"s"}}
+{"method":"session/update","params":{"sessionId":"s","update":{"sessionUpdate":"agent_thought_chunk","content":"bad"}}}
+{"id":3,"result":{"stopReason":"end_turn"}}
+`
+	if _, err := script(badAgy).run(t, "agy", request(), agent.Hooks{}); err == nil {
+		t.Fatal("expected decode error for malformed agent_thought_chunk")
+	}
+}

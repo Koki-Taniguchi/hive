@@ -36,10 +36,19 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 	var h host.Events
 	var streamed strings.Builder
 	var progress bool
+	var needDivider bool
 	var spin *spinner
 	var md *markdownStream
 	// The call whose line is the latest output, so its result can hang under it.
 	var last int
+	emitDivider := func() {
+		if !needDivider || !c.style().on {
+			return
+		}
+		needDivider = false
+		w := min(48, max(20, c.width()-4))
+		fmt.Fprintf(c.Out, "\n%s\n\n", c.style().dim(strings.Repeat("─", w)))
+	}
 	titleLabel := q.Thread
 	if titleLabel == "" {
 		titleLabel = q.Submit.Thread
@@ -90,6 +99,11 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 		}
 		if mode := c.activityMode(); mode != "none" && mode != "final" {
 			h.Details = c.Verbose && q.Op == host.Send && !q.Detach
+			if st.on {
+				h.Thinking = func(delta string) {
+					spin.addThought(delta)
+				}
+			}
 			var activeAgents int
 			runningTools := map[int]activity.Kind{}
 			h.Activity = func(e activity.Event) {
@@ -98,7 +112,14 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 					md.Flush()
 				}
 				progress = true
-				c.progressAt(c.Err, e, &last)
+				var actBuf strings.Builder
+				c.progressAt(&actBuf, e, &last)
+				if actBuf.Len() != 0 {
+					fmt.Fprint(c.Err, actBuf.String())
+					if st.on {
+						needDivider = true
+					}
+				}
 				if e.Item.Kind == activity.Delegate {
 					if e.Item.State == activity.Running {
 						activeAgents++
@@ -136,6 +157,9 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 			h.Text = func(text string) {
 				spin.pause()
 				last = 0
+				if text != "" {
+					emitDivider()
+				}
 				spin.addOutputBytes(len(text))
 				streamed.WriteString(text)
 				md.Write(text)
@@ -172,6 +196,9 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 		} else if log.Limited {
 			fmt.Fprintln(c.Err, "  showing first 256 tool calls")
 		}
+	}
+	if r.Outcome != nil && streamed.Len() == 0 && r.Outcome.Turn.Reply.Text != "" {
+		emitDivider()
 	}
 	c.render(q.Op, r, streamed.String())
 	return r, nil
