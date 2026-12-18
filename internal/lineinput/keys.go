@@ -18,6 +18,7 @@ const (
 	KeyBackspace
 	KeyDelete
 	KeyTab
+	KeyBackTab
 	KeyEscape
 	KeyUp
 	KeyDown
@@ -213,6 +214,8 @@ func parseCSI(seq string) Key {
 		return Key{Kind: KeyRight}
 	case "D":
 		return Key{Kind: KeyLeft}
+	case "Z":
+		return Key{Kind: KeyBackTab}
 	case "H", "1~", "7~":
 		return Key{Kind: KeyHome}
 	case "F", "4~", "8~":

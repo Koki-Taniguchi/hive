@@ -29,7 +29,7 @@ func TestKeyDecoderSequences(t *testing.T) {
 		"\x07", // ignored control char -> KeyNone
 		"\x1b\r", "\x1bb", "\x1bf", "\x1bx",
 		"\x1bOA", "\x1bOB", "\x1bOC", "\x1bOD", "\x1bOH", "\x1bOF", "\x1bOZ",
-		"\x1b[A", "\x1b[B", "\x1b[C", "\x1b[D", "\x1b[H", "\x1b[F", "\x1b[3~",
+		"\x1b[A", "\x1b[B", "\x1b[C", "\x1b[D", "\x1b[Z", "\x1b[H", "\x1b[F", "\x1b[3~",
 		"\x1b[1;5D", "\x1b[1;5C", "\x1b[13;2u", "\x1b[200~", "\x1b[201~", "\x1b[99Z",
 	}, "")
 	dec := NewKeyDecoder(bufio.NewReader(strings.NewReader(raw)))
@@ -42,7 +42,7 @@ func TestKeyDecoderSequences(t *testing.T) {
 		{Kind: KeyNone},
 		{Kind: KeyAltEnter}, {Kind: KeyWordLeft}, {Kind: KeyWordRight}, {Kind: KeyEscape},
 		{Kind: KeyUp}, {Kind: KeyDown}, {Kind: KeyRight}, {Kind: KeyLeft}, {Kind: KeyHome}, {Kind: KeyEnd}, {Kind: KeyNone},
-		{Kind: KeyUp}, {Kind: KeyDown}, {Kind: KeyRight}, {Kind: KeyLeft}, {Kind: KeyHome}, {Kind: KeyEnd}, {Kind: KeyDelete},
+		{Kind: KeyUp}, {Kind: KeyDown}, {Kind: KeyRight}, {Kind: KeyLeft}, {Kind: KeyBackTab}, {Kind: KeyHome}, {Kind: KeyEnd}, {Kind: KeyDelete},
 		{Kind: KeyWordLeft}, {Kind: KeyWordRight}, {Kind: KeyAltEnter}, {Kind: KeyPasteStart}, {Kind: KeyPasteEnd}, {Kind: KeyNone},
 	}
 	for i, w := range want {
@@ -326,5 +326,24 @@ func TestEditorChromePlaceholderAndFooterInPackage(t *testing.T) {
 	}
 	if !strings.Contains(out2.String(), "hint") || !strings.Contains(out2.String(), "plain-footer") {
 		t.Fatalf("missing plain chrome/placeholder/footer: %q", out2.String())
+	}
+
+	// Shift+Tab triggers OnBackTab callback, refreshes prompt & multiline footer.
+	toggled := false
+	ed3, out3, _ := newTestEditor("\x1b[Zhi\r")
+	ed3.Chrome = true
+	ed3.OnBackTab = func() string {
+		toggled = true
+		return "auto › "
+	}
+	ed3.Footer = func(int) string {
+		if toggled {
+			return "line1\n▸▸ auto mode on"
+		}
+		return "line1\ndefault"
+	}
+	got3, err := ed3.Edit(context.Background(), "› ")
+	if err != nil || got3 != "hi" || !toggled || !strings.Contains(out3.String(), "auto › ") || !strings.Contains(out3.String(), "▸▸ auto mode on") {
+		t.Fatalf("backtab got (%q, %v, toggled=%v, out=%q)", got3, err, toggled, out3.String())
 	}
 }

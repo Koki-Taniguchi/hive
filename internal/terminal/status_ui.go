@@ -3,13 +3,23 @@ package terminal
 import (
 	"fmt"
 	"io"
+	"strings"
 	"sync"
 	"time"
 )
 
-var spinnerFrames = [...]string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
+// Claude Code-inspired pulsing star/sparkle frames for thinking/reasoning.
+var spinnerFrames = [...]string{"·", "✢", "✳", "✶", "✻", "✽", "✻", "✶", "✳", "✢"}
 
-const defaultSpinnerInterval = 100 * time.Millisecond
+var thinkingVerbs = [...]string{
+	"Thinking",
+	"Reasoning",
+	"Analyzing",
+	"Brewing",
+	"Working",
+}
+
+const defaultSpinnerInterval = 110 * time.Millisecond
 
 // setWindowTitle updates the terminal tab/window title via OSC 0 when ANSI is
 // enabled. All control characters are neutralized through field before writing.
@@ -27,15 +37,19 @@ func setWindowTitle(w io.Writer, ansi bool, state, label string) {
 	fmt.Fprintf(w, "\033]0;%s\007", title)
 }
 
-// spinner renders a single-line animated status on stderr while waiting for
-// provider output. Every method is nil-safe so non-ANSI runs do zero work.
+// spinner renders an animated reasoning/activity indicator on stderr while
+// waiting for provider output, including elapsed time and streamed output
+// estimates. Every method is nil-safe so non-ANSI runs do zero work.
 type spinner struct {
 	mu      sync.Mutex
 	w       io.Writer
 	st      style
 	label   string
+	detail  string
+	tokens  int
 	started time.Time
 	frame   int
+	tick    int
 	paused  bool
 	drawn   bool
 	stopped bool
@@ -77,6 +91,7 @@ func (s *spinner) loop(interval time.Duration) {
 			s.mu.Lock()
 			if !s.paused && !s.stopped {
 				s.frame = (s.frame + 1) % len(spinnerFrames)
+				s.tick++
 				s.drawLocked()
 			}
 			s.mu.Unlock()
@@ -84,9 +99,50 @@ func (s *spinner) loop(interval time.Duration) {
 	}
 }
 
+func (s *spinner) shimmer(text string) string {
+	if !s.st.on {
+		return text
+	}
+	runes := []rune(text)
+	if len(runes) == 0 {
+		return ""
+	}
+	spot := s.tick % (len(runes) + 4)
+	var b strings.Builder
+	for i, r := range runes {
+		switch {
+		case i == spot:
+			b.WriteString("\033[1;33m")
+			b.WriteRune(r)
+			b.WriteString(ansiReset)
+		case i == spot-1 || i == spot+1:
+			b.WriteString("\033[33m")
+			b.WriteRune(r)
+			b.WriteString(ansiReset)
+		default:
+			b.WriteString("\033[38;5;173m")
+			b.WriteRune(r)
+			b.WriteString(ansiReset)
+		}
+	}
+	return b.String()
+}
+
 func (s *spinner) drawLocked() {
 	elapsed := int(time.Since(s.started).Seconds())
-	fmt.Fprintf(s.w, "\r\033[2K%s %s %s", s.st.cyan(spinnerFrames[s.frame]), s.st.dim(field(s.label)), s.st.dim(fmt.Sprintf("(%ds)", elapsed)))
+	verb := field(s.label)
+	if verb == "" {
+		verb = thinkingVerbs[(elapsed/6)%len(thinkingVerbs)]
+	}
+	glyph := s.st.boldYellow(spinnerFrames[s.frame])
+	meta := fmt.Sprintf("%ds", elapsed)
+	if s.tokens > 0 {
+		meta += fmt.Sprintf(" · ↓ %d tokens", s.tokens)
+	}
+	if s.detail != "" {
+		meta += " · " + field(s.detail)
+	}
+	fmt.Fprintf(s.w, "\r\033[2K%s %s %s", glyph, s.shimmer(verb+"…"), s.st.dim("("+meta+" · Ctrl+C 中断)"))
 	s.drawn = true
 }
 
@@ -95,6 +151,27 @@ func (s *spinner) clearLocked() {
 		fmt.Fprint(s.w, "\r\033[2K")
 		s.drawn = false
 	}
+}
+
+func (s *spinner) setDetail(detail string) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.detail = detail
+	if !s.paused && !s.stopped {
+		s.drawLocked()
+	}
+	s.mu.Unlock()
+}
+
+func (s *spinner) addOutputBytes(n int) {
+	if s == nil || n <= 0 {
+		return
+	}
+	s.mu.Lock()
+	s.tokens += max(1, n/4)
+	s.mu.Unlock()
 }
 
 func (s *spinner) pause() {

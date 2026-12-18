@@ -74,91 +74,138 @@ func (c Client) composerPrompt(d dialogue, info statusSummary) string {
 	return st.boldCyan("› ")
 }
 
+// cycleMode advances the active permission/plan mode on Shift+Tab:
+// default -> (auto if supported) -> dangerous -> (plan if supported) -> default.
+func (c Client) cycleMode(d *dialogue) {
+	p := &d.access
+	canAuto := policy.Auto.Validate(d.provider) == nil
+	canPlan := c.supportsPlan(d.provider)
+
+	switch {
+	case p.plan:
+		p.plan = false
+		p.dangerous = false
+		p.next = policy.Default
+	case p.dangerous:
+		p.dangerous = false
+		if canPlan {
+			p.plan = true
+			p.next = ""
+		} else {
+			p.next = policy.Default
+		}
+	case p.current() == policy.Auto:
+		p.plan = false
+		p.dangerous = true
+		p.next = policy.Bypass
+	default:
+		p.plan = false
+		if canAuto {
+			p.dangerous = false
+			p.next = policy.Auto
+		} else {
+			p.dangerous = true
+			p.next = policy.Bypass
+		}
+	}
+}
+
 func (c Client) composerFooter(d dialogue, info statusSummary, drafts int, width int) string {
 	st := c.style()
-	var left []string
+	var line1 []string
 
 	prov := d.provider
 	if d.model != "" {
 		prov += "/" + d.model
 	}
-	left = append(left, st.provider(field(prov)))
+	line1 = append(line1, st.provider(field(prov)))
 
-	if mode := d.access.display(); mode != "" {
-		switch {
-		case d.access.dangerous:
-			left = append(left, st.boldRed("⚠ "+mode))
-		case d.access.current() == policy.Auto:
-			left = append(left, st.green(mode))
-		default:
-			left = append(left, st.yellow(mode))
-		}
-	}
 	if d.id != "" {
-		left = append(left, st.dim(field(d.label())))
+		line1 = append(line1, st.dim(field(d.label())))
 	} else if d.worktree {
-		left = append(left, st.cyan("worktree"))
+		line1 = append(line1, st.cyan("worktree"))
 	} else if d.scratch {
-		left = append(left, st.cyan("scratch"))
+		line1 = append(line1, st.cyan("scratch"))
 	} else if d.dir != "" {
-		left = append(left, st.dim(field(path.Base(d.dir))))
+		line1 = append(line1, st.dim(field(path.Base(d.dir))))
 	}
 	if info.branch != "" {
-		left = append(left, st.dim("⎇ "+field(info.branch)))
+		line1 = append(line1, st.dim("⎇ "+field(info.branch)))
 	}
 	if info.hasCtx && info.capacity > 0 {
 		pct := float64(info.used) * 100 / float64(info.capacity)
 		ctxText := fmt.Sprintf("ctx %.0f%%", min(100, max(0, pct)))
 		switch {
 		case pct >= 85:
-			left = append(left, st.red(ctxText))
+			line1 = append(line1, st.red(ctxText))
 		case pct >= 65:
-			left = append(left, st.yellow(ctxText))
+			line1 = append(line1, st.yellow(ctxText))
 		default:
-			left = append(left, st.dim(ctxText))
+			line1 = append(line1, st.dim(ctxText))
 		}
 	}
 	if d.share {
-		left = append(left, st.green("+メモ"))
+		line1 = append(line1, st.green("+メモ"))
 	}
 	if d.global {
-		left = append(left, st.green("+全体メモ"))
+		line1 = append(line1, st.green("+全体メモ"))
 	}
 	if !d.files.Empty() {
-		left = append(left, st.cyan(fmt.Sprintf("+添付%d", d.files.Len())))
+		line1 = append(line1, st.cyan(fmt.Sprintf("+添付%d", d.files.Len())))
 	}
 	if info.activeRun != "" {
 		badge := "● 実行中"
 		if info.canSteer {
 			badge += "(steer可)"
 		}
-		left = append(left, st.cyan(badge))
+		line1 = append(line1, st.cyan(badge))
 	}
 	if info.waiting > 0 {
-		left = append(left, st.yellow(fmt.Sprintf("待機%d", info.waiting)))
+		line1 = append(line1, st.yellow(fmt.Sprintf("待機%d", info.waiting)))
 	}
 	if drafts > 0 {
-		left = append(left, st.dim(fmt.Sprintf("下書き%d", drafts)))
+		line1 = append(line1, st.dim(fmt.Sprintf("下書き%d", drafts)))
 	}
 	if d.busy != "reject" {
-		left = append(left, st.dim("busy="+d.busy))
+		line1 = append(line1, st.dim("busy="+d.busy))
 	}
 
-	leftText := strings.Join(left, st.dim(" · "))
-	rightHint := st.dim("/ コマンド · @ 委任 · Ctrl+R 履歴")
+	topLeft := strings.Join(line1, st.dim(" · "))
+	topRight := st.dim("/ コマンド · @ 委任 · Ctrl+R 履歴")
 	if info.activeRun != "" {
 		if info.canSteer {
-			rightHint = st.dim("/steer 本文 · /queue add · /follow · /stop")
+			topRight = st.dim("/steer 本文 · /queue add · /follow · /stop")
 		} else {
-			rightHint = st.dim("/queue add 本文 · /follow · /stop")
+			topRight = st.dim("/queue add 本文 · /follow · /stop")
 		}
 	}
-	lw := lineinput.VisibleWidth(leftText)
-	rw := lineinput.VisibleWidth(rightHint)
-	if width >= lw+rw+2 {
-		return leftText + strings.Repeat(" ", width-lw-rw) + rightHint
+	row1 := joinColumns(topLeft, topRight, width)
+
+	// Second status line: Claude Code-style mode indicator with Shift+Tab cycle hint.
+	var modeLine string
+	switch {
+	case d.access.dangerous:
+		modeLine = st.boldRed("▸▸ ⚠ DANGEROUS mode on") + " " + st.dim("(shift+tab to cycle)")
+	case d.access.plan:
+		modeLine = st.boldYellow("▸▸ plan mode on") + " " + st.dim("(shift+tab to cycle)")
+	case d.access.current() == policy.Auto:
+		modeLine = st.green("▸▸ auto mode on") + " " + st.dim("(shift+tab to cycle)")
+	case d.access.display() != "":
+		modeLine = st.yellow("▸▸ "+d.access.display()) + " " + st.dim("(shift+tab to cycle)")
+	default:
+		modeLine = st.dim("▸▸ default mode (shift+tab to cycle)")
 	}
-	return truncateANSI(leftText, max(16, width))
+	row2 := truncateANSI(modeLine, max(16, width))
+	return row1 + "\n" + row2
+}
+
+func joinColumns(left, right string, width int) string {
+	lw := lineinput.VisibleWidth(left)
+	rw := lineinput.VisibleWidth(right)
+	if width >= lw+rw+2 {
+		return left + strings.Repeat(" ", width-lw-rw) + right
+	}
+	return truncateANSI(left, max(16, width))
 }
 
 func truncateANSI(s string, maxWidth int) string {

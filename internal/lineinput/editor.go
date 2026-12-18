@@ -33,6 +33,7 @@ type Editor struct {
 	Width       func() int
 	Complete    func(prefix string) Completion
 	Popup       func(prefix string) Popup
+	OnBackTab   func() (prompt string)
 	Placeholder string
 	Footer      func(width int) string
 	Chrome      bool
@@ -362,6 +363,16 @@ func (e *Editor) EditWithInitial(ctx context.Context, prompt, initial string) (s
 			}
 			e.applyCompletion(&st)
 			st.render(e.Out)
+		case KeyBackTab:
+			if e.OnBackTab != nil {
+				if nextPrompt := e.OnBackTab(); nextPrompt != "" {
+					st.prompt = nextPrompt
+					st.promptWidth = VisibleWidth(nextPrompt)
+				}
+				st.footer = e.footerText(st.width)
+				e.refreshPopup(&st)
+				st.render(e.Out)
+			}
 		}
 	}
 }
@@ -634,9 +645,11 @@ func (s *editState) render(w io.Writer) {
 		endRow += hintRows
 	}
 	if s.footer != "" {
-		b.WriteString("\r\n")
-		b.WriteString(s.footer)
-		endRow++
+		for line := range strings.SplitSeq(s.footer, "\n") {
+			b.WriteString("\r\n")
+			b.WriteString(line)
+			endRow++
+		}
 	}
 
 	// Move cursor back to (curRow, curCol).

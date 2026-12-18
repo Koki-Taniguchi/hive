@@ -232,9 +232,9 @@ func (m *markdownStream) formatBlockLine(line string) string {
 		styled := m.formatInline(title)
 		switch level {
 		case 1:
-			return m.st.wrap("1;4;36", stripInlineMarkers(title))
+			return "\n" + m.st.wrap("1;4;36", stripInlineMarkers(title))
 		case 2:
-			return m.st.boldCyan(stripInlineMarkers(title))
+			return "\n" + m.st.boldCyan(stripInlineMarkers(title))
 		default:
 			return m.st.bold(styled)
 		}
@@ -243,9 +243,9 @@ func (m *markdownStream) formatBlockLine(line string) string {
 	if quote, ok := strings.CutPrefix(trimmed, ">"); ok {
 		return m.st.dim("┃ ") + m.st.dim(m.formatInline(strings.TrimSpace(quote)))
 	}
-	// Task list / unordered list / ordered list.
+	// Task list / unordered list / ordered list with clean left margin.
 	indent := len(line) - len(strings.TrimLeft(line, " "))
-	pad := strings.Repeat(" ", indent)
+	pad := "  " + strings.Repeat(" ", indent)
 	rest := line[indent:]
 	switch {
 	case strings.HasPrefix(rest, "- [x] ") || strings.HasPrefix(rest, "- [X] "):

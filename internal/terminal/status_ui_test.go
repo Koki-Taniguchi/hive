@@ -54,6 +54,8 @@ func TestSpinnerLifecycleAndNilSafety(t *testing.T) {
 	var nilSpin *spinner
 	nilSpin.pause()
 	nilSpin.resume("x")
+	nilSpin.setDetail("tool")
+	nilSpin.addOutputBytes(20)
 	nilSpin.stop()
 
 	var disabled bytes.Buffer
@@ -63,7 +65,9 @@ func TestSpinnerLifecycleAndNilSafety(t *testing.T) {
 
 	synctest.Test(t, func(t *testing.T) {
 		var buf lockedBuffer
-		s := startSpinner(&buf, style{on: true}, true, "応答待ち", 50*time.Millisecond)
+		s := startSpinner(&buf, style{on: true}, true, "", 50*time.Millisecond)
+		s.addOutputBytes(40)
+		s.setDetail("WebSearch")
 		time.Sleep(120 * time.Millisecond)
 		synctest.Wait()
 		s.pause()
@@ -74,12 +78,22 @@ func TestSpinnerLifecycleAndNilSafety(t *testing.T) {
 		s.stop() // idempotent
 
 		out := buf.String()
-		for _, want := range []string{"⠋", "⠙", "応答待ち", "処理中", "\r\033[2K"} {
+		for _, want := range []string{"·", "✢", "↓ 10 tokens", "WebSearch", "処", "理", "Ctrl+C 中断", "\r\033[2K"} {
 			if !strings.Contains(out, want) {
 				t.Errorf("spinner output missing %q in %q", want, out)
 			}
 		}
 	})
+
+	// Plain (non-ANSI) shimmer passthrough & empty string.
+	plain := &spinner{st: style{on: false}}
+	if plain.shimmer("Thinking") != "Thinking" {
+		t.Fatalf("plain shimmer = %q", plain.shimmer("Thinking"))
+	}
+	ansi := &spinner{st: style{on: true}}
+	if ansi.shimmer("") != "" {
+		t.Fatalf("empty shimmer = %q", ansi.shimmer(""))
+	}
 }
 
 func TestCallUpdatesSpinnerAndWindowTitle(t *testing.T) {
@@ -122,9 +136,7 @@ func TestCallUpdatesSpinnerAndWindowTitle(t *testing.T) {
 		"\033]0;hive · 承認待ち · t1\007",
 		"\033]0;hive · 回答待ち · t1\007",
 		"\033]0;hive · 待機 · t1\007",
-		"応答待ち",
-		"思考中",
-		"処理中",
+		"Ctrl+C 中断",
 	} {
 		if !strings.Contains(gotErr, want) {
 			t.Errorf("stderr missing %q in %q", want, gotErr)

@@ -77,8 +77,41 @@ func TestComposerPromptAndFooter(t *testing.T) {
 		t.Fatalf("low footer = %q", low)
 	}
 	narrow := c.composerFooter(dialogue{provider: "agy", dir: "/work/my-long-project-name", busy: "reject"}, statusSummary{}, 0, 20)
-	if lineinput.VisibleWidth(narrow) > 20 {
-		t.Fatalf("narrow footer exceeded width: %d (%q)", lineinput.VisibleWidth(narrow), narrow)
+	for row := range strings.SplitSeq(narrow, "\n") {
+		if lineinput.VisibleWidth(row) > 20 {
+			t.Fatalf("narrow footer row exceeded width: %d (%q)", lineinput.VisibleWidth(row), row)
+		}
+	}
+	// Shift+Tab mode cycling for codex (auto + plan) and pi (no auto, no plan).
+	cPlan := Client{ANSI: true, Capabilities: func(p string) agent.Capabilities { return agent.Capabilities{Plan: p == "codex"} }}
+	dc := dialogue{provider: "codex"}
+	cPlan.cycleMode(&dc) // default -> auto
+	if dc.access.current() != policy.Auto {
+		t.Fatalf("expected auto, got %+v", dc.access)
+	}
+	cPlan.cycleMode(&dc) // auto -> dangerous
+	if !dc.access.dangerous {
+		t.Fatalf("expected dangerous, got %+v", dc.access)
+	}
+	cPlan.cycleMode(&dc) // dangerous -> plan
+	if !dc.access.plan || dc.access.dangerous {
+		t.Fatalf("expected plan, got %+v", dc.access)
+	}
+	if got := cPlan.composerFooter(dc, statusSummary{}, 0, 120); !strings.Contains(got, "plan mode on") {
+		t.Fatalf("plan footer = %q", got)
+	}
+	cPlan.cycleMode(&dc) // plan -> default
+	if dc.access.plan || dc.access.current() != policy.Default {
+		t.Fatalf("expected default, got %+v", dc.access)
+	}
+	dp := dialogue{provider: "pi"}
+	cPlan.cycleMode(&dp) // default -> dangerous (pi has no auto)
+	if !dp.access.dangerous {
+		t.Fatalf("pi expected dangerous, got %+v", dp.access)
+	}
+	cPlan.cycleMode(&dp) // dangerous -> default (pi has no plan)
+	if dp.access.dangerous || dp.access.current() != policy.Default {
+		t.Fatalf("pi expected default, got %+v", dp.access)
 	}
 	if got := truncateANSI("hello", 20); got != "hello" {
 		t.Fatalf("got %q", got)
