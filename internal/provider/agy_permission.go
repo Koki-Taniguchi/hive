@@ -1,0 +1,61 @@
+package provider
+
+import (
+	"encoding/json"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/Koki-Taniguchi/hive/internal/agent"
+)
+
+type acpOption struct{ OptionID, Kind string }
+
+type permissionOptions struct{ allow, reject string }
+
+// The ACP option ID is the entire answer. Even an ignored option must
+// not share an ID with an option hive can send. Ambiguity cancels.
+func oneShotOptions(options []acpOption) permissionOptions {
+	var result permissionOptions
+	seen := make(map[string]bool, len(options))
+	for _, o := range options {
+		if strings.TrimSpace(o.OptionID) == "" || seen[o.OptionID] {
+			return permissionOptions{}
+		}
+		seen[o.OptionID] = true
+		switch o.Kind {
+		case "allow_once":
+			if result.allow != "" {
+				return permissionOptions{}
+			}
+			result.allow = o.OptionID
+		case "reject_once":
+			if result.reject != "" {
+				return permissionOptions{}
+			}
+			result.reject = o.OptionID
+		}
+	}
+	return result
+}
+
+// An empty result is an ACP cancellation. No prompt is shown outside the
+// active turn, even for a well-formed request with valid one-shot choices.
+func agyPermission(raw json.RawMessage, prompting bool, session, run string, h agent.Hooks) string {
+	var req struct {
+		SessionID string
+		ToolCall  struct {
+			Title    string
+			RawInput json.RawMessage
+		}
+		Options []acpOption
+	}
+	if !prompting || strings.TrimSpace(session) == "" || !utf8.Valid(raw) || decode(raw, &req) != nil || req.SessionID != session {
+		return ""
+	}
+	opt := oneShotOptions(req.Options)
+	input := string(req.ToolCall.RawInput)
+	if opt.allow != "" && strings.TrimSpace(req.ToolCall.Title) != "" && input != "" && input != "null" && h.Ask(run, "agy "+req.ToolCall.Title, input) {
+		return opt.allow
+	}
+	return opt.reject
+}

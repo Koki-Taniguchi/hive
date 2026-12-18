@@ -9,16 +9,34 @@ type Target struct {
 	Profile  string `json:"profile"`
 }
 
+// Tools are capabilities for one execution. Authorization changes must also
+// discard native state that was acquired under the previous permissions.
+type Tools struct {
+	UpstreamID string `json:"upstream_id,omitempty"`
+	Targets    string `json:"targets,omitempty"`
+	AutoSince  uint64 `json:"auto_since,omitempty"`
+	Enabled    bool   `json:"enabled"`
+	Project    bool   `json:"project,omitempty"`
+	Global     bool   `json:"global,omitempty"`
+	Write      bool   `json:"write,omitempty"`
+	Threads    bool   `json:"threads,omitempty"`
+}
+
 // Anchor identifies the exact conversation prefix a native session represents.
 // Clear changes Epoch. A project move, a profile switch, or a change in the
 // selected memory also invalidates the provider's cached state.
 type Anchor struct {
-	Target  Target `json:"target"`
-	Project string `json:"project"`
-	Thread  string `json:"thread"`
-	Epoch   uint64 `json:"epoch"`
-	Head    uint64 `json:"head"`
-	Memory  uint64 `json:"memory,omitempty"`
+	Permission   Permission `json:"permission_mode,omitempty"`
+	Prefix       string     `json:"prefix,omitempty"`
+	Directory    string     `json:"directory,omitempty"`
+	Target       Target     `json:"target"`
+	Project      string     `json:"project"`
+	Thread       string     `json:"thread"`
+	Epoch        uint64     `json:"epoch"`
+	Head         uint64     `json:"head"`
+	Memory       uint64     `json:"memory,omitempty"`
+	GlobalMemory uint64     `json:"global_memory,omitempty"`
+	Tools        Tools      `json:"tools,omitzero"`
 }
 
 type Session struct {
@@ -31,9 +49,10 @@ type Session struct {
 type Route string
 
 const (
-	Fresh   Route = "fresh"
-	Resume  Route = "resume"
-	Handoff Route = "handoff"
+	Imported Route = "imported"
+	Fresh    Route = "fresh"
+	Resume   Route = "resume"
+	Handoff  Route = "handoff"
 )
 
 // A fresh epoch never imports text from an earlier epoch.

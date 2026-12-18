@@ -1,58 +1,25 @@
 package usecase
 
 import (
-	"strings"
 	"testing"
+
+	"github.com/Koki-Taniguchi/hive/internal/agent"
 )
 
-func TestSubmitBoundaries(t *testing.T) {
-	for c := 0; c <= 255; c++ {
-		want := strings.ContainsRune("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-", rune(c))
-		if validKey("k"+string(rune(c))) != want {
-			t.Errorf("key character %d", c)
-		}
+// No registry, store, lock manager or driver should be needed for these
+// errors. The domain tests cover the individual rules and boundaries.
+func TestInvalidSubmissionIsRejectedBeforeAdmission(t *testing.T) {
+	s := Service{}
+	c := Submit{Thread: "exists", Key: "bad key", Text: "input"}
+	if _, err := s.Send(t.Context(), c, agent.Hooks{}); err == nil {
+		t.Fatal("sent an invalid request")
 	}
-	key := strings.Repeat("z", 128)
-	model := strings.Repeat("é", 128)
-	text := strings.Repeat("界", 120_000)
-	for _, v := range []Submit{
-		{Key: key, Project: "/案件", Model: model, Text: text},
-		{Key: "0", Thread: key, Text: "x", HistoryBudget: 1024},
-		{Key: "_", Project: "/", Text: "x", HistoryBudget: 64_000},
-	} {
-		if err := v.validate(); err != nil {
-			t.Fatal(err)
-		}
+	if _, err := s.Enqueue(t.Context(), c, "owner"); err == nil {
+		t.Fatal("queued an invalid request")
 	}
-	for _, invalid := range []Submit{
-		{Key: "../k"}, {Key: key + "x"}, {Thread: "../k"}, {Thread: key + "x"},
-		{Project: "relative"}, {Project: "/invalid\xff"}, {Project: "/bad\x00dir"},
-		{HistoryBudget: -1}, {HistoryBudget: 1023}, {HistoryBudget: 64001},
-		{Text: "\t \n　"}, {Text: "\xff"}, {Text: text + "!"},
-		{Model: "--bad"}, {Model: "bad\r"}, {Model: "bad\n"}, {Model: "bad\x00"}, {Model: "\xff"}, {Model: model + "x"},
-	} {
-		if invalid.Key == "" {
-			invalid.Key = "k"
-		}
-		if invalid.Text == "" {
-			invalid.Text = "ok"
-		}
-		if invalid.Thread == "" && invalid.Project == "" {
-			invalid.Project = "/p"
-		}
-		if err := invalid.validate(); err == nil {
-			t.Error("invalid submit accepted", invalid.Key, invalid.Thread, invalid.Model, len(invalid.Text), invalid.HistoryBudget)
-		}
-	}
-	for _, v := range []Submit{
-		{Key: "k", Text: "ok"},
-		{Thread: "id", Text: "ok"},
-		{Key: "k", Thread: "id", Project: "/p", Text: "ok"},
-		{Key: "k", Project: "/p"},
-	} {
-		if v.validate() == nil {
-			t.Fatal(v)
-		}
+	c.Thread, c.Project = "", "/p"
+	if _, err := s.members(c, []string{"codex", "claude"}); err == nil {
+		t.Fatal("compared an invalid request")
 	}
 }
 

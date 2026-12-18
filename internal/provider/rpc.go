@@ -12,7 +12,8 @@ type packet struct {
 	Params json.RawMessage `json:"params"`
 	Result json.RawMessage `json:"result"`
 	Error  *struct {
-		Code int `json:"code"`
+		Code          int `json:"code"`
+		Message, Data json.RawMessage
 	} `json:"error"`
 }
 
@@ -64,6 +65,7 @@ func (c *rpc) read() (packet, error) {
 type rpcFailure struct {
 	Method string
 	Code   int
+	rate   bool
 }
 
 func (e rpcFailure) Error() string {
@@ -88,7 +90,7 @@ func (c *rpc) call(method string, params any, result any) error {
 			return errors.New("unexpected provider response ID")
 		}
 		if p.Error != nil {
-			return rpcFailure{method, p.Error.Code}
+			return rpcFailure{Method: method, Code: p.Error.Code, rate: p.Error.Code == 429 || http429(p.Error.Data) || http429(p.Error.Message)}
 		}
 		if result == nil {
 			return nil

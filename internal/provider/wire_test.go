@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"hive/internal/agent"
+	"github.com/Koki-Taniguchi/hive/internal/agent"
 )
 
 func checkWire(t *testing.T, got []object, want string) {
@@ -95,7 +95,10 @@ func TestFailClosedRequests(t *testing.T) {
  {"type":"control_request","request_id":"bad","request":{"subtype":"can_use_tool","tool_name":"run","input":null}}
  {"type":"result","subtype":"success","is_error":false,"result":"done"}
  `)
-	deny := agent.Hooks{Confirm: func(a agent.Approval) bool { t.Fatal("unsafe approval", a); return false }}
+	deny := agent.Hooks{Confirm: func(a agent.Approval) agent.Decision {
+		t.Fatal("unsafe approval", a)
+		return agent.Decision{Allow: false}
+	}}
 	if out, err := f.run(t, "claude", request(), deny); err != nil || out.Text != "done" {
 		t.Fatal(out, err)
 	}

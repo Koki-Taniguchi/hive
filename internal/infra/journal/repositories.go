@@ -8,44 +8,52 @@ import (
 	"slices"
 	"strings"
 
-	"hive/internal/domain"
-	"hive/internal/domain/repository"
-	"hive/internal/domain/tx"
-	"hive/internal/policy"
+	"github.com/Koki-Taniguchi/hive/internal/domain"
+	"github.com/Koki-Taniguchi/hive/internal/domain/repository"
+	"github.com/Koki-Taniguchi/hive/internal/domain/tx"
+	"github.com/Koki-Taniguchi/hive/internal/policy"
+	"github.com/Koki-Taniguchi/hive/internal/queue"
 )
 
 var (
+	_            repository.Quotas       = (*DB)(nil)
 	_            repository.Threads      = (*DB)(nil)
 	_            repository.Conversation = (*DB)(nil)
 	_            repository.Receipts     = (*DB)(nil)
 	_            repository.Sessions     = (*DB)(nil)
 	_            repository.Outbox       = (*DB)(nil)
 	_            repository.Memories     = (*DB)(nil)
+	_            repository.Queues       = (*DB)(nil)
 	_            tx.Runner               = (*DB)(nil)
 	_            tx.Locker               = (*DB)(nil)
 	ErrForeignTx                         = errors.New("expired or foreign transaction")
 )
 
 // A batch is one journal record, regardless of how many repositories changed.
-// An empty effect key is a tombstone. Other changes are replacement values.
+// Empty effects, queue orders and queued submissions are tombstones.
 // No map or slice in a committed batch may be handed to a caller by reference.
 type batch struct {
-	Threads  map[string]domain.Thread  `json:"threads,omitempty"`
-	Turns    map[string]domain.Turn    `json:"turns,omitempty"`
-	Sessions map[string]policy.Session `json:"sessions,omitempty"`
-	Receipts map[string]domain.Receipt `json:"receipts,omitempty"`
-	Effects  map[string]string         `json:"effects,omitempty"`
-	Memories map[string]domain.Memory  `json:"memories,omitempty"`
+	Quotas   map[string]domain.QuotaSnapshot `json:"quotas,omitempty"`
+	Threads  map[string]domain.Thread        `json:"threads,omitempty"`
+	Turns    map[string]domain.Turn          `json:"turns,omitempty"`
+	Sessions map[string]policy.Session       `json:"sessions,omitempty"`
+	Receipts map[string]domain.Receipt       `json:"receipts,omitempty"`
+	Effects  map[string]string               `json:"effects,omitempty"`
+	Memories map[string]domain.Memory        `json:"memories,omitempty"`
+	Queues   map[string]queue.State          `json:"queues,omitempty"`
+	Queued   map[string]domain.Submission    `json:"queued,omitempty"`
 }
 
 func newBatch() batch {
-	return batch{Threads: make(map[string]domain.Thread), Turns: make(map[string]domain.Turn),
+	return batch{Quotas: make(map[string]domain.QuotaSnapshot), Threads: make(map[string]domain.Thread), Turns: make(map[string]domain.Turn),
 		Sessions: make(map[string]policy.Session), Receipts: make(map[string]domain.Receipt),
-		Effects: make(map[string]string), Memories: make(map[string]domain.Memory)}
+		Effects: make(map[string]string), Memories: make(map[string]domain.Memory),
+		Queues: make(map[string]queue.State), Queued: make(map[string]domain.Submission)}
 }
 
 func (b batch) empty() bool {
-	return len(b.Threads)+len(b.Turns)+len(b.Sessions)+len(b.Receipts)+len(b.Effects)+len(b.Memories) == 0
+	return len(b.Quotas)+len(b.Threads)+len(b.Turns)+len(b.Sessions)+len(b.Receipts)+len(b.Effects)+
+		len(b.Memories)+len(b.Queues)+len(b.Queued) == 0
 }
 
 func (db *DB) apply(b batch) {
@@ -55,11 +63,26 @@ func (db *DB) apply(b batch) {
 			db.index[thread] = append(db.index[thread], id)
 		}
 	}
+	maps.Copy(db.data.Quotas, b.Quotas)
 	maps.Copy(db.data.Threads, b.Threads)
 	maps.Copy(db.data.Turns, b.Turns)
 	maps.Copy(db.data.Sessions, b.Sessions)
 	maps.Copy(db.data.Receipts, b.Receipts)
 	maps.Copy(db.data.Memories, b.Memories)
+	for id, state := range b.Queues {
+		if len(state.Keys) == 0 {
+			delete(db.data.Queues, id)
+		} else {
+			db.data.Queues[id] = state
+		}
+	}
+	for key, item := range b.Queued {
+		if item.Key == "" {
+			delete(db.data.Queued, key)
+		} else {
+			db.data.Queued[key] = item
+		}
+	}
 	for id, key := range b.Effects {
 		if key == "" {
 			delete(db.data.Effects, id)
@@ -160,12 +183,62 @@ func copyPtr[T any](p *T) *T {
 	return &v
 }
 
+func copyQuota(x domain.QuotaSnapshot) domain.QuotaSnapshot {
+	v := &x.Value
+	v.Allowed = copyPtr(v.Allowed)
+	v.Resets = copyPtr(v.Resets)
+	v.Windows = slices.Clone(v.Windows)
+	for i := range v.Windows {
+		v.Windows[i].ResetsAt = copyPtr(v.Windows[i].ResetsAt)
+	}
+	return x
+}
+
+func (db *DB) Quotas(ctx context.Context, t tx.ReadOnlyTx) ([]domain.QuotaSnapshot, error) {
+	v, err := db.handle(ctx, t)
+	if err != nil {
+		return nil, err
+	}
+	var out []domain.QuotaSnapshot
+	for _, x := range merged(db.data.Quotas, v.staged.Quotas) {
+		out = append(out, copyQuota(x))
+	}
+	return out, nil
+}
+
+func (db *DB) SaveQuota(ctx context.Context, t tx.WritableTx, x domain.QuotaSnapshot) error {
+	v, err := db.handle(ctx, t)
+	if err != nil {
+		return err
+	}
+	if x.Provider == "" || x.Profile == "" || strings.ContainsRune(x.Provider, 0) || x.At.IsZero() || (len(x.Value.Windows) == 0 && x.Value.Allowed == nil && x.Value.Resets == nil) {
+		return errors.New("missing quota observation")
+	}
+	key := x.Provider + "\x00" + x.Profile
+	// Two independent refreshes may complete out of order.
+	if prev, ok := lookup(db.data.Quotas, v.staged.Quotas, key); ok && prev.At.After(x.At) {
+		return nil
+	}
+	v.staged.Quotas[key] = copyQuota(x)
+	return nil
+}
+
 func copyTurn(x domain.Turn) domain.Turn {
+	x.Steers = slices.Clone(x.Steers)
+	x.Reply.Activity = x.Reply.Activity.Clone()
 	u := &x.Reply.Usage
+	u.Breakdown = copyPtr(u.Breakdown)
 	u.SessionTokens = copyPtr(u.SessionTokens)
 	u.Tokens = copyPtr(u.Tokens)
 	u.Context = copyPtr(u.Context)
 	u.Capacity = copyPtr(u.Capacity)
+	if u.Limit != nil {
+		u.Limit = copyPtr(u.Limit)
+		u.Limit.Windows = slices.Clone(u.Limit.Windows)
+		for i := range u.Limit.Windows {
+			u.Limit.Windows[i].ResetsAt = copyPtr(u.Limit.Windows[i].ResetsAt)
+		}
+	}
 	u.Limits = slices.Clone(u.Limits)
 	for i := range u.Limits {
 		u.Limits[i].ResetsAt = copyPtr(u.Limits[i].ResetsAt)
@@ -246,6 +319,9 @@ func (db *DB) InsertReceipt(ctx context.Context, t tx.WritableTx, x domain.Recei
 	if _, ok := lookup(db.data.Receipts, v.staged.Receipts, x.Key); ok {
 		return domain.ErrDuplicate
 	}
+	if waiting, _ := lookup(db.data.Queued, v.staged.Queued, x.Key); waiting.Key != "" {
+		return domain.ErrConflict
+	}
 	v.staged.Receipts[x.Key] = x
 	return nil
 }
@@ -282,7 +358,7 @@ func (db *DB) Memory(ctx context.Context, t tx.ReadOnlyTx, dir string) (domain.M
 	}
 	x, _ := lookup(db.data.Memories, v.staged.Memories, dir)
 	x.Project = dir
-	x.Notes = maps.Clone(x.Notes)
+	x = x.Clone()
 	return x, nil
 }
 
@@ -295,7 +371,7 @@ func (db *DB) SaveMemory(ctx context.Context, t tx.WritableTx, x domain.Memory) 
 	if x.Project == "" || x.Revision != prev.Revision+1 {
 		return domain.ErrStale
 	}
-	x.Notes = maps.Clone(x.Notes)
+	x = x.Clone()
 	v.staged.Memories[x.Project] = x
 	return nil
 }

@@ -12,8 +12,8 @@ import (
 	"syscall"
 	"time"
 
-	"hive/internal/domain/tx"
-	"hive/internal/host"
+	"github.com/Koki-Taniguchi/hive/internal/domain/tx"
+	"github.com/Koki-Taniguchi/hive/internal/host"
 )
 
 const (
@@ -21,17 +21,25 @@ const (
 	tokenFile  = "server.token"
 )
 
+type Settings struct {
+	Idle    time.Duration
+	Profile string
+}
+
 type Server struct {
-	api   host.Executor
-	token string
+	settings Settings
+	control  *lifecycle
+	api      host.Executor
+	token    string
 }
 
 // Keep endpoint discovery and binding separate from authentication and
 // dispatch. Tests can substitute a local stream without binding a path.
 type sockets struct {
-	stat   func(string) (os.FileInfo, error)
-	listen func(string, string) (net.Listener, error)
-	dial   func(context.Context, string, string) (net.Conn, error)
+	settings Settings
+	stat     func(string) (os.FileInfo, error)
+	listen   func(string, string) (net.Listener, error)
+	dial     func(context.Context, string, string) (net.Conn, error)
 }
 
 func unix() sockets {
@@ -42,7 +50,13 @@ func unix() sockets {
 // The caller opens the private journal directory first. The reserved lock
 // identity cannot be a thread ID, and only its owner may remove a stale socket.
 func Serve(ctx context.Context, dir string, locks tx.Locker, api host.Executor) error {
-	return unix().serve(ctx, dir, locks, api)
+	return Settings{}.Serve(ctx, dir, locks, api)
+}
+
+func (cfg Settings) Serve(ctx context.Context, dir string, locks tx.Locker, api host.Executor) error {
+	u := unix()
+	u.settings = cfg
+	return u.serve(ctx, dir, locks, api)
 }
 
 func (u sockets) serve(ctx context.Context, dir string, locks tx.Locker, api host.Executor) error {
@@ -54,10 +68,13 @@ func (u sockets) serve(ctx context.Context, dir string, locks tx.Locker, api hos
 		return errors.New("hive serve is already running")
 	}
 	defer release()
+	if closer, ok := api.(io.Closer); ok {
+		defer closer.Close()
+	}
 
 	path := filepath.Join(dir, socketFile)
 	if fi, err := u.stat(path); err == nil {
-		if fi.Mode()&os.ModeSocket == 0 {
+		if fi.Mode()&os.ModeSocket == 0 || fi.Sys().(*syscall.Stat_t).Uid != uint32(os.Geteuid()) {
 			return fmt.Errorf("refusing to replace %s", path)
 		}
 		if err := os.Remove(path); err != nil {
@@ -67,7 +84,13 @@ func (u sockets) serve(ctx context.Context, dir string, locks tx.Locker, api hos
 		return err
 	}
 
-	server := Server{api: api, token: secret()}
+	server := Server{api: api, token: secret(), settings: u.settings}
+	// Publish the new credential before exposing a new listener. A client
+	// must never pick up a crashed predecessor's token for this server.
+	if err := saveToken(dir, server.token); err != nil {
+		return err
+	}
+	defer os.Remove(filepath.Join(dir, tokenFile))
 	ln, err := u.listen("unix", path)
 	if err != nil {
 		return err
@@ -76,20 +99,22 @@ func (u sockets) serve(ctx context.Context, dir string, locks tx.Locker, api hos
 	if err := os.Chmod(path, 0600); err != nil {
 		return err
 	}
-	if err := saveToken(dir, server.token); err != nil {
-		return err
-	}
-	defer os.Remove(filepath.Join(dir, tokenFile))
 	return server.serve(ctx, ln)
 }
 
 func (s *Server) serve(ctx context.Context, ln net.Listener) error {
 	ctx, cancel := context.WithCancel(ctx)
+	instance := *s
+	instance.control = newLifecycle(instance.settings, instance.api, cancel)
+	s = &instance
 	var clients sync.WaitGroup
 	defer clients.Wait()
 	stop := context.AfterFunc(ctx, func() { ln.Close() })
 	defer stop()
 	defer cancel()
+	if s.settings.Idle > 0 {
+		clients.Go(func() { s.control.expire(ctx) })
+	}
 	for {
 		conn, err := ln.Accept()
 		if err != nil {
@@ -120,8 +145,12 @@ func saveToken(dir, token string) error {
 
 // Connect only falls back to an embedded executor when no server is present.
 // A transport error must never cause an automatic local retry.
-func Connect(dir string) (*Remote, error) {
-	return unix().connect(dir)
+func Connect(dir string) (host.Executor, error) {
+	remote, err := unix().connect(dir)
+	if remote == nil {
+		return nil, err
+	}
+	return remote, nil
 }
 
 func (u sockets) connect(dir string) (*Remote, error) {

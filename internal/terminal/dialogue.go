@@ -1,0 +1,153 @@
+package terminal
+
+import (
+	"strconv"
+
+	"github.com/Koki-Taniguchi/hive/internal/domain"
+	"github.com/Koki-Taniguchi/hive/internal/host"
+	"github.com/Koki-Taniguchi/hive/internal/mention"
+	"github.com/Koki-Taniguchi/hive/internal/policy"
+	"github.com/Koki-Taniguchi/hive/internal/usecase"
+)
+
+// dialogue holds only the local choices for the next prompt. Changes to
+// persisted threads take effect here only after a successful response.
+type dialogue struct {
+	id, dir             string
+	files               mention.Batch
+	provider, model     string
+	access              permissionChoice
+	busy                string
+	share, global, skip bool
+
+	// Creation options are consumed once, on admission.
+	fork, worktree, scratch bool
+	reuse, base             string
+}
+
+func newDialogue(l launch) dialogue {
+	t := l.selected
+	d := dialogue{files: l.files, id: t.ID, dir: l.dir, provider: t.Target.Provider, model: t.Target.Model, busy: "reject", skip: l.skip, fork: l.fork}
+	if d.provider == "" {
+		d.provider = "codex"
+	}
+	if l.provider != "" && l.provider != d.provider {
+		d.provider, d.model = l.provider, ""
+	}
+	if l.model != "" {
+		d.model = l.model
+	}
+	d.access = permissionChoice{saved: l.initialPermission, next: l.permission, plan: l.planning()}
+	if !l.fork && d.provider == t.Target.Provider {
+		d.access.saved = t.Permission
+	}
+	return d
+}
+
+func (d dialogue) label() string {
+	if d.fork {
+		return d.id + " 分岐"
+	}
+	if d.id != "" {
+		return d.id
+	}
+	if d.worktree {
+		return "新規 worktree"
+	}
+	if d.scratch {
+		return "新規 scratch"
+	}
+	return "新規"
+}
+
+func (d dialogue) choice() string {
+	v := d.provider
+	if d.model != "" {
+		v += "/" + d.model
+	}
+	if mode := d.access.display(); mode != "" {
+		v += " " + mode
+	}
+	if d.share {
+		v += " +メモ"
+	}
+	if d.global {
+		v += " +全体メモ"
+	}
+	if !d.files.Empty() {
+		v += " +添付" + strconv.Itoa(d.files.Len())
+	}
+	if d.busy != "reject" {
+		v += " busy=" + d.busy
+	}
+	return v
+}
+
+func (d *dialogue) clear(skip bool) {
+	reuse := d.reuse
+	if d.id != "" {
+		reuse = d.id
+	}
+	*d = dialogue{dir: d.dir, provider: d.provider, model: d.model, busy: d.busy, skip: skip,
+		reuse: reuse, scratch: d.scratch, access: permissionChoice{next: policy.Default}}
+}
+
+func (d *dialogue) start(cmd, arg string, skip bool, cfg domain.Settings) {
+	*d = dialogue{dir: d.dir, provider: d.provider, busy: d.busy, skip: skip, worktree: cmd == "/worktree", scratch: cmd == "/scratch"}
+	if d.worktree {
+		d.base = arg
+	} else if arg != "" {
+		d.provider = arg
+	}
+	if !d.scratch {
+		v := cfg.Choose(d.dir, d.provider)
+		d.provider, d.model, d.access.saved = v.Provider, v.Model, v.Permission
+	}
+}
+
+func (d *dialogue) resume(t domain.Thread, skip bool) {
+	if t.ID == "" {
+		return
+	}
+	*d = dialogue{id: t.ID, dir: t.Project, provider: t.Target.Provider, model: t.Target.Model,
+		access: permissionChoice{saved: t.Permission, plan: t.Plan}, busy: d.busy, skip: skip}
+}
+
+func (d *dialogue) observeWorkspace(v *usecase.ThreadStatus) {
+	if !d.scratch {
+		return
+	}
+	if project, ok := scratchProject(d.id, v); ok {
+		d.dir, d.scratch = project, false
+	}
+}
+
+func (d *dialogue) applied(op host.Op, r host.Response) {
+	switch op {
+	case host.AutoMemory:
+		d.share, d.skip = false, false
+	case host.Status:
+		d.observeWorkspace(r.Status)
+	case host.Rewind:
+		d.resetPermission()
+	case host.Send:
+		d.files = mention.Batch{}
+		d.fork, d.reuse, d.worktree, d.base = false, "", false, ""
+		if r.Accepted != nil {
+			d.id = r.Accepted.Thread
+			d.resetPermission()
+			return
+		}
+		t := r.Outcome.Turn
+		d.access = permissionChoice{saved: t.NextPermission(), plan: t.Plan}
+		if t.At.Project != "" {
+			d.dir, d.scratch = t.At.Project, false
+		}
+		d.id, d.provider, d.model = t.At.Thread, t.At.Target.Provider, t.At.Target.Model
+	}
+}
+
+func (d *dialogue) resetPermission() {
+	// An implicit override could switch a planning thread back to work mode.
+	d.access = permissionChoice{plan: d.access.plan, saved: policy.Default}
+}

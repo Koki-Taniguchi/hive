@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"hive/internal/agent"
-	"hive/internal/policy"
+	"github.com/Koki-Taniguchi/hive/internal/agent"
+	"github.com/Koki-Taniguchi/hive/internal/policy"
 )
 
 // These synthetic edge cases supplement the real, redacted replay fixtures.
@@ -39,7 +39,7 @@ func TestCodexBidirectionalRPC(t *testing.T) {
 	r.ResumeID = "native"
 	var text string
 	var asked []agent.Approval
-	out, err := f.run(t, "codex", r, agent.Hooks{Text: func(s string) { text += s }, Confirm: func(a agent.Approval) bool { asked = append(asked, a); return true }})
+	out, err := f.run(t, "codex", r, agent.Hooks{Text: func(s string) { text += s }, Confirm: func(a agent.Approval) agent.Decision { asked = append(asked, a); return agent.Decision{Allow: true} }})
 	if err != nil || out.Text != "onetwo" || text != out.Text || out.Session != "native" {
 		t.Fatal(out, err, text)
 	}
@@ -79,7 +79,10 @@ func TestCodexNoEscalation(t *testing.T) {
 			p[k] = v
 		}
 		data, _ := json.Marshal(p)
-		c := codexTurn{thread: "t", turn: "u", req: request(), hooks: agent.Hooks{Confirm: func(agent.Approval) bool { t.Fatal("unexpected approval", change); return true }}}
+		c := codexTurn{thread: "t", turn: "u", req: request(), hooks: agent.Hooks{Confirm: func(agent.Approval) agent.Decision {
+			t.Fatal("unexpected approval", change)
+			return agent.Decision{Allow: true}
+		}}}
 		result, ok := c.approval(packet{Method: "item/commandExecution/requestApproval", Params: data})
 		if !ok || result.(object)["decision"] != "decline" {
 			t.Fatal(change, result)
@@ -119,8 +122,8 @@ func TestClaudePermissionAndUsage(t *testing.T) {
 	r.Context = "notes"
 	r.Model = "m"
 	r.ResumeID = "session"
-	out, err := f.run(t, "claude", r, agent.Hooks{Confirm: func(a agent.Approval) bool {
-		return a.Action == "claude Read" && a.Run == r.Key && a.Details == `{"path":"a"}`
+	out, err := f.run(t, "claude", r, agent.Hooks{Confirm: func(a agent.Approval) agent.Decision {
+		return agent.Decision{Allow: a.Action == "claude Read" && a.Run == r.Key && a.Details == `{"path":"a"}`}
 	}})
 	if err != nil || out.Text != "OK" || *out.Usage.Tokens != 10 || out.Session != "session" {
 		t.Fatal(out, err)
@@ -163,7 +166,7 @@ func TestACPUsageResumeAndPermission(t *testing.T) {
 	r := request()
 	r.ResumeID = "s"
 	r.Model = "m"
-	out, err := f.run(t, "antigravity", r, agent.Hooks{Confirm: func(a agent.Approval) bool { return a.Action == "agy safe" }})
+	out, err := f.run(t, "antigravity", r, agent.Hooks{Confirm: func(a agent.Approval) agent.Decision { return agent.Decision{Allow: a.Action == "agy safe"} }})
 	if err != nil || out.Text != "answer" || out.Session != "s" || *out.Usage.Tokens != 123 || *out.Usage.Context != 9716 || *out.Usage.Capacity != 1048576 {
 		t.Fatal(out, err)
 	}
@@ -219,7 +222,7 @@ func TestRegistryAndTransportBounds(t *testing.T) {
 	}
 	reg := New(f, []string{"HOME=/x", "PATH=/p"})
 	conn, err := reg.Resolve("", "Default")
-	if err != nil || conn.Target.Provider != "codex" || conn.Target.Model != "" || !conn.Resumable {
+	if err != nil || conn.Target.Provider != "codex" || conn.Target.Model != "" || conn.Resumable {
 		t.Fatal(conn, err)
 	}
 	if _, err := reg.Resolve("invalid", ""); err == nil {

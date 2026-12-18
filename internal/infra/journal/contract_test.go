@@ -6,10 +6,12 @@ import (
 	"testing"
 	"time"
 
-	"hive/internal/agent"
-	"hive/internal/domain"
-	"hive/internal/domain/tx"
-	"hive/internal/policy"
+	"github.com/Koki-Taniguchi/hive/internal/agent"
+	"github.com/Koki-Taniguchi/hive/internal/domain"
+	"github.com/Koki-Taniguchi/hive/internal/domain/tx"
+	"github.com/Koki-Taniguchi/hive/internal/meter"
+	"github.com/Koki-Taniguchi/hive/internal/policy"
+	"github.com/Koki-Taniguchi/hive/internal/queue"
 )
 
 func TestAllPortsRejectInvalidHandles(t *testing.T) {
@@ -28,6 +30,9 @@ func TestAllPortsRejectInvalidHandles(t *testing.T) {
 		_, err = db.Threads(ctx, w)
 		check(err)
 		check(db.SaveThread(ctx, w, domain.Thread{}))
+		_, err = db.Quotas(ctx, w)
+		check(err)
+		check(db.SaveQuota(ctx, w, domain.QuotaSnapshot{}))
 		_, _, err = db.Turn(ctx, w, "t")
 		check(err)
 		_, err = db.History(ctx, w, "t")
@@ -48,6 +53,13 @@ func TestAllPortsRejectInvalidHandles(t *testing.T) {
 		check(err)
 		check(db.Reserve(ctx, w, domain.Effect{}))
 		check(db.Retire(ctx, w, domain.Effect{}))
+		_, err = db.Queue(ctx, w, "t")
+		check(err)
+		_, _, err = db.Queued(ctx, w, "k")
+		check(err)
+		check(db.SaveQueue(ctx, w, "t", queue.State{}))
+		check(db.SaveQueued(ctx, w, domain.Submission{}))
+		check(db.RemoveQueued(ctx, w, domain.Effect{}))
 	}
 	verify(ctx, tx.Writable{}, ErrForeignTx)
 	var stale tx.WritableTx
@@ -105,7 +117,7 @@ func TestReadOwnWritesAndRejectInvalidValues(t *testing.T) {
 		}
 		n := int64(7)
 		reset := time.Unix(600, 0)
-		usage := agent.Usage{Tokens: &n, SessionTokens: &n, Context: &n, Capacity: &n, Limits: []agent.Quota{{Name: "q", ResetsAt: &reset}}}
+		usage := agent.Usage{Limit: &agent.StopLimit{Kind: agent.RateLimit, Windows: []agent.LimitWindow{{Name: "first", ResetsAt: &reset}}}, Breakdown: &meter.Tokens{Input: 7}, Tokens: &n, SessionTokens: &n, Context: &n, Capacity: &n, Limits: []agent.Quota{{Name: "q", ResetsAt: &reset}}}
 		for _, key := range []string{"Z", "A"} {
 			turn := domain.Turn{Key: key, At: a.Anchor(policy.Target{}, 0), Reply: agent.Result{Usage: usage}, Status: domain.Completed}
 			if err := db.SaveTurn(ctx, w, turn); err != nil {
@@ -117,7 +129,10 @@ func TestReadOwnWritesAndRejectInvalidValues(t *testing.T) {
 		}
 		n = 0
 		reset = time.Time{}
+		usage.Breakdown.Input = 99
 		usage.Limits[0].Name = "bad"
+		usage.Limit.Kind = agent.SpendLimit
+		usage.Limit.Windows[0].Name = "bad"
 		return nil
 	})
 	if err != nil {
@@ -129,7 +144,10 @@ func TestReadOwnWritesAndRejectInvalidValues(t *testing.T) {
 			t.Fatal(items, err)
 		}
 		u := items[0].Reply.Usage
-		if *u.Tokens != 7 || *u.Context != 7 || *u.Capacity != 7 || *u.SessionTokens != 7 || u.Limits[0].Name != "q" || u.Limits[0].ResetsAt.Unix() != 600 {
+		if u.Limit == nil || u.Limit.Kind != agent.RateLimit || u.Limit.Windows[0].Name != "first" || u.Limit.Windows[0].ResetsAt.Unix() != 600 {
+			t.Fatal("aliased limit", u.Limit)
+		}
+		if u.Breakdown == nil || u.Breakdown.Input != 7 || *u.Tokens != 7 || *u.Context != 7 || *u.Capacity != 7 || *u.SessionTokens != 7 || u.Limits[0].Name != "q" || u.Limits[0].ResetsAt.Unix() != 600 {
 			t.Fatal("aliased data", u)
 		}
 		p, err := db.Pending(ctx, r)
@@ -140,5 +158,56 @@ func TestReadOwnWritesAndRejectInvalidValues(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+func TestQuotaSnapshotIsolation(t *testing.T) {
+	home := testHome(t)
+	a := openTest(t, home)
+	b := openTest(t, home)
+	ctx := t.Context()
+	now := time.Unix(77, 0).UTC()
+	at := now
+	ok := false
+	n := int64(1)
+	snapshot := domain.QuotaSnapshot{Provider: "codex", Profile: "profile", At: now, Value: agent.Allowance{Windows: []agent.Quota{{Name: "week", ResetsAt: &at}}, Allowed: &ok, Resets: &n}}
+	check := func(db *DB, r tx.ReadOnlyTx) {
+		t.Helper()
+		got, err := db.Quotas(ctx, r)
+		if err != nil || len(got) != 1 {
+			t.Fatal(got, err)
+		}
+		x := got[0]
+		v := x.Value
+		if x.At != now || x.Profile != "profile" || x.Provider != "codex" || *v.Allowed || *v.Resets != 1 || v.Windows[0].Name != "week" || *v.Windows[0].ResetsAt != now {
+			t.Fatal(x)
+		}
+		*v.Allowed = true
+		*v.Resets = 5
+		*v.Windows[0].ResetsAt = time.Time{}
+		v.Windows[0].Name = "changed"
+	}
+	err := a.RunWritable(ctx, func(w tx.WritableTx) error {
+		for _, bad := range []domain.QuotaSnapshot{{}, {Provider: "a", Profile: "p", At: now}, {Provider: "a\x00b", Profile: "c", At: now, Value: snapshot.Value}} {
+			if a.SaveQuota(ctx, w, bad) == nil {
+				t.Fatal("incomplete quota")
+			}
+		}
+		if err := a.SaveQuota(ctx, w, snapshot); err != nil {
+			return err
+		}
+		ok, n, at = true, 8, time.Time{}
+		snapshot.Value.Windows[0].Name = "other"
+		check(a, w)
+		check(a, w)
+		snapshot.At = now.Add(-time.Hour)
+		return a.SaveQuota(ctx, w, snapshot)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, db := range []*DB{a, b} {
+		if err := db.RunReadOnly(ctx, func(r tx.ReadOnlyTx) error { check(db, r); check(db, r); return nil }); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

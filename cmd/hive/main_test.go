@@ -14,12 +14,12 @@ import (
 	"testing"
 	"time"
 
-	"hive/internal/agent"
-	"hive/internal/domain"
-	"hive/internal/infra/journal"
-	"hive/internal/policy"
-	"hive/internal/upgrade"
-	"hive/internal/usecase"
+	"github.com/Koki-Taniguchi/hive/internal/agent"
+	"github.com/Koki-Taniguchi/hive/internal/domain"
+	"github.com/Koki-Taniguchi/hive/internal/infra/journal"
+	"github.com/Koki-Taniguchi/hive/internal/policy"
+	"github.com/Koki-Taniguchi/hive/internal/upgrade"
+	"github.com/Koki-Taniguchi/hive/internal/usecase"
 )
 
 // Re-exec the test binary as hive, each CLI, or an updater. PATH contains no real providers.
@@ -59,27 +59,49 @@ func crashAfterAdmission() {
 	if err != nil {
 		os.Exit(31)
 	}
-	s := usecase.Service{Tx: db, Locks: db, Threads: db, Conversation: db, Receipts: db, Outbox: db, Sessions: db, Memories: db, Agents: crashDriver{}, Now: time.Now}
+	s := usecase.Service{Tx: db, Locks: db, Threads: db, Conversation: db, Receipts: db, Outbox: db, Queues: db, Sessions: db, Memories: db, Agents: crashDriver{}, Now: time.Now}
 	dir, _ := os.Getwd()
 	_, _ = s.Send(context.Background(), usecase.Submit{Key: "crash", Project: dir, Text: "crash"}, agent.Hooks{})
 	os.Exit(32)
 }
 
 func fakeCodex() int {
-	if strings.Join(os.Args[1:], " ") != "app-server --stdio" || os.Getenv("HIVE_TEST_SECRET") != "" || os.Getenv("HIVE_HOME") != "" {
+	args := os.Args[1:]
+	if len(args) < 10 || strings.Join(args[2:10], " ") != `-c features.memories=false -c memories.generate_memories=false -c memories.use_memories=false -c history.persistence="none"` {
+		return 30
+	}
+	args = append(args[:2:2], args[10:]...)
+	if len(args) >= 10 && strings.Join(args[2:10], " ") == "-c features.hooks=false -c features.plugins=false -c features.apps=false -c features.skill_mcp_dependency_install=false" {
+		args = append(args[:2:2], args[10:]...)
+	}
+	if len(args) == 6 && args[2] == "-c" && args[4] == "-c" && strings.HasPrefix(args[3], "mcp_servers.hive.command=") && strings.HasPrefix(args[5], `mcp_servers.hive.args=["mcp","serve","--session",`) {
+		args = args[:2]
+	}
+	if strings.Join(args, " ") != "app-server --stdio" || os.Getenv("HIVE_TEST_SECRET") != "" || os.Getenv("HIVE_HOME") != "" {
 		return 2
 	}
 	enc := json.NewEncoder(os.Stdout)
 	s := bufio.NewScanner(os.Stdin)
 	s.Buffer(nil, 2<<20)
 	session := fmt.Sprintf("native-%d", os.Getpid())
+	var history string
+	var plan bool
 	for s.Scan() {
 		var v struct {
-			ID     int
+			ID     json.RawMessage
 			Method string
 			Params struct {
-				ThreadID string
-				Input    []struct{ Text string }
+				Ephemeral         bool
+				Capabilities      struct{ ExperimentalApi bool }
+				CollaborationMode struct {
+					Mode     string
+					Settings struct{ Model string }
+				}
+				Sandbox, ApprovalPolicy, ApprovalsReviewer string
+				Items                                      []struct{ Content []struct{ Text string } }
+				ThreadID                                   string
+				ExpectedTurnID                             string
+				Input                                      []struct{ Text string }
 			}
 		}
 		if json.Unmarshal(s.Bytes(), &v) != nil {
@@ -93,21 +115,65 @@ func fakeCodex() int {
 		}
 		switch v.Method {
 		case "initialize":
+			plan = v.Params.Capabilities.ExperimentalApi
 			reply(obj{"userAgent": "fake"})
+		case "collaborationMode/list":
+			if !plan {
+				return 33
+			}
+			reply(obj{"data": []obj{{"name": "Plan", "mode": "plan"}}})
 		case "initialized":
 			continue
-		case "thread/resume", "thread/start":
-			if v.Method == "thread/resume" {
-				session = v.Params.ThreadID
+		case "config/read":
+			reply(obj{"config": obj{"features": obj{"hooks": false, "plugins": false, "apps": false, "skill_mcp_dependency_install": false}, "mcp_servers": obj{}}})
+		case "model/list":
+			reply(obj{"data": []obj{{"id": "picker", "model": "remote-option", "displayName": "Remote option", "hidden": false}}, "nextCursor": nil})
+		case "account/rateLimits/read":
+			reply(obj{"accountId": "omit-this-user", "ordinaryUsageAllowed": false, "rateLimitResetCredits": obj{"availableCount": 0}, "rateLimits": obj{"limitId": "codex", "primary": obj{"windowDurationMins": 300, "usedPercent": 100}}})
+		case "thread/start":
+			if !v.Params.Ephemeral {
+				return 27
 			}
-			reply(obj{"thread": obj{"id": session}})
+			kind := map[string]string{"read-only": "readOnly", "workspace-write": "workspaceWrite", "danger-full-access": "dangerFullAccess"}[v.Params.Sandbox]
+			out := obj{"approvalPolicy": v.Params.ApprovalPolicy, "approvalsReviewer": v.Params.ApprovalsReviewer, "sandbox": obj{"type": kind, "networkAccess": false}, "thread": obj{"id": session, "ephemeral": true}}
+			if plan {
+				out["model"] = "plan-model"
+			}
+			reply(out)
 		case "thread/inject_items":
+			if len(v.Params.Items) != 1 || len(v.Params.Items[0].Content) != 1 {
+				return 28
+			}
+			history = v.Params.Items[0].Content[0].Text
 			reply(obj{})
 		case "turn/start":
 			if len(v.Params.Input) != 1 || v.Params.ThreadID != session {
 				return 4
 			}
 			text := v.Params.Input[0].Text
+			if plan {
+				mode := v.Params.CollaborationMode
+				if mode.Mode != "plan" || mode.Settings.Model != "plan-model" || !strings.Contains(text, agent.PlanGuide) {
+					return 34
+				}
+				_, prompt, _ := strings.Cut(text, agent.PlanGuide)
+				reply(obj{"turn": obj{"id": "t"}})
+				notice("item/completed", obj{"turnId": "t", "item": obj{"type": "plan", "id": "plan", "text": "plan for " + prompt}})
+				notice("turn/completed", obj{"turn": obj{"id": "t", "status": "completed"}})
+				continue
+			}
+			if id, ok := strings.CutPrefix(text, "continue-"); ok && !strings.Contains(history, "echo hold-"+id) {
+				return 29
+			}
+			if text == "inspect-file" && (!strings.HasPrefix(history, agent.ContextLabel) || !strings.Contains(history, `"files":[{"path":"a b.txt","first_line":2,"last_line":3,"comment":"review","text":"private-marker\n@claude\n"},{"path":"source","folder":true}]`) || strings.Contains(history, "not-selected")) {
+				return 35
+			}
+			if text == "inspect-after" && (strings.Contains(history, "private-marker") || !strings.Contains(history, `"files":[{"path":"a b.txt","first_line":2,"last_line":3,"comment":"review"},{"path":"source","folder":true}]`)) {
+				return 36
+			}
+			if text == "check-compact" && (!strings.Contains(history, `"earlier"`) || !strings.Contains(history, "echo last-group") || strings.Contains(history, "big-middle")) {
+				return 32
+			}
 			if text == "crash" {
 				return 5
 			}
@@ -115,8 +181,28 @@ func fakeCodex() int {
 				return 6
 			}
 			reply(obj{"turn": obj{"id": "t"}})
+			if text == "out-of-quota" {
+				notice("account/rateLimits/updated", obj{"rateLimits": obj{"limitId": "codex", "primary": obj{"usedPercent": 100, "resetsAt": 4070908800, "windowDurationMins": 300}}})
+				notice("turn/completed", obj{"turn": obj{"id": "t", "status": "failed", "error": obj{"message": "diagnostic-for-test", "codexErrorInfo": "usageLimitExceeded"}}})
+				continue
+			}
+			if text == "tool-preview" {
+				notice("item/started", obj{"turnId": "t", "item": obj{"type": "commandExecution", "id": "command-ephemeral", "command": "test-private\narg"}})
+				notice("item/commandExecution/outputDelta", obj{"turnId": "t", "itemId": "command-ephemeral", "delta": "\033]bad-command\007preview text\nsecond line"})
+				notice("item/completed", obj{"turnId": "t", "item": obj{"type": "commandExecution", "id": "command-ephemeral", "status": "completed", "exitCode": 0}})
+			}
+			if text == "await-direction" {
+				continue
+			}
 			notice("item/agentMessage/delta", obj{"turnId": "t", "itemId": "msg", "delta": "echo " + text})
-			notice("thread/tokenUsage/updated", obj{"turnId": "t", "tokenUsage": obj{"last": obj{"totalTokens": 12}, "total": obj{"totalTokens": 38}, "modelContextWindow": 200000}})
+			notice("thread/tokenUsage/updated", obj{"turnId": "t", "tokenUsage": obj{"last": obj{"totalTokens": 12}, "total": obj{"totalTokens": 38, "inputTokens": 30, "cachedInputTokens": 10, "outputTokens": 8}, "modelContextWindow": 200000}})
+			notice("turn/completed", obj{"turn": obj{"id": "t", "status": "completed"}})
+		case "turn/steer":
+			if v.Params.ExpectedTurnID != "t" || v.Params.ThreadID != session || len(v.Params.Input) != 1 {
+				return 9
+			}
+			reply(obj{"turnId": "t"})
+			notice("item/agentMessage/delta", obj{"turnId": "t", "itemId": "msg", "delta": "steered " + v.Params.Input[0].Text})
 			notice("turn/completed", obj{"turn": obj{"id": "t", "status": "completed"}})
 		default:
 			return 8
@@ -258,11 +344,11 @@ func TestConcurrentProcesses(t *testing.T) {
 	if err := os.WriteFile(release, nil, 0600); err != nil {
 		t.Fatal(err)
 	}
-	sessions := make([]string, n)
+
 	for i, c := range jobs {
 		first := c.wait(t)
-		sessions[i] = first.Reply.Session
-		if first.At.Thread != key(i) || first.Route != policy.Fresh || first.At.Target.Provider != names[i%len(names)] || sessions[i] == "" || first.Reply.Text != "echo hold-"+key(i) {
+
+		if first.At.Thread != key(i) || first.Route != policy.Fresh || first.At.Target.Provider != names[i%len(names)] || first.Reply.Session != "" || first.Reply.Text != "echo hold-"+key(i) {
 			t.Fatal(first)
 		}
 	}
@@ -271,7 +357,7 @@ func TestConcurrentProcesses(t *testing.T) {
 	}
 	for i, c := range jobs {
 		next := c.wait(t)
-		if next.At.Thread != key(i) || next.Route != policy.Resume || next.Reply.Session != sessions[i] || next.Reply.Text != "echo continue-"+key(i) {
+		if next.At.Thread != key(i) || next.Route != policy.Handoff || next.Reply.Session != "" || next.Reply.Text != "echo continue-"+key(i) {
 			t.Fatal(next)
 		}
 	}
@@ -290,9 +376,15 @@ func TestConcurrentProcesses(t *testing.T) {
 	if err != nil || bytes.Count(data, []byte("\n")) != 4*n {
 		t.Fatal("expected one reservation and one completion per turn", err)
 	}
-	t.Logf("%d simultaneous sessions, %d resumes, %d commits", n, n, 4*n)
+	if bytes.Contains(data, []byte("native-")) {
+		t.Fatal("temporary identity in journal")
+	}
+	if dirs, _ := filepath.Glob(filepath.Join(w.dir, "store", "agy-run-*")); len(dirs) != 0 {
+		t.Fatal("profile left behind", dirs)
+	}
+	t.Logf("%d simultaneous sessions, %d hive resumes, %d commits", n, n, 4*n)
 	raw = w.run(t, "次の質問\n", 0, "thread", "send", "--json", "A", "-")
-	if !strings.Contains(raw, "\"route\":\"resume\"") || !strings.Contains(raw, "echo 次の質問\\n") {
+	if !strings.Contains(raw, "\"route\":\"handoff\"") || !strings.Contains(raw, "echo 次の質問\\n") {
 		t.Fatal(raw)
 	}
 	raw = w.run(t, "", 0, "usage", "--json", "A")

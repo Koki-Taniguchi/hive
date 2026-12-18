@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"hive/internal/agent"
+	"github.com/Koki-Taniguchi/hive/internal/agent"
 )
 
 func TestProviderSpecificProfileIsolation(t *testing.T) {
@@ -16,14 +16,14 @@ func TestProviderSpecificProfileIsolation(t *testing.T) {
 		"codex":  {"CODEX_HOME=/c"},
 		"claude": {"CLAUDE_CONFIG_DIR=/cl"},
 		"agy":    {"ANTIGRAVITY_DATA_DIR=/a"},
-		"pi":     {"PI_CODING_AGENT_DIR=/pi", "PI_CODING_AGENT_SESSION_DIR=/p=s"},
+		"pi":     {"PI_CODING_AGENT_DIR=/pi"},
 	}
 	env := append(slices.Clone(base),
 		"HOME",
 		"OPENAI_API_KEY=dummy",
 		"ANTHROPIC_API_KEY=dummy",
-		"PI_CODING_AGENT_DIR_MORE=value",
-		"SHELL=/bin/zsh",
+		"PI_CODING_AGENT_DIR_MORE=value", "PI_CODING_AGENT_SESSION_DIR=/p=s",
+		"SHELL=/bin/zsh", "CLAUDE_CODE_SKIP_PROMPT_HISTORY=0", "CLAUDE_CODE_DISABLE_AUTO_MEMORY=0",
 	)
 	for _, vars := range profiles {
 		env = append(env, vars...)
@@ -41,6 +41,9 @@ func TestProviderSpecificProfileIsolation(t *testing.T) {
 			t.Fatal(name, ref.Target, c.Target, err)
 		}
 		slices.Sort(want)
+		if name == "claude" {
+			want = append(want, "CLAUDE_CODE_SKIP_PROMPT_HISTORY=1", "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1")
+		}
 		if _, err := c.Driver.Run(t.Context(), request(), agent.Hooks{}); !errors.Is(err, io.EOF) || !slices.Equal(want, f.launch.Env) {
 			t.Fatal(name, f.launch.Env, err)
 		}

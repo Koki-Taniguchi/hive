@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"hive/internal/agent"
-	"hive/internal/host"
+	"github.com/Koki-Taniguchi/hive/internal/agent"
+	"github.com/Koki-Taniguchi/hive/internal/host"
 )
 
 // The substitute models only the endpoint's file type and bind/dial.
@@ -162,8 +162,8 @@ func TestEndpointDiscoveryErrors(t *testing.T) {
 	if err := u.serve(t.Context(), dir, db, api); err == nil {
 		t.Fatal("token rename should fail")
 	}
-	if err := os.Remove(path); err != nil {
-		t.Fatal(err)
+	if _, err := os.Lstat(path); !os.IsNotExist(err) {
+		t.Fatal("listener bound before token publication", err)
 	}
 	if err := os.Mkdir(path, 0700); err != nil {
 		t.Fatal(err)
@@ -209,7 +209,10 @@ func TestRemoteDisconnectCases(t *testing.T) {
 				})
 			}
 			r := Remote{dial: func(context.Context) (net.Conn, error) { return a, nil }}
-			_, err := r.Call(ctx, start("x"), host.Events{Confirm: func(context.Context, agent.Approval) bool { t.Fatal("unexpected approval"); return true }})
+			_, err := r.Call(ctx, start("x"), host.Events{Confirm: func(context.Context, agent.Approval) agent.Decision {
+				t.Fatal("unexpected approval")
+				return agent.Decision{Allow: true}
+			}})
 			if err == nil {
 				t.Fatal("no error after disconnect")
 			}

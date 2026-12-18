@@ -1,0 +1,197 @@
+package provider
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+	"time"
+
+	"github.com/Koki-Taniguchi/hive/internal/agent"
+	"github.com/Koki-Taniguchi/hive/internal/models"
+)
+
+var errModelList = errors.New("unexpected model list from provider")
+
+// Only an explicit refresh can run this exchange. Do not bind tools or
+// create a conversation to learn the names available to a picker.
+func (a adapter) readModels(ctx context.Context) ([]models.Option, error) {
+	cfg, err := a.probeLaunch()
+	if err != nil {
+		return nil, err
+	}
+	var read func(Wire) ([]models.Option, error)
+	switch a.binary {
+	case "codex":
+		read = codexModels
+	case "claude":
+		read = claudeModels
+	case "pi":
+		cfg.Args = piArgs(agent.Request{Ephemeral: true})
+		read = piModels
+	case "agy":
+		cfg.Args = []string{"models"}
+		cfg.SingleDocument = true
+		read = agyModels
+	default:
+		return nil, errModelList
+	}
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	var out []models.Option
+	err = a.transport.Exchange(ctx, cfg, func(w Wire) error {
+		var e error
+		out, e = read(w)
+		return e
+	})
+	if err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// The transport bounds bytes, but a short JSON value such as {} can
+// otherwise allocate millions of row structs before validation. encoding/json
+// validates the entire JSON value before calling UnmarshalJSON.
+type modelRows[T any] []T
+
+func (rows *modelRows[T]) UnmarshalJSON(data []byte) error {
+	d := json.NewDecoder(bytes.NewReader(data))
+	if token, err := d.Token(); err != nil || token != json.Delim('[') {
+		return errModelList
+	}
+	result := modelRows[T]{}
+	for d.More() {
+		if len(result) == models.MaxOptions {
+			return errModelList
+		}
+		var row T
+		if err := d.Decode(&row); err != nil {
+			return errModelList
+		}
+		result = append(result, row)
+	}
+	*rows = result
+	return nil
+}
+
+func codexModels(w Wire) ([]models.Option, error) {
+	c := rpc{w: w}
+	if err := initializeCodex(&c, false); err != nil {
+		return nil, err
+	}
+	var out []models.Option
+	seen := make(map[string]bool)
+	params := object{"limit": 100, "includeHidden": false}
+	for {
+		var page struct {
+			Data modelRows[struct {
+				Model, DisplayName string
+				Hidden             bool
+			}]
+			NextCursor string
+		}
+		if err := c.call("model/list", params, &page); err != nil {
+			return nil, err
+		}
+		if page.Data == nil {
+			return nil, errModelList
+		}
+		for _, m := range page.Data {
+			if !m.Hidden {
+				out = append(out, models.Option{ID: m.Model, Label: m.DisplayName})
+			}
+		}
+		if len(out) > models.MaxOptions {
+			return nil, errModelList
+		}
+		cursor := page.NextCursor
+		if cursor == "" {
+			return out, nil
+		}
+		// A broken server may return empty pages or repeat a previous one.
+		if seen[cursor] || len(seen) >= 32 || len(cursor) > 4096 {
+			return nil, errModelList
+		}
+		seen[cursor] = true
+		params["cursor"] = cursor
+	}
+}
+
+func claudeModels(w Wire) ([]models.Option, error) {
+	m, err := claudeProbe(w, "init", "initialize", new(agent.Usage))
+	if err != nil {
+		return nil, err
+	}
+	var data struct {
+		Models modelRows[struct{ Value, DisplayName string }]
+	}
+	if decode(m.Response.Payload, &data) != nil || data.Models == nil {
+		return nil, errModelList
+	}
+	var out []models.Option
+	for _, v := range data.Models {
+		if !strings.EqualFold(v.Value, models.Default) {
+			out = append(out, models.Option{ID: v.Value, Label: v.DisplayName})
+		}
+	}
+	return out, nil
+}
+
+func piModels(w Wire) ([]models.Option, error) {
+	const command = "get_available_models"
+	if err := w.Send(object{"type": command, "id": "models"}); err != nil {
+		return nil, err
+	}
+	var m struct {
+		Type, ID, Command string
+		Success           bool
+		Data              struct {
+			Models modelRows[struct{ Provider, ID, Name string }]
+		}
+	}
+	if err := w.Receive(&m); err != nil {
+		return nil, err
+	}
+	if m.Type != "response" || m.ID != "models" || m.Command != command || !m.Success || m.Data.Models == nil {
+		return nil, errModelList
+	}
+	var out []models.Option
+	for _, v := range m.Data.Models {
+		if v.Provider == "" || strings.Contains(v.Provider, "/") || v.ID == "" {
+			return nil, errModelList
+		}
+		out = append(out, models.Option{ID: v.Provider + "/" + v.ID, Label: v.Name})
+	}
+	return out, nil
+}
+
+// agy models prints the CLI slug and the display name in separate columns.
+// Refuse unfamiliar output rather than adding a diagnostic to the menu.
+func agyModels(w Wire) ([]models.Option, error) {
+	var raw PlainText
+	if err := w.Receive(&raw); err != nil {
+		return nil, err
+	}
+	var out []models.Option
+	for row := range strings.SplitSeq(string(raw), "\n") {
+		line := strings.TrimSpace(row)
+		if line == "" || line == "Available models:" {
+			continue
+		}
+		i := strings.IndexAny(line, " \t")
+		if i < 0 || len(out) == models.MaxOptions {
+			return nil, errModelList
+		}
+		id, label := line[:i], strings.TrimSpace(line[i:])
+		if !strings.Contains(id, "-") || strings.Trim(id, "abcdefghijklmnopqrstuvwxyz0123456789-_.") != "" || !models.ValidID(id) {
+			return nil, errModelList
+		}
+		out = append(out, models.Option{ID: id, Label: label})
+	}
+	return out, nil
+}

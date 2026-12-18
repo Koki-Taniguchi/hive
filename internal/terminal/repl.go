@@ -1,84 +1,78 @@
 package terminal
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"strings"
 
-	"hive/internal/agent"
-	"hive/internal/host"
-	"hive/internal/usecase"
+	"github.com/Koki-Taniguchi/hive/internal/agent"
+	"github.com/Koki-Taniguchi/hive/internal/domain"
+	"github.com/Koki-Taniguchi/hive/internal/host"
+	"github.com/Koki-Taniguchi/hive/internal/policy"
+	"github.com/Koki-Taniguchi/hive/internal/usecase"
 )
 
-const commands = `/new [provider]   新しいスレッド     /threads          一覧
-/open ID          別の会話を開く     /history          履歴を表示
-/provider 名前    次の接続先を変更   /model 名前       次のモデルを変更
-/memory on|off    メモの共有を切替   /memory list      メモを表示
-/usage            使用量を表示       /clear            次回から文脈をリセット
-/bg 本文          常駐中に別送       /stop リクエストID  現在のスレッドで停止
-/quit             終了               //で始めると先頭の / を本文として送信
+const commands = `/resume [ID・名前]   会話を再開（--all で別のプロジェクトを含める）
+/clear              画面を消し、新しい会話を始める
+/compact            これまでの会話を短く引き継ぐ
+/model [モデル名]    CLI とモデルを選択（--refresh で候補を更新）
+/mention パス[#L行]  次の依頼に添付。/mention で一覧と操作を表示
+/permissions        権限モードを確認・変更
+/status             実行状況、作業先、文脈と利用枠
+/usage              トークンと利用枠（--refresh で更新、--all で全会話、--since 7d で7日間の集計）
+/memory             プロジェクトのメモを表示
+/diff [実行ID]       ファイルの変更を確認（--path、--search で絞り込み）
+/fork [本文]         現在の会話から分岐
+/rewind 実行ID       指定ターンまで巻き戻す
+/rename タイトル     会話の名前を変更
+/exit               終了
+/help all           すべての操作を表示
 `
 
-func readLine(ctx context.Context, in *bufio.Reader) (string, error) {
-	type input struct {
-		s   string
-		err error
-	}
-	ch := make(chan input, 1)
-	go func() {
-		var b strings.Builder
-		for {
-			line, more, err := in.ReadLine()
-			if err != nil {
-				ch <- input{err: err}
-				return
-			}
-			if b.Len()+len(line) > 4*120_000 {
-				ch <- input{err: errors.New("input too large")}
-				return
-			}
-			b.Write(line)
-			if !more {
-				ch <- input{s: b.String()}
-				return
-			}
-		}
-	}()
-	select {
-	case <-ctx.Done():
-		return "", ctx.Err()
-	case v := <-ch:
-		return v.s, v.err
-	}
-}
+const moreCommands = `/new [provider]    新しい会話           /threads [状態]  一覧
+/worktree [分岐元] 専用ブランチ         /scratch         一時的な作業先
+/history           すべての履歴         /context         現在の会話履歴
+/search 検索語     会話と本文を検索     /git             Git の状態
+/retitle  /pin  /unpin  /settle  /snooze 30m|reset  /archive  /restore  /undo-state
+/memory on|off|list|undo                /memory auto on|off
+/memory show 名前 | search 検索語 | set 名前 本文 | remove 名前
+/global-memory on|off|list              全体メモの共有・表示
+/bg 本文           常駐中に別送         /stop リクエストID  実行を停止
+/steer リクエストID 本文               実行中に追加指示
+/busy reject|queue|steer                実行中の通常入力の扱いを選択
+/queue             待機列を表示         /queue add 本文  次のターンに登録
+/queue edit リクエストID 本文          /queue cancel リクエストID
+/queue now リクエストID                /queue pause | /queue resume
+// で始めると先頭の / を本文として送信
+`
 
-func (c Client) repl(ctx context.Context, dir string, in *bufio.Reader) error {
-	fmt.Fprintf(c.Out, "hive  %s  /help で操作一覧\n", field(dir))
-	var id, model string
-	provider := "codex"
-	share := false
-	events := host.Events{Confirm: func(ctx context.Context, a agent.Approval) bool {
-		fmt.Fprintf(c.Err, "\n【承認要求 %s】\n%q\n%q\n今回のみ許可するには yes を入力 > ", field(a.Run), a.Action, a.Details)
-		line, err := readLine(ctx, in)
-		return err == nil && line == "yes"
-	}}
+func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
+	fmt.Fprintf(c.Out, "hive  %s  /help で操作一覧\n", field(initial.dir))
+	events := host.Events{
+		Input: func(ctx context.Context, q agent.Question) []string { return c.ask(ctx, in, q) },
+		Confirm: func(ctx context.Context, a agent.Approval) agent.Decision {
+			return c.review(ctx, in, a)
+		}}
+	if initial.resume {
+		opened, err := c.openSelected(ctx, initial.selected)
+		if err != nil {
+			return err
+		}
+		initial.selected = opened
+	}
+	d := newDialogue(initial)
+	if initial.prompt != "" {
+		v, err := c.call(ctx, initial.request(), false, &events)
+		if err != nil {
+			return err
+		}
+		d.applied(host.Send, v)
+	}
 	for ctx.Err() == nil {
-		label := id
-		if label == "" {
-			label = "新規"
-		}
-		choice := provider
-		if model != "" {
-			choice += "/" + model
-		}
-		if share {
-			choice += " +メモ"
-		}
-		fmt.Fprintf(c.Out, "[%s %s] › ", field(label), field(choice))
-		line, err := readLine(ctx, in)
+		fmt.Fprintf(c.Out, "[%s %s] › ", field(d.label()), field(d.choice()))
+		line, err := in.ReadLine(ctx)
 		if errors.Is(err, io.EOF) {
 			return nil
 		}
@@ -95,49 +89,148 @@ func (c Client) repl(ctx context.Context, dir string, in *bufio.Reader) error {
 			return nil
 		case "/help":
 			fmt.Fprint(c.Out, commands)
-			continue
-		case "/new":
-			id, model, share = "", "", false
-			if arg != "" {
-				provider = arg
+			if c.supportsPlan(d.provider) {
+				fmt.Fprintln(c.Out, "/plan [本文]         計画を依頼。/permissions default で作業に戻る")
 			}
+			if arg == "all" {
+				fmt.Fprint(c.Out, moreCommands)
+			}
+			continue
+		case "/clear":
+			if arg != "" {
+				fmt.Fprintln(c.Err, "/clear に引数は不要です")
+				continue
+			}
+			d.clear(initial.skip)
+			clearScreen(c.Out, c.ANSI)
+			continue
+		case "/new", "/worktree", "/scratch":
+			var cfg domain.Settings
+			if cmd != "/scratch" {
+				cfg = c.settings(true)
+			}
+			d.start(cmd, arg, initial.skip, cfg)
 			continue
 		case "/threads":
 			q.Op = host.List
-		case "/open":
-			q.Op, q.Thread = host.Show, arg
-		case "/provider", "/model":
+			q.Query.State = arg
+		case "/search":
 			if arg == "" {
-				fmt.Fprintln(c.Err, "名前を指定してください")
+				fmt.Fprintln(c.Err, "/search 検索語")
 				continue
 			}
-			if cmd == "/provider" {
-				provider, model = arg, ""
-			} else {
-				model = arg
+			q.Op, q.Query.Text = host.List, arg
+		case "/rename", "/retitle", "/pin", "/unpin", "/settle", "/snooze", "/archive", "/restore", "/undo-state":
+			needsValue := cmd == "/rename" || cmd == "/snooze"
+			if d.id == "" || needsValue != (arg != "") {
+				fmt.Fprintln(c.Err, "対象スレッドと引数を確認してください。/help で操作一覧を表示できます")
+				continue
+			}
+			q.Op, q.Thread = host.Organize, d.id
+			q.Edit = usecase.ThreadChange{Action: cmd[1:], Value: arg}
+		case "/resume":
+			t, e := c.resumeDialogue(ctx, d.dir, arg, in)
+			if e != nil {
+				fmt.Fprintln(c.Err, "hive:", Safe(e.Error()))
+				continue
+			}
+			d.resume(t, initial.skip)
+			continue
+		case "/mention":
+			if err := c.mention(ctx, &d, arg); err != nil {
+				fmt.Fprintln(c.Err, "hive:", Safe(err.Error()))
 			}
 			continue
-		case "/history":
-			q.Op, q.Thread = host.Show, id
-		case "/clear":
-			q.Op, q.Thread = host.Clear, id
-		case "/stop":
-			q.Op, q.Thread, q.Key = host.Stop, id, arg
-		case "/usage":
-			q.Op, q.Thread = host.Usage, id
-		case "/memory":
-			switch arg {
-			case "on", "off":
-				share = arg == "on"
+		case "/permissions":
+			c.permissions(d.provider, &d.access, arg)
+			continue
+		case "/model":
+			if err := c.chooseModel(ctx, &d, arg, in); err != nil {
+				return err
+			}
+			continue
+		case "/diff", "/git", "/context", "/fork", "/rewind", "/history", "/stop", "/compact":
+			q, err = d.threadCommand(cmd, arg)
+			if err != nil {
+				fmt.Fprintln(c.Err, err)
 				continue
-			case "list", "":
-				q.Op, q.Project = host.Notes, dir
+			}
+			if q.Op == "" {
+				continue
+			}
+		case "/status":
+			label := d.dir
+			if d.scratch {
+				label = "scratch（未確定）"
+			}
+			fmt.Fprintf(c.Out, "次の送信先  %s  作業プロジェクト  %s\n", field(d.choice()), field(label))
+			c.settingsStatus(d.dir, d.provider, initial.budget, d.scratch)
+			if d.id == "" {
+				q.Op = host.Usage
+			} else {
+				q.Op, q.Thread = host.Status, d.id
+			}
+		case "/busy":
+			switch arg {
+			case "reject", "queue", "steer":
+				d.busy = arg
 			default:
-				fmt.Fprintln(c.Err, "/memory on|off|list")
+				fmt.Fprintln(c.Err, "/busy reject|queue|steer")
+			}
+			continue
+		case "/steer", "/queue":
+			if cmd == "/steer" {
+				q, err = steerCommand(d.id, arg)
+			} else {
+				q, err = queueCommand(d.id, arg)
+			}
+			if err != nil {
+				fmt.Fprintln(c.Err, err)
+				continue
+			}
+		case "/usage":
+			q, _, err = usageRequest(strings.Fields(arg), d.id, true, d.provider)
+			if err != nil {
+				fmt.Fprintln(c.Err, "/usage [--all] [--since 24h|7d|30d|90d] [--model 名前]  /usage --refresh [--provider 名前 | --all]")
+				continue
+			}
+		case "/memory", "/global-memory":
+			scope, enabled := d.dir, &d.share
+			if cmd == "/global-memory" {
+				scope, enabled = domain.GlobalMemory, &d.global
+			}
+			if arg == "on" || arg == "off" {
+				*enabled = arg == "on"
+				if cmd == "/memory" {
+					d.skip = arg == "off"
+				}
+				continue
+			}
+			if d.scratch && cmd == "/memory" {
+				fmt.Fprintln(c.Err, "作業先が決まるまでプロジェクトのメモは操作できません。送信後に /status で確認してください")
+				continue
+			}
+			q, err = noteCommand(scope, arg)
+			if err != nil {
+				fmt.Fprintln(c.Err, err)
 				continue
 			}
 		default:
 			switch {
+			case cmd == "/plan":
+				if !c.supportsPlan(d.provider) {
+					if d.access.next == policy.Bypass {
+						d.access.next = policy.Default
+					}
+					fmt.Fprintln(c.Err, usecase.ErrPlanUnavailable)
+					continue
+				}
+				d.access = permissionChoice{plan: true}
+				fmt.Fprintln(c.Out, "計画のみを依頼します。/permissions default で通常の作業に戻ります。")
+				if arg == "" {
+					continue
+				}
+				line = arg
 			case cmd == "/bg":
 				q.Detach = true
 				line = arg
@@ -147,10 +240,23 @@ func (c Client) repl(ctx context.Context, dir string, in *bufio.Reader) error {
 				fmt.Fprintln(c.Err, "未対応の操作です。/help で一覧を表示できます")
 				continue
 			}
-			q.Op = host.Send
-			q.Submit = usecase.Submit{Thread: id, Key: newID(), Provider: provider, Model: model, IncludeMemory: share, Text: line}
-			if id == "" {
-				q.Submit.Project = dir
+			q, err = c.routeMessage(ctx, d, line, q.Detach)
+			if err != nil {
+				fmt.Fprintln(c.Err, "hive:", Safe(err.Error()))
+				continue
+			}
+		}
+		if q.Op == host.Steer && d.access.plan {
+			if err := c.checkPlanSteer(ctx, q); err != nil {
+				fmt.Fprintln(c.Err, err)
+				continue
+			}
+		}
+		switch q.Op {
+		case host.Send, host.Enqueue, host.Steer:
+			if err := d.prepareSubmission(&q, submissionOptions{key: newID(), directFork: cmd == "/fork", budget: initial.budget, mcp: initial.mcp, configured: c.Settings != nil}); err != nil {
+				fmt.Fprintln(c.Err, err)
+				continue
 			}
 		}
 		r, err := c.call(ctx, q, false, &events)
@@ -158,16 +264,16 @@ func (c Client) repl(ctx context.Context, dir string, in *bufio.Reader) error {
 			fmt.Fprintln(c.Err, "hive:", Safe(err.Error()))
 			continue
 		}
-		if r.Timeline != nil && cmd == "/open" {
-			t := r.Timeline.Thread
-			id, dir, provider, model, share = t.ID, t.Project, t.Target.Provider, t.Target.Model, false
+		d.applied(q.Op, r)
+		if q.Op == host.Status {
+			if _, e := c.call(ctx, host.Request{Op: host.Usage, Thread: d.id}, false, nil); e != nil {
+				fmt.Fprintln(c.Err, "hive:", Safe(e.Error()))
+			}
 		}
-		if r.Accepted != nil {
-			id = r.Accepted.Thread
-		}
-		if r.Outcome != nil {
-			t := r.Outcome.Turn
-			id, provider, model = t.At.Thread, t.At.Target.Provider, t.At.Target.Model
+		if r.Accepted != nil && d.scratch {
+			if v, err := c.API.Call(ctx, host.Request{Op: host.Status, Thread: d.id}, host.Events{}); err == nil {
+				d.observeWorkspace(v.Status)
+			}
 		}
 	}
 	return ctx.Err()

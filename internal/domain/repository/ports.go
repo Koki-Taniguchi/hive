@@ -5,9 +5,10 @@ package repository
 import (
 	"context"
 
-	"hive/internal/domain"
-	"hive/internal/domain/tx"
-	"hive/internal/policy"
+	"github.com/Koki-Taniguchi/hive/internal/domain"
+	"github.com/Koki-Taniguchi/hive/internal/domain/tx"
+	"github.com/Koki-Taniguchi/hive/internal/policy"
+	"github.com/Koki-Taniguchi/hive/internal/queue"
 )
 
 type Threads interface {
@@ -39,7 +40,22 @@ type Outbox interface {
 	Retire(context.Context, tx.WritableTx, domain.Effect) error
 }
 
+type Quotas interface {
+	Quotas(context.Context, tx.ReadOnlyTx) ([]domain.QuotaSnapshot, error)
+	SaveQuota(context.Context, tx.WritableTx, domain.QuotaSnapshot) error
+}
+
 type Memories interface {
 	Memory(context.Context, tx.ReadOnlyTx, string) (domain.Memory, error)
 	SaveMemory(context.Context, tx.WritableTx, domain.Memory) error
+}
+
+// Queues separates ordering metadata from prompt bodies. Both are changed
+// within the same transaction as admission or cancellation.
+type Queues interface {
+	Queue(context.Context, tx.ReadOnlyTx, string) (queue.State, error)
+	Queued(context.Context, tx.ReadOnlyTx, string) (domain.Submission, bool, error)
+	SaveQueue(context.Context, tx.WritableTx, string, queue.State) error
+	SaveQueued(context.Context, tx.WritableTx, domain.Submission) error
+	RemoveQueued(context.Context, tx.WritableTx, domain.Effect) error
 }

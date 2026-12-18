@@ -2,15 +2,14 @@ package provider
 
 import (
 	"context"
+	"embed"
 	"encoding/json"
 	"io"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
-	"hive/internal/agent"
+	"github.com/Koki-Taniguchi/hive/internal/agent"
 )
 
 // A replay runs the public registry/driver path without spawning an installed
@@ -20,10 +19,12 @@ type replay struct {
 	sent   []object
 	launch Launch
 	calls  int
+	ended  bool
 }
 
 func (f *replay) Exchange(_ context.Context, l Launch, fn func(Wire) error) error {
 	f.calls++
+	f.ended = false
 	f.launch = l
 	return fn(f)
 }
@@ -39,7 +40,16 @@ func (f *replay) Send(msg any) error {
 	f.sent = append(f.sent, decoded)
 	return nil
 }
-func (f *replay) Receive(msg any) error { return f.in.Decode(msg) }
+func (f *replay) Receive(msg any) error {
+	// A read error ends the stream. Reject a second attempt at the
+	// protocol boundary instead of spinning until the process times out.
+	if f.ended {
+		panic("provider read past the end of its response stream")
+	}
+	err := f.in.Decode(msg)
+	f.ended = err != nil
+	return err
+}
 func (f *replay) run(t *testing.T, name string, r agent.Request, h agent.Hooks) (agent.Result, error) {
 	t.Helper()
 	reg := New(f, []string{
@@ -49,6 +59,8 @@ func (f *replay) run(t *testing.T, name string, r agent.Request, h agent.Hooks) 
 		"OPENAI_API_KEY=dummy",
 		"ANTHROPIC_API_KEY=dummy",
 	})
+	// These recordings include pre-existing sessions and explicit resume calls.
+	recordedSessions(reg)
 	conn, err := reg.Resolve(name, r.Model)
 	if err != nil {
 		t.Fatal(err)
@@ -56,9 +68,21 @@ func (f *replay) run(t *testing.T, name string, r agent.Request, h agent.Hooks) 
 	return conn.Driver.Run(t.Context(), r, h)
 }
 
+// Production registries cannot opt into native session persistence. Keep
+// playback of pre-existing recordings confined to synthetic transports.
+func recordedSessions(reg *Registry) {
+	for name, adapter := range reg.adapters {
+		adapter.ephemeral = false
+		reg.adapters[name] = adapter
+	}
+}
+
 func request() agent.Request {
 	return agent.Request{Key: "request", Dir: "/workspace", Prompt: "offline probe"}
 }
+
+//go:embed testdata/*.jsonl
+var recordings embed.FS
 
 func TestRecordedCLI(t *testing.T) {
 	for _, tt := range []struct {
@@ -73,7 +97,7 @@ func TestRecordedCLI(t *testing.T) {
 		{"pi", "pi-1.10.0", "rejected prompt", []string{"get_state", "prompt"}, "PI_CODING_AGENT_DIR=/pi"},
 	} {
 		t.Run(tt.file, func(t *testing.T) {
-			input, err := os.Open(filepath.Join("testdata", tt.file+".jsonl"))
+			input, err := recordings.Open("testdata/" + tt.file + ".jsonl")
 			if err != nil {
 				t.Fatal(err)
 			}

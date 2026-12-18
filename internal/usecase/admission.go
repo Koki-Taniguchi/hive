@@ -2,26 +2,36 @@ package usecase
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
+	"fmt"
 
-	"hive/internal/agent"
-	"hive/internal/domain"
-	"hive/internal/domain/tx"
-	"hive/internal/history"
-	"hive/internal/policy"
+	"github.com/Koki-Taniguchi/hive/internal/agent"
+	"github.com/Koki-Taniguchi/hive/internal/catalog"
+	"github.com/Koki-Taniguchi/hive/internal/domain"
+	"github.com/Koki-Taniguchi/hive/internal/domain/tx"
+	"github.com/Koki-Taniguchi/hive/internal/history"
+	"github.com/Koki-Taniguchi/hive/internal/mention"
+	"github.com/Koki-Taniguchi/hive/internal/policy"
 )
 
 // dispatch contains values read at one snapshot. It never contains a live
 // transaction, cursor or reference into a repository's mutable state.
 type dispatch struct {
-	receipt    domain.Receipt
-	before     domain.Thread
-	connection agent.Connection
-	request    agent.Request
-	outcome    Outcome
-	notes      map[string]string
-	past       []domain.Turn
-	window     int
+	settings        domain.Settings
+	settingsWarning bool
+	selectUpstreams agent.SelectUpstreams
+	origin          domain.Effect
+	parent          domain.Thread
+	receipt         domain.Receipt
+	server          string
+	before          domain.Thread
+	connection      agent.Connection
+	request         agent.Request
+	outcome         Outcome
+	notes, global   map[string]string
+	past            []domain.Turn
+	window          int
 }
 
 func (s *Service) admit(ctx context.Context, r tx.ReadOnlyTx, want domain.Receipt, busy bool) (Outcome, error) {
@@ -39,7 +49,7 @@ func (s *Service) admit(ctx context.Context, r tx.ReadOnlyTx, want domain.Receip
 		if err != nil {
 			return Outcome{}, err
 		}
-		if !ok || x.At.Thread != want.Thread {
+		if !ok || !x.MatchesRequest(want.Thread, want.Key) {
 			return Outcome{}, errors.New("receipt has no matching turn")
 		}
 		return Outcome{Turn: x, Replayed: true}, nil
@@ -62,69 +72,186 @@ func (s *Service) prepare(ctx context.Context, r tx.ReadOnlyTx, c Submit, held b
 		if ok {
 			return domain.ErrConflict
 		}
-		thread = domain.Thread{ID: id, Project: c.Project, Epoch: 1}
+		thread = domain.Thread{ID: id, Project: c.Project, Epoch: 1, Title: catalog.Title(c.Text)}
+		if c.Parent != "" {
+			if d.origin.Key != "" {
+				d.parent, err = childWorkspace(ctx, r, s.Threads, &thread, c, d.origin)
+			} else {
+				d.parent, err = s.inherit(ctx, r, &thread, c)
+			}
+			if err != nil {
+				return err
+			}
+		}
+		if err := s.planWorkspace(&thread, c); err != nil {
+			return err
+		}
 	} else if !ok {
 		return domain.ErrMissing
+	}
+	if thread.Layout.Section == catalog.Archived {
+		return catalog.ErrArchived
 	}
 	if thread.Active != "" {
 		return domain.ErrBusy
 	}
+	if !c.Files.Matches(thread.Dir()) {
+		return mention.ErrDirectory
+	}
 	d.before = thread
-	conn, err := s.resolve(thread, c.Provider, c.Model)
+	options, err := s.selectRun(thread, c, d.settings, d.server != "")
 	if err != nil {
 		return err
 	}
+	conn, mode, plan := options.connection, options.mode, options.plan
 	d.connection = conn
 	var notes domain.Memory
-	if c.IncludeMemory {
+	if !c.SkipMemory {
 		notes, err = s.Memories.Memory(ctx, r, thread.Project)
 		if err != nil {
 			return err
 		}
 	}
+	var auto uint64
+	if !c.IncludeMemory {
+		auto = notes.AutoSince
+		if auto == 0 {
+			notes = domain.Memory{}
+		}
+	}
 	at := thread.Anchor(conn.Target, notes.Revision)
-	prev, err := s.Sessions.Session(ctx, r, id, conn.Target)
-	if err != nil {
-		return err
+	at.Permission = mode
+	tools := c.selectTools(thread, auto, plan, d.selectUpstreams)
+	at.Tools = tools.access
+	if c.IncludeGlobal {
+		all, err := s.Memories.Memory(ctx, r, domain.GlobalMemory)
+		if err != nil {
+			return err
+		}
+		at.GlobalMemory, d.global = all.Revision, all.Notes
 	}
-	if prev.At.Target == conn.Target {
-		d.window = prev.Window
+	var prev policy.Session
+	// Never consult a native checkpoint when restoring a temporary turn.
+	// This also covers threads created before temporary sessions became standard.
+	if conn.Resumable {
+		prev, err = s.Sessions.Session(ctx, r, id, conn.Target)
+		if err != nil {
+			return err
+		}
 	}
-	room := d.window == 0 || prev.Used <= history.Available(d.window)-len(c.Text)
-	route := policy.Select(at, prev, conn.Resumable && !c.ForceHandoff && room)
-	d.outcome.Turn = domain.Turn{Key: c.Key, At: at, Route: route, Prompt: c.Text, Status: domain.Running}
-	d.request = agent.Request{Key: c.Key, Dir: thread.Project, Model: conn.Target.Model, Prompt: c.Text}
+	route, window := c.selectRoute(at, prev, conn.Resumable, thread.CompactedThrough != "")
+	d.window = window
+	d.outcome.Turn = domain.Turn{Plan: plan, Queued: d.server != "", Key: c.Key, At: at, Route: route, Prompt: c.Text, Status: domain.Running, ToolWarning: tools.warning}
+	d.request = agent.Request{Plan: plan, Permission: mode, Ephemeral: !conn.Resumable, Upstreams: tools.upstreams, Key: c.Key, Dir: thread.Dir(), Model: conn.Target.Model, Prompt: c.Text}
 	if route == policy.Resume {
 		d.request.ResumeID = prev.ID
 		return nil
 	}
 	d.notes = notes.Notes
 	if route == policy.Handoff {
-		d.past, err = s.Conversation.History(ctx, r, id)
+		d.past, err = s.contextTurns(ctx, r, thread)
 	}
 	return err
+}
+
+// The last capacity applies only to the same CLI, profile and model.
+// A fork with no own turns still has inherited history.
+func (c Submit) selectRoute(at policy.Anchor, prev policy.Session, resumable, compacted bool) (policy.Route, int) {
+	var window int
+	if prev.At.Target == at.Target {
+		window = prev.Window
+	}
+	room := window == 0 || prev.Used <= history.Available(window)-len(c.Text)
+	route := policy.Select(at, prev, resumable && !compacted && !c.ForceHandoff && room)
+	if route == policy.Fresh && at.Prefix != "" {
+		route = policy.Handoff
+	}
+	return route, window
 }
 
 // Selecting, escaping and measuring a long history must not block unrelated
 // transactions. Drop the large working set before calling the provider.
 func (d *dispatch) buildContext(c Submit) error {
+	defer func() {
+		d.notes, d.global, d.past = nil, nil, nil
+	}()
+	if d.outcome.Turn.At.Tools.Enabled {
+		g := agent.Grant{Run: c.Key, Secret: rand.Text()}
+		d.request.Grant = g
+		d.outcome.Turn.GrantHash = grantHash(g)
+	}
+	if d.outcome.Turn.At.Tools.Write {
+		d.request.Prompt = agent.MemoryGuide + d.request.Prompt
+	}
+	if names := d.outcome.Turn.At.Tools.Targets; names != "" {
+		d.request.Prompt = fmt.Sprintf(agent.DelegationGuide, names) + d.request.Prompt
+	}
+	user, project := d.settings.Instructions(d.before.Project)
+	d.outcome.Turn.UserInstructions, d.outcome.Turn.ProjectInstructions = user != "", project != ""
+	d.outcome.Turn.SettingsWarning = d.settingsWarning
+	if d.request.Plan {
+		d.request.Prompt = agent.PlanGuide + d.request.Prompt
+	}
+	d.request.Prompt = agent.WithInstructions(d.request.Prompt, user, project)
 	if d.request.ResumeID != "" {
 		return nil
 	}
 	var exchanges []history.Exchange
 	for _, v := range d.past {
-		if v.At.Epoch == d.before.Epoch {
-			exchanges = append(exchanges, history.Exchange{User: v.Prompt, Assistant: v.Reply.Text, Outcome: string(v.Status)})
+		// The latest reported capacity for this model still applies without
+		// a reusable session. Occupancy does not carry across requests.
+		if window := v.Reply.Usage.Window(); d.request.Ephemeral && v.At.Target == d.connection.Target && window != 0 {
+			d.window = window
+		}
+		item := history.Exchange{Files: v.Files, Activity: v.Reply.Activity.Summary(), Imported: v.Route == policy.Imported, User: v.Prompt, Assistant: v.Reply.Text, Outcome: string(v.Status)}
+		for _, extra := range v.Steers {
+			if extra.Delivery == agent.Accepted || extra.Delivery == agent.Queued {
+				item.Steers = append(item.Steers, history.Instruction{Text: extra.Text, Delivery: string(extra.Delivery)})
+			}
+		}
+		exchanges = append(exchanges, item)
+	}
+	if c.HistoryBudget == 0 {
+		c.HistoryBudget = d.settings.Choose(d.before.Project, d.connection.Target.Provider).HistoryBudget
+	}
+	d.outcome.Turn.Files = c.Files.References()
+	in := history.Input{Files: c.Files, Prompt: d.request.Prompt, Turns: exchanges, Notes: d.notes, Global: d.global, Window: d.window, Limit: c.HistoryBudget, Automatic: d.outcome.Turn.At.Tools.AutoSince != 0}
+	if key := d.before.CompactedThrough; key != "" {
+		in.Compacted = indexOf(d.past, key) + 1
+		if in.Compacted == 0 {
+			return domain.ErrStale
 		}
 	}
-	var err error
-	d.request.Context, d.outcome.Turn.Omitted, err = history.Build(c.Text, exchanges, d.notes, d.window, c.HistoryBudget)
-	d.notes = nil
-	d.past = nil
+	handoff, err := in.Prepare()
+	d.outcome.Turn.Compacted = in.Compacted
+	d.outcome.Turn.DeferredNotes = handoff.DeferredNotes
+	d.request.Context = handoff.Context
+	d.outcome.Turn.Omitted, d.outcome.Turn.Excerpt = handoff.Omitted, handoff.Excerpt
 	return err
 }
 
+var ErrProviderDisabled = errors.New("このプロジェクトでは指定の CLI が無効です。userdata/settings.json を確認してください")
+
 var ErrChanged = errors.New("thread or notes changed while preparing the turn, retry with current state")
+
+// A fork can use an immutable point of a live thread. A delegate can
+// only start while the exact parent invocation is still running.
+func (d *dispatch) recheckParent(ctx context.Context, r tx.ReadOnlyTx, src threadReader) error {
+	if d.parent.ID == "" {
+		return nil
+	}
+	now, ok, err := src.Thread(ctx, r, d.parent.ID)
+	if err != nil {
+		return err
+	}
+	if !ok || now.ID != d.parent.ID || now.Project != d.parent.Project || now.Epoch != d.parent.Epoch || now.Layout.Section == catalog.Archived {
+		return ErrChanged
+	}
+	if d.origin.Key != "" && now.Active != d.origin.Key {
+		return ErrChanged
+	}
+	return nil
+}
 
 func (s *Service) submit(ctx context.Context, w tx.WritableTx, c Submit, d *dispatch) error {
 	id := d.receipt.Thread
@@ -150,9 +277,12 @@ func (s *Service) submit(ctx context.Context, w tx.WritableTx, c Submit, d *disp
 	if exists != (c.Thread != "") || (exists && current != d.before) {
 		return ErrChanged
 	}
+	if err := d.recheckParent(ctx, w, s.Threads); err != nil {
+		return err
+	}
 	turn := d.outcome.Turn
 	thread := d.before
-	if c.IncludeMemory {
+	if c.IncludeMemory || turn.At.Tools.AutoSince != 0 {
 		memory, err := s.Memories.Memory(ctx, w, thread.Project)
 		if err != nil {
 			return err
@@ -161,9 +291,25 @@ func (s *Service) submit(ctx context.Context, w tx.WritableTx, c Submit, d *disp
 			return ErrChanged
 		}
 	}
+	if c.IncludeGlobal {
+		all, err := s.Memories.Memory(ctx, w, domain.GlobalMemory)
+		if err != nil {
+			return err
+		}
+		if all.Revision != turn.At.GlobalMemory {
+			return ErrChanged
+		}
+	}
+	if err := s.claim(ctx, w, c, d.server); err != nil {
+		return err
+	}
 	turn.Started = s.Now().UTC()
 	thread.Target = d.connection.Target
+	thread.Permission = turn.At.Permission
+	thread.Plan = turn.Plan
+	thread.Layout = thread.Layout.Wake()
 	thread.Updated = turn.Started
+	thread.LimitedBy = ""
 	thread.Active = c.Key
 	thread.Head++
 	if err := s.Threads.SaveThread(ctx, w, thread); err != nil {

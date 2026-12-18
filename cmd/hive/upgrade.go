@@ -10,10 +10,10 @@ import (
 	"path/filepath"
 	"strings"
 
-	"hive/internal/infra/journal"
-	"hive/internal/infra/updater"
-	"hive/internal/terminal"
-	"hive/internal/upgrade"
+	"github.com/Koki-Taniguchi/hive/internal/infra/journal"
+	"github.com/Koki-Taniguchi/hive/internal/infra/updater"
+	"github.com/Koki-Taniguchi/hive/internal/terminal"
+	"github.com/Koki-Taniguchi/hive/internal/upgrade"
 )
 
 const upgradeHelp = `hive upgrade [--dry-run] [--json] [claude codex agy pi ...]

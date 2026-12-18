@@ -1,4 +1,4 @@
-// Package history selects whole turns in chronological order for a handoff.
+// Package history selects whole turns and explicitly marked excerpts for handoff.
 // It does not invoke a model. One byte costs one token in this conservative
 // estimate; the current prompt is never shortened.
 package history
@@ -6,23 +6,38 @@ package history
 import (
 	"encoding/json"
 	"errors"
-	"sort"
+
+	"github.com/Koki-Taniguchi/hive/internal/activity"
+	"github.com/Koki-Taniguchi/hive/internal/mention"
 )
 
 const (
+	MinBytes      = 1_024
 	DefaultCap    = 16_000
 	MaxBytes      = 64_000
 	DefaultWindow = 128_000
 )
 
 type Exchange struct {
-	User      string `json:"user"`
-	Assistant string `json:"assistant,omitempty"`
-	Outcome   string `json:"outcome"`
+	Activity  *activity.Summary   `json:"activity,omitempty"`
+	Imported  bool                `json:"imported,omitempty"`
+	User      string              `json:"user"`
+	Assistant string              `json:"assistant,omitempty"`
+	Outcome   string              `json:"outcome"`
+	Steers    []Instruction       `json:"steers,omitempty"`
+	Files     []mention.Reference `json:"files,omitempty"`
+}
+
+type Instruction struct {
+	Text     string `json:"text"`
+	Delivery string `json:"delivery"`
 }
 
 type Snapshot struct {
+	Index   *NoteIndex        `json:"project_note_index,omitempty"`
+	Excerpt *Excerpt          `json:"excerpt,omitempty"`
 	Memory  map[string]string `json:"project_notes,omitempty"`
+	Global  map[string]string `json:"global_notes,omitempty"`
 	First   *Exchange         `json:"first,omitempty"`
 	Opening string            `json:"first_request_only,omitempty"`
 	Recent  []Exchange        `json:"recent,omitempty"`
@@ -40,70 +55,38 @@ func Available(window int) int {
 // Build uses the original request and recent exchanges. The independent byte
 // ceiling applies to the serialized context, including JSON escaping.
 func Build(prompt string, turns []Exchange, notes map[string]string, window, limit int) (string, int, error) {
-	if len(turns) == 0 && len(notes) == 0 {
-		return "", 0, nil
+	return BuildWithMemory(prompt, turns, notes, nil, window, limit)
+}
+
+// BuildWithMemory selects complete exchanges, keeping the two opt-in scopes separate.
+func BuildWithMemory(prompt string, turns []Exchange, notes, global map[string]string, window, limit int) (string, int, error) {
+	p, err := whole(turns, Snapshot{Memory: notes, Global: global}, budgetFor(prompt, window, limit))
+	return p.Context, p.Omitted, err
+}
+
+type plan struct {
+	Context       string
+	Omitted       int
+	missingLatest bool
+}
+
+func (s Snapshot) encode() []byte {
+	data, _ := json.Marshal(s)
+	return data
+}
+
+// Establish the mandatory envelope before considering optional history.
+func whole(turns []Exchange, selection Snapshot, budget int) (plan, error) {
+	if len(turns) == 0 && len(selection.Memory) == 0 && len(selection.Global) == 0 && selection.Index == nil {
+		return plan{}, nil
 	}
-	if window <= 0 {
-		window = DefaultWindow
-	}
-	if limit == 0 {
-		limit = DefaultCap
-	}
-	room := Available(window) - len(prompt)
-	// Reserve room for the label delimiting the portable context.
-	budget := min(limit, MaxBytes, room-256)
-	selection := Snapshot{Memory: notes, Omitted: len(turns)}
-	encode := func() []byte {
-		data, _ := json.Marshal(selection)
-		return data
-	}
-	data := encode()
+	selection.Omitted = len(turns)
+	data := selection.encode()
 	if len(data) > budget {
-		return "", 0, ErrBudget
+		return plan{}, ErrBudget
 	}
 	if len(turns) == 0 {
-		return string(data), 0, nil
+		return plan{Context: string(data)}, nil
 	}
-	// A request-only opening still counts as one omitted exchange. Keeping
-	// the distinction explicit avoids claiming a handoff was lossless.
-	if len(turns[0].User) <= budget {
-		selection.Opening = turns[0].User
-		if len(encode()) > budget {
-			selection.Opening = ""
-		}
-	}
-	// Sum encoded sizes to bound the search without ever encoding all past
-	// turns. The final test includes field names, note escaping and counters.
-	start := len(turns)
-	remaining := budget
-	for start > 1 {
-		x := turns[start-1]
-		if len(x.User)+len(x.Assistant) > remaining {
-			break
-		}
-		item, _ := json.Marshal(x)
-		remaining -= len(item)
-		if remaining < 0 {
-			break
-		}
-		start--
-	}
-	pack := func(pos int) []byte {
-		selection.Recent = turns[pos:]
-		selection.Omitted = pos
-		return encode()
-	}
-	start += sort.Search(len(turns)-start, func(n int) bool {
-		return len(pack(start+n)) <= budget
-	})
-	data = pack(start)
-	if len(turns[0].User)+len(turns[0].Assistant) <= budget {
-		selection.Opening = ""
-		selection.First = &turns[0]
-		selection.Omitted--
-		if full := encode(); len(full) <= budget {
-			return string(full), start - 1, nil
-		}
-	}
-	return string(data), start, nil
+	return selectWindow(turns, selection, data, budget), nil
 }

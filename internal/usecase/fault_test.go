@@ -7,31 +7,63 @@ import (
 	"strings"
 	"testing"
 
-	"hive/internal/agent"
-	"hive/internal/domain"
-	"hive/internal/domain/tx"
-	"hive/internal/infra/journal"
-	"hive/internal/policy"
-	"hive/internal/usecase"
+	"github.com/Koki-Taniguchi/hive/internal/agent"
+	"github.com/Koki-Taniguchi/hive/internal/domain"
+	"github.com/Koki-Taniguchi/hive/internal/domain/repository"
+	"github.com/Koki-Taniguchi/hive/internal/domain/tx"
+	"github.com/Koki-Taniguchi/hive/internal/policy"
+	"github.com/Koki-Taniguchi/hive/internal/teststore"
+	"github.com/Koki-Taniguchi/hive/internal/usecase"
 )
 
-// Faults belong to repository contracts. Keep transaction, rollback and file
-// locking real so a missed error check is visible after reopening.
+// A read transaction can fail after the repository returned a complete
+// record (for example if the request was canceled at the boundary).
+type failedRead struct {
+	tx.Runner
+	failed bool
+}
+
+func (f *failedRead) RunReadOnly(ctx context.Context, fn func(tx.ReadOnlyTx) error) error {
+	if err := f.Runner.RunReadOnly(ctx, fn); err != nil {
+		return err
+	}
+	if f.failed {
+		return nil
+	}
+	f.failed = true
+	return errStorage
+}
+
+// Override just one read. The rest of the transaction keeps its real
+// behavior, including rollback and the independent write checks.
+type turnSnapshot struct {
+	repository.Conversation
+	turn  domain.Turn
+	found bool
+}
+
+func (r turnSnapshot) Turn(context.Context, tx.ReadOnlyTx, string) (domain.Turn, bool, error) {
+	return r.turn, r.found, nil
+}
+
+// Inject errors at a port. Both backends retain their own commit and rollback logic.
 type faultStore struct {
-	*journal.DB
+	teststore.DB
 	method string
 	count  int
 }
 
 func inject(s *usecase.Service, method string, n int) *usecase.Service {
 	v := *s
-	f := &faultStore{DB: s.Tx.(*journal.DB), method: method, count: n}
+	f := &faultStore{DB: s.Tx.(teststore.DB), method: method, count: n}
 	v.Threads = f
 	v.Conversation = f
 	v.Sessions = f
 	v.Receipts = f
 	v.Memories = f
+	v.Quotas = f
 	v.Outbox = f
+	v.Queues = f
 	v.Locks = f
 	return &v
 }
@@ -47,6 +79,12 @@ func (f *faultStore) TryThreadLock(ctx context.Context, id string) (func(), bool
 		return nil, false, errStorage
 	}
 	return f.DB.TryThreadLock(ctx, id)
+}
+func (f *faultStore) TryWorkspace(ctx context.Context, dir string, exclusive bool) (func(), bool, error) {
+	if f.fail("workspace") {
+		return nil, false, errStorage
+	}
+	return f.DB.TryWorkspace(ctx, dir, exclusive)
 }
 func (f *faultStore) TryUseProvider(ctx context.Context, id string) (func(), bool, error) {
 	if f.fail("use") {
@@ -68,6 +106,9 @@ func (f *faultStore) Thread(ctx context.Context, r tx.ReadOnlyTx, k string) (dom
 		return domain.Thread{}, false, errStorage
 	}
 	x, ok, err := f.DB.Thread(ctx, r, k)
+	if f.fail("missingThread") {
+		return x, false, err
+	}
 	if f.fail("stale") {
 		x.Head++
 	}
@@ -149,7 +190,7 @@ func (f *faultStore) InsertReceipt(ctx context.Context, w tx.WritableTx, v domai
 func TestAdmissionAbortsOnRepositoryFailure(t *testing.T) {
 	ctx := t.Context()
 	calls := 0
-	s := open(t, t.TempDir(), func(context.Context, agent.Request, agent.Hooks) (agent.Result, error) {
+	s := open(t, newStore(t), func(context.Context, agent.Request, agent.Hooks) (agent.Result, error) {
 		calls++
 		return agent.Result{Session: "s"}, nil
 	})
@@ -193,15 +234,17 @@ func TestCompletionErrorsPreserveReservation(t *testing.T) {
 		at   int
 		want error
 	}{
-		{"thread", 3, errStorage}, {"stale", 3, domain.ErrStale}, {"saveThread", 2, errStorage}, {"saveTurn", 2, errStorage}, {"retire", 1, errStorage},
+		{"thread", 3, errStorage}, {"stale", 3, domain.ErrStale}, {"missingThread", 3, domain.ErrStale}, {"saveThread", 2, errStorage}, {"saveTurn", 2, errStorage}, {"retire", 1, errStorage},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var calls int
-			s := open(t, t.TempDir(), func(context.Context, agent.Request, agent.Hooks) (agent.Result, error) {
+			s := open(t, newStore(t), func(context.Context, agent.Request, agent.Hooks) (agent.Result, error) {
 				calls++
 				return agent.Result{Session: "s", Text: "finished"}, nil
 			})
-			if _, err := inject(s, tc.name, tc.at).Send(ctx, first("id"), agent.Hooks{}); !errors.Is(err, tc.want) {
+			// The diagnostic must retain the request ID even if the final
+			// transaction failed before it could construct a completion.
+			if _, err := inject(s, tc.name, tc.at).Send(ctx, first("id"), agent.Hooks{}); !errors.Is(err, tc.want) || !strings.Contains(err.Error(), "turn id;") {
 				t.Fatal(err)
 			}
 			line, err := s.Show(ctx, "id")
@@ -235,7 +278,7 @@ func TestCompletionErrorsPreserveReservation(t *testing.T) {
 
 func TestQueryAndEditErrors(t *testing.T) {
 	ctx := t.Context()
-	s := open(t, t.TempDir(), func(context.Context, agent.Request, agent.Hooks) (agent.Result, error) { return agent.Result{}, nil })
+	s := open(t, newStore(t), func(context.Context, agent.Request, agent.Hooks) (agent.Result, error) { return agent.Result{}, nil })
 	send(t, s, first("id"))
 	for _, name := range []string{"threads", "history"} {
 		if _, err := inject(s, name, 1).Usage(ctx, ""); !errors.Is(err, errStorage) {

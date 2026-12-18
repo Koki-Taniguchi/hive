@@ -10,25 +10,42 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"sync"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
-	"hive/internal/provider"
+	"github.com/Koki-Taniguchi/hive/internal/agent"
+	"github.com/Koki-Taniguchi/hive/internal/provider"
 )
 
 const maxFrame = 8 << 20
 
 type Lines struct {
+	sendMu  sync.Mutex
 	scanner *bufio.Scanner
 	enc     *json.Encoder
+	writer  io.Writer
 }
 
 func NewLines(r io.Reader, w io.Writer) *Lines {
 	s := bufio.NewScanner(r)
 	s.Buffer(make([]byte, 4096), maxFrame)
-	return &Lines{scanner: s, enc: json.NewEncoder(w)}
+	return &Lines{scanner: s, enc: json.NewEncoder(w), writer: w}
 }
-func (l *Lines) Send(v any) error { return l.enc.Encode(v) }
+
+// A live steering request can overlap a reply to a provider approval. Keep
+// each JSON line intact, and bound blocked writes to a stalled child pipe.
+func (l *Lines) Send(v any) error {
+	l.sendMu.Lock()
+	defer l.sendMu.Unlock()
+	if pipe, ok := l.writer.(interface{ SetWriteDeadline(time.Time) error }); ok {
+		if err := pipe.SetWriteDeadline(time.Now().Add(15 * time.Second)); err != nil {
+			return err
+		}
+	}
+	return l.enc.Encode(v)
+}
 func (l *Lines) Receive(v any) error {
 	if !l.scanner.Scan() {
 		if err := l.scanner.Err(); err != nil {
@@ -42,7 +59,33 @@ func (l *Lines) Receive(v any) error {
 	return nil
 }
 
-type Process struct{}
+// A non-interactive command returns one bounded JSON or text document.
+// The adapter must explicitly opt into text. Never return malformed data.
+type document struct{ r io.Reader }
+
+func (d document) Send(any) error { return errors.New("command does not accept requests") }
+func (d document) Receive(v any) error {
+	b, err := io.ReadAll(io.LimitReader(d.r, maxFrame+1))
+	if err != nil {
+		return err
+	}
+	if len(b) > maxFrame {
+		return errors.New("oversized provider document")
+	}
+	if raw, ok := v.(*provider.PlainText); ok {
+		if !utf8.Valid(b) {
+			return errors.New("invalid provider text encoding")
+		}
+		*raw = provider.PlainText(b)
+		return nil
+	}
+	if json.Unmarshal(b, v) != nil {
+		return errors.New("invalid JSON document from provider")
+	}
+	return nil
+}
+
+type Process struct{ PrivateDir string }
 
 func openPipes(cmd *exec.Cmd) (io.WriteCloser, io.ReadCloser, error) {
 	in, err := cmd.StdinPipe()
@@ -57,7 +100,7 @@ func openPipes(cmd *exec.Cmd) (io.WriteCloser, io.ReadCloser, error) {
 	return in, out, nil
 }
 
-func (Process) Exchange(ctx context.Context, c provider.Launch, f func(provider.Wire) error) error {
+func (p Process) Exchange(ctx context.Context, c provider.Launch, f func(provider.Wire) error) (result error) {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -68,6 +111,19 @@ func (Process) Exchange(ctx context.Context, c provider.Launch, f func(provider.
 	// A nil Cmd.Env would inherit every ambient credential.
 	cmd.Env = append([]string{}, c.Env...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	var profile *agyProfile
+	if c.TemporaryAgy {
+		var err error
+		profile, err = isolateAgy(p.PrivateDir, cmd)
+		if err != nil {
+			return err
+		}
+		defer func() {
+			if profile.release() != nil {
+				result = errors.Join(result, errors.New("failed to remove temporary agy profile"))
+			}
+		}()
+	}
 	// Never persist raw stderr: some CLIs include credential-bearing URLs.
 	cmd.Stderr = nil
 	in, out, err := openPipes(cmd)
@@ -85,16 +141,31 @@ func (Process) Exchange(ctx context.Context, c provider.Launch, f func(provider.
 		return err
 	}
 	if err := cmd.Start(); err != nil {
+		if errors.Is(err, exec.ErrNotFound) {
+			return fmt.Errorf("%s: %w", c.Binary, agent.ErrNotInstalled)
+		}
 		return fmt.Errorf("start %s: %w", c.Binary, err)
 	}
 	defer func() {
 		in.Close()
-		// After EOF give the CLI time to flush its native history.
+		// Allow a clean shutdown after EOF, then tear down the process group.
 		stop := time.AfterFunc(3*time.Second, kill)
-		_ = cmd.Wait()
+		waitErr := cmd.Wait()
 		stop.Stop()
+		if c.SingleDocument && result == nil && waitErr != nil {
+			result = errors.New("provider command failed")
+		}
 	}()
-	err = f(NewLines(out, in))
+	if c.SingleDocument {
+		in.Close()
+		err = f(document{out})
+	} else {
+		var w provider.Wire = NewLines(out, in)
+		if profile != nil {
+			w = &agyStartup{Wire: w, dir: profile.dir}
+		}
+		err = f(w)
+	}
 	if err != nil && ctx.Err() != nil {
 		return ctx.Err()
 	}

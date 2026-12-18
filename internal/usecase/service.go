@@ -8,17 +8,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"path/filepath"
-	"strings"
 	"time"
-	"unicode/utf8"
 
-	"hive/internal/agent"
-	"hive/internal/domain"
-	"hive/internal/domain/repository"
-	"hive/internal/domain/tx"
-	"hive/internal/history"
-	"hive/internal/policy"
+	"github.com/Koki-Taniguchi/hive/internal/agent"
+	"github.com/Koki-Taniguchi/hive/internal/domain"
+	"github.com/Koki-Taniguchi/hive/internal/domain/repository"
+	"github.com/Koki-Taniguchi/hive/internal/domain/tx"
+	"github.com/Koki-Taniguchi/hive/internal/meter"
 )
 
 // Resolve is a pure lookup over the profiles configured at process startup.
@@ -28,10 +24,23 @@ type Registry interface {
 
 type Locks interface {
 	tx.Locker
+	TryWorkspace(context.Context, string, bool) (func(), bool, error)
 	TryUseProvider(context.Context, string) (release func(), acquired bool, err error)
 }
 
+type UpstreamRegistry interface {
+	Snapshot() agent.SelectUpstreams
+}
+
 type Service struct {
+	ModelCache   ModelCache
+	Installed    func(string) bool
+	Settings     func() (domain.Settings, error)
+	Prices       func() (meter.Prices, error)
+	Upstreams    UpstreamRegistry
+	Relay        agent.Delegate
+	Workspaces   Workspaces
+	Home         string
 	Tx           tx.Runner
 	Locks        Locks
 	Threads      repository.Threads
@@ -39,73 +48,27 @@ type Service struct {
 	Sessions     repository.Sessions
 	Receipts     repository.Receipts
 	Outbox       repository.Outbox
+	Queues       repository.Queues
 	Memories     repository.Memories
+	Quotas       repository.Quotas
 	Agents       Registry
 	Now          func() time.Time
 }
 
 // Submit starts a thread when Thread is empty. Its ID then equals Key.
 // Retries use exactly the same request, including the original key.
-type Submit struct {
-	Key           string `json:"key"`
-	Thread        string `json:"thread,omitempty"`
-	Project       string `json:"project,omitempty"`
-	Provider      string `json:"provider,omitempty"`
-	Model         string `json:"model,omitempty"`
-	Text          string `json:"text"`
-	IncludeMemory bool   `json:"include_memory,omitempty"`
-	ForceHandoff  bool   `json:"force_handoff,omitempty"`
-	HistoryBudget int    `json:"history_budget,omitempty"`
-}
+type Submit domain.Submission
 
 type Outcome struct {
 	Turn     domain.Turn `json:"turn"`
 	Replayed bool        `json:"replayed,omitempty"`
 }
 
-func validKey(s string) bool {
-	if len(s) == 0 || len(s) > 128 {
-		return false
-	}
-	for _, c := range s {
-		if (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && (c < '0' || c > '9') && c != '-' && c != '_' {
-			return false
-		}
-	}
-	return true
-}
+var ErrAttachmentDelivery = errors.New("添付は通常の送信で使用できます。キューや追加指示に送る場合は /mention --clear で外してください")
 
-func validProject(path string) bool {
-	return filepath.IsAbs(path) && utf8.ValidString(path) && !strings.ContainsRune(path, '\x00')
-}
-
-func (c Submit) validate() error {
-	if !validKey(c.Key) || (c.Thread != "" && !validKey(c.Thread)) {
-		return errors.New("invalid request or thread ID")
-	}
-	if c.Thread == "" && !validProject(c.Project) {
-		return errors.New("an absolute project directory is required")
-	}
-	if c.Thread != "" && c.Project != "" {
-		return errors.New("the project belongs to the thread")
-	}
-	if c.HistoryBudget != 0 && (c.HistoryBudget < 1024 || c.HistoryBudget > history.MaxBytes) {
-		return errors.New("history budget must be 1024 to 64000")
-	}
-	if strings.TrimSpace(c.Text) == "" || !utf8.ValidString(c.Text) || utf8.RuneCountInString(c.Text) > 120_000 {
-		return errors.New("expected 1 to 120000 characters of UTF-8 text")
-	}
-	return validModel(c.Model)
-}
-
-func validModel(model string) error {
-	if len(model) > 256 || strings.HasPrefix(model, "-") || strings.ContainsAny(model, "\r\n\x00") || !utf8.ValidString(model) {
-		return errors.New("invalid model")
-	}
-	return nil
-}
-
-func (c Submit) threadID() string {
+// ThreadID returns the conversation reserved for this request. New threads,
+// including forks and workspace-only children, use the request key as their ID.
+func (c Submit) ThreadID() string {
 	if c.Thread == "" {
 		return c.Key
 	}
@@ -114,27 +77,54 @@ func (c Submit) threadID() string {
 
 func (c Submit) receipt() domain.Receipt {
 	data, _ := json.Marshal(c)
-	return domain.Receipt{Key: c.Key, Thread: c.threadID(), Fingerprint: fmt.Sprintf("%x", sha256.Sum256(data))}
+	return domain.Receipt{Key: c.Key, Thread: c.ThreadID(), Fingerprint: fmt.Sprintf("%x", sha256.Sum256(data))}
+}
+
+func (s *Service) settings() (domain.Settings, bool) {
+	if s.Settings == nil {
+		return domain.Settings{}, false
+	}
+	v, err := s.Settings()
+	if err != nil || v.Validate() != nil {
+		return domain.Settings{}, true
+	}
+	return v, false
 }
 
 // Send holds the thread lock across the call, never the database transaction.
 // A failed or ambiguous commit must never cause an automatic resubmission.
 func (s *Service) Send(ctx context.Context, c Submit, h agent.Hooks) (Outcome, error) {
-	if err := c.validate(); err != nil {
+	return s.send(ctx, c, h, "", domain.Effect{})
+}
+
+func (s *Service) send(ctx context.Context, c Submit, h agent.Hooks, server string, origin domain.Effect) (Outcome, error) {
+	if err := domain.Submission(c).Validate(); err != nil {
 		return Outcome{}, err
 	}
-	release, held, err := s.Locks.TryThreadLock(ctx, c.threadID())
+	release, held, err := s.Locks.TryThreadLock(ctx, c.ThreadID())
 	if err != nil {
 		return Outcome{}, err
 	}
 	if held {
 		defer release()
 	}
-	d := dispatch{receipt: c.receipt()}
+	d := dispatch{receipt: c.receipt(), server: server, origin: origin}
+	d.settings, d.settingsWarning = s.settings()
+	if s.Upstreams != nil && origin.Key == "" && !c.Plan {
+		d.selectUpstreams = s.Upstreams.Snapshot()
+	}
 	err = s.Tx.RunReadOnly(ctx, func(r tx.ReadOnlyTx) error { return s.prepare(ctx, r, c, held, &d) })
 	if err != nil || d.outcome.Replayed {
 		return d.outcome, err
 	}
+	unlockDir, heldDir, err := s.Locks.TryWorkspace(ctx, d.before.Dir(), d.before.Workspace.Captures())
+	if err != nil {
+		return Outcome{}, err
+	}
+	if !heldDir {
+		return Outcome{}, ErrWorkspaceBusy
+	}
+	defer unlockDir()
 	if err := d.buildContext(c); err != nil {
 		return Outcome{}, err
 	}
@@ -153,28 +143,14 @@ func (s *Service) Send(ctx context.Context, c Submit, h agent.Hooks) (Outcome, e
 		return d.outcome, nil
 	}
 	if h.Started != nil {
-		h.Started(c.threadID(), c.Key)
-		h.Started = nil
+		h.Started(c.ThreadID(), c.Key)
 	}
-	confirm := h.Confirm
-	h.Confirm = func(a agent.Approval) bool {
-		if confirm == nil || a.Run != c.Key || ctx.Err() != nil {
-			return false
-		}
-		answer := confirm(a)
-		return policy.AllowOnce(c.Key, a.Run, ctx.Err() == nil, answer)
-	}
-	reply, runErr := d.connection.Driver.Run(ctx, d.request, h)
 	turn := d.outcome.Turn
-	turn.Status = domain.Completed
-	turn.Reply = reply
-	if runErr != nil {
-		turn.Status = domain.Failed
-		turn.Failure = runErr.Error()
-		if errors.Is(runErr, context.Canceled) || errors.Is(runErr, context.DeadlineExceeded) {
-			turn.Status = domain.Interrupted
-		}
+	reply, runErr := s.runInWorkspace(ctx, &d, c.Thread == "" && (c.Parent == "" || c.Worktree), h, &turn)
+	if ctx.Err() != nil {
+		runErr = ctx.Err()
 	}
+	turn = turn.WithResult(reply, runErr, d.request.Ephemeral)
 	// Stopping the provider cannot cancel the transaction recording that stop.
 	commitCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
@@ -185,38 +161,43 @@ func (s *Service) Send(ctx context.Context, c Submit, h agent.Hooks) (Outcome, e
 }
 
 func (s *Service) finish(ctx context.Context, turn *domain.Turn) error {
-	return s.Tx.RunWritable(ctx, func(w tx.WritableTx) error {
+	var done domain.Completion
+	err := s.Tx.RunWritable(ctx, func(w tx.WritableTx) error {
 		id := turn.At.Thread
-		thread, ok, err := s.Threads.Thread(ctx, w, id)
+		current, ok, err := s.Threads.Thread(ctx, w, id)
 		if err != nil {
 			return err
 		}
-		if !ok || thread.Epoch != turn.At.Epoch || thread.Head != turn.At.Head+1 || thread.Active != turn.Key {
+		if !ok {
 			return domain.ErrStale
+		}
+		done, err = current.Finish(*turn, s.Now())
+		if err != nil {
+			return err
 		}
 		if err := s.Outbox.Retire(ctx, w, domain.Effect{Thread: id, Key: turn.Key}); err != nil {
 			return err
 		}
-		turn.Ended = s.Now().UTC()
-		thread.Active = ""
-		thread.Updated = turn.Ended
-		if err := s.Threads.SaveThread(ctx, w, thread); err != nil {
+		if done.Turn.Status != domain.Completed {
+			if err := s.pauseWaiting(ctx, w, id); err != nil {
+				return err
+			}
+		}
+		if err := s.Threads.SaveThread(ctx, w, done.Thread); err != nil {
 			return err
 		}
-		if turn.Status == domain.Completed && turn.Reply.Session != "" {
-			at := thread.Anchor(thread.Target, turn.At.Memory)
-			native := policy.Session{ID: turn.Reply.Session, At: at}
-			usage := turn.Reply.Usage
-			if usage.Capacity != nil && *usage.Capacity > 0 && *usage.Capacity <= 1<<30 {
-				native.Window = int(*usage.Capacity)
-				if usage.Context != nil && *usage.Context > 0 {
-					native.Used = int(min(*usage.Context, *usage.Capacity))
-				}
-			}
+		if native, ok := done.Session(); ok {
 			if err := s.Sessions.SaveSession(ctx, w, native); err != nil {
 				return err
 			}
 		}
-		return s.Conversation.SaveTurn(ctx, w, *turn)
+		if err := s.rememberPreference(ctx, w, done.Thread, &done.Turn); err != nil {
+			return err
+		}
+		return s.Conversation.SaveTurn(ctx, w, done.Turn)
 	})
+	if err == nil {
+		*turn = done.Turn
+	}
+	return err
 }

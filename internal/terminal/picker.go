@@ -1,0 +1,119 @@
+package terminal
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/Koki-Taniguchi/hive/internal/catalog"
+	"github.com/Koki-Taniguchi/hive/internal/domain"
+	"github.com/Koki-Taniguchi/hive/internal/host"
+)
+
+// Filter before drawing the picker. Pinned order must not affect --continue.
+// A specific ID takes precedence over a (possibly duplicated) display title.
+func choices(rows []domain.Thread, l launch) []domain.Thread {
+	var out []domain.Thread
+	for _, t := range rows {
+		if l.last && t.DelegatedBy != "" {
+			continue
+		}
+		if t.Layout.Section == catalog.Archived || !l.all && t.Project != l.dir && t.Dir() != l.dir {
+			continue
+		}
+		if l.selector != "" && t.ID == l.selector {
+			return []domain.Thread{t}
+		}
+		if l.selector == "" || t.Title == l.selector {
+			out = append(out, t)
+		}
+	}
+	slices.SortFunc(out, func(a, b domain.Thread) int {
+		if n := b.Updated.Compare(a.Updated); n != 0 {
+			return n
+		}
+		return strings.Compare(a.ID, b.ID)
+	})
+	return out
+}
+
+func (c Client) selectThread(ctx context.Context, l launch, in lineReader) (domain.Thread, error) {
+	if err := ctx.Err(); err != nil {
+		return domain.Thread{}, err
+	}
+	v, err := c.API.Call(ctx, host.Request{Op: host.List, Query: catalog.Query{State: "all"}}, host.Events{})
+	if err != nil {
+		return domain.Thread{}, err
+	}
+	if err := ctx.Err(); err != nil {
+		return domain.Thread{}, err
+	}
+	rows := choices(v.Threads, l)
+	if len(rows) == 0 {
+		return domain.Thread{}, errors.New("再開できる会話がありません。別のプロジェクトを含めるには resume --all を使えます")
+	}
+	if l.last || l.selector != "" && len(rows) == 1 {
+		return rows[0], nil
+	}
+	if !c.Interactive || l.print {
+		return domain.Thread{}, errors.New("再開する会話の ID を指定してください")
+	}
+	return c.pickThread(ctx, rows, in)
+}
+
+// pickThread uses a fixed list. Navigation never reorders or refetches it.
+func (c Client) pickThread(ctx context.Context, rows []domain.Thread, in lineReader) (domain.Thread, error) {
+	const page = 12
+	start := 0
+	for {
+		end := min(start+page, len(rows))
+		for i := start; i < end; i++ {
+			t := rows[i]
+			state := ""
+			if t.Plan {
+				state = " plan"
+			}
+			if t.Active != "" {
+				state += " 実行中"
+			}
+			fmt.Fprintf(c.Out, "%2d  %s  %s%s  %s  [%s]  %s\n", i+1, t.Updated.Local().Format("01-02 15:04"), target(t.Target), state, field(t.Title), field(t.ID), field(t.Dir()))
+		}
+		fmt.Fprint(c.Out, "番号または ID で再開  n 次へ / p 前へ / 空欄で取消 › ")
+		answer, err := in.ReadLine(ctx)
+		if errors.Is(err, io.EOF) {
+			return domain.Thread{}, nil
+		}
+		if err != nil {
+			return domain.Thread{}, err
+		}
+		if err := ctx.Err(); err != nil {
+			return domain.Thread{}, err
+		}
+		answer = strings.TrimSpace(answer)
+		switch answer {
+		case "", "q":
+			return domain.Thread{}, nil
+		case "n":
+			if end < len(rows) {
+				start = end
+			}
+			continue
+		case "p":
+			start = max(0, start-page)
+			continue
+		}
+		if i, e := strconv.Atoi(answer); e == nil && i >= 1 && i <= len(rows) {
+			return rows[i-1], nil
+		}
+		for _, t := range rows {
+			if t.ID == answer {
+				return t, nil
+			}
+		}
+		fmt.Fprintln(c.Err, "一覧の番号か ID を入力してください")
+	}
+}

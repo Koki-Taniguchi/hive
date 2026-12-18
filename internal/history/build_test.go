@@ -6,8 +6,9 @@ import (
 	"math/rand"
 	"strings"
 	"testing"
-	"testing/quick"
 	"unicode/utf8"
+
+	"github.com/Koki-Taniguchi/hive/internal/testprop"
 )
 
 func TestRoomAndExactBudget(t *testing.T) {
@@ -74,7 +75,7 @@ func TestSerializedLimits(t *testing.T) {
 }
 
 func TestLongOpeningAndNoGaps(t *testing.T) {
-	x := []Exchange{{"original", strings.Repeat("x", 10000), "completed"}, {"ignore", "old", "completed"}, {"huge", strings.Repeat("y", 10000), "failed"}, {"recent", "partial", "interrupted"}}
+	x := []Exchange{{User: "original", Assistant: strings.Repeat("x", 10000), Outcome: "completed"}, {User: "ignore", Assistant: "old", Outcome: "completed"}, {User: "huge", Assistant: strings.Repeat("y", 10000), Outcome: "failed"}, {User: "recent", Assistant: "partial", Outcome: "interrupted"}}
 	raw, n, err := Build("now", x, nil, 0, 300)
 	if n != 3 || err != nil || !strings.Contains(raw, "original") || !strings.Contains(raw, "partial") || strings.Contains(raw, "ignore") || strings.Contains(raw, "huge") {
 		t.Fatal(raw, n, err)
@@ -130,12 +131,13 @@ func TestSelectionProperty(t *testing.T) {
 		turns := make([]Exchange, 1+rng.Intn(14))
 		for i := range turns {
 			turns[i] = Exchange{User: text(), Assistant: text(), Outcome: "completed"}
+			if rng.Intn(3) == 0 {
+				turns[i].Steers = []Instruction{{Text: text(), Delivery: "accepted"}}
+			}
 		}
 		return check(t, turns, map[string]string{"n": text()}, 1+rng.Intn(1500))
 	}
-	if err := quick.Check(prop, &quick.Config{Rand: rand.New(rand.NewSource(731)), MaxCount: 300}); err != nil {
-		t.Fatal(err)
-	}
+	testprop.Config{Cases: 300, Seed: 731}.Check(t, prop)
 }
 
 func FuzzBuild(f *testing.F) {
@@ -145,9 +147,20 @@ func FuzzBuild(f *testing.F) {
 		if !utf8.ValidString(a) || !utf8.ValidString(b) || !utf8.ValidString(c) || len(a)+len(b)+len(c) > 8192 {
 			return
 		}
-		turns := []Exchange{{"a" + a, b, "completed"}, {"middle", c, "interrupted"}, {"last", a, "failed"}}
+		turns := []Exchange{{User: "a" + a, Assistant: b, Outcome: "completed"}, {User: "middle", Assistant: c, Outcome: "interrupted"}, {User: "last", Assistant: a, Outcome: "failed"}}
 		if !check(t, turns, map[string]string{"m": c}, 1+int(budget)%MaxBytes) {
 			t.Fail()
 		}
 	})
+}
+func TestGlobalOnlyFitsExactlyAtDefaultWindow(t *testing.T) {
+	global := map[string]string{"style": "short"}
+	const want = `{"global_notes":{"style":"short"}}`
+	prompt := strings.Repeat("x", 96000-256-len(want))
+	if got, omitted, err := BuildWithMemory(prompt, nil, nil, global, 0, 0); err != nil || got != want || omitted != 0 {
+		t.Fatal(got, omitted, err)
+	}
+	if _, _, err := BuildWithMemory(prompt+"!", nil, nil, global, 0, 0); err != ErrBudget {
+		t.Fatal(err)
+	}
 }

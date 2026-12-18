@@ -1,50 +1,50 @@
 package terminal
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"io"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"testing/iotest"
 
-	"hive/internal/agent"
-	"hive/internal/domain"
-	"hive/internal/host"
-	"hive/internal/policy"
-	"hive/internal/usecase"
+	"github.com/Koki-Taniguchi/hive/internal/agent"
+	"github.com/Koki-Taniguchi/hive/internal/domain"
+	"github.com/Koki-Taniguchi/hive/internal/host"
+	"github.com/Koki-Taniguchi/hive/internal/lineinput"
+	"github.com/Koki-Taniguchi/hive/internal/models"
+	"github.com/Koki-Taniguchi/hive/internal/policy"
+	"github.com/Koki-Taniguchi/hive/internal/usecase"
 )
 
 func TestBackgroundTranscript(t *testing.T) {
 	var out, logs bytes.Buffer
 	script := strings.Join([]string{
-		"", "/help", "/model", "/provider claude", "/model little", "/memory bad", "/memory list",
-		"/bg question", "/threads", "/history", "/stop running", "/clear", "/usage", "/bad", "/open unknown", "",
+		"", "/help all", "/model", "2", "/model little", "/memory bad", "/memory list",
+		"/bg question", "/threads", "/history", "/stop running", "/clear", "/usage", "/bad", "/resume unknown", "",
 	}, "\n")
-	dir := t.TempDir()
+	dir := testProject
 	target := policy.Target{Provider: "claude", Model: "little"}
-	th := domain.Thread{ID: "id", Active: "running", Epoch: 2, Target: target, Project: dir}
+	th := domain.Thread{Active: "running", Epoch: 2, Target: target, Project: dir}
 	var ops []host.Op
 	api := fakeAPI(func(ctx context.Context, q host.Request, h host.Events) (host.Response, error) {
 		ops = append(ops, q.Op)
 		switch q.Op {
+		case host.Models:
+			v := models.Build(q.Provider, models.Snapshot{}, nil)
+			return host.Response{Models: &v}, nil
 		case host.Send:
 			if !q.Detach || q.Submit.Text != "question" || q.Submit.Model != "little" || q.Submit.Provider != "claude" {
 				t.Fatal(q)
 			}
-			return host.Response{Accepted: &domain.Effect{Thread: "id", Key: "running"}}, nil
+			th.ID = q.Submit.Key
+			return host.Response{Accepted: &domain.Effect{Thread: th.ID, Key: q.Submit.Key}}, nil
 		case host.List:
 			return host.Response{Threads: []domain.Thread{th}}, nil
 		case host.Show:
-			if q.Thread == "unknown" {
-				return host.Response{}, errors.New("unknown id")
-			}
-			if q.Thread != "id" {
+			if q.Thread != th.ID {
 				t.Fatal(q)
 			}
 			return host.Response{Timeline: &usecase.Timeline{Thread: th, Turns: []domain.Turn{
@@ -53,15 +53,15 @@ func TestBackgroundTranscript(t *testing.T) {
 		case host.Notes:
 			return host.Response{Memory: &domain.Memory{Project: q.Project, Notes: map[string]string{"note": "hello"}}}, nil
 		case host.Usage:
-			return host.Response{Usage: []usecase.Observation{{Target: target, Thread: "id"}}}, nil
+			return host.Response{Usage: []usecase.Observation{{Target: target, Thread: th.ID}}}, nil
 		case host.Clear, host.Stop:
-			if q.Thread != "id" || q.Op == host.Stop && q.Key != "running" {
+			if q.Thread != th.ID || q.Op == host.Stop && q.Key != "running" {
 				t.Fatal(q)
 			}
 		}
 		return host.Response{}, nil
 	})
-	c := Client{API: api, In: strings.NewReader(script), Interactive: true, Out: &out, Err: &logs}
+	c := Client{Projects: fixtureProjects{}, API: api, In: strings.NewReader(script), Interactive: true, Out: &out, Err: &logs}
 	if n := c.Run(t.Context(), []string{dir}); n != 0 || len(ops) != 8 {
 		t.Fatal(n, ops, logs.String())
 	}
@@ -70,7 +70,7 @@ func TestBackgroundTranscript(t *testing.T) {
 			t.Fatal(msg, out.String())
 		}
 	}
-	for _, msg := range []string{"名前を指定", "/memory on", "未対応", "unknown id"} {
+	for _, msg := range []string{"/memory on", "未対応", "再開できる会話がありません"} {
 		if !strings.Contains(logs.String(), msg) {
 			t.Fatal(msg, logs.String())
 		}
@@ -83,7 +83,8 @@ func TestPayloadAndEmptyStates(t *testing.T) {
 	c.render(host.Usage, host.Response{}, "")
 	c.render(host.EditNote, host.Response{}, "")
 	c.render(host.Send, host.Response{Outcome: &usecase.Outcome{Replayed: true, Turn: domain.Turn{Omitted: 3, Failure: "error", Reply: agent.Result{Text: "final"}}}}, "partial")
-	for _, s := range []string{"スレッドはありません", "使用量の記録はありません", "更新しました", "確定した応答", "final", "再送", "省略したターン 3", "error"} {
+	c.render(host.Send, host.Response{Outcome: &usecase.Outcome{Turn: domain.Turn{Omitted: 1, Excerpt: true}}}, "")
+	for _, s := range []string{"直前のやりとりの抜粋", "スレッドはありません", "使用量の記録はありません", "更新しました", "確定した応答", "final", "再送", "省略したターン 3", "error"} {
 		if !strings.Contains(out.String(), s) {
 			t.Fatal(s, out.String())
 		}
@@ -122,10 +123,7 @@ func TestInputFailures(t *testing.T) {
 	if code, _, _ := client(t, nil, big, true); code == 0 {
 		t.Fatal("oversized line accepted")
 	}
-	file := filepath.Join(t.TempDir(), "file")
-	if err := os.WriteFile(file, nil, 0600); err != nil {
-		t.Fatal(err)
-	}
+	file := "/file"
 	for _, args := range [][]string{{"thread", "start", file, "hi"}, {"memory", "list", "--project", file + "absent"}} {
 		if code, _, _ := client(t, nil, "", false, args...); code == 0 {
 			t.Fatal(args)
@@ -142,12 +140,24 @@ func TestInputFailures(t *testing.T) {
 	pipe, w := io.Pipe()
 	defer pipe.Close()
 	defer w.Close()
-	in := bufio.NewReader(pipe)
-	if _, err := readLine(ctx, in); !errors.Is(err, context.Canceled) {
+	in := lineinput.New(pipe, io.Discard)
+	if _, err := in.ReadLine(ctx); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
-	c := Client{API: api, Out: io.Discard, Err: io.Discard}
-	if err := c.repl(ctx, "/", in); !errors.Is(err, context.Canceled) {
+	c := Client{Projects: fixtureProjects{}, API: api, Out: io.Discard, Err: io.Discard}
+	if err := c.repl(ctx, launch{dir: "/"}, in); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
+	}
+}
+func TestRenderImportedText(t *testing.T) {
+	var out bytes.Buffer
+	c := Client{Out: &out}
+	c.render(host.Context, host.Response{Timeline: &usecase.Timeline{Thread: domain.Thread{ID: "abc", Import: domain.ImportState{Provider: "codex", Read: 201, Omitted: 1}}, Turns: []domain.Turn{
+		{Route: policy.Imported, Key: "one", Prompt: "/clear\x1b"},
+		{Route: policy.Imported, Key: "two", Reply: agent.Result{Text: "reply"}},
+	}}}, "")
+	got := out.String()
+	if strings.Contains(got, "\x1b") || strings.Count(got, "› ") != 1 || !strings.Contains(got, "200 件取り込み（省略 1 件）") || !strings.Contains(got, "/clear") || !strings.Contains(got, "reply") {
+		t.Fatal(got)
 	}
 }

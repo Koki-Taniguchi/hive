@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"hive/internal/agent"
+	"github.com/Koki-Taniguchi/hive/internal/agent"
 )
 
 func TestCodexIgnoresReplayedTurnsAndRepeatedCompletions(t *testing.T) {
@@ -32,7 +32,7 @@ func TestCodexIgnoresReplayedTurnsAndRepeatedCompletions(t *testing.T) {
 	r.Context = "previous history"
 	var chunks []string
 	h := agent.Hooks{
-		Confirm: func(a agent.Approval) bool { t.Fatal("stale request", a); return true },
+		Confirm: func(a agent.Approval) agent.Decision { t.Fatal("stale request", a); return agent.Decision{Allow: true} },
 		Text:    func(s string) { chunks = append(chunks, s) },
 	}
 	out, err := f.run(t, "codex", r, h)
@@ -56,7 +56,7 @@ func TestCodexRequiresConsistentIdentities(t *testing.T) {
 		}
 	}
 	for _, pair := range [][2]string{{"", "t"}, {"s", ""}, {"", ""}} {
-		s := codexTurn{thread: pair[0], turn: pair[1], hooks: agent.Hooks{Confirm: func(a agent.Approval) bool { t.Fatal(a); return true }}}
+		s := codexTurn{thread: pair[0], turn: pair[1], hooks: agent.Hooks{Confirm: func(a agent.Approval) agent.Decision { t.Fatal(a); return agent.Decision{Allow: true} }}}
 		params, _ := json.Marshal(object{"threadId": s.thread, "turnId": s.turn, "command": "pwd"})
 		x, ok := s.approval(packet{Method: "item/commandExecution/requestApproval", Params: params})
 		if !ok || x.(object)["decision"] != "decline" {

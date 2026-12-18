@@ -1,0 +1,130 @@
+package usecase_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/Koki-Taniguchi/hive/internal/agent"
+	"github.com/Koki-Taniguchi/hive/internal/catalog"
+	"github.com/Koki-Taniguchi/hive/internal/domain"
+	"github.com/Koki-Taniguchi/hive/internal/domain/tx"
+	"github.com/Koki-Taniguchi/hive/internal/policy"
+	"github.com/Koki-Taniguchi/hive/internal/usecase"
+)
+
+func threadTools(t *testing.T) (*usecase.Service, agent.Grant) {
+	t.Helper()
+	s, g := toolService(t, policy.Tools{Enabled: true, Threads: true})
+	hidden := domain.Thread{ID: "archived", Project: "/project", Epoch: 1}
+	hidden.Layout.Section = catalog.Archived
+	saveThread(t, s, hidden)
+	saveThread(t, s, domain.Thread{ID: "neighbor", Project: "/other", Epoch: 1})
+	saveThread(t, s, domain.Thread{ID: "other", Project: "/project", Head: 1, Epoch: 2, Title: "obsolete title"})
+	return s, g
+}
+
+func TestThreadListSharesOnlyVisibleTitlesAndRunningState(t *testing.T) {
+	s, g := threadTools(t)
+	v, err := s.CallTool(t.Context(), g, "thread_list", agent.ToolInput{})
+	rows, ok := v.([]map[string]any)
+	if err != nil || !ok || len(rows) != 2 {
+		t.Fatal(v, err)
+	}
+	got := map[string]map[string]any{}
+	for _, row := range rows {
+		got[row["id"].(string)] = row
+	}
+	want := map[string]map[string]any{
+		"root":  {"id": "root", "running": true, "title": "current work"},
+		"other": {"id": "other", "running": false},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatal(got)
+	}
+}
+
+func TestReadOnlyVisibleTurnsFromOtherThread(t *testing.T) {
+	ctx := t.Context()
+	s, g := threadTools(t)
+	err := s.Tx.RunWritable(ctx, func(w tx.WritableTx) error {
+		for i, name := range []string{"obsolete", "visible"} {
+			v := domain.Turn{Key: name, Prompt: name, At: policy.Anchor{Project: "/project", Thread: "other", Epoch: uint64(i + 1)}, Status: domain.Completed}
+			v.Reply = agent.Result{Text: strings.Repeat("試", 3000), Session: "native-id"}
+			if err := s.Conversation.SaveTurn(ctx, w, v); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, err := s.CallTool(ctx, g, "thread_read", agent.ToolInput{Thread: "other"})
+	data, marshalErr := json.Marshal(v)
+	if err != nil || marshalErr != nil || strings.Contains(string(data), "native-id") || strings.Contains(string(data), "obsolete") || !strings.Contains(string(data), "visible") || !strings.Contains(string(data), "…") {
+		t.Fatal("unexpected page", err, marshalErr)
+	}
+	for _, id := range []string{"absent", "archived", "neighbor"} {
+		if v, err := s.CallTool(ctx, g, "thread_read", agent.ToolInput{Thread: id}); v != nil || !errors.Is(err, usecase.ErrToolDenied) {
+			t.Fatal(id, v, err)
+		}
+	}
+	if v, err := inject(s, "missingThread", 1).CallTool(ctx, g, "thread_read", agent.ToolInput{}); v != nil || !errors.Is(err, usecase.ErrToolDenied) {
+		t.Fatal(v, err)
+	}
+}
+
+func TestToolGrantWithoutExtraScopes(t *testing.T) {
+	s, g := toolService(t, policy.Tools{Enabled: true})
+	saveThread(t, s, domain.Thread{ID: "other", Project: "/project", Epoch: 1})
+	ctx := t.Context()
+	if v, err := s.CallTool(ctx, g, "thread_read", agent.ToolInput{}); err != nil || v == nil {
+		t.Fatal(v, err)
+	}
+	s.Relay = func(context.Context, agent.ToolInput) (agent.Child, error) {
+		t.Fatal("ungranted delegation")
+		return agent.Child{}, nil
+	}
+	for _, tc := range []struct {
+		name  string
+		input agent.ToolInput
+	}{
+		{"thread_list", agent.ToolInput{}},
+		{"thread_read", agent.ToolInput{Thread: "other"}},
+		{"thread_read", agent.ToolInput{Offset: -1}},
+		{"memory_search", agent.ToolInput{}},
+		{"memory_read", agent.ToolInput{Scope: "global"}},
+		{"memory_read", agent.ToolInput{Scope: "foreign"}},
+		{"delegate_task", agent.ToolInput{Target: "pi", Task: "run"}},
+		{"unknown", agent.ToolInput{}},
+	} {
+		if v, err := s.CallTool(ctx, g, tc.name, tc.input); v != nil || !errors.Is(err, usecase.ErrToolDenied) {
+			t.Fatal(tc, v, err)
+		}
+	}
+}
+
+func TestToolCallsFailClosedOnStorageError(t *testing.T) {
+	s, g := toolService(t, policy.Tools{Enabled: true, Threads: true, Project: true, Write: true})
+	for _, tc := range []struct {
+		method string
+		n      int
+		tool   string
+	}{
+		{"lock", 1, "thread_read"}, {"turn", 1, "thread_read"}, {"find", 1, "thread_read"},
+		{"turn", 2, "thread_read"}, {"turn", 2, "memory_write"},
+		{"thread", 1, "thread_read"}, {"threads", 1, "thread_list"},
+		{"history", 1, "thread_read"}, {"memory", 1, "memory_search"},
+	} {
+		if v, err := inject(s, tc.method, tc.n).CallTool(t.Context(), g, tc.tool, agent.ToolInput{}); v != nil || !errors.Is(err, errStorage) {
+			t.Fatal(tc, v, err)
+		}
+	}
+	if _, err := inject(s, "retired", 1).ToolAccess(t.Context(), g); !errors.Is(err, usecase.ErrToolDenied) {
+		t.Fatal(err)
+	}
+}

@@ -9,11 +9,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 
-	"hive/internal/provider"
+	"github.com/Koki-Taniguchi/hive/internal/agent"
+	"github.com/Koki-Taniguchi/hive/internal/provider"
 )
 
 // This helper runs only when invoked with one explicit mode. It never opens
@@ -27,6 +30,23 @@ func TestProcessHelper(t *testing.T) {
 		os.Exit(93)
 	}
 	switch mode {
+	case "plain", "plain-fail":
+		fmt.Fprint(os.Stdout, "model-a  日本語\nmodel-b  Beta\n")
+		if mode == "plain-fail" {
+			os.Exit(9)
+		}
+	case "document", "document-fail":
+		fmt.Fprint(os.Stdout, "{\n  \"result\": true\n}\n")
+		if mode == "document-fail" {
+			os.Exit(5)
+		}
+	case "agyWait":
+		i := slices.Index(os.Args, "--app-data-dir")
+		path := filepath.Join(os.Getenv("HOME"), ".gemini", os.Args[i+1], "log")
+		if os.Mkdir(path, 0700) != nil || os.WriteFile(filepath.Join(path, "acp-server-test.log"), nil, 0600) != nil {
+			os.Exit(96)
+		}
+		fallthrough
 	case "wait":
 		fmt.Fprintln(os.Stdout, `{"ready":true}`)
 		_, _ = io.Copy(io.Discard, os.Stdin)
@@ -126,6 +146,57 @@ func TestSetupFailures(t *testing.T) {
 		return nil
 	})
 	if !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
+	}
+}
+func TestSingleTextDocument(t *testing.T) {
+	for _, mode := range []string{"plain", "plain-fail"} {
+		cfg := launch(t, mode)
+		cfg.SingleDocument = true
+		var text provider.PlainText
+		err := (Process{}).Exchange(t.Context(), cfg, func(w provider.Wire) error {
+			return w.Receive(&text)
+		})
+		if (err == nil) != (mode == "plain") || text != "model-a  日本語\nmodel-b  Beta\n" {
+			t.Fatal(mode, text, err)
+		}
+	}
+	for _, raw := range []string{"\xff", strings.Repeat("a", maxFrame+1)} {
+		text := provider.PlainText("unchanged")
+		if (document{strings.NewReader(raw)}).Receive(&text) == nil || text != "unchanged" {
+			t.Fatal("accepted invalid plain text")
+		}
+	}
+}
+
+func TestSingleJSON(t *testing.T) {
+	for _, mode := range []string{"document", "document-fail", "exit"} {
+		cfg := launch(t, mode)
+		cfg.SingleDocument = true
+		var result struct{ Result bool }
+		err := (Process{}).Exchange(t.Context(), cfg, func(w provider.Wire) error {
+			if w.Send(map[string]bool{}) == nil {
+				t.Fatal("document accepted input")
+			}
+			return w.Receive(&result)
+		})
+		if (err == nil) != (mode == "document") || result.Result != (mode != "exit") {
+			t.Fatal(mode, result, err)
+		}
+	}
+	for _, v := range []string{"{}{}", "[]\n{}", strings.Repeat(" ", maxFrame-1) + "{}", "invalid"} {
+		if (document{strings.NewReader(v)}).Receive(new(any)) == nil {
+			t.Fatal("invalid document accepted")
+		}
+	}
+	if err := (document{iotest.ErrReader(io.ErrClosedPipe)}).Receive(new(any)); !errors.Is(err, io.ErrClosedPipe) {
+		t.Fatal(err)
+	}
+}
+func TestUninstalledBinary(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	err := (Process{}).Exchange(t.Context(), provider.Launch{Binary: "missing"}, func(provider.Wire) error { return nil })
+	if !errors.Is(err, agent.ErrNotInstalled) {
 		t.Fatal(err)
 	}
 }

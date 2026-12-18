@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"hive/internal/domain"
-	"hive/internal/domain/tx"
+	"github.com/Koki-Taniguchi/hive/internal/domain"
+	"github.com/Koki-Taniguchi/hive/internal/domain/tx"
 )
 
 var errDevice = errors.New("device unavailable")

@@ -17,7 +17,7 @@ import (
 	"syscall"
 	"time"
 
-	"hive/internal/domain/tx"
+	"github.com/Koki-Taniguchi/hive/internal/domain/tx"
 )
 
 const (
@@ -159,8 +159,17 @@ func (db *DB) TryThreadLock(ctx context.Context, id string) (func(), bool, error
 	return db.tryLock(ctx, id, syscall.LOCK_EX)
 }
 
-// An updater needs exclusive use of the binary. Every live invocation
-// (including one waiting for approval) holds a shared lock until it exits.
+// Ordinary turns can share a directory. Taking checkpoints, restoring
+// files or switching branches requires exclusive ownership.
+func (db *DB) TryWorkspace(ctx context.Context, dir string, exclusive bool) (func(), bool, error) {
+	mode := syscall.LOCK_SH
+	if exclusive {
+		mode = syscall.LOCK_EX
+	}
+	return db.tryLock(ctx, "@workspace/"+filepath.Clean(dir), mode)
+}
+
+// Active invocations hold a shared lock until the provider exits.
 func (db *DB) TryUseProvider(ctx context.Context, name string) (func(), bool, error) {
 	return db.tryLock(ctx, "@provider/"+name, syscall.LOCK_SH)
 }

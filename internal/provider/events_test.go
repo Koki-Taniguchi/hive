@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"hive/internal/agent"
+	"github.com/Koki-Taniguchi/hive/internal/agent"
 )
 
 func TestCodexQuotaAndMalformedNotifications(t *testing.T) {

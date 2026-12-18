@@ -1,0 +1,163 @@
+// Package gitwork operates on explicit project roots without changing the
+// caller's cwd, branch, index or Git environment.
+package gitwork
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/Koki-Taniguchi/hive/internal/domain"
+)
+
+type Repository struct{ Home string }
+
+// Keep output bounded even for a diff against a huge repository.
+type bounded struct {
+	buffer bytes.Buffer
+	max    int
+}
+
+func (b *bounded) Write(p []byte) (int, error) {
+	if len(p) > b.max-b.buffer.Len() {
+		return 0, errors.New("git response too large; narrow the path")
+	}
+	return b.buffer.Write(p)
+}
+
+func git(ctx context.Context, dir, index string, args ...string) (string, error) {
+	cmd := exec.CommandContext(ctx, "git", append([]string{"--no-pager", "--literal-pathspecs", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "color.ui=never"}, args...)...)
+	cmd.Dir = dir
+	for _, pair := range os.Environ() {
+		if !strings.HasPrefix(pair, "GIT_") && !strings.HasPrefix(pair, "HIVE_") {
+			cmd.Env = append(cmd.Env, pair)
+		}
+	}
+	cmd.Env = append(cmd.Env, "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0", "GIT_NO_LAZY_FETCH=1", "LC_ALL=C")
+	if index != "" {
+		cmd.Env = append(cmd.Env, "GIT_INDEX_FILE="+index)
+	}
+	cmd.WaitDelay = 2 * time.Second
+	out := bounded{max: 4 << 20}
+	log := bounded{max: 8192}
+	cmd.Stdout = &out
+	cmd.Stderr = &log
+	if err := cmd.Run(); err != nil {
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		return "", fmt.Errorf("git %s: %w %s", args[0], err, strings.TrimSpace(log.buffer.String()))
+	}
+	return strings.TrimSuffix(out.buffer.String(), "\n"), nil
+}
+
+func head(ctx context.Context, dir, ref string) (string, error) {
+	if ref == "" || strings.HasPrefix(ref, "-") || strings.ContainsAny(ref, "\n\r\x00") {
+		return "", errors.New("invalid Git revision")
+	}
+	return git(ctx, dir, "", "rev-parse", "--verify", "--end-of-options", ref+"^{commit}")
+}
+
+func top(ctx context.Context, dir string) error {
+	root, err := git(ctx, dir, "", "rev-parse", "--show-toplevel")
+	if err != nil {
+		return err
+	}
+	if filepath.Clean(root) != filepath.Clean(dir) {
+		return errors.New("choose the repository root for Git operations")
+	}
+	return nil
+}
+
+// Resolve a comparison's starting snapshot once, before creating any
+// worktrees. A branch may advance while the individual CLIs are starting.
+func (r Repository) Commit(ctx context.Context, project, ref string) (string, error) {
+	if err := top(ctx, project); err != nil {
+		return "", err
+	}
+	return head(ctx, project, ref)
+}
+
+func (r Repository) Prepare(ctx context.Context, t domain.Thread, create bool) error {
+	ws := t.Workspace
+	if create && ws.Scratch {
+		return createScratch(r.Home, t.Dir())
+	}
+	if ws.Branch != "" {
+		if err := top(ctx, t.Project); err != nil {
+			return err
+		}
+		if create {
+			if err := r.createWorktree(ctx, t); err != nil {
+				return err
+			}
+		}
+		if err := top(ctx, t.Dir()); err != nil {
+			return err
+		}
+		parent, err := git(ctx, t.Project, "", "rev-parse", "--path-format=absolute", "--git-common-dir")
+		if err != nil {
+			return err
+		}
+		common, err := git(ctx, t.Dir(), "", "rev-parse", "--path-format=absolute", "--git-common-dir")
+		if err != nil {
+			return err
+		}
+		branch, err := git(ctx, t.Dir(), "", "symbolic-ref", "--short", "HEAD")
+		if err != nil || common != parent || branch != ws.Branch {
+			return errors.New("managed worktree repository or branch changed; inspect before resuming")
+		}
+	}
+	fi, err := os.Stat(t.Dir())
+	if err != nil || !fi.IsDir() {
+		return errors.New("working directory unavailable; restore it or move the idle thread")
+	}
+	return nil
+}
+
+func createScratch(home, path string) error {
+	if err := privateParent(home, "scratch", path); err != nil {
+		return err
+	}
+	return os.Mkdir(path, 0700)
+}
+
+func privateParent(home, kind, path string) error {
+	parent := filepath.Join(home, kind)
+	if !filepath.IsAbs(home) || filepath.Clean(path) != path || filepath.Dir(path) != parent {
+		return errors.New("invalid managed directory")
+	}
+	if err := os.Mkdir(parent, 0700); err != nil && !os.IsExist(err) {
+		return err
+	}
+	fi, err := os.Lstat(parent)
+	if err != nil || !fi.IsDir() || fi.Mode().Perm()&0077 != 0 {
+		return errors.New("managed parent must be private")
+	}
+	if _, err = os.Lstat(path); !os.IsNotExist(err) {
+		return errors.New("managed directory already exists or cannot be inspected")
+	}
+	return nil
+}
+
+func (r Repository) createWorktree(ctx context.Context, t domain.Thread) error {
+	if err := privateParent(r.Home, "worktrees", t.Dir()); err != nil {
+		return err
+	}
+	ws := t.Workspace
+	if _, err := git(ctx, t.Project, "", "check-ref-format", "refs/heads/"+ws.Branch); err != nil {
+		return err
+	}
+	commit, err := head(ctx, t.Project, ws.Base)
+	if err != nil {
+		return err
+	}
+	_, err = git(ctx, t.Project, "", "worktree", "add", "-b", ws.Branch, "--", t.Dir(), commit)
+	return err
+}

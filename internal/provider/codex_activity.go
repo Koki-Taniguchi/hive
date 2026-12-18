@@ -1,0 +1,75 @@
+package provider
+
+import (
+	"encoding/json"
+
+	"github.com/Koki-Taniguchi/hive/internal/activity"
+)
+
+type codexItem struct {
+	ID, Type, Text, Status, Phase                string
+	Changes                                      json.RawMessage
+	Command, AggregatedOutput, Tool, Query, Path string
+	ExitCode                                     *int
+	Success                                      *bool
+}
+
+// Keep reasoning, raw MCP arguments, child prompts and native thread IDs
+// out of the display stream, even when a client requests tool details.
+func (v codexItem) detail() (activity.Kind, string) {
+	switch v.Type {
+	case "commandExecution":
+		return activity.Command, v.Command
+	case "fileChange":
+		return activity.Edit, ""
+	case "mcpToolCall":
+		return activity.MCP, v.Tool
+	case "dynamicToolCall":
+		return activity.Other, v.Tool
+	case "collabAgentToolCall", "collabToolCall":
+		return activity.Delegate, v.Tool
+	case "webSearch":
+		return activity.Search, v.Query
+	case "imageView":
+		return activity.Read, v.Path
+	}
+	return "", ""
+}
+
+func (v codexItem) state() activity.State {
+	switch v.Status {
+	case "completed":
+		if v.Success != nil && !*v.Success {
+			return activity.Failed
+		}
+		return activity.Completed
+	case "failed":
+		return activity.Failed
+	case "declined":
+		return activity.Declined
+	case "interrupted":
+		return activity.Interrupted
+	}
+	// Some items have no separate status. A completion is sufficient for
+	// these, while an unknown command status does not establish success.
+	if v.Status == "" && (v.Type == "webSearch" || v.Type == "imageView") {
+		return activity.Completed
+	}
+	return activity.Unknown
+}
+
+func (s *codexTurn) activityItem(v codexItem, end bool) {
+	k, detail := v.detail()
+	if k == "" {
+		return
+	}
+	if !end {
+		s.out.trace.Start(v.ID, k, detail)
+		return
+	}
+	var output string
+	if k == activity.Command && !s.outputSent[v.ID] {
+		output = v.AggregatedOutput
+	}
+	s.out.trace.End(v.ID, k, v.state(), v.ExitCode, detail, output)
+}

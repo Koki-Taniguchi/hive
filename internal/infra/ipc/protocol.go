@@ -15,34 +15,41 @@ import (
 	"net"
 	"time"
 
-	"hive/internal/agent"
-	"hive/internal/domain"
-	"hive/internal/host"
+	"github.com/Koki-Taniguchi/hive/internal/activity"
+	"github.com/Koki-Taniguchi/hive/internal/agent"
+	"github.com/Koki-Taniguchi/hive/internal/domain"
+	"github.com/Koki-Taniguchi/hive/internal/host"
 )
 
 const (
-	version         = 1
+	version         = 6
 	ioTimeout       = 5 * time.Second
 	approvalTimeout = 2 * time.Minute
 	maxRequest      = 1 << 20
 )
 
 type command struct {
-	Version int          `json:"version"`
-	Token   string       `json:"token"`
-	Request host.Request `json:"request"`
+	Progress bool         `json:"progress,omitempty"`
+	Details  bool         `json:"details,omitempty"`
+	Version  int          `json:"version"`
+	Token    string       `json:"token"`
+	Request  host.Request `json:"request"`
 }
 type frame struct {
-	Started *domain.Effect  `json:"started,omitempty"`
-	Text    string          `json:"text,omitempty"`
-	Ask     *agent.Approval `json:"ask,omitempty"`
-	Nonce   string          `json:"nonce,omitempty"`
-	Result  *host.Response  `json:"result,omitempty"`
-	Error   string          `json:"error,omitempty"`
+	Activity *activity.Event `json:"activity,omitempty"`
+	Started  *domain.Effect  `json:"started,omitempty"`
+	Text     string          `json:"text,omitempty"`
+	Question *agent.Question `json:"question,omitempty"`
+	Ask      *agent.Approval `json:"ask,omitempty"`
+	Nonce    string          `json:"nonce,omitempty"`
+	Result   *host.Response  `json:"result,omitempty"`
+	Error    string          `json:"error,omitempty"`
 }
 type answer struct {
-	Nonce string `json:"nonce"`
-	Allow bool   `json:"allow"`
+	Nonce   string   `json:"nonce"`
+	Values  []string `json:"values,omitempty"`
+	Allow   bool     `json:"allow"`
+	Message string   `json:"message,omitempty"`
 }
 
 func secret() string {
@@ -77,9 +84,61 @@ func (s *Server) handle(ctx context.Context, c net.Conn) {
 		return
 	}
 	c.SetReadDeadline(time.Time{})
+	if s.control != nil {
+		switch cmd.Request.Op {
+		case host.ServerStatus, host.Shutdown:
+			shutdown := cmd.Request.Op == host.Shutdown
+			info, err := s.control.inspect(shutdown)
+			if err != nil {
+				send(frame{Error: err.Error()})
+				return
+			}
+			send(frame{Result: &host.Response{Server: &info}})
+			if shutdown {
+				s.control.cancel()
+			}
+			return
+		}
+		if !s.control.enter() {
+			send(frame{Error: "hive server is stopping"})
+			return
+		}
+		defer s.control.leave()
+	}
 	detach := cmd.Request.Detach
 	cmd.Request.Detach = false
+	// Each prompt gets a one-time challenge, including each question in a
+	// batch. A missing or late reply is never reused by a subsequent prompt.
+	exchange := func(run context.Context, prompt frame) answer {
+		if !connected || detach || run.Err() != nil {
+			return answer{}
+		}
+		prompt.Nonce = secret()
+		if !send(prompt) {
+			return answer{}
+		}
+		c.SetReadDeadline(time.Now().Add(approvalTimeout))
+		wake := context.AfterFunc(run, func() { c.SetReadDeadline(time.Now()) })
+		defer wake()
+		var reply answer
+		if !scanner.Scan() || json.Unmarshal(scanner.Bytes(), &reply) != nil || reply.Nonce != prompt.Nonce {
+			connected = false
+			c.Close()
+			return answer{}
+		}
+		if run.Err() != nil {
+			return answer{}
+		}
+		return reply
+	}
 	events := host.Events{
+		Input: func(run context.Context, q agent.Question) []string {
+			reply := exchange(run, frame{Question: &q})
+			if reply.Allow || reply.Message != "" {
+				return nil
+			}
+			return q.Check(reply.Values)
+		},
 		Started: func(id, key string) {
 			send(frame{Started: &domain.Effect{Thread: id, Key: key}})
 			if detach {
@@ -92,27 +151,29 @@ func (s *Server) handle(ctx context.Context, c net.Conn) {
 				send(frame{Text: text})
 			}
 		},
-		Confirm: func(run context.Context, a agent.Approval) bool {
-			if !connected || detach || run.Err() != nil {
-				return false
+		Confirm: func(run context.Context, a agent.Approval) agent.Decision {
+			reply := exchange(run, frame{Ask: &a})
+			if reply.Values != nil {
+				return agent.Decision{}
 			}
-			nonce := secret()
-			if !send(frame{Ask: &a, Nonce: nonce}) {
-				return false
-			}
-			c.SetReadDeadline(time.Now().Add(approvalTimeout))
-			wake := context.AfterFunc(run, func() { c.SetReadDeadline(time.Now()) })
-			defer wake()
-			var reply answer
-			if !scanner.Scan() || json.Unmarshal(scanner.Bytes(), &reply) != nil || reply.Nonce != nonce {
-				connected = false
-				c.Close()
-				return false
-			}
-			return run.Err() == nil && reply.Allow
+			return a.Check(agent.Decision{Allow: reply.Allow, Message: reply.Message})
 		},
 	}
-	// Cancellation belongs to the server or an explicit stop, never to EOF.
+	if cmd.Progress && !detach && (cmd.Request.Op == host.Send || cmd.Request.Op == host.Follow) {
+		sink := host.Events{Details: cmd.Details && cmd.Request.Op == host.Send, Activity: func(e activity.Event) { send(frame{Activity: &e}) }}
+		events.Details, events.Activity = sink.Details, sink.Report
+	}
+	// A read-only follower has no responses to send. Closing its connection
+	// releases only its subscription, never the provider's context.
+	if cmd.Request.Op == host.Follow {
+		follow, cancel := context.WithCancel(ctx)
+		defer cancel()
+		go func() { scanner.Scan(); cancel() }()
+		ctx = follow
+		events.Confirm = nil
+		events.Input = nil
+	}
+	// Cancellation of an admitted turn belongs to the server or an explicit stop.
 	result, err := s.api.Call(ctx, cmd.Request, events)
 	if err != nil {
 		send(frame{Error: err.Error()})
@@ -137,7 +198,9 @@ func (r Remote) Call(ctx context.Context, q host.Request, h host.Events) (host.R
 	defer stop()
 	enc, input := json.NewEncoder(c), bufio.NewReader(c)
 	c.SetWriteDeadline(time.Now().Add(ioTimeout))
-	if err := enc.Encode(command{Version: version, Token: r.token, Request: q}); err != nil {
+	progress := h.Activity != nil && !q.Detach && (q.Op == host.Send || q.Op == host.Follow)
+	h.Details = h.Details && progress && q.Op == host.Send
+	if err := enc.Encode(command{Version: version, Token: r.token, Request: q, Progress: progress, Details: h.Details}); err != nil {
 		return host.Response{}, err
 	}
 	var started *domain.Effect
@@ -162,6 +225,9 @@ func (r Remote) Call(ctx context.Context, q host.Request, h host.Events) (host.R
 		case m.Error != "":
 			return host.Response{}, errors.New(m.Error)
 		case m.Started != nil:
+			if started != nil || !q.MatchesStart(*m.Started) {
+				return host.Response{}, errors.New("invalid server frame")
+			}
 			started = m.Started
 			if h.Started != nil {
 				h.Started(started.Thread, started.Key)
@@ -169,14 +235,30 @@ func (r Remote) Call(ctx context.Context, q host.Request, h host.Events) (host.R
 			if q.Detach {
 				return host.Response{Accepted: started}, nil
 			}
+		case m.Activity != nil:
+			if progress && (q.Op == host.Follow || started != nil) {
+				h.Report(*m.Activity)
+			}
 		case m.Text != "":
+			if started == nil && q.Op != host.Follow {
+				return host.Response{}, errors.New("invalid server frame")
+			}
 			if h.Text != nil {
 				h.Text(m.Text)
 			}
-		case m.Ask != nil:
-			ok := started != nil && m.Nonce != "" && m.Ask.Run == started.Key && h.Confirm != nil && h.Confirm(ctx, *m.Ask)
+		case m.Ask != nil || m.Question != nil:
+			reply := answer{Nonce: m.Nonce}
+			if started != nil && m.Nonce != "" && ctx.Err() == nil {
+				switch {
+				case m.Ask != nil && m.Question == nil && m.Ask.Run == started.Key && h.Confirm != nil:
+					d := m.Ask.Check(h.Confirm(ctx, *m.Ask))
+					reply.Allow, reply.Message = d.Allow, d.Message
+				case m.Ask == nil && m.Question != nil && m.Question.Run == started.Key && m.Question.Valid() && h.Input != nil:
+					reply.Values = m.Question.Check(h.Input(ctx, *m.Question))
+				}
+			}
 			c.SetWriteDeadline(time.Now().Add(ioTimeout))
-			if err := enc.Encode(answer{Nonce: m.Nonce, Allow: ok}); err != nil {
+			if err := enc.Encode(reply); err != nil {
 				return host.Response{}, err
 			}
 		case m.Result != nil:

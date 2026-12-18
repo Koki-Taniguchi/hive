@@ -15,12 +15,12 @@ import (
 	"testing"
 	"time"
 
-	"hive/internal/agent"
-	"hive/internal/domain"
-	"hive/internal/host"
-	"hive/internal/infra/journal"
-	"hive/internal/policy"
-	"hive/internal/usecase"
+	"github.com/Koki-Taniguchi/hive/internal/agent"
+	"github.com/Koki-Taniguchi/hive/internal/domain"
+	"github.com/Koki-Taniguchi/hive/internal/host"
+	"github.com/Koki-Taniguchi/hive/internal/infra/journal"
+	"github.com/Koki-Taniguchi/hive/internal/policy"
+	"github.com/Koki-Taniguchi/hive/internal/usecase"
 )
 
 type driver func(context.Context, agent.Request, agent.Hooks) (agent.Result, error)
@@ -40,7 +40,9 @@ func newHost(t *testing.T, d driver) (*host.Local, *journal.DB, string) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { j.Close() })
-	return host.New(&usecase.Service{Tx: j, Locks: j, Threads: j, Conversation: j, Receipts: j, Sessions: j, Outbox: j, Memories: j, Agents: d, Now: time.Now}), j, dir
+	api := host.NewServer(t.Context(), host.Bind(&usecase.Service{Tx: j, Locks: j, Threads: j, Conversation: j, Receipts: j, Sessions: j, Outbox: j, Queues: j, Memories: j, Agents: d, Now: time.Now}), nil)
+	t.Cleanup(func() { api.Close() })
+	return api, j, dir
 }
 
 func setup(t *testing.T, d driver) (context.Context, Remote) {
@@ -60,7 +62,7 @@ func setup(t *testing.T, d driver) (context.Context, Remote) {
 func start(key string) host.Request {
 	return host.Request{Op: host.Send, Submit: usecase.Submit{Key: key, Project: "/tmp", Text: "hello"}}
 }
-func call(t *testing.T, ctx context.Context, r Remote, q host.Request) host.Response {
+func call(t *testing.T, ctx context.Context, r host.Executor, q host.Request) host.Response {
 	t.Helper()
 	v, err := r.Call(ctx, q, host.Events{})
 	if err != nil {
@@ -164,8 +166,8 @@ func TestAuthenticationAndConfirmation(t *testing.T) {
 	v, err := r.Call(ctx, start("x"), host.Events{
 		Started: func(id, key string) { active = id + key },
 		Text:    func(delta string) { text += delta },
-		Confirm: func(ctx context.Context, a agent.Approval) bool {
-			return active == "xx" && a.Run == "x" && a.Details == "file"
+		Confirm: func(ctx context.Context, a agent.Approval) agent.Decision {
+			return agent.Decision{Allow: active == "xx" && a.Run == "x" && a.Details == "file"}
 		},
 	})
 	if err != nil || v.Outcome.Turn.Reply.Text != text || text != "firstsecond" || called.Load() != 1 {
@@ -242,10 +244,13 @@ func TestUnixLifecycle(t *testing.T) {
 				continue
 			}
 			r, err := Connect(dir)
+			if r == nil && err == nil {
+				continue
+			}
 			if err != nil || r == nil {
 				t.Fatal(r, err)
 			}
-			call(t, ctx, *r, host.Request{Op: host.List})
+			call(t, ctx, r, host.Request{Op: host.List})
 			if err := Serve(ctx, dir, db, api); err == nil {
 				t.Fatal("second server started")
 			}

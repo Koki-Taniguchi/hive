@@ -1,0 +1,94 @@
+package terminal
+
+import (
+	"context"
+	"fmt"
+	"io"
+
+	"github.com/Koki-Taniguchi/hive/internal/domain"
+	"github.com/Koki-Taniguchi/hive/internal/host"
+	"github.com/Koki-Taniguchi/hive/internal/usecase"
+)
+
+// Clear the visible screen only on a real terminal. Never send ANSI commands
+// to transcript files, and leave the previous thread available for /resume.
+func clearScreen(out io.Writer, ansi bool) {
+	if ansi {
+		fmt.Fprint(out, "\033[2J\033[H")
+	}
+	fmt.Fprintln(out, "新しい会話を開始します。以前の履歴は保持され、/resume で再開できます")
+}
+
+func (c Client) resumeDialogue(ctx context.Context, dir, arg string, in lineReader) (domain.Thread, error) {
+	l := launch{dir: dir, selector: arg}
+	if arg == "--all" {
+		l.all, l.selector = true, ""
+	}
+	t, err := c.selectThread(ctx, l, in)
+	if err != nil || t.ID == "" {
+		return t, err
+	}
+	return c.openSelected(ctx, t)
+}
+
+func (c Client) openSelected(ctx context.Context, t domain.Thread) (domain.Thread, error) {
+	if err := ctx.Err(); err != nil {
+		return domain.Thread{}, err
+	}
+	v, err := c.API.Call(ctx, host.Request{Op: host.Context, Thread: t.ID}, host.Events{})
+	if err != nil {
+		return domain.Thread{}, err
+	}
+	if err := ctx.Err(); err != nil {
+		return domain.Thread{}, err
+	}
+	t, err = resolveSelection(t, v)
+	if err != nil {
+		return domain.Thread{}, err
+	}
+	c.render(host.Context, v, "")
+	if p := v.Pending; p != nil {
+		// The committed context never contains a running turn. Display its
+		// question once here, regardless of a concurrent completion.
+		fmt.Fprintf(c.Out, "› %s\n[%s] 実行中の応答を表示します。Ctrl+C で表示を終了できます\n", Safe(p.Prompt), field(p.Key))
+		r, err := c.call(ctx, host.Request{Op: host.Follow, Thread: t.ID, Key: t.Active}, false, nil)
+		if err != nil {
+			return domain.Thread{}, err
+		}
+		return completedSelection(t, r.Outcome.Turn)
+	}
+	return t, nil
+}
+
+// A turn may finish after the picker read its list. Accept exactly that
+// transition, including its quota stop, checkpoint base and permission change.
+// A different turn, changed checkout or newly selected provider requires a
+// new selection. Nothing here writes or re-submits work.
+func resolveSelection(selected domain.Thread, v host.Response) (domain.Thread, error) {
+	if v.Timeline == nil {
+		return domain.Thread{}, usecase.ErrChanged
+	}
+	current := v.Timeline.Thread
+	if current != selected {
+		items := v.Timeline.Turns
+		if len(items) == 0 {
+			return domain.Thread{}, usecase.ErrChanged
+		}
+		completed, err := completedSelection(selected, items[len(items)-1])
+		if err != nil || completed != current {
+			return domain.Thread{}, usecase.ErrChanged
+		}
+	}
+	if p := v.Pending; p != nil && !matchesPending(current, *p) {
+		return domain.Thread{}, usecase.ErrChanged
+	}
+	return current, nil
+}
+
+func completedSelection(selected domain.Thread, turn domain.Turn) (domain.Thread, error) {
+	completed, err := selected.Finish(turn, turn.Ended)
+	if err != nil {
+		return domain.Thread{}, usecase.ErrChanged
+	}
+	return completed.Thread, nil
+}

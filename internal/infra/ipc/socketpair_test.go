@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"hive/internal/agent"
-	"hive/internal/domain"
-	"hive/internal/host"
+	"github.com/Koki-Taniguchi/hive/internal/agent"
+	"github.com/Koki-Taniguchi/hive/internal/domain"
+	"github.com/Koki-Taniguchi/hive/internal/host"
 )
 
 // Exercise the kernel's stream transport even where binding a path is

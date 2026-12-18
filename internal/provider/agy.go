@@ -3,11 +3,20 @@ package provider
 import (
 	"encoding/json"
 	"errors"
+	"maps"
+	"slices"
 
-	"hive/internal/agent"
+	"github.com/Koki-Taniguchi/hive/internal/agent"
+	"github.com/Koki-Taniguchi/hive/internal/meter"
+	"github.com/Koki-Taniguchi/hive/internal/policy"
 )
 
-func agyArgs(agent.Request) []string { return []string{"acp"} }
+func agyArgs(r agent.Request) []string {
+	if r.Permission == policy.Bypass {
+		return []string{"acp", "--dangerously-skip-permissions"}
+	}
+	return []string{"acp"}
+}
 
 func agyRun(w Wire, r agent.Request, h agent.Hooks, out *answer) error {
 	c := rpc{w: w, versioned: true}
@@ -16,35 +25,11 @@ func agyRun(w Wire, r agent.Request, h agent.Hooks, out *answer) error {
 		if p.Method != "session/request_permission" {
 			return nil, false
 		}
-		var a struct {
-			SessionID string
-			ToolCall  struct {
-				Title    string
-				RawInput json.RawMessage
-			}
-			Options []struct{ OptionID, Kind string }
+		choice := agyPermission(p.Params, prompting, out.Session, r.Key, h)
+		if choice == "" {
+			return object{"outcome": object{"outcome": "cancelled"}}, true
 		}
-		cancel := object{"outcome": object{"outcome": "cancelled"}}
-		if !prompting || decode(p.Params, &a) != nil || out.Session == "" || a.SessionID != out.Session {
-			return cancel, true
-		}
-		var allow, reject string
-		for _, o := range a.Options {
-			switch o.Kind {
-			case "allow_once":
-				allow = o.OptionID
-			case "reject_once":
-				reject = o.OptionID
-			}
-		}
-		chosen := reject
-		if allow != "" && a.ToolCall.Title != "" && h.Ask(r.Key, "agy "+a.ToolCall.Title, string(a.ToolCall.RawInput)) {
-			chosen = allow
-		}
-		if chosen == "" {
-			return cancel, true
-		}
-		return object{"outcome": object{"outcome": "selected", "optionId": chosen}}, true
+		return object{"outcome": object{"outcome": "selected", "optionId": choice}}, true
 	}
 	var hello struct {
 		ProtocolVersion   int
@@ -58,7 +43,14 @@ func agyRun(w Wire, r agent.Request, h agent.Hooks, out *answer) error {
 	if hello.ProtocolVersion != 1 {
 		return errors.New("unsupported ACP version")
 	}
-	args := object{"cwd": r.Dir, "mcpServers": []object{}}
+	servers := []object{}
+	if r.Servers != nil {
+		for _, name := range slices.Sorted(maps.Keys(r.Servers.Servers)) {
+			srv := r.Servers.Servers[name]
+			servers = append(servers, object{"name": name, "command": srv.Command, "args": srv.Args, "env": []object{}})
+		}
+	}
+	args := object{"cwd": r.Dir, "mcpServers": servers}
 	if r.ResumeID != "" {
 		caps := hello.AgentCapabilities.SessionCapabilities
 		var capabilities object
@@ -92,9 +84,8 @@ func agyRun(w Wire, r agent.Request, h agent.Hooks, out *answer) error {
 		var m struct {
 			SessionID string
 			Update    struct {
-				SessionUpdate string
-				Content       json.RawMessage
-				Used, Size    *int64
+				acpTool
+				Used, Size *int64
 			}
 		}
 		if err := decode(p.Params, &m); err != nil {
@@ -104,6 +95,9 @@ func agyRun(w Wire, r agent.Request, h agent.Hooks, out *answer) error {
 			return nil
 		}
 		switch m.Update.SessionUpdate {
+		case "tool_call", "tool_call_update":
+			// Notifications are installed only after model selection, for session/prompt.
+			m.Update.record(&out.trace)
 		case "agent_message_chunk":
 			var content struct{ Type, Text string }
 			if err := decode(m.Update.Content, &content); err != nil {
@@ -120,13 +114,20 @@ func agyRun(w Wire, r agent.Request, h agent.Hooks, out *answer) error {
 	}
 	var end struct {
 		StopReason string
-		Usage      struct{ TotalTokens *int64 }
+		Usage      struct {
+			TotalTokens, InputTokens, OutputTokens *int64
+			CachedReadTokens, CachedWriteTokens    int64
+		}
 	}
 	prompting = true
 	if err := c.call("session/prompt", object{"sessionId": out.Session, "prompt": []object{{"type": "text", "text": r.Text()}}}, &end); err != nil {
 		return err
 	}
-	out.Usage.Tokens = end.Usage.TotalTokens
+	v := end.Usage
+	if v.TotalTokens != nil && *v.TotalTokens >= 0 {
+		out.Usage.Tokens = v.TotalTokens
+		out.Usage.Breakdown = meter.Split(v.InputTokens, v.OutputTokens, v.TotalTokens, v.CachedReadTokens, v.CachedWriteTokens)
+	}
 	if end.StopReason != "end_turn" {
 		return errors.New("agy stopped before end_turn")
 	}

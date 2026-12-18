@@ -1,0 +1,153 @@
+package ipc
+
+import (
+	"context"
+	"encoding/json"
+	"net"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Koki-Taniguchi/hive/internal/agent"
+	"github.com/Koki-Taniguchi/hive/internal/host"
+)
+
+func TestLifecycleReservationsAndExpiry(t *testing.T) {
+	now := time.Now()
+	l := newLifecycle(Settings{Idle: time.Minute}, nil, func() { t.Error("canceled") })
+	l.last = now
+	if !l.enter() || l.remaining(now.Add(time.Minute)) != time.Minute {
+		t.Fatal("premature timeout")
+	}
+	if v, err := l.inspect(true); err == nil || v.Calls != 1 {
+		t.Fatal(v, err)
+	}
+	l.leave()
+	l.activity = func() (int, int) { return 1, 0 }
+	if v, err := l.inspect(true); err == nil || v.Running != 1 {
+		t.Fatal(v, err)
+	}
+	l.activity = func() (int, int) { return 0, 1 }
+	if v, err := l.inspect(true); err == nil || v.Workers != 1 {
+		t.Fatal(v, err)
+	}
+	if l.remaining(now.Add(time.Hour)) != time.Minute {
+		t.Fatal("stopped while waking a queue")
+	}
+	l.activity = nil
+	if l.remaining(now.Add(time.Hour+time.Second)) != 59*time.Second || l.remaining(now.Add(time.Hour+time.Minute)) != 0 || l.enter() {
+		t.Fatal("idle shutdown lost")
+	}
+	if _, err := l.inspect(false); err == nil || l.remaining(now) == 0 {
+		t.Fatal("closing server reported ready")
+	}
+}
+
+func TestAuthenticatedStatusAndStop(t *testing.T) {
+	startNotify, release := make(chan struct{}), make(chan struct{})
+	api, _, _ := newHost(t, func(ctx context.Context, r agent.Request, h agent.Hooks) (agent.Result, error) {
+		close(startNotify)
+		select {
+		case <-release:
+			return agent.Result{}, nil
+		case <-ctx.Done():
+			return agent.Result{}, ctx.Err()
+		}
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
+	defer cancel()
+	l := listener()
+	s := &Server{token: secret(), api: api, settings: Settings{Idle: time.Minute, Profile: "settings"}}
+	done := make(chan error, 1)
+	go func() { done <- s.serve(ctx, l) }()
+	r := Remote{dial: l.dial, token: s.token}
+	bad := Remote{dial: l.dial, token: secret()}
+	stop := host.Request{Op: host.Shutdown}
+	status := host.Request{Op: host.ServerStatus}
+	if _, err := bad.Call(ctx, stop, host.Events{}); err == nil {
+		t.Fatal("wrong token shut down server")
+	}
+	c, err := l.dial(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if err = json.NewEncoder(c).Encode(command{Version: 1, Token: s.token, Request: stop}); err != nil {
+		t.Fatal(err)
+	}
+	var f frame
+	if json.NewDecoder(c).Decode(&f) != nil || !strings.Contains(f.Error, "version") {
+		t.Fatal("legacy peer accepted")
+	}
+	q := start("work")
+	q.Detach = true
+	call(t, ctx, r, q)
+	select {
+	case <-startNotify:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	v := call(t, ctx, r, status).Server
+	if v == nil || v.PID != os.Getpid() || v.Profile != "settings" || v.IdleSeconds != 60 || v.Calls != 1 || v.Running != 1 || v.Workers != 0 {
+		t.Fatal(v)
+	}
+	if _, err := r.Call(ctx, stop, host.Events{}); err == nil || !strings.Contains(err.Error(), "作業中") {
+		t.Fatal(err)
+	}
+	close(release)
+	for busy(*call(t, ctx, r, status).Server) {
+		time.Sleep(time.Millisecond)
+	}
+	if v := call(t, ctx, r, stop).Server; v == nil || busy(*v) {
+		t.Fatal(v)
+	}
+	select {
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestIdleTimerAndClosingGate(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	l := listener()
+	s := &Server{settings: Settings{Idle: 10 * time.Millisecond}}
+	go func() { done <- s.serve(ctx, l) }()
+	select {
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	sub, end := context.WithCancel(ctx)
+	defer end()
+	gate := newLifecycle(s.settings, nil, end)
+	gate.enter()
+	go gate.expire(sub)
+	time.Sleep(time.Millisecond * 25)
+	if sub.Err() != nil {
+		t.Fatal("busy timed out")
+	}
+	gate.leave()
+	<-sub.Done()
+	if ctx.Err() != nil {
+		t.Fatal("did not expire")
+	}
+	s.control, s.token = gate, secret()
+	r := Remote{token: s.token, dial: func(context.Context) (net.Conn, error) {
+		c, d := net.Pipe()
+		go s.handle(ctx, d)
+		return c, nil
+	}}
+	if _, err := r.Call(ctx, start("blocked"), host.Events{}); err == nil || !strings.Contains(err.Error(), "stopping") {
+		t.Fatal(err)
+	}
+}

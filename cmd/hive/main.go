@@ -13,13 +13,23 @@ import (
 	"syscall"
 	"time"
 
-	"hive/internal/host"
-	"hive/internal/infra/ipc"
-	"hive/internal/infra/journal"
-	"hive/internal/infra/stdio"
-	"hive/internal/provider"
-	"hive/internal/terminal"
-	"hive/internal/usecase"
+	"github.com/Koki-Taniguchi/hive/internal/domain"
+	"github.com/Koki-Taniguchi/hive/internal/domain/tx"
+	"github.com/Koki-Taniguchi/hive/internal/host"
+	"github.com/Koki-Taniguchi/hive/internal/infra/gitwork"
+	"github.com/Koki-Taniguchi/hive/internal/infra/ipc"
+	"github.com/Koki-Taniguchi/hive/internal/infra/journal"
+	"github.com/Koki-Taniguchi/hive/internal/infra/mcpdir"
+	"github.com/Koki-Taniguchi/hive/internal/infra/mentionfs"
+	"github.com/Koki-Taniguchi/hive/internal/infra/modelcache"
+	"github.com/Koki-Taniguchi/hive/internal/infra/private"
+	"github.com/Koki-Taniguchi/hive/internal/infra/stdio"
+	"github.com/Koki-Taniguchi/hive/internal/infra/upstream"
+	"github.com/Koki-Taniguchi/hive/internal/mcp"
+	"github.com/Koki-Taniguchi/hive/internal/meter"
+	"github.com/Koki-Taniguchi/hive/internal/provider"
+	"github.com/Koki-Taniguchi/hive/internal/terminal"
+	"github.com/Koki-Taniguchi/hive/internal/usecase"
 )
 
 func main() {
@@ -29,7 +39,7 @@ func main() {
 func execute(args []string, in *os.File, out, stderr io.Writer) int {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
-	return run(ctx, args, in, out, stderr)
+	return endpoints{}.run(ctx, args, in, out, stderr)
 }
 func home() (string, error) {
 	if path := os.Getenv("HIVE_HOME"); path != "" {
@@ -47,17 +57,46 @@ func home() (string, error) {
 
 func terminalFile(f *os.File) bool {
 	info, err := f.Stat()
-	return err == nil && info.Mode()&os.ModeCharDevice != 0
+	if err != nil || info.Mode()&os.ModeCharDevice == 0 {
+		return false
+	}
+	null, err := os.Stat(os.DevNull)
+	return err == nil && !os.SameFile(info, null)
 }
 
-func run(ctx context.Context, args []string, in *os.File, out, stderr io.Writer) int {
+// The client and server share the same command path when tests substitute
+// an in-process endpoint for a bound Unix socket.
+type endpoints struct {
+	connect func(string) (host.Executor, error)
+	serve   func(context.Context, string, tx.Locker, host.Executor) error
+}
+
+func (e endpoints) run(ctx context.Context, args []string, in *os.File, out, stderr io.Writer) int {
 	fail := func(err error) int {
 		fmt.Fprintln(stderr, "hive:", terminal.Safe(err.Error()))
 		return 1
 	}
 	serve := false
+	var management host.Op
+	var cfg ipc.Settings
 	if len(args) > 0 {
 		switch args[0] {
+		case "import":
+			if err := importCLI(ctx, args[1:], out, stderr); err != nil {
+				return fail(err)
+			}
+			return 0
+		case "mcp":
+			var err error
+			if len(args) > 1 && (args[1] == "serve" || args[1] == "proxy") {
+				err = serveTools(ctx, args[1:], in, out)
+			} else {
+				err = manageMCP(ctx, args[1:], in, out)
+			}
+			if err != nil {
+				return fail(err)
+			}
+			return 0
 		case "help", "--help", "-h":
 			fmt.Fprint(out, terminal.Help)
 			return 0
@@ -69,19 +108,20 @@ func run(ctx context.Context, args []string, in *os.File, out, stderr io.Writer)
 		case "update":
 			return fail(errors.New("CLI の一括更新には hive upgrade を使ってください。hive 本体の更新は未実装です"))
 		case "providers":
-			for _, name := range []string{"codex", "claude", "agy", "pi"} {
-				path, err := exec.LookPath(name)
-				if err != nil {
-					path = "未検出"
-				}
-				fmt.Fprintf(out, "%-8s %s\n", name, terminal.Safe(path))
+			if len(args) > 1 && args[1] == "--models" {
+				break
+			}
+			if err := providers(args[1:], out); err != nil {
+				return fail(err)
 			}
 			return 0
 		case "serve":
-			if len(args) != 1 {
-				return fail(errors.New("usage: hive serve"))
+			var err error
+			cfg, management, err = parseServer(args[1:])
+			if err != nil {
+				return fail(err)
 			}
-			serve = true
+			serve = management == ""
 		}
 	}
 	dir, err := home()
@@ -93,31 +133,130 @@ func run(ctx context.Context, args []string, in *os.File, out, stderr io.Writer)
 		return fail(err)
 	}
 	defer db.Close()
-	ui := terminal.Client{In: in, Out: out, Err: stderr, Interactive: terminalFile(in)}
-	if !serve {
-		server, err := ipc.Connect(dir)
+	if management != "" {
+		connect := e.connect
+		if connect == nil {
+			connect = ipc.Connect
+		}
+		server, err := connect(dir)
 		if err != nil {
 			return fail(err)
 		}
-		if server != nil {
-			ui.API = server
-			return ui.Run(ctx, args)
-		}
-	}
-	service := &usecase.Service{
-		Tx: db, Locks: db, Threads: db, Conversation: db, Receipts: db, Outbox: db, Sessions: db, Memories: db,
-		Agents: provider.New(stdio.Process{}, os.Environ()), Now: time.Now,
-	}
-	if err := service.Recover(ctx); err != nil {
-		return fail(err)
-	}
-	local := host.New(service)
-	if serve {
-		if err := ipc.Serve(ctx, dir, db, local); err != nil {
+		if err := controlServer(ctx, server, management, out); err != nil {
 			return fail(err)
 		}
 		return 0
 	}
-	ui.API = local
+	open := func() (*usecase.Service, error) {
+		exe, err := os.Executable()
+		if err != nil {
+			return nil, err
+		}
+		if err := private.ReapRuns(dir); err != nil {
+			fmt.Fprintln(stderr, "hive: CLI の一時領域を整理できませんでした")
+		}
+		service := localService(db, dir, exe)
+		return service, service.Recover(ctx)
+	}
+	if serve {
+		service, err := open()
+		if err != nil {
+			return fail(err)
+		}
+		local := host.NewServer(ctx, host.Bind(service), func(id string, err error) {
+			fmt.Fprintf(stderr, "hive queue %s: %s\n", terminal.Safe(id), terminal.Safe(err.Error()))
+		})
+		defer local.Close()
+		if e.serve == nil {
+			e.serve = cfg.Serve
+		}
+		if err := e.serve(ctx, dir, db, local); err != nil {
+			if bindUnavailable(err) {
+				fail(err)
+				return noSocketExit
+			}
+			return fail(err)
+		}
+		return 0
+	}
+	ui := terminal.Client{Projects: localProjects{}, Files: mentionfs.Reader{}, ANSI: canClearScreen(out), Capabilities: provider.Capabilities, Activity: os.Getenv("HIVE_ACTIVITY"), In: in, Out: out, Err: stderr, Interactive: terminalFile(in)}
+	ui.Settings = func() (domain.Settings, error) { return readSettings(dir) }
+	ui.Connect = func(ctx context.Context, persistent bool) (host.Executor, error) {
+		if e.connect != nil {
+			return e.connect(dir)
+		}
+		if os.Getenv("HIVE_NO_SERVER") != "1" {
+			b := bootstrap{dir: dir, locks: db, connect: ipc.Connect, start: background}
+			if persistent {
+				peer, err := b.open(ctx)
+				if !errors.Is(err, errNoSocket) {
+					return peer, err
+				}
+				fmt.Fprintln(stderr, "hive:", err)
+			}
+			server, err := b.connect(dir)
+			if err != nil {
+				return nil, err
+			}
+			if server != nil {
+				return server, sameProfile(ctx, server)
+			}
+		}
+		service, err := open()
+		if err != nil {
+			return nil, err
+		}
+		return host.New(host.Bind(service)), nil
+	}
 	return ui.Run(ctx, args)
+}
+
+func localService(db *journal.DB, dir, exe string) *usecase.Service {
+	registry := provider.New(stdio.Process{PrivateDir: dir}, os.Environ())
+	registry.Tools = mcpdir.Binder{Home: dir, Executable: exe}
+	return &usecase.Service{
+		ModelCache: modelcache.Cache{Dir: filepath.Join(dir, "models")},
+		Installed:  func(name string) bool { _, e := exec.LookPath(name); return e == nil },
+		Settings:   func() (domain.Settings, error) { return readSettings(dir) },
+		Prices: func() (meter.Prices, error) {
+			var p meter.Prices
+			err := (private.Store{Dir: dir}).Read("pricing.json", &p)
+			if errors.Is(err, os.ErrNotExist) {
+				return meter.Prices{}, nil
+			}
+			return p, err
+		},
+		Tx: db, Locks: db, Threads: db, Conversation: db, Receipts: db, Outbox: db, Queues: db, Sessions: db, Memories: db, Quotas: db,
+		Upstreams: upstream.Gateway{Settings: upstream.Settings{Home: dir}, Env: os.Environ()},
+		Agents:    registry, Now: time.Now, Home: dir, Workspaces: gitwork.Repository{Home: dir},
+	}
+}
+
+func serveTools(ctx context.Context, args []string, in io.Reader, out io.Writer) error {
+	proxy := len(args) == 5 && args[0] == "proxy" && args[1] == "--session" && args[3] == "--server"
+	if !proxy && (len(args) != 3 || args[0] != "serve" || args[1] != "--session") {
+		return errors.New("MCP sessions are created for a running thread with --mcp")
+	}
+	dir, g, err := mcpdir.Read(args[2])
+	if err != nil {
+		return err
+	}
+	db, err := journal.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	service := localService(db, dir, "")
+	service.Relay = mcpdir.Relay(args[2])
+	access, err := service.ToolAccess(ctx, g)
+	if err != nil {
+		return err
+	}
+	if proxy {
+		if access.UpstreamID == "" {
+			return usecase.ErrToolDenied
+		}
+		return mcpdir.Proxy(ctx, args[2], args[4], in, out)
+	}
+	return (mcp.Server{API: service, Grant: g}).Serve(ctx, in, out)
 }

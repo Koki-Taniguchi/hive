@@ -1,17 +1,19 @@
+//go:build !hiveunit
+
 package host
 
 import (
 	"context"
 	"errors"
-	"path/filepath"
 	"testing"
+	"testing/synctest"
 	"time"
 
-	"hive/internal/agent"
-	"hive/internal/domain"
-	"hive/internal/infra/journal"
-	"hive/internal/policy"
-	"hive/internal/usecase"
+	"github.com/Koki-Taniguchi/hive/internal/agent"
+	"github.com/Koki-Taniguchi/hive/internal/domain"
+	"github.com/Koki-Taniguchi/hive/internal/policy"
+	"github.com/Koki-Taniguchi/hive/internal/teststore"
+	"github.com/Koki-Taniguchi/hive/internal/usecase"
 )
 
 type localDriver func(context.Context, agent.Request, agent.Hooks) (agent.Result, error)
@@ -24,12 +26,9 @@ func (d localDriver) Run(ctx context.Context, in agent.Request, h agent.Hooks) (
 }
 
 func testLocal(t *testing.T, driver localDriver) *Local {
-	db, err := journal.Open(filepath.Join(t.TempDir(), "private"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { db.Close() })
-	return New(&usecase.Service{Tx: db, Locks: db, Threads: db, Conversation: db, Receipts: db, Outbox: db, Sessions: db, Memories: db, Agents: driver, Now: time.Now})
+	t.Helper()
+	db := teststore.New(t).Open(t)
+	return New(Bind(&usecase.Service{Tx: db, Locks: db, Threads: db, Conversation: db, Receipts: db, Outbox: db, Queues: db, Sessions: db, Memories: db, Quotas: db, Agents: driver, Now: time.Now}))
 }
 func TestLocalOperations(t *testing.T) {
 	ctx := t.Context()
@@ -56,8 +55,8 @@ func TestLocalOperations(t *testing.T) {
 			starts++
 		},
 		Text: func(s string) { text += s },
-		Confirm: func(c context.Context, a agent.Approval) bool {
-			return starts == 1 && c.Err() == nil && a.Run == "once" && a.Action == "read"
+		Confirm: func(c context.Context, a agent.Approval) agent.Decision {
+			return agent.Decision{Allow: starts == 1 && c.Err() == nil && a.Run == "once" && a.Action == "read"}
 		},
 	}
 	for _, retry := range []bool{false, true} {
@@ -98,6 +97,10 @@ func TestLocalOperations(t *testing.T) {
 }
 
 func TestStopRequiresCurrentKey(t *testing.T) {
+	synctest.Test(t, stopRequiresCurrentKey)
+}
+
+func stopRequiresCurrentKey(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	running := make(chan struct{})
@@ -132,5 +135,31 @@ func TestStopRequiresCurrentKey(t *testing.T) {
 	}
 	if _, err := l.Call(ctx, q, Events{}); !errors.Is(err, domain.ErrStale) {
 		t.Fatal(err)
+	}
+}
+func TestUsageReportUsesJournalOnly(t *testing.T) {
+	l := testLocal(t, func(context.Context, agent.Request, agent.Hooks) (agent.Result, error) {
+		t.Fatal("started model")
+		return agent.Result{}, nil
+	})
+	r, err := l.Call(t.Context(), Request{Op: Usage, Period: "24h"}, Events{})
+	if err != nil || r.Report == nil || r.Report.Period != "24h" || len(r.Report.Rows) != 0 {
+		t.Fatal(r, err)
+	}
+}
+func TestLimitRequestCannotStartTurn(t *testing.T) {
+	l := testLocal(t, func(context.Context, agent.Request, agent.Hooks) (agent.Result, error) {
+		t.Fatal("turn started")
+		return agent.Result{}, nil
+	})
+	q := Request{Op: Usage, Refresh: true, Provider: "pi"}
+	r, err := l.Call(t.Context(), q, Events{})
+	if err != nil || len(r.Usage) != 1 || r.Usage[0].Check != "unsupported" {
+		t.Fatal(r, err)
+	}
+	for _, bad := range []Request{{Op: Usage, Refresh: true, Thread: "x"}, {Op: Usage, Provider: "x", Model: "m"}, {Op: Usage, Period: "7d", Refresh: true}} {
+		if _, err = l.Call(t.Context(), bad, Events{}); err == nil {
+			t.Fatal(bad)
+		}
 	}
 }

@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"hive/internal/infra/journal"
-	"hive/internal/upgrade"
+	"github.com/Koki-Taniguchi/hive/internal/infra/journal"
+	"github.com/Koki-Taniguchi/hive/internal/upgrade"
 )
 
 func fakeUpgrade() int {

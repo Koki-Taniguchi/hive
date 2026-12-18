@@ -1,0 +1,190 @@
+package terminal
+
+import (
+	"bytes"
+	"context"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Koki-Taniguchi/hive/internal/agent"
+	"github.com/Koki-Taniguchi/hive/internal/host"
+	"github.com/Koki-Taniguchi/hive/internal/meter"
+	"github.com/Koki-Taniguchi/hive/internal/policy"
+	"github.com/Koki-Taniguchi/hive/internal/usecase"
+)
+
+func TestUsageArgs(t *testing.T) {
+	for _, v := range []struct {
+		args        string
+		interactive bool
+	}{
+		{"--since 1h", false}, {"--model opus", false}, {"--since 7d abc", true},
+		{"--json", true}, {"--all", false}, {"--since", false}, {"a b", false},
+	} {
+		if _, _, err := usageRequest(strings.Fields(v.args), "old", v.interactive, ""); err == nil {
+			t.Fatal(v)
+		}
+	}
+	q, m, err := usageRequest([]string{"--since", "24h"}, "cur", true, "")
+	if m || err != nil || q.Thread != "cur" || q.Period != "24h" {
+		t.Fatal(q, m, err)
+	}
+	q, m, err = usageRequest([]string{"--json", "--since", "7d", "--model", "opus", "id"}, "", false, "")
+	if !m || err != nil || q.Thread != "id" || q.Period != "7d" || q.Model != "opus" {
+		t.Fatal(q, m, err)
+	}
+}
+
+func TestUsageCannotMixWindowsAccountsOrThreads(t *testing.T) {
+	q := host.Request{Op: host.Usage, Period: "7d"}
+	r := host.Response{Report: &meter.Report{Period: "7d"}}
+	if !responseMatches(q, r) || responseMatches(q, host.Response{}) {
+		t.Fatal("period")
+	}
+	r.Report.Period = "30d"
+	if responseMatches(q, r) {
+		t.Fatal("other period")
+	}
+	r.Report.Period = "7d"
+	row := usecase.Observation{Thread: "th", Target: policy.Target{Provider: "claude"}}
+	r.Usage = []usecase.Observation{row, row}
+	if responseMatches(q, r) {
+		t.Fatal("overlapping replies")
+	}
+	q.Period = ""
+	if responseMatches(q, r) {
+		t.Fatal("unrequested report")
+	}
+	r.Report = nil
+	for _, scope := range []host.Request{{Op: host.Usage, Thread: "th"}, {Op: host.Usage, Provider: "claude"}} {
+		if !responseMatches(scope, r) {
+			t.Fatal(scope)
+		}
+		r.Usage[1] = usecase.Observation{Thread: "elsewhere", Target: policy.Target{Provider: "pi"}}
+		if responseMatches(scope, r) || !responseMatches(q, r) {
+			t.Fatal("scope", scope)
+		}
+		r.Usage[1] = row
+	}
+}
+
+func TestUsageMatchesTheConfiguredProviderName(t *testing.T) {
+	q := host.Request{Op: host.Usage, Provider: "antigravity"}
+	r := host.Response{Usage: []usecase.Observation{{Target: policy.Target{Provider: "agy"}}}}
+	if !responseMatches(q, r) {
+		t.Fatal("long provider name")
+	}
+	q.Provider = "codex"
+	if responseMatches(q, r) {
+		t.Fatal("wrong provider")
+	}
+}
+
+func TestReportDistinguishesUnpricedAndUnknownUsage(t *testing.T) {
+	start := time.Date(2026, 4, 2, 15, 0, 0, 0, time.Local)
+	end := start.Add(24 * time.Hour)
+	v := meter.Report{Period: "24h", From: start, Until: end, Rows: []meter.Group{
+		{Provider: "pi", Profile: "short", Turns: 2},
+		{Provider: "codex", Model: "m", Profile: "long-enough", Turns: 1, Measured: 1, Tokens: 15, Detailed: 1, Breakdown: meter.Tokens{Input: 7, Output: 5, Read: 2, Write: 1}},
+	}}
+	var buf strings.Builder
+	renderReport(&buf, v)
+	want := "24h  " + start.Format(time.RFC3339) + " 〜 " + end.Format(time.RFC3339) + "\n" +
+		"pi/既定  [short]  ? tokens  計測 0/2ターン\n" +
+		"codex/m  [long-eno]  15 tokens  計測 1/1ターン\n" +
+		"  内訳 1件  通常入力 7  出力 5  キャッシュ読込 2  書込 1\n"
+	if buf.String() != want {
+		t.Fatalf("got %q want %q", buf.String(), want)
+	}
+	buf.Reset()
+	v.Period = "\x1b]52;\n"
+	renderReport(&buf, v)
+	if !strings.HasPrefix(buf.String(), "�]52;\\n  ") {
+		t.Fatal(buf.String())
+	}
+}
+
+func TestPeriodReport(t *testing.T) {
+	pct, usd := 30.0, 0.0078
+	v := meter.Report{Period: "7d", Rows: []meter.Group{
+		{Provider: "claude", Profile: "0123456789", Model: "opus", Tokens: 12, Turns: 1, Measured: 1, Detailed: 1, Breakdown: meter.Tokens{Input: 7, Read: 3, Output: 2}, CachePercent: &pct, APIUSD: &usd},
+		{Provider: "pi", Profile: "xyz", Turns: 1},
+		{Provider: "codex", Turns: 1, Measured: 1, Detailed: 1},
+	}}
+	calls := 0
+	api := fakeAPI(func(_ context.Context, q host.Request, _ host.Events) (host.Response, error) {
+		if q.Op != host.Usage || q.Thread != "" || q.Period != "7d" {
+			t.Fatal(q)
+		}
+		calls++
+		return host.Response{Report: &v}, nil
+	})
+	n, out, e := client(t, api, "/usage --all --since 7d\n/exit\n", true)
+	if n != 0 || calls != 1 {
+		t.Fatal(n, out, e)
+	}
+	for _, want := range []string{"claude/opus  [01234567]", "12 tokens", "ヒット率 30.0%", "$0.007800", "請求額", "pi/既定", "? tokens", "0 tokens", "内訳 1件"} {
+		if !strings.Contains(out, want) {
+			t.Fatal(out, want)
+		}
+	}
+	n, out, e = client(t, api, "", false, "usage", "--json", "--since", "7d")
+	if n != 0 || calls != 2 || !strings.Contains(out, `"estimated_api_usd":0.0078`) {
+		t.Fatal(n, out, e)
+	}
+	var b bytes.Buffer
+	renderReport(&b, meter.Report{})
+	if !strings.Contains(b.String(), "記録はありません") {
+		t.Fatal(b.String())
+	}
+	b.Reset()
+	renderUsage(&b, usecase.Observation{Target: policy.Target{Provider: "claude", Model: "alias"}, Usage: agent.Usage{Model: "model-id"}}, time.Time{})
+	if !strings.Contains(b.String(), "claude/model-id") {
+		t.Fatal(b.String())
+	}
+}
+func TestRefreshScopeAndMessages(t *testing.T) {
+	for _, tc := range []struct {
+		args, current, provider string
+		interactive             bool
+	}{
+		{"--all --refresh", "pi", "", false}, {"--refresh", "claude", "claude", true}, {"--refresh", "", "codex", false},
+		{"--refresh --provider pi", "agy", "pi", true}, {"--refresh --all", "codex", "", true},
+	} {
+		q, m, err := usageRequest(strings.Fields(tc.args), "private", tc.interactive, tc.current)
+		if m || err != nil || !q.Refresh || q.Thread != "" || q.Provider != tc.provider {
+			t.Fatal(q, m, err)
+		}
+	}
+	for _, bad := range []string{"--refresh --since 7d", "--refresh --all --provider pi", "--provider agy t", "--refresh t", "--all --refresh a"} {
+		if _, _, err := usageRequest(strings.Fields(bad), "", false, ""); err == nil {
+			t.Fatal(bad)
+		}
+	}
+	called := false
+	n, msg, e := client(t, func(_ context.Context, q host.Request, _ host.Events) (host.Response, error) {
+		called = true
+		if q.Provider != "agy" || q.Op != host.Usage || q.Thread != "" || !q.Refresh {
+			t.Fatal(q)
+		}
+		return host.Response{}, nil
+	}, "/usage --refresh\n/exit\n", true, "--provider", "agy")
+	if n != 0 || !called {
+		t.Fatal(n, msg, e)
+	}
+	var b bytes.Buffer
+	now := time.Unix(150000, 0)
+	past := now.Add(-time.Hour)
+	ok, count := true, int64(0)
+	v := usecase.Observation{Check: "updated", AccountAt: now, Allowed: &ok, Resets: &count, LimitsAt: now, Usage: agent.Usage{Limits: []agent.Quota{{Name: "week", UsedPercent: 100, ResetsAt: &past}, {Name: "daily", UsedPercent: 100}}}}
+	renderUsage(&b, v, now)
+	v.Check = "busy"
+	ok = false
+	renderUsage(&b, v, now)
+	for _, want := range []string{"更新中", "通常利用可", "通常利用不可", "リセットクレジット 0", "最終取得", "上限到達", "予定時刻を経過"} {
+		if !strings.Contains(b.String(), want) {
+			t.Fatal(want, b.String())
+		}
+	}
+}

@@ -14,7 +14,7 @@ import (
 	"syscall"
 	"time"
 
-	"hive/internal/upgrade"
+	"github.com/Koki-Taniguchi/hive/internal/upgrade"
 )
 
 type Local struct {

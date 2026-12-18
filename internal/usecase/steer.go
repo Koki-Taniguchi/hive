@@ -1,0 +1,111 @@
+package usecase
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync"
+	"time"
+
+	"github.com/Koki-Taniguchi/hive/internal/agent"
+	"github.com/Koki-Taniguchi/hive/internal/domain"
+	"github.com/Koki-Taniguchi/hive/internal/domain/tx"
+)
+
+var (
+	ErrSteerUnavailable = errors.New("this run is not ready for steering; check the active request ID and provider")
+	ErrSteerBusy        = errors.New("another steering request is pending")
+	ErrSteerLimit       = domain.ErrSteerLimit
+)
+
+// End the provider's ability to ask questions and delegate before the
+// post-run checkpoint or completion transaction starts.
+func (s *Service) invoke(ctx context.Context, d *dispatch, h agent.Hooks, turn *domain.Turn) (agent.Result, error) {
+	live, stop := context.WithCancel(ctx)
+	defer stop()
+	h = h.ForTurn(live, turn.Key, turn.Plan)
+	if turn.At.Tools.Targets != "" {
+		h = s.bindDelegation(live, d, h, new(sync.Mutex))
+	}
+	driver, request := d.connection.Driver, d.request
+	publish := h.Steering
+	if publish == nil {
+		return driver.Run(live, request, h)
+	}
+	// The gate guards the journaled snapshot across steering calls.
+	var gate sync.Mutex
+	h.Steering = func(send agent.SteerFunc) {
+		publish(func(call context.Context, key, text string) (agent.Delivery, error) {
+			if !gate.TryLock() {
+				return "", ErrSteerBusy
+			}
+			defer gate.Unlock()
+			if live.Err() != nil {
+				return "", domain.ErrStale
+			}
+			limited, cancel := context.WithTimeout(call, 20*time.Second)
+			// The host can outlive its driver. A pending steering call
+			// must stop as soon as either the caller or driver is done.
+			detach := context.AfterFunc(live, cancel)
+			defer detach()
+			defer cancel()
+			return s.steer(limited, turn, key, text, send)
+		})
+	}
+	result, err := driver.Run(live, request, h)
+	stop()
+	// The driver closes its control channel on exit. Join the outstanding
+	// acknowledgement before finish can replace the running turn.
+	gate.Lock()
+	gate.Unlock()
+	return result, err
+}
+
+// PriorSteer answers retries even after the child is gone, without publishing
+// a way to inject into the next turn.
+func (s *Service) PriorSteer(ctx context.Context, id, run, key, text string) (agent.Delivery, error) {
+	var result agent.Delivery
+	err := s.Tx.RunReadOnly(ctx, func(r tx.ReadOnlyTx) error {
+		turn, ok, err := s.Conversation.Turn(ctx, r, run)
+		if err != nil {
+			return err
+		}
+		if !ok || !turn.MatchesRequest(id, run) {
+			return domain.ErrStale
+		}
+		result, err = turn.SteerDelivery(key, text)
+		if err == nil && result == "" {
+			if turn.Status == domain.Running {
+				return ErrSteerUnavailable
+			}
+			return domain.ErrStale
+		}
+		return err
+	})
+	return result, err
+}
+
+func (s *Service) steer(ctx context.Context, turn *domain.Turn, key, text string, send agent.SteerFunc) (agent.Delivery, error) {
+	attempt, previous, err := turn.ReserveSteer(key, text, s.Now())
+	if err != nil || previous != "" {
+		return previous, err
+	}
+	save := func(ctx context.Context, record domain.Turn) error {
+		return s.Tx.RunWritable(ctx, func(w tx.WritableTx) error {
+			return s.Conversation.SaveTurn(ctx, w, record)
+		})
+	}
+	if err := save(ctx, attempt.Pending()); err != nil {
+		return "", err
+	}
+	reply, err := send(ctx, key, text)
+	record, status := attempt.Resolve(reply)
+	commit, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	if failure := save(commit, record); failure != nil {
+		*turn, _ = attempt.Resolve(agent.Unknown)
+		return agent.Unknown, fmt.Errorf("cannot confirm steering result for %s; inspect history before retrying: %w", key, failure)
+	}
+	*turn = record
+	return status, err
+}

@@ -1,0 +1,142 @@
+package usecase
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"time"
+
+	"github.com/Koki-Taniguchi/hive/internal/agent"
+	"github.com/Koki-Taniguchi/hive/internal/domain"
+	"github.com/Koki-Taniguchi/hive/internal/domain/tx"
+)
+
+type Workspaces interface {
+	Prepare(context.Context, domain.Thread, bool) error
+	Capture(context.Context, domain.Thread, string, string) (domain.Snapshot, error)
+	Inspect(context.Context, domain.Thread, domain.Inspection, domain.Turn) (string, error)
+	Restore(context.Context, domain.Thread, domain.Snapshot) error
+}
+
+var ErrWorkspaceBusy = errors.New("workspace in use by another operation")
+
+func (s *Service) planWorkspace(t *domain.Thread, c Submit) error {
+	if !c.Worktree && !c.Scratch && !c.Checkpoints {
+		return nil
+	}
+	if s.Workspaces == nil || !domain.ValidProject(s.Home) {
+		return errors.New("workspace support is unavailable")
+	}
+	w := t.Workspace
+	w.Checkpoints = w.Checkpoints || c.Checkpoints
+	switch {
+	case c.Scratch:
+		w.Scratch = true
+		w.Directory = filepath.Join(s.Home, "scratch", s.Now().UTC().Format("2006-01-02")+"-"+c.Key)
+		t.Project = w.Directory
+	case c.Worktree:
+		w.Directory = filepath.Join(s.Home, "worktrees", c.Key)
+		w.Branch = c.Branch
+		if w.Branch == "" {
+			w.Branch = "hive/" + c.Key
+		}
+		w.Base = c.Base
+		if w.Base == "" {
+			w.Base = "HEAD"
+		}
+	}
+	t.Workspace = w
+	return nil
+}
+
+// All Git I/O is outside journal transactions, but inside the thread and
+// directory leases. A failed post-run snapshot must never replay the turn.
+func (s *Service) runInWorkspace(ctx context.Context, d *dispatch, create bool, h agent.Hooks, turn *domain.Turn) (agent.Result, error) {
+	t := d.before
+	if s.Workspaces != nil {
+		if err := s.Workspaces.Prepare(ctx, t, create); err != nil {
+			return agent.Result{}, err
+		}
+	} else if t.Workspace != (domain.Workspace{}) {
+		return agent.Result{}, errors.New("workspace support is unavailable")
+	}
+	if t.Workspace.Captures() {
+		before, err := s.Workspaces.Capture(ctx, t, turn.Key, "before")
+		if err != nil {
+			return agent.Result{}, err
+		}
+		turn.Before = before
+		if err := s.Tx.RunWritable(ctx, func(w tx.WritableTx) error {
+			return s.Conversation.SaveTurn(ctx, w, *turn)
+		}); err != nil {
+			return agent.Result{}, err
+		}
+	}
+	result, err := s.invoke(ctx, d, h, turn)
+	if t.Workspace.Captures() {
+		save, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+		defer cancel()
+		after, captureErr := s.Workspaces.Capture(save, t, turn.Key, "after")
+		if captureErr != nil {
+			turn.CaptureError = captureErr.Error()
+		} else {
+			turn.After = after
+		}
+	}
+	return result, err
+}
+
+func (s *Service) Inspect(ctx context.Context, id, key string, q domain.Inspection) (string, error) {
+	if s.Workspaces == nil {
+		return "", errors.New("workspace support is unavailable")
+	}
+	var thread domain.Thread
+	var turn domain.Turn
+	err := s.Tx.RunReadOnly(ctx, func(r tx.ReadOnlyTx) error {
+		var err error
+		var ok bool
+		thread, ok, err = s.Threads.Thread(ctx, r, id)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return domain.ErrMissing
+		}
+		if q.Source == "turn" {
+			turn, ok, err = s.Conversation.Turn(ctx, r, key)
+			if err != nil {
+				return err
+			}
+			if !ok || !turn.MatchesRequest(id, key) || turn.At.Project != thread.Project || turn.At.Directory != thread.Workspace.Directory {
+				return domain.ErrMissing
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return "", err
+	}
+	return s.Workspaces.Inspect(ctx, thread, q, turn)
+}
+
+// Moving never rewrites the old path or moves any files. Start a new
+// context so an old native session cannot be resumed in another project.
+func (s *Service) Move(ctx context.Context, id, dir string) error {
+	if !domain.ValidProject(dir) {
+		return errors.New("invalid project directory")
+	}
+	return s.editIdle(ctx, id, func(t *domain.Thread) error {
+		if t.Project == dir && t.Workspace == (domain.Workspace{}) {
+			return nil
+		}
+		t.Project = dir
+		t.Workspace = domain.Workspace{}
+		t.Permission = ""
+		t.LimitedBy = ""
+		t.Head = 0
+		t.Prefix = ""
+		t.CompactedThrough = ""
+		t.Epoch++
+		return nil
+	})
+}

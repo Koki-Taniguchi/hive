@@ -5,14 +5,14 @@ import (
 	"strings"
 	"testing"
 
-	"hive/internal/agent"
+	"github.com/Koki-Taniguchi/hive/internal/agent"
 )
 
 func TestExplicitRefusalIsBinding(t *testing.T) {
 	var asked []agent.Approval
-	h := agent.Hooks{Confirm: func(a agent.Approval) bool {
+	h := agent.Hooks{Confirm: func(a agent.Approval) agent.Decision {
 		asked = append(asked, a)
-		return false
+		return agent.Decision{Allow: false}
 	}}
 	f := script(`
  {"id":1,"result":{"protocolVersion":1}}
@@ -70,7 +70,7 @@ func TestExplicitRefusalIsBinding(t *testing.T) {
 	if len(asked) != 3 || asked[2].Action != "codex command" || asked[2].Details != "/dir\npwd" {
 		t.Fatal(asked)
 	}
-	s.hooks.Confirm = func(agent.Approval) bool { return true }
+	s.hooks.Confirm = func(agent.Approval) agent.Decision { return agent.Decision{Allow: true} }
 	res, ok := s.approval(packet{Method: "item/commandExecution/requestApproval", Params: params})
 	if !ok || res.(object)["decision"] != "accept" {
 		t.Fatal(res)
@@ -83,7 +83,10 @@ func TestPiDeclinesExtensionUI(t *testing.T) {
    {"type":"extension_ui_request","method":"` + method + `","id":"q"}
    {"type":"agent_settled"}
    {"type":"response","id":"turn","success":false}`)
-		out, err := f.run(t, "pi", request(), agent.Hooks{Confirm: func(agent.Approval) bool { t.Fatal("pi asked for elevated permissions"); return true }})
+		out, err := f.run(t, "pi", request(), agent.Hooks{Confirm: func(agent.Approval) agent.Decision {
+			t.Fatal("pi asked for elevated permissions")
+			return agent.Decision{Allow: true}
+		}})
 		if err == nil || !strings.Contains(err.Error(), "rejected") || out.Session != "" || *out.Usage.Capacity != 1 {
 			t.Fatal(out, err)
 		}

@@ -5,17 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"math/rand"
-	"path/filepath"
 	"strings"
 	"testing"
-	"testing/quick"
-	"time"
 
-	"hive/internal/agent"
-	"hive/internal/domain"
-	"hive/internal/infra/journal"
-	"hive/internal/policy"
-	"hive/internal/usecase"
+	"github.com/Koki-Taniguchi/hive/internal/agent"
+	"github.com/Koki-Taniguchi/hive/internal/domain"
+	"github.com/Koki-Taniguchi/hive/internal/policy"
+	"github.com/Koki-Taniguchi/hive/internal/testprop"
+	"github.com/Koki-Taniguchi/hive/internal/usecase"
 )
 
 // This model only remembers the previous completed turn in each thread.
@@ -28,7 +25,7 @@ func TestSessionSequenceProperty(t *testing.T) {
 		memory                uint64
 	}
 	property := func(seed int64) bool {
-		dir := filepath.Join(t.TempDir(), "store")
+		fixture := newStore(t)
 		rng := rand.New(rand.NewSource(seed))
 		live := [3]model{}
 		var revision uint64
@@ -43,24 +40,14 @@ func TestSessionSequenceProperty(t *testing.T) {
 			}
 			return agent.Result{Text: "ok-" + r.Key, Session: "s-" + r.Key}, nil
 		})
-		var db *journal.DB
 		var s *usecase.Service
 		reopen := func() {
-			if db != nil {
-				db.Close()
-			}
-			var err error
-			db, err = journal.Open(dir)
-			if err != nil {
-				t.Fatal(err)
-			}
-			s = &usecase.Service{Tx: db, Locks: db, Threads: db, Conversation: db, Receipts: db, Outbox: db, Sessions: db, Memories: db, Agents: driver, Now: time.Now}
+			s = open(t, fixture, driver)
 			if err := s.Recover(ctx); err != nil {
 				t.Fatal(err)
 			}
 		}
 		reopen()
-		defer func() { db.Close() }()
 		for n := range 18 {
 			if n == 9 {
 				reopen()
@@ -143,15 +130,13 @@ func TestSessionSequenceProperty(t *testing.T) {
 	if testing.Short() {
 		sequences = 2
 	}
-	if err := quick.Check(property, &quick.Config{Rand: rand.New(rand.NewSource(2026)), MaxCount: sequences}); err != nil {
-		t.Fatal(err)
-	}
+	testprop.Config{Cases: sequences, Seed: 2026}.Check(t, property)
 }
 
 func TestWindowAndExplicitHandoff(t *testing.T) {
 	var last agent.Request
 	n, cap := int64(5000), int64(10000)
-	s := open(t, t.TempDir(), func(_ context.Context, r agent.Request, _ agent.Hooks) (agent.Result, error) {
+	s := open(t, newStore(t), func(_ context.Context, r agent.Request, _ agent.Hooks) (agent.Result, error) {
 		last = r
 		return agent.Result{Session: "s", Text: "answer", Usage: agent.Usage{Capacity: &cap, Context: &n}}, nil
 	})
@@ -174,5 +159,47 @@ func TestWindowAndExplicitHandoff(t *testing.T) {
 		if _, err := s.Send(t.Context(), c, agent.Hooks{}); err == nil {
 			t.Fatal("bad history budget", budget)
 		}
+	}
+}
+
+type temporaryDriver struct{ runFunc }
+
+func (d temporaryDriver) Resolve(p, m string) (agent.Connection, error) {
+	conn, err := d.runFunc.Resolve(p, m)
+	conn.Resumable = false
+	return conn, err
+}
+func TestTemporaryTurnsIgnoreLegacySessionAndLearnCapacity(t *testing.T) {
+	fixture := newStore(t)
+	old := open(t, fixture, func(context.Context, agent.Request, agent.Hooks) (agent.Result, error) {
+		return agent.Result{Session: "legacy", Text: "previous reply"}, nil
+	})
+	send(t, old, first("old"))
+	calls := 0
+	capacity := int64(3000)
+	d := temporaryDriver{func(_ context.Context, r agent.Request, _ agent.Hooks) (agent.Result, error) {
+		if r.ResumeID != "" || !r.Ephemeral || !strings.Contains(r.Context, "previous reply") {
+			t.Fatal(r)
+		}
+		calls++
+		return agent.Result{Text: "new reply", Session: "must not escape", Usage: agent.Usage{Capacity: &capacity}}, nil
+	}}
+	s := open(t, fixture, d.runFunc)
+	s.Agents = d
+	s.Sessions = nil // even old checkpoints must remain untouched
+	q := usecase.Submit{Key: "new", Thread: "old", Text: "reopen"}
+	if v := send(t, s, q); v.Turn.Route != policy.Handoff || v.Turn.Reply.Session != "" {
+		t.Fatal(v)
+	}
+	if v := send(t, s, q); !v.Replayed || v.Turn.Reply.Session != "" {
+		t.Fatal(v)
+	}
+	q.Key, q.Text = "oversized", strings.Repeat("x", 1600)
+	if _, err := s.Send(t.Context(), q, agent.Hooks{}); err == nil || calls != 1 {
+		t.Fatal(err, calls)
+	}
+	q.Key, q.Model = "another", "different"
+	if v := send(t, s, q); v.Turn.Route != policy.Handoff || calls != 2 {
+		t.Fatal(v, calls)
 	}
 }

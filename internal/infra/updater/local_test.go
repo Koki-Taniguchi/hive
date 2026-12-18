@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"hive/internal/upgrade"
+	"github.com/Koki-Taniguchi/hive/internal/upgrade"
 )
 
 func write(t *testing.T, path, body string) {

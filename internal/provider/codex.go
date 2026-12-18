@@ -4,37 +4,88 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"math"
 	"slices"
-	"time"
+	"strings"
 
-	"hive/internal/agent"
+	"github.com/Koki-Taniguchi/hive/internal/agent"
+	"github.com/Koki-Taniguchi/hive/internal/meter"
 )
 
-func codexArgs(agent.Request) []string { return []string{"app-server", "--stdio"} }
+func codexArgs(r agent.Request) []string {
+	args := []string{"app-server", "--stdio"}
+	if r.Ephemeral {
+		// These overrides apply to this app-server process only. In particular
+		// leave project instructions and the user's on-disk config intact.
+		args = append(args, "-c", "features.memories=false", "-c", "memories.generate_memories=false", "-c", "memories.use_memories=false", "-c", `history.persistence="none"`)
+	}
+	if r.Plan {
+		for _, key := range planFeatures {
+			args = append(args, "-c", "features."+key+"=false")
+		}
+	}
+	if r.Servers != nil {
+		for _, name := range slices.Sorted(maps.Keys(r.Servers.Servers)) {
+			server := r.Servers.Servers[name]
+			cmd, _ := json.Marshal(server.Command)
+			argv, _ := json.Marshal(server.Args)
+			key := "mcp_servers." + name
+			args = append(args, "-c", key+".command="+string(cmd), "-c", key+".args="+string(argv))
+		}
+	}
+	return args
+}
 
 type codexTurn struct {
-	req      agent.Request
-	hooks    agent.Hooks
-	out      *answer
-	thread   string
-	turn     string
-	status   string
-	streamed map[string]bool
+	patches    patchPreviews
+	req        agent.Request
+	hooks      agent.Hooks
+	out        *answer
+	thread     string
+	turn       string
+	status     string
+	failedBy   agent.LimitKind
+	streamed   map[string]bool
+	outputSent map[string]bool
+}
+
+func initializeCodex(c *rpc, experimental bool) error {
+	var hello struct{ UserAgent string }
+	if err := c.call("initialize", object{"clientInfo": object{"name": "hive", "version": "0.1.0"}, "capabilities": object{"experimentalApi": experimental}}, &hello); err != nil {
+		return err
+	}
+	return c.send(object{"method": "initialized", "params": object{}})
 }
 
 func codexRun(w Wire, req agent.Request, h agent.Hooks, out *answer) error {
-	s := codexTurn{req: req, hooks: h, out: out, streamed: map[string]bool{}}
+	s := codexTurn{req: req, hooks: h, out: out, streamed: map[string]bool{}, outputSent: map[string]bool{}}
 	c := rpc{w: w, request: s.approval, notify: s.notice}
-	var hello struct{ UserAgent string }
-	if err := c.call("initialize", object{"clientInfo": object{"name": "hive", "version": "0.1.0"}, "capabilities": object{"experimentalApi": false}}, &hello); err != nil {
-		return err
-	}
-	if err := c.send(object{"method": "initialized", "params": object{}}); err != nil {
+	if err := initializeCodex(&c, req.Plan); err != nil {
 		return err
 	}
 
+	var plan *codexPreset
+	if req.Plan {
+		var err error
+		if plan, err = planPreset(&c); err != nil {
+			return err
+		}
+	}
 	method := "thread/start"
-	params := object{"cwd": req.Dir, "approvalPolicy": "on-request", "sandbox": "read-only"}
+	access := codexAccessFor(req.Permission)
+	params := object{"cwd": req.Dir, "approvalPolicy": access.approval, "sandbox": access.sandbox}
+	if req.Ephemeral {
+		params["ephemeral"] = true
+		params["approvalsReviewer"] = access.reviewer
+	}
+	if req.Plan {
+		config, err := planConfig(&c, req)
+		if err != nil {
+			return err
+		}
+		params["config"] = config
+	}
 	if req.Model != "" {
 		params["model"] = req.Model
 	}
@@ -43,15 +94,41 @@ func codexRun(w Wire, req agent.Request, h agent.Hooks, out *answer) error {
 		params["threadId"] = req.ResumeID
 		params["excludeTurns"] = true
 	}
-	var thread struct{ Thread struct{ ID string } }
+	var thread struct {
+		codexEffectiveAccess
+		Model  string
+		Thread struct {
+			ID        string
+			Ephemeral bool
+			Path      *string
+		}
+	}
 	if err := c.call(method, params, &thread); err != nil {
 		return err
+	}
+	if req.Ephemeral && (!thread.Thread.Ephemeral || thread.Thread.Path != nil) {
+		return errors.New("codex did not create an ephemeral thread, refusing to send")
+	}
+	if req.Ephemeral && !access.matches(thread.codexEffectiveAccess) {
+		return errors.New("codex returned different or missing permission settings, refusing to send")
 	}
 	id := thread.Thread.ID
 	if id == "" || (req.ResumeID != "" && req.ResumeID != id) {
 		return errors.New("codex returned a different thread")
 	}
+	start := object{"threadId": id, "input": []object{{"type": "text", "text": req.Prompt}}}
+	if plan != nil {
+		if strings.TrimSpace(thread.Model) == "" {
+			return errors.New("codex did not report a model for plan mode")
+		}
+		// A null developer_instructions selects the server's built-in plan
+		// instructions. Use the actual thread model, including the default.
+		start["collaborationMode"] = object{"mode": "plan", "settings": object{
+			"model": thread.Model, "reasoning_effort": plan.Effort, "developer_instructions": nil,
+		}}
+	}
 	out.Session = id
+	out.Usage.Model = thread.Model
 	if req.Context != "" {
 		// Never override the user's developerInstructions. Historical input
 		// is a quoted user message. A transport error has ambiguous delivery.
@@ -64,17 +141,32 @@ func codexRun(w Wire, req agent.Request, h agent.Hooks, out *answer) error {
 	// The server may replay old notifications during resume or injection.
 	s.thread = id
 	var accepted struct{ Turn struct{ ID string } }
-	if err := c.call("turn/start", object{"threadId": s.thread, "input": []object{{"type": "text", "text": req.Prompt}}}, &accepted); err != nil {
+	if err := c.call("turn/start", start, &accepted); err != nil {
 		return err
 	}
 	if accepted.Turn.ID == "" || (s.turn != "" && s.turn != accepted.Turn.ID) {
 		return errors.New("codex turn identity mismatch")
 	}
 	s.turn = accepted.Turn.ID
+	control := steering{wire: w, message: func(requestID, text string) object {
+		return object{"id": requestID, "method": "turn/steer", "params": object{
+			"threadId": id, "expectedTurnId": accepted.Turn.ID,
+			"input": []object{{"type": "text", "text": text}},
+		}}
+	}}
+	defer control.close()
+	if s.status == "" {
+		control.publish(h)
+	}
 	for s.status == "" {
-		if _, err := c.read(); err != nil {
+		p, err := c.read()
+		if err != nil {
 			return err
 		}
+		control.codexReply(p, s.turn)
+	}
+	if s.status == "failed" && s.failedBy != "" {
+		return out.limited(s.failedBy, nil)
 	}
 	if s.status != "completed" {
 		return fmt.Errorf("codex turn ended with status %q", s.status)
@@ -84,22 +176,28 @@ func codexRun(w Wire, req agent.Request, h agent.Hooks, out *answer) error {
 
 func (s *codexTurn) approval(p packet) (any, bool) {
 	var a struct {
-		ThreadID, TurnID, Command, Cwd, Kind, GrantRoot, EnvironmentID string
-		NetworkApprovalContext, AdditionalPermissions                  *json.RawMessage
-		AvailableDecisions                                             []json.RawMessage
+		ThreadID, TurnID, ItemID, Command, Cwd, Kind, EnvironmentID string
+		GrantRoot                                                   *string
+		NetworkApprovalContext, AdditionalPermissions               *json.RawMessage
+		AvailableDecisions                                          []json.RawMessage
 	}
-	ok := decode(p.Params, &a) == nil && s.thread != "" && s.thread == a.ThreadID && s.turn != "" && s.turn == a.TurnID
+	ok := decode(p.Params, &a) == nil && s.status == "" && s.thread != "" && s.thread == a.ThreadID && s.turn != "" && s.turn == a.TurnID
 	switch p.Method {
 	case "item/commandExecution/requestApproval", "item/fileChange/requestApproval":
 		decision := "decline"
 		canAccept := a.AvailableDecisions == nil || slices.ContainsFunc(a.AvailableDecisions, func(d json.RawMessage) bool { return string(d) == `"accept"` })
-		// Granting roots, network changes, policies, or an unspecified operation
-		// requires a richer UI. Do not treat any of them as a shell command.
-		simple := p.Method == "item/commandExecution/requestApproval" && a.Command != "" &&
-			a.NetworkApprovalContext == nil && a.AdditionalPermissions == nil &&
-			a.GrantRoot == "" && a.EnvironmentID == "" &&
-			(a.Kind == "" || a.Kind == "command")
-		if ok && simple && canAccept && s.hooks.Ask(s.req.Key, "codex command", a.Cwd+"\n"+a.Command) {
+		// Single-use confirmation never grants a root, external environment,
+		// additional permissions, or a policy amendment.
+		single := ok && canAccept && a.GrantRoot == nil && a.EnvironmentID == "" &&
+			a.NetworkApprovalContext == nil && a.AdditionalPermissions == nil
+		if p.Method == "item/fileChange/requestApproval" {
+			if ok {
+				patch := s.patches.take(a.ItemID)
+				if single && patch != "" && a.Command == "" && a.Kind == "" && s.hooks.Ask(s.req.Key, agent.FileChangeAction, patch) {
+					decision = "accept"
+				}
+			}
+		} else if single && strings.TrimSpace(a.Command) != "" && (a.Kind == "" || a.Kind == "command") && s.hooks.Ask(s.req.Key, "codex command", a.Cwd+"\n"+a.Command) {
 			decision = "accept"
 		}
 		return object{"decision": decision}, true
@@ -108,8 +206,7 @@ func (s *codexTurn) approval(p packet) (any, bool) {
 	case "mcpServer/elicitation/request":
 		return object{"action": "decline", "content": nil}, true
 	case "item/tool/requestUserInput":
-		// Do not invent answers, in particular for secret questions.
-		return object{"answers": object{}}, true
+		return s.questions(p.Params, ok && strings.TrimSpace(a.ItemID) != ""), true
 	}
 	return nil, false
 }
@@ -124,16 +221,25 @@ func (s *codexTurn) notice(p packet) error {
 		return nil
 	}
 	switch p.Method {
-	case "turn/started", "turn/completed", "item/agentMessage/delta", "item/completed", "thread/tokenUsage/updated":
+	case "error", "turn/started", "turn/completed", "item/started", "item/commandExecution/outputDelta", "item/fileChange/patchUpdated", "item/agentMessage/delta", "item/completed", "thread/tokenUsage/updated":
 	default:
 		return nil
 	}
 	var n struct {
 		ThreadID, TurnID, ItemID, Delta string
-		Turn                            struct{ ID, Status string }
-		Item                            struct{ ID, Type, Text string }
-		TokenUsage                      struct {
-			Total, Last        struct{ TotalTokens *int64 }
+		Turn                            struct {
+			ID, Status string
+			Error      *codexFailure
+		}
+		Error      codexFailure
+		WillRetry  *bool
+		Changes    json.RawMessage
+		Item       codexItem
+		TokenUsage struct {
+			Total, Last struct {
+				TotalTokens, InputTokens, OutputTokens   *int64
+				CachedInputTokens, CacheWriteInputTokens int64
+			}
 			ModelContextWindow *int64
 		}
 	}
@@ -143,7 +249,10 @@ func (s *codexTurn) notice(p packet) error {
 	if n.ThreadID != s.thread || s.thread == "" {
 		return nil
 	}
-	if p.Method == "turn/started" && n.Turn.ID != "" && s.turn == "" {
+	if p.Method == "turn/started" && s.turn == "" {
+		if n.Turn.ID == "" {
+			return errors.New("codex omitted turn ID")
+		}
 		s.turn = n.Turn.ID
 	}
 	if s.turn == "" {
@@ -155,23 +264,61 @@ func (s *codexTurn) notice(p packet) error {
 				return errors.New("codex omitted completion status")
 			}
 			s.status = n.Turn.Status
+			if n.Turn.Error != nil {
+				s.failedBy = n.Turn.Error.kind()
+			}
 		}
 		return nil
 	}
-	if n.TurnID != s.turn {
+	if n.TurnID != s.turn || s.status != "" {
 		return nil
 	}
 	switch p.Method {
+	case "error":
+		if n.WillRetry != nil && !*n.WillRetry {
+			s.failedBy = n.Error.kind()
+		}
+	case "item/commandExecution/outputDelta":
+		if s.out.trace.Delta(n.ItemID, n.Delta) {
+			s.outputSent[n.ItemID] = true
+		}
+	case "item/started":
+		s.activityItem(n.Item, false)
+		if n.Item.Type == "fileChange" {
+			s.patches.start(n.Item.ID, s.req.Dir, n.Item.Status, n.Item.Changes)
+		}
+	case "item/fileChange/patchUpdated":
+		s.patches.update(n.ItemID, s.req.Dir, n.Changes)
 	case "item/agentMessage/delta":
 		s.streamed[n.ItemID] = true
 		return appendText(s.out, s.hooks, n.Delta)
 	case "item/completed":
-		if n.Item.Type == "agentMessage" && !s.streamed[n.Item.ID] {
-			s.streamed[n.Item.ID] = true
-			return appendText(s.out, s.hooks, n.Item.Text)
+		s.activityItem(n.Item, true)
+		s.patches.take(n.Item.ID)
+		if n.Item.Type == "plan" && s.req.Plan {
+			return s.proposal(n.Item)
+		}
+		if n.Item.Type == "agentMessage" {
+			if !s.streamed[n.Item.ID] {
+				s.streamed[n.Item.ID] = true
+				if err := appendText(s.out, s.hooks, n.Item.Text); err != nil {
+					return err
+				}
+			}
+			if n.Item.Phase == "final_answer" {
+				s.out.final(n.Item.Text)
+			}
 		}
 	case "thread/tokenUsage/updated":
-		s.out.Usage.SessionTokens = n.TokenUsage.Total.TotalTokens
+		v := n.TokenUsage.Total
+		if v.TotalTokens != nil && *v.TotalTokens < 0 {
+			v.TotalTokens = nil
+		}
+		s.out.Usage.SessionTokens = v.TotalTokens
+		if s.req.Ephemeral {
+			s.out.Usage.Tokens = v.TotalTokens
+			s.out.Usage.Breakdown = meter.Split(v.InputTokens, v.OutputTokens, v.TotalTokens, v.CachedInputTokens, v.CacheWriteInputTokens)
+		}
 		s.out.Usage.Context = n.TokenUsage.Last.TotalTokens
 		s.out.Usage.Capacity = n.TokenUsage.ModelContextWindow
 	}
@@ -211,17 +358,17 @@ func (l codexLimits) merge(u *agent.Usage) {
 	}
 }
 func addQuota(u *agent.Usage, name string, percent float64, reset *int64) {
-	q := agent.Quota{Name: name, UsedPercent: percent}
-	// Invalid epochs should not prevent the entire turn from being saved.
-	if reset != nil && *reset >= 0 && *reset <= 253402300799 {
-		at := time.Unix(*reset, 0).UTC()
-		q.ResetsAt = &at
+	if !validWindow(name) || percent < 0 || math.IsNaN(percent) || percent > math.MaxFloat64 {
+		return
 	}
+	q := agent.Quota{Name: name, UsedPercent: percent, ResetsAt: resetAt(reset)}
 	for i, prev := range u.Limits {
 		if prev.Name == name {
 			u.Limits[i] = q
 			return
 		}
 	}
-	u.Limits = append(u.Limits, q)
+	if len(u.Limits) < 128 {
+		u.Limits = append(u.Limits, q)
+	}
 }

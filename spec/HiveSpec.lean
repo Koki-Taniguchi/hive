@@ -96,4 +96,177 @@ theorem active_blocks_upgrade (n : Nat) :
     step ⟨n+1, false⟩ .upgrade = ⟨n+1, false⟩ := by
   simp [step, Leases.mayUpgrade]
 
+-- The running server must match the owner of the waiting list. An empty
+-- server ID is the offline client, even when the owner is also empty.
+def canDispatch (online same waiting : Bool) : Bool :=
+  online && same && waiting
+
+theorem dispatch_iff : ∀ online same waiting : Bool,
+    canDispatch online same waiting = true ↔
+      online = true ∧ same = true ∧ waiting = true := by decide
+
+def claim (online same once : Bool) (xs : List Nat) : List Nat × Bool :=
+  if canDispatch online same (!xs.isEmpty) then
+    (xs.drop 1, !once && !(xs.drop 1).isEmpty)
+  else (xs, false)
+
+theorem restart_pauses (xs : List Nat) (once : Bool) :
+    claim true false once xs = (xs, false) := by simp [claim, canDispatch]
+
+theorem one_shot (key : Nat) (xs : List Nat) :
+    claim true true true (key :: xs) = (xs, false) := by
+  simp [claim, canDispatch]
+
+theorem claim_fifo (key : Nat) (xs : List Nat) (once : Bool) :
+    (claim true true once (key :: xs)).1 = xs := by simp [claim, canDispatch]
+
+-- Only non-default saved modes matter. A provider switch, a new profile,
+-- a queue boundary or a one-shot permission each requires new authority.
+def inheritPermission (sameProvider sameProfile queued supported once : Bool) : Bool :=
+  sameProvider && sameProfile && !queued && supported && !once
+
+theorem no_implicit_bypass (p a q s : Bool) :
+    inheritPermission p a q s true = false := by
+  simp [inheritPermission]
+
+theorem isolation : ∀ p a q s o : Bool,
+    inheritPermission p a q s o = true →
+    p = true ∧ a = true ∧ q = false ∧ s = true ∧ o = false := by decide
+
+-- Only equality of identifiers matters. None represents an empty ID.
+-- Head numbers here are natural numbers, with no machine overflow.
+structure Reservation where
+  active : Option Nat
+  thread : Nat
+  epoch : Nat
+  head : Nat
+  project : Nat
+  directory : Nat
+  target : Nat
+  permission : Nat
+  plan : Bool
+  prefixId : Nat
+
+structure Completion where
+  key : Option Nat
+  thread : Nat
+  epoch : Nat
+  prior : Nat
+  project : Nat
+  directory : Nat
+  target : Nat
+  permission : Nat
+  plan : Bool
+  prefixId : Nat
+  terminal : Bool
+
+def ownsTurn (s : Reservation) (c : Completion) : Bool :=
+  c.key.isSome && s.active == c.key && s.thread == c.thread &&
+  s.epoch == c.epoch && s.head == c.prior + 1 && s.project == c.project &&
+  s.directory == c.directory && s.target == c.target && s.permission == c.permission &&
+  s.plan == c.plan && s.prefixId == c.prefixId
+
+def canFinish (s : Reservation) (c : Completion) : Bool :=
+  ownsTurn s c && c.terminal
+
+theorem finish_iff (s : Reservation) (c : Completion) :
+    canFinish s c = true ↔ c.key.isSome = true ∧ s.active = c.key ∧
+      s.thread = c.thread ∧ s.epoch = c.epoch ∧ s.head = c.prior + 1 ∧
+      s.project = c.project ∧ s.directory = c.directory ∧ s.target = c.target ∧
+      s.permission = c.permission ∧ s.plan = c.plan ∧ s.prefixId = c.prefixId ∧ c.terminal = true := by
+  simp [canFinish, ownsTurn, and_assoc]
+
+def finish (s : Reservation) (c : Completion) : Reservation :=
+  if canFinish s c then { s with active := none } else s
+
+theorem rejected_unchanged (s : Reservation) (c : Completion)
+    (h : canFinish s c = false) : finish s c = s := by
+  simp [finish, h]
+
+-- After a successful close, no late completion can consume the same
+-- reservation, including a different turn with identical position.
+theorem no_late_completion (s : Reservation) (c late : Completion)
+    (h : canFinish s c = true) : canFinish (finish s c) late = false := by
+  simp only [finish, h, ite_true]
+  cases k : late.key <;> simp [canFinish, ownsTurn, k]
+
+-- Charges are in newest-to-oldest order. The opening request has
+-- already been reserved separately, so no skipped messages are allowed.
+def historyCount : List Nat → Nat → Nat
+  | [], _ => 0
+  | n :: ns, b => if n ≤ b then historyCount ns (b - n) + 1 else 0
+
+-- This single equivalence implies feasibility and maximality.
+theorem history_count_iff (charges : List Nat) (budget k : Nat) :
+    k ≤ historyCount charges budget ↔
+      k ≤ charges.length ∧ (charges.take k).sum ≤ budget := by
+  induction charges generalizing budget k with
+  | nil => simp [historyCount]
+  | cons n ns ih =>
+    cases k with
+    | zero => simp
+    | succ k =>
+      simp only [historyCount, List.length_cons, List.take_succ_cons, List.sum_cons]
+      split
+      · rw [Nat.succ_le_succ_iff, ih]
+        omega
+      · omega
+
+-- The first element pays for the array field, later ones for a comma.
+-- Growing the suffix may also remove a digit from the omission count.
+def historyCharge (width framing oldDigits newDigits : Nat) : Nat :=
+  width + framing + newDigits - oldDigits
+
+theorem history_charge_iff (width framing oldDigits newDigits free : Nat)
+    (separator : 0 < framing) (drop : oldDigits ≤ newDigits + 1) :
+    width ≤ historyCharge width framing oldDigits newDigits ∧
+    (historyCharge width framing oldDigits newDigits ≤ free ↔
+      width + framing + newDigits ≤ free + oldDigits) := by
+  unfold historyCharge
+  omega
+
+theorem history_no_gap (charges : List Nat) (budget k m : Nat)
+    (inside : m ≤ charges.length) (more : k ≤ m)
+    (full : budget < (charges.take k).sum) :
+    budget < (charges.take m).sum := by
+  have small := history_count_iff charges budget k
+  have big := history_count_iff charges budget m
+  omega
+
+-- Inputs have already passed request validation. A persisted ID is seen
+-- even if the acknowledgement was lost or the provider rejected it.
+inductive Steering where
+  | send | replay | conflict | stale | limit
+  deriving DecidableEq, Repr
+
+def steer (running seen same : Bool) (count used added : Nat) : Steering :=
+  if !running then .stale
+  else if seen then if same then .replay else .conflict
+  else if count < 32 ∧ used + added ≤ 524288 then .send
+  else .limit
+
+theorem steer_send_iff (running seen same : Bool) (count used added : Nat) :
+    steer running seen same count used added = .send ↔
+      running = true ∧ seen = false ∧ count + 1 ≤ 32 ∧ used + added ≤ 524288 := by
+  cases running <;> cases seen <;> cases same <;> simp [steer, Nat.lt_iff_add_one_le]
+
+-- Once recorded, an ID cannot initiate a second send, even across a
+-- change of running state or a request with a different body.
+theorem steer_no_resend (running same : Bool) (count used added : Nat) :
+    steer running true same count used added ≠ .send := by
+  simp [steer_send_iff]
+
+-- Count and byte limits apply only to new requests. Reading the delivery
+-- status must still work at capacity.
+theorem steer_replay (count used added : Nat) :
+    steer true true true count used added = .replay := by rfl
+
+-- Increasing any of the three resource costs cannot undo a rejection.
+theorem steer_limit_monotone (count used added next size extra : Nat)
+    (h : steer true false true count used added = .limit)
+    (c : count ≤ next) (u : used ≤ size) (a : added ≤ extra) :
+    steer true false true next size extra = .limit := by
+  simp [steer] at h ⊢
+  omega
+
 end Hive

@@ -6,11 +6,30 @@ import (
 	"slices"
 	"strings"
 
-	"hive/internal/agent"
+	"github.com/Koki-Taniguchi/hive/internal/agent"
+	"github.com/Koki-Taniguchi/hive/internal/meter"
 )
 
+func claudeTemporaryEnv(env []string) []string {
+	return append(env, "CLAUDE_CODE_SKIP_PROMPT_HISTORY=1", "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1")
+}
+
 func claudeArgs(r agent.Request) []string {
-	args := []string{"-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--permission-prompt-tool", "stdio", "--permission-mode", "default"}
+	mode := r.Permission.Name()
+	if r.Plan {
+		mode = "plan"
+	}
+	args := []string{"-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--permission-prompt-tool", "stdio", "--permission-mode", mode}
+	if r.Plan {
+		args = append(args, "--tools", "Read,Grep,Glob,AskUserQuestion", "--strict-mcp-config", "--setting-sources", "", "--settings", `{"disableAllHooks":true}`)
+	}
+	if r.Ephemeral {
+		args = append(args, "--no-session-persistence")
+	}
+	if r.Servers != nil {
+		config, _ := json.Marshal(r.Servers)
+		args = append(args, "--mcp-config", string(config))
+	}
 	if r.ResumeID != "" {
 		args = append(args, "--resume", r.ResumeID)
 	}
@@ -21,20 +40,24 @@ func claudeArgs(r agent.Request) []string {
 }
 
 type claudeEnvelope struct {
-	Type, Subtype string
-	Session       string `json:"session_id"`
-	RequestID     string `json:"request_id"`
-	Request       struct {
+	Error                         json.RawMessage
+	Type, Subtype, PermissionMode string
+	Parent                        string `json:"parent_tool_use_id"`
+	Session                       string `json:"session_id"`
+	RequestID                     string `json:"request_id"`
+	Request                       struct {
 		Subtype string
 		Tool    string `json:"tool_name"`
 		Input   json.RawMessage
 	}
 	Response struct {
 		Subtype   string
-		RequestID string `json:"request_id"`
+		RequestID string          `json:"request_id"`
+		Payload   json.RawMessage `json:"response"`
 	}
 	Message json.RawMessage
 	Rate    struct {
+		Status         string
 		RateLimitType  string
 		Utilization    *float64
 		ResetsAt       *int64
@@ -58,6 +81,8 @@ func claudeRun(w Wire, r agent.Request, h agent.Hooks, out *answer) error {
 		return err
 	}
 	sent := false
+	var rejected *agent.LimitWindow
+	var assistantError string
 	for {
 		var m claudeEnvelope
 		if err := w.Receive(&m); err != nil {
@@ -70,6 +95,10 @@ func claudeRun(w Wire, r agent.Request, h agent.Hooks, out *answer) error {
 			out.Session = m.Session
 		}
 		switch m.Type {
+		case "system":
+			if r.Plan && m.Subtype == "init" && m.PermissionMode != "plan" {
+				return errors.New("claude did not enter plan mode")
+			}
 		case "control_response":
 			if sent || m.Response.RequestID != "init" {
 				continue
@@ -89,23 +118,51 @@ func claudeRun(w Wire, r agent.Request, h agent.Hooks, out *answer) error {
 			if m.Request.Subtype == "can_use_tool" {
 				body := object{"behavior": "deny", "message": "not approved by user"}
 				var input object
-				if sent && m.Request.Tool != "" && decode(m.Request.Input, &input) == nil && h.Ask(r.Key, "claude "+m.Request.Tool, string(m.Request.Input)) {
-					body = object{"behavior": "allow", "updatedInput": m.Request.Input}
+				if sent && m.Request.Tool == "AskUserQuestion" {
+					body = claudeQuestion(m.Request.Input, h, r.Key)
+				} else if sent && m.Request.Tool != "" && decode(m.Request.Input, &input) == nil {
+					d := h.Review(agent.Approval{Run: r.Key, Action: "claude " + m.Request.Tool, Details: string(m.Request.Input), Feedback: true})
+					if d.Allow {
+						body = object{"behavior": "allow", "updatedInput": m.Request.Input}
+					} else if d.Message != "" {
+						body["message"] = d.Message
+					}
 				}
 				reply = object{"request_id": m.RequestID, "subtype": "success", "response": body}
 			}
 			if err := w.Send(object{"type": "control_response", "response": reply}); err != nil {
 				return err
 			}
+		case "user":
+			if sent && m.Parent == "" {
+				claudeResults(&out.trace, m.Message)
+			}
 		case "assistant":
-			if !sent {
+			if !sent || m.Parent != "" {
 				continue
 			}
-			var msg struct{ Content []struct{ Type, Text string } }
+			var msg struct {
+				Model   string
+				Content []struct {
+					Type, Text, ID, Name string
+					Input                json.RawMessage
+				}
+			}
 			if err := decode(m.Message, &msg); err != nil {
 				return err
 			}
+			assistantError = ""
+			_ = json.Unmarshal(m.Error, &assistantError)
+			if assistantError == "rate_limit" {
+				continue
+			} // do not replay failure diagnostics as model output
+			if msg.Model != "" {
+				out.Usage.Model = msg.Model
+			}
 			for _, chunk := range msg.Content {
+				if chunk.Type == "tool_use" {
+					startTool(&out.trace, chunk.ID, chunk.Name, chunk.Input)
+				}
 				if chunk.Type == "text" {
 					if err := appendText(out, h, chunk.Text); err != nil {
 						return err
@@ -113,19 +170,13 @@ func claudeRun(w Wire, r agent.Request, h agent.Hooks, out *answer) error {
 				}
 			}
 		case "rate_limit_event":
-			u := &out.Usage
-			if m.Rate.Utilization != nil && m.Rate.RateLimitType != "" {
-				addQuota(u, m.Rate.RateLimitType, *m.Rate.Utilization*100, m.Rate.ResetsAt)
-			}
-			names := make([]string, 0, len(m.Rate.UnifiedWindows))
-			for name := range m.Rate.UnifiedWindows {
-				names = append(names, name)
-			}
-			slices.Sort(names)
-			for _, name := range names {
-				v := m.Rate.UnifiedWindows[name]
-				if v.Utilization != nil {
-					addQuota(u, name, *v.Utilization*100, v.ResetsAt)
+			m.mergeQuota(&out.Usage)
+			if sent && m.Parent == "" {
+				switch m.Rate.Status {
+				case "rejected":
+					rejected = &agent.LimitWindow{Name: m.Rate.RateLimitType, ResetsAt: resetAt(m.Rate.ResetsAt)}
+				case "allowed", "allowed_warning":
+					rejected = nil
 				}
 			}
 		case "result":
@@ -133,16 +184,39 @@ func claudeRun(w Wire, r agent.Request, h agent.Hooks, out *answer) error {
 				return errors.New("claude completed before submission")
 			}
 			if m.Usage.Input != nil && m.Usage.Output != nil {
-				total := *m.Usage.Input + *m.Usage.Output + m.Usage.Read + m.Usage.Creation
-				out.Usage.Tokens = &total
+				v := meter.Tokens{Input: *m.Usage.Input, Output: *m.Usage.Output, Read: m.Usage.Read, Write: m.Usage.Creation}
+				if total := v.Total(); total != nil {
+					out.Usage.Tokens = total
+					out.Usage.Breakdown = &v
+				}
 			}
 			if m.IsError || m.Subtype != "success" {
+				if assistantError == "rate_limit" || assistantError == "" && rejected != nil {
+					return out.limited(agent.RateLimit, rejected)
+				}
 				return errors.New("claude turn failed; check login and limits")
 			}
 			if out.body.Len() == 0 && strings.TrimSpace(m.Result) != "" {
 				return appendText(out, h, m.Result)
 			}
+			out.final(m.Result)
 			return nil
+		}
+	}
+}
+func (m claudeEnvelope) mergeQuota(u *agent.Usage) {
+	if m.Rate.Utilization != nil {
+		addQuota(u, m.Rate.RateLimitType, *m.Rate.Utilization*100, m.Rate.ResetsAt)
+	}
+	names := make([]string, 0, len(m.Rate.UnifiedWindows))
+	for name := range m.Rate.UnifiedWindows {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	for _, name := range names {
+		v := m.Rate.UnifiedWindows[name]
+		if v.Utilization != nil {
+			addQuota(u, name, *v.Utilization*100, v.ResetsAt)
 		}
 	}
 }

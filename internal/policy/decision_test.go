@@ -1,22 +1,20 @@
 package policy_test
 
 import (
+	_ "embed"
 	"fmt"
-	"math/rand"
-	"os"
 	"strings"
 	"testing"
-	"testing/quick"
 
-	"hive/internal/policy"
+	"github.com/Koki-Taniguchi/hive/internal/policy"
+	"github.com/Koki-Taniguchi/hive/internal/testprop"
 )
 
+//go:embed testdata/decisions.txt
+var decisionsCases string
+
 func TestLeanDecisions(t *testing.T) {
-	data, err := os.ReadFile("testdata/decisions.txt")
-	if err != nil {
-		t.Fatal(err)
-	}
-	rows := strings.Split(strings.TrimSpace(string(data)), "\n")
+	rows := strings.Split(strings.TrimSpace(decisionsCases), "\n")
 	if len(rows) != 40 {
 		t.Fatalf("want the full decision table, got %d rows", len(rows))
 	}
@@ -60,7 +58,7 @@ func TestLeanDecisions(t *testing.T) {
 	}
 }
 
-func TestAnyDifferentAnchorForcesHandoff(t *testing.T) {
+func TestAnyDifferentAnchorForcesHandoffProperty(t *testing.T) {
 	changed := []func(*policy.Anchor){
 		func(a *policy.Anchor) { a.Project += "x" },
 		func(a *policy.Anchor) { a.Thread += "x" },
@@ -86,7 +84,5 @@ func TestAnyDifferentAnchorForcesHandoff(t *testing.T) {
 		}
 		return true
 	}
-	if err := quick.Check(check, &quick.Config{MaxCount: 256, Rand: rand.New(rand.NewSource(29))}); err != nil {
-		t.Fatal(err)
-	}
+	testprop.Config{Cases: 256, Seed: 29}.Check(t, check)
 }
