@@ -24,6 +24,9 @@ func (c Client) review(ctx context.Context, in lineReader, a agent.Approval) age
 	} else {
 		fmt.Fprintf(c.Err, "%q\n", a.Details)
 	}
+	if dec, ok := c.reviewOverlay(ctx, in, a); ok {
+		return dec
+	}
 	if a.Feedback {
 		fmt.Fprintln(c.Err, st.dim("no または空欄で拒否。ほかの文は拒否理由として Claude に渡します。"))
 	}

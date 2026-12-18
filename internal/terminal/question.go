@@ -22,6 +22,9 @@ func (c Client) ask(ctx context.Context, in lineReader, q agent.Question) []stri
 	if q.ConfirmSend {
 		fmt.Fprintln(c.Err, st.yellow("Codex は外部アプリの操作確認にもこの形式を使います。回答の送信前に再確認します。"))
 	}
+	if values, ok := c.askOverlay(ctx, in, q); ok {
+		return values
+	}
 	hint := "回答"
 	if len(q.Options) != 0 {
 		hint = "番号"
