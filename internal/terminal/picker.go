@@ -67,20 +67,30 @@ func (c Client) selectThread(ctx context.Context, l launch, in lineReader) (doma
 
 // pickThread uses a fixed list. Navigation never reorders or refetches it.
 func (c Client) pickThread(ctx context.Context, rows []domain.Thread, in lineReader) (domain.Thread, error) {
+	items := make([]pickerItem, len(rows))
+	for i, t := range rows {
+		state := ""
+		if t.Plan {
+			state = " plan"
+		}
+		if t.Active != "" {
+			state += " 実行中"
+		}
+		label := fmt.Sprintf("%s  %s%s  %s  [%s]  %s", t.Updated.Local().Format("01-02 15:04"), target(t.Target), state, field(t.Title), field(t.ID), field(t.Dir()))
+		items[i] = pickerItem{label: label, search: strings.ToLower(label)}
+	}
+	if idx, handled, err := c.pickInteractive(ctx, in, "再開する会話を選択", items); handled {
+		if err != nil || idx < 0 {
+			return domain.Thread{}, err
+		}
+		return rows[idx], nil
+	}
 	const page = 12
 	start := 0
 	for {
 		end := min(start+page, len(rows))
 		for i := start; i < end; i++ {
-			t := rows[i]
-			state := ""
-			if t.Plan {
-				state = " plan"
-			}
-			if t.Active != "" {
-				state += " 実行中"
-			}
-			fmt.Fprintf(c.Out, "%2d  %s  %s%s  %s  [%s]  %s\n", i+1, t.Updated.Local().Format("01-02 15:04"), target(t.Target), state, field(t.Title), field(t.ID), field(t.Dir()))
+			fmt.Fprintf(c.Out, "%2d  %s\n", i+1, items[i].label)
 		}
 		fmt.Fprint(c.Out, "番号または ID で再開  n 次へ / p 前へ / 空欄で取消 › ")
 		answer, err := in.ReadLine(ctx)

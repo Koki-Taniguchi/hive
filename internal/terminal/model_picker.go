@@ -67,11 +67,30 @@ func (c Client) pickModel(ctx context.Context, v models.Catalog, active string, 
 	if active == "" {
 		active = models.Default
 	}
+	providers := [...]string{"codex", "claude", "agy", "pi"}
+	providerNames := [...]string{"Codex", "Claude Code", "Antigravity", "Pi"}
+	items := make([]pickerItem, 0, len(providers)+len(v.Options))
+	for i, p := range providers {
+		label := fmt.Sprintf("CLI 切替  %s (%s)", providerNames[i], p)
+		items = append(items, pickerItem{label: label, search: strings.ToLower(p + " " + providerNames[i]), active: p == v.Provider && active == models.Default})
+	}
+	for _, o := range v.Options {
+		label := fmt.Sprintf("%s  %s", field(o.ID), field(o.Label))
+		items = append(items, pickerItem{label: label, search: strings.ToLower(v.Provider + " " + o.ID + " " + o.Label), active: o.ID == active})
+	}
+	if idx, handled, err := c.pickInteractive(ctx, in, fmt.Sprintf("モデルを選択 (%s / %s)", field(v.Provider), field(active)), items); handled {
+		if err != nil || idx < 0 {
+			return "", "", err
+		}
+		if idx < len(providers) {
+			return providers[idx], models.Default, nil
+		}
+		return v.Provider, v.Options[idx-len(providers)].ID, nil
+	}
 	fmt.Fprintf(c.Out, "使用中  %s  %s\n1  Codex    2  Claude Code    3  Antigravity    4  Pi\n", field(v.Provider), field(active))
 	modelHeader(c.Out, v)
 	const page = 10
 	start := 0
-	providers := [...]string{"codex", "claude", "agy", "pi"}
 	for {
 		end := min(start+page, len(v.Options))
 		for i := start; i < end; i++ {
