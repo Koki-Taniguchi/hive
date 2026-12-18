@@ -50,8 +50,7 @@ func TestMarkdownRendererFullElements(t *testing.T) {
 		"\033[3mitalic\033[0m",
 		"\033[9mold\033[0m",
 		"\033[36m`code`\033[0m",
-		"\x1b]8;;https://example.com\x1b\\\033[4;36mdocs\033[0m\x1b]8;;\x1b\\",
-		"(example.com)",
+		"\x1b]8;;https://example.com\x1b\\\033[4;36mdocs\033[0m\x1b]8;;\x1b\\  \x1b]8;;https://example.com\x1b\\\033[2mhttps://example.com\033[0m\x1b]8;;\x1b\\",
 		"☑",
 		"☐",
 		"•",
@@ -122,19 +121,30 @@ func osc8(target, text string) string {
 	return "\x1b]8;;" + target + "\x1b\\" + text + "\x1b]8;;\x1b\\"
 }
 
+var sgrSeq = regexp.MustCompile(`\x1b\[[0-9;]*m`)
+
+// visibleText is what the terminal grid shows: no OSC 8 targets, no SGR.
+func visibleText(s string) string {
+	return sgrSeq.ReplaceAllString(osc8Seq.ReplaceAllString(s, ""), "")
+}
+
 func TestMarkdownLinkOSC8(t *testing.T) {
 	m := &markdownStream{st: style{on: true}}
 	tbs := "https://newsdig.tbs.co.jp/articles/-/1234567?utm_source=feed&utm_medium=rss&display=1"
+	// labeled is a clickable label followed by the full, clickable URL.
+	labeled := func(label, u string) string {
+		return osc8(u, "\033[4;36m"+label+"\033[0m") + "  " + osc8(u, "\033[2m"+u+"\033[0m")
+	}
 	for _, tc := range []struct{ in, want string }{
-		// Label and a compact host hint are both clickable; the long query never shows.
-		{"[TBS](" + tbs + ")", osc8(tbs, "\033[4;36mTBS\033[0m") + " " + osc8(tbs, "\033[2m(newsdig.tbs.co.jp)\033[0m")},
-		// No hint when the label already is the URL or its host.
+		// Label and the full URL are both OSC 8 links, the URL set off by spaces.
+		{"[TBS](" + tbs + ")", labeled("TBS", tbs)},
+		{"[example.com:8080](http://example.com:8080/x)", labeled("example.com:8080", "http://example.com:8080/x")},
+		// The URL is not repeated when the label already is the URL.
 		{"[https://example.com/a](https://example.com/a)", osc8("https://example.com/a", "\033[4;36mhttps://example.com/a\033[0m")},
-		{"[example.com:8080](http://example.com:8080/x)", osc8("http://example.com:8080/x", "\033[4;36mexample.com:8080\033[0m")},
 		// An empty label falls back to the URL so something stays clickable.
 		{"[](https://example.com)", osc8("https://example.com", "\033[4;36mhttps://example.com\033[0m")},
 		// Scheme matching is case-insensitive; the original text is the target.
-		{"[x](HTTPS://Example.com)", osc8("HTTPS://Example.com", "\033[4;36mx\033[0m") + " " + osc8("HTTPS://Example.com", "\033[2m(Example.com)\033[0m")},
+		{"[x](HTTPS://Example.com)", labeled("x", "HTTPS://Example.com")},
 		// Non-http(s) and malformed links render safely without OSC 8.
 		{"[x](javascript:alert%281%29)", "\033[4;36mx\033[0m \033[2m(javascript:alert%281%29)\033[0m"},
 		{"[cfg](file:///etc/passwd)", "\033[4;36mcfg\033[0m \033[2m(file:///etc/passwd)\033[0m"},
@@ -152,6 +162,37 @@ func TestMarkdownLinkOSC8(t *testing.T) {
 		if got := m.formatInline(tc.in); got != tc.want {
 			t.Errorf("formatInline(%q)\n got %q\nwant %q", tc.in, got, tc.want)
 		}
+	}
+}
+
+// Terminals without OSC 8 click support find links by scanning the visible
+// text for URLs, so the full URL must appear with no bracket touching it.
+func TestMarkdownLinkVisibleURLForDetectors(t *testing.T) {
+	oanda := "https://www.oanda.jp/lab-education/blog_30strategy/22420/?utm_source=x&id=%281%29"
+	tbs := "https://newsdig.tbs.co.jp/articles/-/1234567?display=1"
+	doc := "- [12月日銀会合の結果｜1.50%へ利上げ（OANDA）](" + oanda + ")\n" +
+		"1. 出典: [TBS](" + tbs + ")。\n" +
+		"> see [docs](https://example.com/docs), then"
+	got := (Client{ANSI: true}).renderMarkdown(doc)
+
+	vis := strings.Split(visibleText(got), "\n")
+	want := []string{
+		"  • 12月日銀会合の結果｜1.50%へ利上げ（OANDA）  " + oanda,
+		"  1. 出典: TBS  " + tbs + "。",
+		"┃ see docs  https://example.com/docs, then",
+	}
+	if strings.Join(vis, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("visible text\n got %q\nwant %q", vis, want)
+	}
+	// An ASCII URL scan, as terminal link detectors do, finds each full URL.
+	detect := regexp.MustCompile(`https?://[\x21-\x7e]+`)
+	for i, u := range []string{oanda, tbs} {
+		if found := detect.FindString(vis[i]); found != u {
+			t.Errorf("detected %q in %q, want %q", found, vis[i], u)
+		}
+	}
+	if !strings.Contains(got, osc8(oanda, "\033[4;36m12月日銀会合の結果｜1.50%へ利上げ（OANDA）\033[0m")+"  "+osc8(oanda, "\033[2m"+oanda+"\033[0m")) {
+		t.Fatalf("label and full URL are not both OSC 8 links:\n%q", got)
 	}
 }
 
@@ -175,12 +216,12 @@ func TestMarkdownLinkRejectsUnsafeURL(t *testing.T) {
 		"https://example.com/日本",
 		"https://example.com/\ufffd",
 	} {
-		if u, ok := webURL(raw); ok {
-			t.Errorf("webURL(%q) accepted as %v", raw, u)
+		if webURL(raw) {
+			t.Errorf("webURL(%q) accepted", raw)
 		}
 	}
 	for _, raw := range []string{"http://example.com", "https://example.com/a?b=1#c", "https://[::1]:8080/"} {
-		if _, ok := webURL(raw); !ok {
+		if !webURL(raw) {
 			t.Errorf("webURL(%q) rejected", raw)
 		}
 	}
@@ -189,7 +230,6 @@ func TestMarkdownLinkRejectsUnsafeURL(t *testing.T) {
 	// non-web link into OSC 8: Safe replaces control characters first, and the
 	// replacement rune is itself rejected as a target.
 	oscTarget := regexp.MustCompile(`\x1b\]8;;([^\x1b]*)\x1b\\`)
-	sgr := regexp.MustCompile(`\x1b\[[0-9;]*m`)
 	c := Client{ANSI: true}
 	for _, doc := range []string{
 		"[x](https://example.com/\x07a) https://example.com/\x07b",
@@ -199,11 +239,11 @@ func TestMarkdownLinkRejectsUnsafeURL(t *testing.T) {
 	} {
 		got := c.renderMarkdown(doc)
 		for _, m := range oscTarget.FindAllStringSubmatch(got, -1) {
-			if _, ok := webURL(m[1]); m[1] != "" && !ok {
+			if m[1] != "" && !webURL(m[1]) {
 				t.Errorf("unsafe OSC 8 target %q for %q", m[1], doc)
 			}
 		}
-		if rest := sgr.ReplaceAllString(oscTarget.ReplaceAllString(got, ""), ""); strings.ContainsAny(rest, "\x1b\x07\u009c") {
+		if strings.ContainsAny(visibleText(got), "\x1b\x07\u009c") {
 			t.Errorf("escape leaked for %q: %q", doc, got)
 		}
 		if strings.Contains(got, "\x1b]8;;javascript") || strings.Contains(got, "\x1b]8;;file") || strings.Contains(got, "\x1b]8;;https://e.example") {
@@ -254,11 +294,11 @@ func TestMarkdownTableWithLinks(t *testing.T) {
 	if !strings.Contains(got, osc8(tbs, "\033[4;36mTBS\033[0m")) || !strings.Contains(got, osc8("https://www3.nhk.or.jp/news/", "\033[4;36mhttps://www3.nhk.or.jp/news/\033[0m")) {
 		t.Fatalf("table cells lost hyperlinks:\n%q", got)
 	}
-	if !strings.Contains(got, "\033[1mDocs (example.com)\033[0m") || !strings.Contains(got, "\033[4;36m設計\033[0m \033[2m(docs/design.md)\033[0m") {
+	if !strings.Contains(got, "\033[1mDocs  https://example.com/docs\033[0m") || !strings.Contains(got, "\033[4;36m設計\033[0m \033[2m(docs/design.md)\033[0m") {
 		t.Fatalf("table link text unexpected:\n%q", got)
 	}
-	if visible := osc8Seq.ReplaceAllString(got, ""); strings.Contains(visible, "utm_source") || strings.Contains(visible, "](") {
-		t.Fatalf("raw long URL leaked into visible table text:\n%q", got)
+	if visible := visibleText(got); !strings.Contains(visible, " TBS  "+tbs+" ") || strings.Contains(visible, "](") {
+		t.Fatalf("table cell does not show the space-delimited full URL:\n%q", got)
 	}
 
 	// Every table line has the same visible width once OSC 8 targets are skipped.
@@ -273,7 +313,7 @@ func TestMarkdownTableWithLinks(t *testing.T) {
 		}
 	}
 
-	if got, want := stripInlineMarkers("**a** [TBS]("+tbs+") `c` [f](file.md) [](https://e.example) [x"), "a TBS (newsdig.tbs.co.jp) c f (file.md) https://e.example [x"; got != want {
+	if got, want := stripInlineMarkers("**a** [TBS]("+tbs+") `c` [f](file.md) [](https://e.example) [x"), "a TBS  "+tbs+" c f (file.md) https://e.example [x"; got != want {
 		t.Fatalf("stripInlineMarkers = %q, want %q", got, want)
 	}
 }
@@ -297,7 +337,7 @@ func TestMarkdownLinksPlainModeHasNoEscapes(t *testing.T) {
 
 	// The inline formatter itself never emits escapes when styling is off.
 	m := &markdownStream{}
-	if got := m.formatInline("[TBS](https://newsdig.tbs.co.jp/a?b=1) https://example.com/x."); got != "TBS (newsdig.tbs.co.jp) https://example.com/x." {
+	if got := m.formatInline("[TBS](https://newsdig.tbs.co.jp/a?b=1) https://example.com/x."); got != "TBS  https://newsdig.tbs.co.jp/a?b=1 https://example.com/x." {
 		t.Fatalf("plain formatInline = %q", got)
 	}
 }
