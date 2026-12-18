@@ -68,17 +68,22 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 		resumedPrompts = prompts
 	}
 	d := newDialogue(initial)
+	var info statusSummary
+	info.observeThread(initial.selected)
 	var drafts draftBox
 	var nextInitial string
 	var ed *lineinput.Editor
 	if reader, ok := in.(*lineinput.Reader); ok && c.Raw != nil {
 		ed = &lineinput.Editor{
-			Reader:   reader,
-			Out:      c.Out,
-			Raw:      c.Raw,
-			Width:    c.Width,
-			ANSI:     c.ANSI,
-			Complete: func(prefix string) lineinput.Completion { return c.complete(d, prefix) },
+			Reader:      reader,
+			Out:         c.Out,
+			Raw:         c.Raw,
+			Width:       c.Width,
+			ANSI:        c.ANSI,
+			Chrome:      true,
+			Placeholder: "依頼を入力（/ でコマンド · @ で委任 · Alt+Enter 改行）",
+			Footer:      func(w int) string { return c.composerFooter(d, info, len(drafts.items), w) },
+			Complete:    func(prefix string) lineinput.Completion { return c.complete(d, prefix) },
 		}
 		for _, p := range resumedPrompts {
 			ed.AddHistory(p)
@@ -90,20 +95,22 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 			return err
 		}
 		d.applied(host.Send, v)
+		if v.Outcome != nil {
+			info.observeTurn(v.Outcome.Turn)
+		}
 		if ed != nil {
 			ed.AddHistory(initial.prompt)
 		}
 	}
 	for ctx.Err() == nil {
 		setWindowTitle(c.Out, c.ANSI, "待機", d.label())
-		prompt := st.prompt(d.label(), d.choice())
 		var line string
 		var err error
 		if ed != nil {
-			line, err = ed.EditWithInitial(ctx, prompt, nextInitial)
+			line, err = ed.EditWithInitial(ctx, c.composerPrompt(d), nextInitial)
 			nextInitial = ""
 		} else {
-			fmt.Fprint(c.Out, prompt)
+			fmt.Fprint(c.Out, st.prompt(d.label(), d.choice()))
 			line, err = in.ReadLine(ctx)
 		}
 		if errors.Is(err, io.EOF) {
@@ -138,6 +145,7 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 				continue
 			}
 			d.clear(initial.skip)
+			info = statusSummary{}
 			clearScreen(c.Out, c.ANSI)
 			continue
 		case "/new", "/worktree", "/scratch":
@@ -146,6 +154,7 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 				cfg = c.settings(true)
 			}
 			d.start(cmd, arg, initial.skip, cfg)
+			info = statusSummary{}
 			continue
 		case "/threads":
 			q.Op = host.List
@@ -171,6 +180,8 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 				continue
 			}
 			d.resume(t, initial.skip)
+			info = statusSummary{}
+			info.observeThread(t)
 			if ed != nil {
 				for _, p := range prompts {
 					ed.AddHistory(p)
@@ -316,6 +327,12 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 			continue
 		}
 		d.applied(q.Op, r)
+		if r.Outcome != nil {
+			info.observeTurn(r.Outcome.Turn)
+		}
+		if r.Status != nil {
+			info.observeThread(r.Status.Thread)
+		}
 		if q.Op == host.Status {
 			if _, e := c.call(ctx, host.Request{Op: host.Usage, Thread: d.id}, false, nil); e != nil {
 				fmt.Fprintln(c.Err, st.errorLine(e.Error()))

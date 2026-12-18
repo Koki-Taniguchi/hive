@@ -27,12 +27,15 @@ type Completion struct {
 // underlying Reader so cooked-mode prompts (approvals, questions) never lose
 // buffered bytes.
 type Editor struct {
-	Reader   *Reader
-	Out      io.Writer
-	Raw      func() (func(), error)
-	Width    func() int
-	Complete func(prefix string) Completion
-	ANSI     bool
+	Reader       *Reader
+	Out          io.Writer
+	Raw          func() (func(), error)
+	Width        func() int
+	Complete     func(prefix string) Completion
+	Placeholder  string
+	Footer       func(width int) string
+	Chrome       bool
+	ANSI         bool
 
 	history []string
 }
@@ -88,6 +91,9 @@ func (e *Editor) EditWithInitial(ctx context.Context, prompt, initial string) (s
 		width:       e.termWidth(),
 		histIdx:     len(e.history),
 		ansi:        e.ANSI,
+		chrome:      e.Chrome,
+		placeholder: e.Placeholder,
+		footer:      e.footerText(e.termWidth()),
 	}
 	if initial != "" {
 		st.setText(initial)
@@ -132,6 +138,9 @@ func (e *Editor) EditWithInitial(ctx context.Context, prompt, initial string) (s
 				continue
 			}
 			st.hints = nil
+			st.chrome = false
+			st.footer = ""
+			st.placeholder = ""
 			st.render(e.Out)
 			fmt.Fprint(e.Out, "\r\n")
 			return string(st.buf), nil
@@ -154,7 +163,7 @@ func (e *Editor) EditWithInitial(ctx context.Context, prompt, initial string) (s
 			}
 		case KeyCtrlD:
 			if len(st.buf) == 0 {
-				fmt.Fprint(e.Out, "\r\n")
+				st.clear(e.Out)
 				return "", io.EOF
 			}
 			if st.cursor < len(st.buf) {
@@ -164,13 +173,13 @@ func (e *Editor) EditWithInitial(ctx context.Context, prompt, initial string) (s
 		case KeyCtrlC:
 			st.hints = nil
 			if len(st.buf) == 0 {
-				st.render(e.Out)
-				fmt.Fprint(e.Out, "\r\n終了するには /exit または Ctrl+D を入力してください\r\n")
+				st.clear(e.Out)
+				fmt.Fprint(e.Out, "終了するには /exit または Ctrl+D を入力してください\r\n")
 				return "", nil
 			}
 			st.buf = nil
 			st.cursor = 0
-			st.render(e.Out)
+			st.clear(e.Out)
 			fmt.Fprint(e.Out, "^C\r\n")
 			return "", nil
 		case KeyLeft, KeyCtrlB:
@@ -247,6 +256,13 @@ func (e *Editor) EditWithInitial(ctx context.Context, prompt, initial string) (s
 	}
 }
 
+func (e *Editor) footerText(width int) string {
+	if e.Footer == nil {
+		return ""
+	}
+	return e.Footer(width)
+}
+
 func (e *Editor) termWidth() int {
 	if e.Width != nil {
 		if w := e.Width(); w >= 20 {
@@ -303,6 +319,9 @@ type editState struct {
 	draft       string
 	pasting     bool
 	ansi        bool
+	chrome      bool
+	placeholder string
+	footer      string
 	hints       []string
 	cursorRow   int
 }
@@ -385,8 +404,30 @@ func (s *editState) nextWord() int {
 	return i
 }
 
-// render redraws the prompt, multiline buffer, optional completion hints, and
-// positions the terminal cursor accurately across wrapped lines.
+func (s *editState) clear(w io.Writer) {
+	var b strings.Builder
+	b.WriteByte('\r')
+	if s.cursorRow > 0 {
+		fmt.Fprintf(&b, "\033[%dA", s.cursorRow)
+	}
+	b.WriteString("\033[J")
+	s.cursorRow = 0
+	fmt.Fprint(w, b.String())
+}
+
+func (s *editState) writeRule(b *strings.Builder) {
+	rule := strings.Repeat("─", s.width)
+	if s.ansi {
+		b.WriteString("\033[2m")
+		b.WriteString(rule)
+		b.WriteString("\033[0m")
+	} else {
+		b.WriteString(rule)
+	}
+}
+
+// render redraws the composer frame, multiline buffer, optional hints/footer,
+// and positions the terminal cursor accurately across wrapped lines.
 func (s *editState) render(w io.Writer) {
 	var b strings.Builder
 	// Return to the first line of the previous render and clear below.
@@ -396,12 +437,32 @@ func (s *editState) render(w io.Writer) {
 	}
 	b.WriteString("\033[J")
 
+	row, col := 0, s.promptWidth
+	if s.chrome {
+		s.writeRule(&b)
+		b.WriteString("\r\n")
+		row = 1
+	}
+
 	// Render prompt + buffer lines, tracking visual row/col of cursor and end.
 	b.WriteString(s.prompt)
 	contWidth := VisibleWidth(continuationPrompt)
-	row, col := 0, s.promptWidth
-	curRow, curCol := 0, s.promptWidth
+	curRow, curCol := row, s.promptWidth
 	cursorSet := false
+
+	if len(s.buf) == 0 && s.placeholder != "" {
+		cursorSet = true
+		ph := truncateWidth(s.placeholder, max(0, s.width-s.promptWidth))
+		if ph != "" {
+			if s.ansi {
+				b.WriteString("\033[2m")
+				b.WriteString(ph)
+				b.WriteString("\033[0m")
+			} else {
+				b.WriteString(ph)
+			}
+		}
+	}
 
 	for i, r := range s.buf {
 		if i == s.cursor {
@@ -431,6 +492,11 @@ func (s *editState) render(w io.Writer) {
 	}
 
 	endRow := row
+	if s.chrome {
+		b.WriteString("\r\n")
+		s.writeRule(&b)
+		endRow++
+	}
 	if len(s.hints) > 0 {
 		limit := min(len(s.hints), 12)
 		line := strings.Join(s.hints[:limit], "  ")
@@ -448,6 +514,11 @@ func (s *editState) render(w io.Writer) {
 		hintRows := max(1, (VisibleWidth(line)+s.width-1)/s.width)
 		endRow += hintRows
 	}
+	if s.footer != "" {
+		b.WriteString("\r\n")
+		b.WriteString(s.footer)
+		endRow++
+	}
 
 	// Move cursor back to (curRow, curCol).
 	if up := endRow - curRow; up > 0 {
@@ -459,4 +530,18 @@ func (s *editState) render(w io.Writer) {
 	}
 	s.cursorRow = curRow
 	fmt.Fprint(w, b.String())
+}
+
+func truncateWidth(s string, maxWidth int) string {
+	var b strings.Builder
+	w := 0
+	for _, r := range s {
+		rw := RuneWidth(r)
+		if w+rw > maxWidth {
+			return b.String()
+		}
+		b.WriteRune(r)
+		w += rw
+	}
+	return s
 }

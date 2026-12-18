@@ -302,3 +302,29 @@ func TestEditorCtrlCCtrlDAndLongWrap(t *testing.T) {
 		t.Fatalf("replaceRange exceeded MaxBytes: %d", len(st.buf))
 	}
 }
+
+func TestEditorChromePlaceholderAndFooterInPackage(t *testing.T) {
+	ed, out, _ := newTestEditor("hi\r")
+	ed.Chrome = true
+	ed.Placeholder = "依頼を入力してください（幅を超える長いプレースホルダー文字列です）"
+	ed.Footer = func(int) string { return "codex · main" }
+	got, err := ed.Edit(context.Background(), "› ")
+	if err != nil || got != "hi" {
+		t.Fatalf("got (%q, %v)", got, err)
+	}
+	if !strings.Contains(out.String(), strings.Repeat("─", 40)) || !strings.Contains(out.String(), "codex · main") {
+		t.Fatalf("missing chrome or footer: %q", out.String())
+	}
+
+	ed2, out2, _ := newTestEditor("\x03")
+	ed2.ANSI = false
+	ed2.Chrome = true
+	ed2.Placeholder = "hint"
+	ed2.Footer = func(int) string { return "plain-footer" }
+	if _, err := ed2.Edit(context.Background(), "› "); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out2.String(), "hint") || !strings.Contains(out2.String(), "plain-footer") {
+		t.Fatalf("missing plain chrome/placeholder/footer: %q", out2.String())
+	}
+}
