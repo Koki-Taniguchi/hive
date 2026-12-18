@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -16,6 +17,7 @@ import (
 	"github.com/Koki-Taniguchi/hive/internal/domain"
 	"github.com/Koki-Taniguchi/hive/internal/domain/tx"
 	"github.com/Koki-Taniguchi/hive/internal/host"
+	"github.com/Koki-Taniguchi/hive/internal/infra/automation"
 	"github.com/Koki-Taniguchi/hive/internal/infra/gitwork"
 	"github.com/Koki-Taniguchi/hive/internal/infra/ipc"
 	"github.com/Koki-Taniguchi/hive/internal/infra/journal"
@@ -23,6 +25,7 @@ import (
 	"github.com/Koki-Taniguchi/hive/internal/infra/mentionfs"
 	"github.com/Koki-Taniguchi/hive/internal/infra/modelcache"
 	"github.com/Koki-Taniguchi/hive/internal/infra/private"
+	"github.com/Koki-Taniguchi/hive/internal/infra/scm"
 	"github.com/Koki-Taniguchi/hive/internal/infra/stdio"
 	"github.com/Koki-Taniguchi/hive/internal/infra/tty"
 	"github.com/Koki-Taniguchi/hive/internal/infra/upstream"
@@ -80,6 +83,7 @@ func (e endpoints) run(ctx context.Context, args []string, in *os.File, out, std
 	serve := false
 	var management host.Op
 	var cfg ipc.Settings
+	var webhookListen string
 	if len(args) > 0 {
 		switch args[0] {
 		case "import":
@@ -118,7 +122,7 @@ func (e endpoints) run(ctx context.Context, args []string, in *os.File, out, std
 			return 0
 		case "serve":
 			var err error
-			cfg, management, err = parseServer(args[1:])
+			cfg, management, webhookListen, err = parseServerWithWebhook(args[1:])
 			if err != nil {
 				return fail(err)
 			}
@@ -128,6 +132,44 @@ func (e endpoints) run(ctx context.Context, args []string, in *os.File, out, std
 	dir, err := home()
 	if err != nil {
 		return fail(err)
+	}
+	if len(args) > 0 && (args[0] == "schedule" || args[0] == "pr" || args[0] == "webhook") {
+		var execHost host.Executor
+		needsHost := len(args) > 1 && (args[1] == "run" || args[1] == "check" || args[1] == "test" || args[1] == "serve" || args[1] == "watch")
+		if needsHost {
+			connect := e.connect
+			if connect == nil {
+				connect = ipc.Connect
+			}
+			if srv, connErr := connect(dir); connErr == nil && srv != nil {
+				execHost = srv
+			} else if args[1] != "watch" {
+				db, dbErr := journal.Open(dir)
+				if dbErr != nil {
+					return fail(dbErr)
+				}
+				defer db.Close()
+				exe, _ := os.Executable()
+				service := localService(db, dir, exe)
+				if recErr := service.Recover(ctx); recErr != nil {
+					return fail(recErr)
+				}
+				execHost = host.New(host.Bind(service))
+			}
+		}
+		var cmdErr error
+		switch args[0] {
+		case "schedule":
+			cmdErr = manageSchedules(ctx, dir, args[1:], execHost, out)
+		case "pr":
+			cmdErr = managePRs(ctx, dir, args[1:], execHost, scm.GitHub{}, out)
+		case "webhook":
+			cmdErr = manageWebhooks(ctx, dir, args[1:], execHost, out)
+		}
+		if cmdErr != nil {
+			return fail(cmdErr)
+		}
+		return 0
 	}
 	db, err := journal.Open(dir)
 	if err != nil {
@@ -164,14 +206,52 @@ func (e endpoints) run(ctx context.Context, args []string, in *os.File, out, std
 		if err != nil {
 			return fail(err)
 		}
-		local := host.NewServer(ctx, host.Bind(service), func(id string, err error) {
+		serveCtx, cancelServe := context.WithCancel(ctx)
+		defer cancelServe()
+		local := host.NewServer(serveCtx, host.Bind(service), func(id string, err error) {
 			fmt.Fprintf(stderr, "hive queue %s: %s\n", terminal.Safe(id), terminal.Safe(err.Error()))
 		})
 		defer local.Close()
+		disp := automation.HostDispatcher{Host: local}
+		sched := &automation.Scheduler{
+			Store:    automation.NewScheduleStore(dir),
+			Dispatch: disp,
+		}
+		go sched.Start(serveCtx)
+		prMon := &automation.PRMonitor{
+			Store:     automation.NewPRWatchStore(dir),
+			Fetcher:   scm.GitHub{},
+			Dispatch:  disp,
+			Inspector: disp,
+		}
+		go prMon.Start(serveCtx)
+		whRecv := &automation.WebhookReceiver{
+			Store:    automation.NewWebhookStore(dir),
+			Dispatch: disp,
+		}
+		go whRecv.StartLoop(serveCtx)
+		if webhookListen != "" {
+			whSrv := &http.Server{
+				Addr:              webhookListen,
+				Handler:           whRecv.Handler(),
+				ReadHeaderTimeout: 10 * time.Second,
+			}
+			go func() {
+				<-serveCtx.Done()
+				shutCtx, shutCancel := context.WithTimeout(context.Background(), 3*time.Second)
+				defer shutCancel()
+				_ = whSrv.Shutdown(shutCtx)
+			}()
+			go func() {
+				if err := whSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+					fmt.Fprintf(stderr, "hive webhook server: %s\n", terminal.Safe(err.Error()))
+				}
+			}()
+		}
 		if e.serve == nil {
 			e.serve = cfg.Serve
 		}
-		if err := e.serve(ctx, dir, db, local); err != nil {
+		if err := e.serve(serveCtx, dir, db, local); err != nil {
 			if bindUnavailable(err) {
 				fail(err)
 				return noSocketExit

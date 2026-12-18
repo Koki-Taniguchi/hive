@@ -1,0 +1,104 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"strings"
+	"testing"
+
+	"github.com/Koki-Taniguchi/hive/internal/agent"
+	"github.com/Koki-Taniguchi/hive/internal/domain"
+	"github.com/Koki-Taniguchi/hive/internal/host"
+	"github.com/Koki-Taniguchi/hive/internal/policy"
+	"github.com/Koki-Taniguchi/hive/internal/usecase"
+)
+
+type stubHost struct {
+	calls []host.Request
+	reply string
+}
+
+func (s *stubHost) Call(_ context.Context, q host.Request, _ host.Events) (host.Response, error) {
+	s.calls = append(s.calls, q)
+	if q.Op == host.Send {
+		return host.Response{
+			Outcome: &usecase.Outcome{
+				Turn: domain.Turn{
+					At:    policy.Anchor{Thread: q.Submit.ThreadID()},
+					Reply: agent.Result{Text: s.reply},
+				},
+			},
+		}, nil
+	}
+	return host.Response{}, nil
+}
+
+func TestManageSchedulesCLI(t *testing.T) {
+	home := t.TempDir()
+	proj := t.TempDir()
+	ctx := context.Background()
+	stub := &stubHost{reply: "All green"}
+
+	var out bytes.Buffer
+	if err := manageSchedules(ctx, home, []string{"list"}, stub, &out); err != nil {
+		t.Fatalf("list empty: %v", err)
+	}
+	if !strings.Contains(out.String(), "No scheduled tasks") {
+		t.Fatalf("expected empty list message, got %q", out.String())
+	}
+
+	out.Reset()
+	if err := manageSchedules(ctx, home, []string{
+		"add",
+		"--name", "Daily check",
+		"--prompt", "Check open PRs",
+		"--cron", "0 9 * * *",
+		"--project", proj,
+		"--target", "reuse_thread",
+		"--delivery", "steer_or_start",
+	}, stub, &out); err != nil {
+		t.Fatalf("add failed: %v", err)
+	}
+	line := out.String()
+	fields := strings.Fields(line)
+	if len(fields) < 3 || fields[0] != "Created" {
+		t.Fatalf("unexpected add output: %q", line)
+	}
+	id := fields[2]
+
+	out.Reset()
+	if err := manageSchedules(ctx, home, []string{"show", id}, stub, &out); err != nil {
+		t.Fatalf("show failed: %v", err)
+	}
+	if !strings.Contains(out.String(), "Daily check") || !strings.Contains(out.String(), "reuse_thread") {
+		t.Fatalf("unexpected show output: %q", out.String())
+	}
+
+	out.Reset()
+	if err := manageSchedules(ctx, home, []string{"edit", id, "--name", "Morning check", "--interval", "5m"}, stub, &out); err != nil {
+		t.Fatalf("edit failed: %v", err)
+	}
+
+	out.Reset()
+	if err := manageSchedules(ctx, home, []string{"pause", id}, stub, &out); err != nil {
+		t.Fatalf("pause failed: %v", err)
+	}
+
+	out.Reset()
+	if err := manageSchedules(ctx, home, []string{"resume", id}, stub, &out); err != nil {
+		t.Fatalf("resume failed: %v", err)
+	}
+
+	out.Reset()
+	if err := manageSchedules(ctx, home, []string{"run", id}, stub, &out); err != nil {
+		t.Fatalf("run failed: %v", err)
+	}
+	if !strings.Contains(out.String(), "All green") || len(stub.calls) == 0 {
+		t.Fatalf("unexpected run output: %q calls=%d", out.String(), len(stub.calls))
+	}
+
+	out.Reset()
+	if err := manageSchedules(ctx, home, []string{"delete", id}, stub, &out); err != nil {
+		t.Fatalf("delete failed: %v", err)
+	}
+}

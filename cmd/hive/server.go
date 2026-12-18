@@ -15,22 +15,44 @@ import (
 )
 
 func parseServer(args []string) (ipc.Settings, host.Op, error) {
+	cfg, op, _, err := parseServerWithWebhook(args)
+	return cfg, op, err
+}
+
+func parseServerWithWebhook(args []string) (ipc.Settings, host.Op, string, error) {
 	cfg := ipc.Settings{Profile: serverProfile()}
 	switch {
 	case len(args) == 0:
-		return cfg, "", nil
+		return cfg, "", "", nil
 	case len(args) == 1 && args[0] == "status":
-		return cfg, host.ServerStatus, nil
+		return cfg, host.ServerStatus, "", nil
 	case len(args) == 1 && args[0] == "stop":
-		return cfg, host.Shutdown, nil
-	case len(args) == 2 && args[0] == "--idle-timeout":
-		timeout, err := time.ParseDuration(args[1])
-		if err == nil && timeout >= time.Second && timeout%time.Second == 0 {
+		return cfg, host.Shutdown, "", nil
+	}
+	webhookListen := ""
+	for i := 0; i < len(args); {
+		switch args[i] {
+		case "--idle-timeout":
+			if i+1 >= len(args) {
+				return cfg, "", "", errors.New("usage: hive serve [--idle-timeout 30m] [--webhook-listen 127.0.0.1:8787] | status | stop")
+			}
+			timeout, err := time.ParseDuration(args[i+1])
+			if err != nil || timeout < time.Second || timeout%time.Second != 0 {
+				return cfg, "", "", errors.New("usage: hive serve [--idle-timeout 30m] [--webhook-listen 127.0.0.1:8787] | status | stop")
+			}
 			cfg.Idle = timeout
-			return cfg, "", nil
+			i += 2
+		case "--webhook-listen":
+			if i+1 >= len(args) || args[i+1] == "" {
+				return cfg, "", "", errors.New("usage: hive serve [--idle-timeout 30m] [--webhook-listen 127.0.0.1:8787] | status | stop")
+			}
+			webhookListen = args[i+1]
+			i += 2
+		default:
+			return cfg, "", "", errors.New("usage: hive serve [--idle-timeout 30m] [--webhook-listen 127.0.0.1:8787] | status | stop")
 		}
 	}
-	return cfg, "", errors.New("usage: hive serve [--idle-timeout 30m] | status | stop")
+	return cfg, "", webhookListen, nil
 }
 
 // Compare configuration locations only, never send secrets or a client's
