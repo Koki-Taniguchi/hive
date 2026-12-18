@@ -114,24 +114,27 @@ func (c Client) composerFooter(d dialogue, info statusSummary, orch orchestrator
 	st := c.style()
 	var line1 []string
 
+	// Orchestration picks the target per turn, so the last pick (already in
+	// the turn summary) is not repeated; a pinned target is shown instead.
 	if orch.enabled {
 		badge := "✦ orch"
 		if orch.lastRole != "" {
 			badge += ":" + orch.lastRole
 		}
 		line1 = append(line1, st.boldCyan(badge))
+	} else {
+		prov := d.provider
+		if d.model != "" {
+			prov += "/" + d.model
+		}
+		line1 = append(line1, st.provider(field(prov)))
 	}
-	prov := d.provider
-	if d.model != "" {
-		prov += "/" + d.model
-	}
-	line1 = append(line1, st.provider(field(prov)))
 	if d.effort != "" {
 		line1 = append(line1, st.dim("effort:"+string(d.effort)))
 	}
 
 	if d.id != "" {
-		line1 = append(line1, st.dim(field(d.label())))
+		line1 = append(line1, st.dim(field(strings.Replace(d.label(), d.id, shortID(d.id), 1))))
 	} else if d.worktree {
 		line1 = append(line1, st.cyan("worktree"))
 	} else if d.scratch {
@@ -181,15 +184,16 @@ func (c Client) composerFooter(d dialogue, info statusSummary, orch orchestrator
 	}
 
 	topLeft := strings.Join(line1, st.dim(" · "))
-	topRight := st.dim("/ commands · @ files/agents · Ctrl+R history")
+	// Idle shortcuts are already the composer placeholder; only a running
+	// turn needs its own hints.
+	row1 := truncateANSI(topLeft, max(16, width))
 	if info.activeRun != "" {
+		topRight := st.dim("/queue add <msg> · /follow · /stop")
 		if info.canSteer {
 			topRight = st.dim("/steer <msg> · /queue add · /follow · /stop")
-		} else {
-			topRight = st.dim("/queue add <msg> · /follow · /stop")
 		}
+		row1 = joinColumns(topLeft, topRight, width)
 	}
-	row1 := joinColumns(topLeft, topRight, width)
 
 	// Second status line: Claude Code-style mode indicator with Shift+Tab cycle hint.
 	var modeLine string
@@ -207,6 +211,15 @@ func (c Client) composerFooter(d dialogue, info statusSummary, orch orchestrator
 	}
 	row2 := truncateANSI(modeLine, max(16, width))
 	return row1 + "\n" + row2
+}
+
+// shortID trims a 32-hex thread ID to its first 8 characters for the footer;
+// /status still shows the full ID.
+func shortID(id string) string {
+	if len(id) != 32 || strings.Trim(id, "0123456789abcdef") != "" {
+		return id
+	}
+	return id[:8]
 }
 
 func joinColumns(left, right string, width int) string {

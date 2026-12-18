@@ -56,13 +56,17 @@ func TestComposerPromptAndFooter(t *testing.T) {
 		busy:     "queue",
 	}
 	wide := c.composerFooter(d, info, orchestratorState{}, 2, 160)
-	for _, want := range []string{"claude/opus", "acceptEdits", "th1", "⎇ feat/ui", "ctx 90%", "+memory", "+global", "+1 files", "drafts 2", "busy=queue", "/ commands"} {
+	for _, want := range []string{"claude/opus", "acceptEdits", "th1", "⎇ feat/ui", "ctx 90%", "+memory", "+global", "+1 files", "drafts 2", "busy=queue"} {
 		if !strings.Contains(wide, want) {
 			t.Errorf("wide footer missing %q in %q", want, wide)
 		}
 	}
 	if !strings.Contains(wide, "\033[31mctx 90%") {
 		t.Errorf("expected red high context usage in %q", wide)
+	}
+	// Idle shortcuts live in the composer placeholder, not the footer.
+	if row1, _, _ := strings.Cut(wide, "\n"); strings.Contains(wide, "/ commands") || strings.HasSuffix(withoutSGR(row1), " ") {
+		t.Errorf("idle footer repeats placeholder hints or pads: %q", wide)
 	}
 
 	// Medium context (yellow) and low context (dim) and worktree/scratch/dir variants.
@@ -113,6 +117,35 @@ func TestComposerPromptAndFooter(t *testing.T) {
 	if dp.access.dangerous || dp.access.current() != policy.Default {
 		t.Fatalf("pi expected default, got %+v", dp.access)
 	}
+	// Orchestration shows only its badge; the per-turn pick is in the turn summary.
+	pinned := dialogue{provider: "claude", model: "opus", effort: policy.EffortHigh, busy: "reject"}
+	orchOn := withoutSGR(c.composerFooter(pinned, statusSummary{}, orchestratorState{enabled: true, lastRole: "coding"}, 0, 120))
+	if row1, _, _ := strings.Cut(orchOn, "\n"); row1 != "✦ orch:coding · effort:high" {
+		t.Fatalf("orch footer = %q", orchOn)
+	}
+	if row1, _, _ := strings.Cut(withoutSGR(c.composerFooter(pinned, statusSummary{}, orchestratorState{enabled: true}, 0, 120)), "\n"); row1 != "✦ orch · effort:high" {
+		t.Fatalf("orch footer without role = %q", row1)
+	}
+	if row1, _, _ := strings.Cut(withoutSGR(c.composerFooter(pinned, statusSummary{}, orchestratorState{}, 0, 120)), "\n"); row1 != "claude/opus · effort:high" {
+		t.Fatalf("pinned footer = %q", row1)
+	}
+
+	// A 32-hex thread ID is shortened to 8 characters, also for a fork.
+	hexID := "955caceabb9901c7a7a2d3c687598eee"
+	for _, tc := range []struct {
+		d    dialogue
+		want string
+	}{
+		{dialogue{id: hexID, provider: "claude", busy: "reject"}, "claude · 955cacea"},
+		{dialogue{id: hexID, fork: true, provider: "claude", busy: "reject"}, "claude · 955cacea fork"},
+		{dialogue{id: strings.ToUpper(hexID), provider: "claude", busy: "reject"}, "claude · " + strings.ToUpper(hexID)},
+		{dialogue{id: hexID + "0", provider: "claude", busy: "reject"}, "claude · " + hexID + "0"},
+	} {
+		if row1, _, _ := strings.Cut(withoutSGR(c.composerFooter(tc.d, statusSummary{}, orchestratorState{}, 0, 120)), "\n"); row1 != tc.want {
+			t.Errorf("footer for %q = %q, want %q", tc.d.id, row1, tc.want)
+		}
+	}
+
 	if got := truncateANSI("hello", 20); got != "hello" {
 		t.Fatalf("got %q", got)
 	}
@@ -177,6 +210,10 @@ func TestMidTurnSteerFollowStopAndRunningFooter(t *testing.T) {
 	f2 := c.composerFooter(dialogue{id: "t1", provider: "claude", busy: "reject"}, info, orchestratorState{}, 0, 160)
 	if !strings.Contains(f2, "/queue add <msg>") {
 		t.Fatalf("running non-steer footer = %q", f2)
+	}
+	// Too narrow for the hints: the status side is kept and truncated.
+	if f3, _, _ := strings.Cut(c.composerFooter(dialogue{id: "t1", provider: "claude", busy: "reject"}, info, orchestratorState{}, 0, 40), "\n"); strings.Contains(f3, "/queue") || lineinput.VisibleWidth(f3) > 40 {
+		t.Fatalf("narrow running footer = %q", f3)
 	}
 
 	var out, errOut bytes.Buffer

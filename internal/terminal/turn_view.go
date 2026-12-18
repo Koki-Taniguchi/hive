@@ -88,7 +88,12 @@ func (c Client) turnSummary(t domain.Turn, replayed bool) {
 	if n := t.Reply.Usage.Tokens; n != nil {
 		notes = append(notes, tokenCount(*n)+" tokens")
 	}
-	line := st.tone(string(t.Status))("●") + " " + st.provider(target(t.At.Target))
+	// Name the model that actually ran when the turn used the provider default.
+	who := t.At.Target
+	if who.Model == "" {
+		who.Model = t.Reply.Usage.Model
+	}
+	line := st.tone(string(t.Status))("●") + " " + st.provider(target(who))
 	for _, note := range notes {
 		line += st.dim(" · ") + note
 	}

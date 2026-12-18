@@ -99,8 +99,8 @@ func (c Client) progressAt(w io.Writer, e activity.Event, last *int) {
 	}
 }
 
-// toolTree draws a call as "● Kind(arg)", its output on a "│" gutter and
-// its result as "⎿ state". Nested subagent tool events (e.Parent != 0) are
+// toolTree draws a call as "● Kind(arg) · agent", its output on a "│" gutter
+// and its result as "⎿ state". Nested subagent tool events (e.Parent != 0) are
 // rendered as indented "├─" tree branches under their parent delegation.
 func (c Client) toolTree(w io.Writer, e activity.Event, kind, state string, last *int) {
 	st, v := c.style(), e.Item
@@ -109,8 +109,12 @@ func (c Client) toolTree(w io.Writer, e activity.Event, kind, state string, last
 		return
 	}
 	head := st.bold(kind)
-	if (c.Verbose || v.Kind == activity.Delegate) && e.Input != "" {
+	if (c.Verbose || c.Interactive && st.on || v.Kind == activity.Delegate) && e.Input != "" {
 		head += st.dim("(" + truncateCells(field(e.Input), 72) + ")")
+	}
+	var by string
+	if e.Agent != "" {
+		by = st.dim(" · " + field(e.Agent))
 	}
 	var rows []string
 	if c.Verbose && e.Output != "" {
@@ -123,7 +127,7 @@ func (c Client) toolTree(w io.Writer, e activity.Event, kind, state string, last
 	}
 	open := last != nil && (*last == v.Number || (v.Kind == activity.Delegate && *last/1000 == v.Number))
 	if !open && (v.State == activity.Running || len(rows) > 0) {
-		fmt.Fprintf(w, "%s %s\n", st.cyan("●"), head)
+		fmt.Fprintf(w, "%s %s%s\n", st.cyan("●"), head, by)
 		open = true
 	}
 	for _, row := range rows {
@@ -142,7 +146,7 @@ func (c Client) toolTree(w io.Writer, e activity.Event, kind, state string, last
 	if open {
 		fmt.Fprintf(w, "  %s %s\n", st.dim("⎿"), result)
 	} else {
-		fmt.Fprintf(w, "%s %s  %s\n", st.tone(state)("●"), head, result)
+		fmt.Fprintf(w, "%s %s  %s%s\n", st.tone(state)("●"), head, result, by)
 	}
 	if last != nil {
 		*last = 0
@@ -152,7 +156,7 @@ func (c Client) toolTree(w io.Writer, e activity.Event, kind, state string, last
 func (c Client) nestedToolTree(w io.Writer, e activity.Event, kind, state string, last *int) {
 	st, v := c.style(), e.Item
 	head := st.bold(kind)
-	if c.Verbose && e.Input != "" {
+	if (c.Verbose || c.Interactive && st.on) && e.Input != "" {
 		head += st.dim("(" + truncateCells(field(e.Input), 64) + ")")
 	}
 	sameParent := last != nil && (*last == e.Parent || *last/1000 == e.Parent)

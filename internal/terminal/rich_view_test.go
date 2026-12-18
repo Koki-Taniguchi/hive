@@ -108,6 +108,91 @@ func TestRichCallHidesStartAndResetsAdjacency(t *testing.T) {
 	}
 }
 
+// Parallel calls in the default interactive view must each say what they
+// did and which agent ran them, without dumping raw command output.
+func TestInteractiveToolLinesShowArgumentAndAgent(t *testing.T) {
+	failed := 1
+	var details []bool
+	api := fakeAPI(func(_ context.Context, q host.Request, h host.Events) (host.Response, error) {
+		details = append(details, h.Details)
+		if q.Detach {
+			return host.Response{}, context.Canceled
+		}
+		search := activity.Item{Number: 1, Kind: activity.Search, State: activity.Running}
+		search2 := activity.Item{Number: 2, Kind: activity.Search, State: activity.Running}
+		bash := activity.Item{Number: 3, Kind: activity.Command, State: activity.Running}
+		h.Activity(activity.Event{Item: search, Tool: "WebSearch", Input: "world news December 18 2026"})
+		h.Activity(activity.Event{Item: search2, Tool: "WebSearch", Input: "日銀 利上げ"})
+		h.Activity(activity.Event{Item: bash, Tool: "Bash", Input: "go test ./..."})
+		h.Activity(activity.Event{Item: bash, Tool: "Bash", Output: "ok raw-delta\n", Delta: true})
+		search.State, search2.State = activity.Completed, activity.Completed
+		h.Activity(activity.Event{Item: search, Tool: "WebSearch"})
+		h.Activity(activity.Event{Item: search2, Tool: "WebSearch"})
+		bash.State, bash.ExitCode = activity.Failed, &failed
+		h.Activity(activity.Event{Item: bash, Tool: "Bash", Output: "FAIL raw-output\n", Truncated: true})
+		// A delegated child keeps its own agent and also gets its argument back.
+		h.Activity(activity.Event{Item: activity.Item{Number: 10004, Kind: activity.Delegate, State: activity.Running}, Input: "codex/gpt-5 · 調査"})
+		h.Activity(activity.Event{Parent: 10004, Agent: "codex/gpt-5", Item: activity.Item{Number: 10004001, Kind: activity.Read, State: activity.Running}, Input: "main.go"})
+		h.Activity(activity.Event{Parent: 10004, Agent: "codex/gpt-5", Item: activity.Item{Number: 10004002, Kind: activity.Command, State: activity.Running}, Input: "make"})
+		h.Activity(activity.Event{Parent: 10004, Agent: "codex/gpt-5", Item: activity.Item{Number: 10004001, Kind: activity.Read, State: activity.Completed}})
+		return host.Response{}, context.Canceled
+	})
+	var out, logs strings.Builder
+	c := Client{API: api, ANSI: true, Interactive: true, Out: &out, Err: &logs}
+	if _, err := c.call(t.Context(), host.Request{Op: host.Send, Submit: usecase.Submit{Provider: "claude", Model: "opus"}}, false, nil); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	if _, err := c.call(t.Context(), host.Request{Op: host.Send, Detach: true}, false, nil); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	if len(details) != 2 || !details[0] || details[1] {
+		t.Fatalf("Details per call = %v, want [true false]", details)
+	}
+	got := withoutSGR(logs.String())
+	for _, want := range []string{
+		"● Web Search(world news December 18 2026) · claude/opus\n",
+		"● Web Search(日銀 利上げ) · claude/opus\n",
+		"● Bash(go test ./...) · claude/opus\n",
+		"● Web Search(world news December 18 2026)  done · claude/opus\n",
+		"● Web Search(日銀 利上げ)  done · claude/opus\n",
+		"● Bash(go test ./...)  failed · exit 1 · claude/opus\n",
+		"● Delegate(codex/gpt-5 · 調査) · claude/opus\n",
+		"  ├─ ● Read(main.go)\n",
+		"  ├─ ● Read(main.go)  done\n",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "raw-delta") || strings.Contains(got, "raw-output") || strings.Contains(got, "output truncated") {
+		t.Fatalf("raw command output leaked without verbose:\n%s", got)
+	}
+	if !strings.Contains(logs.String(), "\033[2m · claude/opus\033[0m") {
+		t.Fatalf("agent is not dim: %q", logs.String())
+	}
+
+	// A target without a model names just the provider; none names nothing.
+	for _, tc := range []struct {
+		submit usecase.Submit
+		want   string
+	}{
+		{usecase.Submit{Provider: "codex"}, "● Read(a.go)  done · codex\n"},
+		{usecase.Submit{}, "● Read(a.go)  done\n"},
+	} {
+		var logs strings.Builder
+		c := Client{ANSI: true, Interactive: true, Out: io.Discard, Err: &logs, API: fakeAPI(func(_ context.Context, _ host.Request, h host.Events) (host.Response, error) {
+			h.Activity(activity.Event{Item: activity.Item{Number: 1, Kind: activity.Read, State: activity.Completed}, Input: "a.go"})
+			return host.Response{}, context.Canceled
+		})}
+		if _, err := c.call(t.Context(), host.Request{Op: host.Send, Submit: tc.submit}, false, nil); !errors.Is(err, context.Canceled) {
+			t.Fatal(err)
+		}
+		if got := withoutSGR(logs.String()); !strings.Contains(got, tc.want) {
+			t.Errorf("missing %q in %q", tc.want, got)
+		}
+	}
+}
+
 func TestApprovalCardShowsEveryParameter(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -178,6 +263,17 @@ func TestTurnSummaryIsOneQuietLine(t *testing.T) {
 			v.Started, v.Ended = start, start.Add(12*time.Second)
 			v.Reply.Usage.Tokens = new(int64(705))
 		}, false, "● pi/opus · 12s · 705 tokens"},
+		// A provider-default turn names the model that actually ran.
+		{"resolved model", func(v *domain.Turn) {
+			v.Reply.Usage.Model = "claude-opus-4-7"
+			v.Started, v.Ended = start, start.Add(59*time.Second)
+			v.Reply.Usage.Tokens = new(int64(177_300))
+		}, false, "● pi/claude-opus-4-7 · 59s · 177.3k tokens"},
+		// An explicitly chosen model (often an alias) stays as chosen.
+		{"chosen model wins", func(v *domain.Turn) {
+			v.At.Target.Model = "opus"
+			v.Reply.Usage.Model = "claude-opus-4-7"
+		}, false, "● pi/opus"},
 		{"notes", func(v *domain.Turn) {
 			v.Status, v.Plan, v.At.Permission = domain.Failed, true, policy.Auto
 			v.Started, v.Ended = start, start.Add(125*time.Second)

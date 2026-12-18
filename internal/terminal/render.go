@@ -98,7 +98,9 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 			spin.resume("Thinking")
 		}
 		if mode := c.activityMode(); mode != "none" && mode != "final" {
-			h.Details = c.Verbose && q.Op == host.Send && !q.Detach
+			// A styled interactive terminal shows each call's primary argument,
+			// so parallel calls stay distinguishable; raw output stays verbose-only.
+			h.Details = (c.Verbose || c.Interactive && st.on) && q.Op == host.Send && !q.Detach
 			if st.on {
 				h.Thinking = func(delta string) {
 					spin.addThought(delta)
@@ -106,7 +108,26 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 			}
 			var activeAgents int
 			runningTools := map[int]activity.Kind{}
+			// End events carry no input, so remember it from the start.
+			toolInputs := map[int]string{}
+			// Top-level calls come from the turn's own target; delegated
+			// calls already name their child agent.
+			runner := q.Submit.Provider
+			if q.Submit.Model != "" {
+				runner += "/" + q.Submit.Model
+			}
 			h.Activity = func(e activity.Event) {
+				if e.Delta && !c.Verbose {
+					return
+				}
+				if e.Input != "" {
+					toolInputs[e.Item.Number] = e.Input
+				} else {
+					e.Input = toolInputs[e.Item.Number]
+				}
+				if e.Parent == 0 && e.Agent == "" {
+					e.Agent = runner
+				}
 				spin.pause()
 				if st.on && streamed.Len() != 0 {
 					md.Flush()
@@ -131,6 +152,7 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 					runningTools[e.Item.Number] = e.Item.Kind
 				} else {
 					delete(runningTools, e.Item.Number)
+					delete(toolInputs, e.Item.Number)
 				}
 				switch {
 				case activeAgents == 1:

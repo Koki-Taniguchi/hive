@@ -307,8 +307,8 @@ func parseOrderedList(rest string) (string, string, bool) {
 }
 
 // formatInline renders `code`, **bold**, ~~strike~~, *italic*, [label](url),
-// and bare http(s) URLs. Safe http(s) links become OSC 8 hyperlinks, and the
-// full URL stays visible so terminals that detect URLs in text open it too.
+// and bare http(s) URLs. Safe http(s) links become OSC 8 hyperlinks so a long
+// URL stays clickable as a short label instead of wrapping across lines.
 func (m *markdownStream) formatInline(s string) string {
 	var b strings.Builder
 	for i := 0; i < len(s); {
@@ -342,14 +342,18 @@ func (m *markdownStream) formatInline(s string) string {
 			}
 		case '[':
 			if label, raw, end, ok := parseLink(s, i); ok {
-				b.WriteString(renderLink(m.st, label, raw))
+				text, hint, target := linkParts(label, raw)
+				b.WriteString(m.hyperlink(target, m.st.wrap("4;36", text)))
+				if hint != "" {
+					b.WriteString(" " + m.hyperlink(target, m.st.dim(hint)))
+				}
 				i = end
 				continue
 			}
 		case 'h':
 			if n := bareURLLen(s[i:]); n > 0 {
 				link := s[i : i+n]
-				b.WriteString(hyperlink(m.st, link, m.st.wrap("4;36", link)))
+				b.WriteString(m.hyperlink(link, m.st.wrap("4;36", link)))
 				i += n
 				continue
 			}
@@ -364,32 +368,14 @@ func (m *markdownStream) formatInline(s string) string {
 // lineinput.VisibleWidth would otherwise count as visible text.
 var osc8Seq = regexp.MustCompile(`\x1b\]8;;[^\x1b]*\x1b\\`)
 
-// hyperlink wraps text in an OSC 8 hyperlink to target. target must pass
+// hyperlink wraps text in an OSC 8 hyperlink to target. target must come from
 // webURL, which admits printable ASCII only, so it can never end the sequence
 // early or smuggle other escapes.
-func hyperlink(st style, target, text string) string {
-	if !st.on {
+func (m *markdownStream) hyperlink(target, text string) string {
+	if !m.st.on || target == "" {
 		return text
 	}
 	return "\x1b]8;;" + target + "\x1b\\" + text + "\x1b]8;;\x1b\\"
-}
-
-// renderLink renders [label](raw). A safe http(s) link gets an OSC 8 label and
-// then the full URL, also OSC 8, set off by two spaces with no bracket touching
-// it, so terminals that only detect URLs in the visible text can open it too.
-// Any other link keeps its raw target as a plain, non-clickable hint. With
-// styling off it returns exactly the visible text.
-func renderLink(st style, label, raw string) string {
-	if !webURL(raw) {
-		if raw == "" {
-			return st.wrap("4;36", label)
-		}
-		return st.wrap("4;36", label) + " " + st.dim("("+raw+")")
-	}
-	if label == "" || label == raw {
-		return hyperlink(st, raw, st.wrap("4;36", raw))
-	}
-	return hyperlink(st, raw, st.wrap("4;36", label)) + "  " + hyperlink(st, raw, st.dim(raw))
 }
 
 // parseLink parses [label](url) starting at s[i] == '[' and returns the index
@@ -410,16 +396,40 @@ func parseLink(s string, i int) (label, raw string, end int, ok bool) {
 	return s[i+1 : i+1+closeBracket], s[after+1 : after+1+closeParen], after + 1 + closeParen + 1, true
 }
 
+// linkParts decides how [label](raw) reads: the visible text, a dim hint after
+// it, and the OSC 8 target. A safe http(s) link shows only its host as the
+// hint, so the real destination stays visible without a long query string;
+// any other link keeps the raw URL as a non-clickable hint.
+func linkParts(label, raw string) (text, hint, target string) {
+	u, ok := webURL(raw)
+	if !ok {
+		if raw != "" {
+			hint = "(" + raw + ")"
+		}
+		return label, hint, ""
+	}
+	if label == "" {
+		label = raw
+	}
+	if label != raw && label != u.Host {
+		hint = "(" + u.Host + ")"
+	}
+	return label, hint, raw
+}
+
 // webURL accepts an absolute http(s) URL made only of printable ASCII, so it
 // carries no whitespace, ESC, BEL, or other control byte into OSC 8.
-func webURL(raw string) bool {
+func webURL(raw string) (*url.URL, bool) {
 	for i := range len(raw) {
 		if raw[i] <= ' ' || raw[i] > '~' {
-			return false
+			return nil, false
 		}
 	}
 	u, err := url.Parse(raw)
-	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return nil, false
+	}
+	return u, true
 }
 
 // bareURLLen returns the length of the http(s) URL at the start of s, leaving
@@ -450,7 +460,7 @@ trim:
 		}
 		n--
 	}
-	if !webURL(s[:n]) {
+	if _, ok := webURL(s[:n]); !ok {
 		return 0
 	}
 	return n
@@ -468,7 +478,11 @@ func stripInlineMarkers(s string) string {
 		}
 		if s[i] == '[' {
 			if label, raw, end, ok := parseLink(s, i); ok {
-				b.WriteString(renderLink(style{}, label, raw))
+				text, hint, _ := linkParts(label, raw)
+				b.WriteString(text)
+				if hint != "" {
+					b.WriteString(" " + hint)
+				}
 				i = end
 				continue
 			}
