@@ -194,6 +194,11 @@ func TestAutoDelegatePermissionCapEffortAndParallelFanOut(t *testing.T) {
 			seenPerms[r.Prompt] = r.Permission
 			mu.Unlock()
 			if r.Prompt == "parallel-a" || r.Prompt == "parallel-b" {
+				if h.Activity != nil {
+					h.Activity(activity.Event{Item: activity.Item{Number: 1, Kind: activity.Read, State: activity.Running}})
+					h.Activity(activity.Event{Item: activity.Item{Number: 1, Kind: activity.Read, State: activity.Running}, Delta: true, Output: "chunk"})
+					h.Activity(activity.Event{Item: activity.Item{Number: 1, Kind: activity.Read, State: activity.Completed}})
+				}
 				started <- r.Prompt
 				select {
 				case <-release:
@@ -305,8 +310,14 @@ func TestAutoDelegatePermissionCapEffortAndParallelFanOut(t *testing.T) {
 	if seenPerms["parallel-a"] != policy.Auto || seenPerms["parallel-b"] != "" {
 		t.Fatalf("SUB-05 permission cap failed: %+v", seenPerms)
 	}
-	if len(events) < 8 {
-		t.Fatalf("expected delegate start/finish activity events, got %d", len(events))
+	var nested int
+	for _, e := range events {
+		if e.Parent != 0 && e.Agent != "" {
+			nested++
+		}
+	}
+	if len(events) < 12 || nested != 4 {
+		t.Fatalf("expected delegate + nested child activity events, got total=%d nested=%d", len(events), nested)
 	}
 }
 

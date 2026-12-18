@@ -172,7 +172,12 @@ func planChild(parent domain.Turn, t domain.Thread, a agent.ToolInput) (Submit, 
 }
 
 func childHooks(h agent.Hooks, approval agent.Approval) agent.Hooks {
-	return agent.Hooks{
+	return childHooksFor(h, approval, 0, "")
+}
+
+func childHooksFor(h agent.Hooks, approval agent.Approval, parentNum int, target string) agent.Hooks {
+	hooks := agent.Hooks{
+		Details: h.Details,
 		Input: func(q agent.Question) []string {
 			q.Run, q.Origin = approval.Run, approval.Action+" / "+q.Origin
 			return h.Answer(q)
@@ -180,7 +185,20 @@ func childHooks(h agent.Hooks, approval agent.Approval) agent.Hooks {
 		Confirm: func(q agent.Approval) agent.Decision {
 			q.Run, q.Action = approval.Run, approval.Action+" / "+q.Action
 			return h.Review(q)
-		}}
+		},
+	}
+	if h.Activity != nil && parentNum > 0 {
+		hooks.Activity = func(e activity.Event) {
+			if e.Delta {
+				return
+			}
+			e.Parent = parentNum
+			e.Agent = target
+			e.Item.Number = parentNum*1000 + e.Item.Number
+			h.Activity(e)
+		}
+	}
+	return hooks
 }
 
 func delegateSummary(a agent.ToolInput) string {
@@ -246,7 +264,7 @@ func (s *Service) delegateWithSeq(ctx context.Context, num int, parent domain.Tu
 	}
 	summary := delegateSummary(a)
 	emitDelegateActivity(h, num, activity.Running, summary)
-	result, err := s.send(ctx, child, childHooks(h, approval), "", domain.Effect{Thread: t.ID, Key: parent.Key})
+	result, err := s.send(ctx, child, childHooksFor(h, approval, num, a.Target), "", domain.Effect{Thread: t.ID, Key: parent.Key})
 	if err != nil {
 		emitDelegateActivity(h, num, activity.Failed, summary)
 		return agent.Child{}, err
@@ -291,7 +309,7 @@ func (s *Service) spawnSubagent(parentCtx, callCtx context.Context, pool *subage
 		defer pool.wg.Done()
 		defer func() { <-pool.sem }()
 		defer close(job.done)
-		result, runErr := s.send(parentCtx, child, childHooks(h, approval), "", domain.Effect{Thread: t.ID, Key: parent.Key})
+		result, runErr := s.send(parentCtx, child, childHooksFor(h, approval, num, a.Target), "", domain.Effect{Thread: t.ID, Key: parent.Key})
 		if runErr != nil {
 			job.err = runErr
 			emitDelegateActivity(h, num, activity.Failed, summary)

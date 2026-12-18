@@ -165,6 +165,24 @@ func (s *spinner) setDetail(detail string) {
 	s.mu.Unlock()
 }
 
+// setPhase updates both the active status verb and optional detail text and
+// resumes the spinner so the terminal never sits silent between phases.
+func (s *spinner) setPhase(label, detail string) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	if !s.stopped {
+		if label != "" {
+			s.label = label
+		}
+		s.detail = detail
+		s.paused = false
+		s.drawLocked()
+	}
+	s.mu.Unlock()
+}
+
 func (s *spinner) addOutputBytes(n int) {
 	if s == nil || n <= 0 {
 		return

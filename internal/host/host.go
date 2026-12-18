@@ -133,7 +133,11 @@ func (h Events) Report(e activity.Event) {
 		if e.Delta {
 			return
 		}
-		e = activity.Event{Item: e.Item}
+		filtered := activity.Event{Item: e.Item, Parent: e.Parent, Agent: e.Agent}
+		if e.Item.Kind == activity.Delegate {
+			filtered.Input = e.Input
+		}
+		e = filtered
 	}
 	h.Activity(e)
 }

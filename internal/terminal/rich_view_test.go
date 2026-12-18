@@ -272,29 +272,73 @@ func TestLayoutWidthHasAFloor(t *testing.T) {
 }
 
 func TestSubagentDelegateTreeAndSpinnerCount(t *testing.T) {
+	exitCode := 1
 	api := fakeAPI(func(_ context.Context, _ host.Request, h host.Events) (host.Response, error) {
+		h.Text("Checking repository state first.")
+		h.Activity(activity.Event{Item: activity.Item{Number: 1, Kind: activity.Command, State: activity.Running}})
+		h.Activity(activity.Event{Item: activity.Item{Number: 1, Kind: activity.Command, State: activity.Completed}})
 		h.Activity(activity.Event{Item: activity.Item{Number: 10001, Kind: activity.Delegate, State: activity.Running}, Input: "claude/opus [high] · テスト実装"})
+		h.Activity(activity.Event{Parent: 10001, Agent: "claude/opus", Item: activity.Item{Number: 10001001, Kind: activity.Read, State: activity.Running}, Input: "main.go"})
+		h.Activity(activity.Event{Parent: 10001, Agent: "claude/opus", Item: activity.Item{Number: 10001001, Kind: activity.Read, State: activity.Completed}})
 		h.Activity(activity.Event{Item: activity.Item{Number: 10002, Kind: activity.Delegate, State: activity.Running}, Input: "agy/gemini-4-hydrogen-low [low] · 仕様調査"})
+		h.Activity(activity.Event{Parent: 10001, Agent: "claude/opus", Item: activity.Item{Number: 10001002, Kind: activity.Command, State: activity.Failed, ExitCode: &exitCode}, Input: "go test"})
 		h.Activity(activity.Event{Item: activity.Item{Number: 10002, Kind: activity.Delegate, State: activity.Completed}, Input: "agy/gemini-4-hydrogen-low [low] · 仕様調査"})
 		h.Activity(activity.Event{Item: activity.Item{Number: 10001, Kind: activity.Delegate, State: activity.Completed}, Input: "claude/opus [high] · テスト実装"})
+		h.Activity(activity.Event{Item: activity.Item{Number: 2, Kind: activity.Search, State: activity.Running}})
+		h.Activity(activity.Event{Item: activity.Item{Number: 3, Kind: activity.Edit, State: activity.Running}})
+		h.Activity(activity.Event{Item: activity.Item{Number: 2, Kind: activity.Search, State: activity.Completed}})
+		h.Activity(activity.Event{Item: activity.Item{Number: 3, Kind: activity.Edit, State: activity.Completed}})
+		h.Text("All done.\n")
 		return host.Response{}, context.Canceled
 	})
 	var out, logs strings.Builder
-	// Default activity mode ("") still shows delegated subagents on a styled terminal.
-	c := Client{API: api, ANSI: true, Out: &out, Err: &logs}
+	// Interactive styled terminal defaults to activityMode() == "all".
+	c := Client{API: api, ANSI: true, Interactive: true, Verbose: true, Out: &out, Err: &logs}
 	if _, err := c.call(t.Context(), host.Request{Op: host.Send}, false, nil); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
 	got := withoutSGR(logs.String())
 	for _, want := range []string{
+		"● Command",
 		"● Delegate(claude/opus [high] · テスト実装)",
+		"  ├─ ● Read(main.go)",
+		"  │  ⎿ done",
 		"● Delegate(agy/gemini-4-hydrogen-low [low] · 仕様調査)",
+		"  ├─ ● claude/opus · Command(go test)  failed · exit 1",
 		"  ⎿ done",
 		"2 agents",
 		"1 agent",
+		"Running command",
+		"Delegating",
+		"Thinking",
+		"Responding",
+		"Searching",
+		"Editing",
 	} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("missing %q in:\n%s", want, got)
 		}
 	}
+	// Pre-tool partial text was flushed onto its own line before post-tool text.
+	if !strings.Contains(withoutSGR(out.String()), "Checking repository state first.\nAll done.\n") {
+		t.Fatalf("unexpected stdout: %q", out.String())
+	}
+	// Verify all phaseVerb branches and interactive activityMode default + override.
+	for k, want := range map[activity.Kind]string{
+		activity.Command: "Running command", activity.Read: "Reading", activity.Edit: "Editing",
+		activity.Search: "Searching", activity.MCP: "Calling MCP", activity.Delegate: "Delegating", activity.Other: "Working",
+	} {
+		if got := phaseVerb(k); got != want {
+			t.Errorf("phaseVerb(%q) = %q, want %q", k, got, want)
+		}
+	}
+	if (Client{Interactive: true, ANSI: true}).activityMode() != "all" {
+		t.Fatal("interactive styled client should default to activityMode all")
+	}
+	if (Client{Interactive: true, ANSI: true, Activity: "failures"}).activityMode() != "failures" {
+		t.Fatal("explicit Activity=failures should override interactive default")
+	}
+	// Nil spinner setPhase is a safe no-op.
+	var nilSpin *spinner
+	nilSpin.setPhase("Thinking", "")
 }

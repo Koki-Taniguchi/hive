@@ -91,8 +91,12 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 		if mode := c.activityMode(); mode != "none" && mode != "final" {
 			h.Details = c.Verbose && q.Op == host.Send && !q.Detach
 			var activeAgents int
+			runningTools := map[int]activity.Kind{}
 			h.Activity = func(e activity.Event) {
 				spin.pause()
+				if st.on && streamed.Len() != 0 {
+					md.Flush()
+				}
 				progress = true
 				c.progressAt(c.Err, e, &last)
 				if e.Item.Kind == activity.Delegate {
@@ -102,18 +106,25 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 						activeAgents--
 					}
 				}
+				if e.Item.State == activity.Running {
+					runningTools[e.Item.Number] = e.Item.Kind
+				} else {
+					delete(runningTools, e.Item.Number)
+				}
 				switch {
 				case activeAgents == 1:
-					spin.setDetail("1 agent")
-					spin.resume("")
+					spin.setPhase("Delegating", "1 agent")
 				case activeAgents > 1:
-					spin.setDetail(fmt.Sprintf("%d agents", activeAgents))
-					spin.resume("")
+					spin.setPhase("Delegating", fmt.Sprintf("%d agents", activeAgents))
 				case e.Item.State == activity.Running:
-					spin.setDetail(kindNames[e.Item.Kind])
-					spin.resume("")
+					spin.setPhase(phaseVerb(e.Item.Kind), "")
+				case len(runningTools) > 0:
+					for _, k := range runningTools {
+						spin.setPhase(phaseVerb(k), "")
+						break
+					}
 				default:
-					spin.setDetail("")
+					spin.setPhase("Thinking", "")
 				}
 			}
 		}
@@ -124,6 +135,9 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 				spin.addOutputBytes(len(text))
 				streamed.WriteString(text)
 				md.Write(text)
+				if st.on {
+					spin.setPhase("Responding", "")
+				}
 			}
 		}
 	}

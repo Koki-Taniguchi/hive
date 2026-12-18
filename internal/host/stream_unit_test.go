@@ -30,6 +30,13 @@ func TestActivityDetailRequiresAnOptedInObserver(t *testing.T) {
 		}
 	}
 	(Events{}).Report(input)
+	var delGot []activity.Event
+	dh := Events{Activity: func(e activity.Event) { delGot = append(delGot, e) }}
+	dh.Report(activity.Event{Item: activity.Item{Number: 10001, Kind: activity.Delegate, State: activity.Running}, Input: "claude/opus · task"})
+	dh.Report(activity.Event{Parent: 10001, Agent: "claude/opus", Item: activity.Item{Number: 10001001, Kind: activity.Read, State: activity.Running}, Input: "secret"})
+	if len(delGot) != 2 || delGot[0].Input != "claude/opus · task" || delGot[1].Parent != 10001 || delGot[1].Agent != "claude/opus" || delGot[1].Input != "" {
+		t.Fatalf("delegate filter = %+v", delGot)
+	}
 }
 
 func TestOnlyNonemptyStreamChangesWakeReaders(t *testing.T) {

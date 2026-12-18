@@ -60,6 +60,8 @@ func (l Log) Clone() Log {
 // Event details are transient. The journal only accepts the smaller Log.
 type Event struct {
 	Item      Item   `json:"item"`
+	Parent    int    `json:"parent,omitempty"`
+	Agent     string `json:"agent,omitempty"`
 	Input     string `json:"input,omitempty"`
 	Output    string `json:"output,omitempty"`
 	Delta     bool   `json:"delta,omitempty"`

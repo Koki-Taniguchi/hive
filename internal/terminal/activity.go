@@ -13,8 +13,11 @@ func (c Client) activityMode() string {
 		return "all"
 	}
 	switch c.Activity {
-	case "all", "none", "final":
+	case "all", "none", "final", "failures":
 		return c.Activity
+	}
+	if c.Interactive && c.ANSI && !c.NoColor {
+		return "all"
 	}
 	return "failures"
 }
@@ -22,6 +25,25 @@ func (c Client) activityMode() string {
 var kindNames = map[activity.Kind]string{
 	activity.Command: "Command", activity.Edit: "Edit", activity.Read: "Read", activity.Search: "Search",
 	activity.MCP: "MCP", activity.Delegate: "Delegate", activity.Other: "Tool",
+}
+
+func phaseVerb(k activity.Kind) string {
+	switch k {
+	case activity.Command:
+		return "Running command"
+	case activity.Read:
+		return "Reading"
+	case activity.Edit:
+		return "Editing"
+	case activity.Search:
+		return "Searching"
+	case activity.MCP:
+		return "Calling MCP"
+	case activity.Delegate:
+		return "Delegating"
+	default:
+		return "Working"
+	}
 }
 var stateNames = map[activity.State]string{
 	activity.Running: "running", activity.Completed: "done", activity.Failed: "failed", activity.Declined: "declined",
@@ -39,7 +61,7 @@ func (c Client) progressAt(w io.Writer, e activity.Event, last *int) {
 	mode := c.activityMode()
 	v := e.Item
 	st := c.style()
-	showDelegate := st.on && v.Kind == activity.Delegate && mode != "none" && mode != "final"
+	showDelegate := st.on && (v.Kind == activity.Delegate || e.Parent != 0) && mode != "none" && mode != "final"
 	if mode == "none" || mode == "final" || !showDelegate && mode == "failures" && (v.State == activity.Running || v.State == activity.Completed) {
 		return
 	}
@@ -75,10 +97,14 @@ func (c Client) progressAt(w io.Writer, e activity.Event, last *int) {
 }
 
 // toolTree draws a call as "● Kind(arg)", its output on a "│" gutter and
-// its result as "⎿ state". A result that does not follow its own call
-// repeats the call on one line, so interleaved calls are never mixed up.
+// its result as "⎿ state". Nested subagent tool events (e.Parent != 0) are
+// rendered as indented "├─" tree branches under their parent delegation.
 func (c Client) toolTree(w io.Writer, e activity.Event, kind, state string, last *int) {
 	st, v := c.style(), e.Item
+	if e.Parent != 0 {
+		c.nestedToolTree(w, e, kind, state, last)
+		return
+	}
 	head := st.bold(kind)
 	if (c.Verbose || v.Kind == activity.Delegate) && e.Input != "" {
 		head += st.dim("(" + truncateCells(field(e.Input), 72) + ")")
@@ -92,7 +118,7 @@ func (c Client) toolTree(w io.Writer, e activity.Event, kind, state string, last
 	if c.Verbose && e.Truncated {
 		rows = append(rows, st.yellow("output truncated"))
 	}
-	open := last != nil && *last == v.Number
+	open := last != nil && (*last == v.Number || (v.Kind == activity.Delegate && *last/1000 == v.Number))
 	if !open && (v.State == activity.Running || len(rows) > 0) {
 		fmt.Fprintf(w, "%s %s\n", st.cyan("●"), head)
 		open = true
@@ -117,6 +143,38 @@ func (c Client) toolTree(w io.Writer, e activity.Event, kind, state string, last
 	}
 	if last != nil {
 		*last = 0
+	}
+}
+
+func (c Client) nestedToolTree(w io.Writer, e activity.Event, kind, state string, last *int) {
+	st, v := c.style(), e.Item
+	head := st.bold(kind)
+	if c.Verbose && e.Input != "" {
+		head += st.dim("(" + truncateCells(field(e.Input), 64) + ")")
+	}
+	sameParent := last != nil && (*last == e.Parent || *last/1000 == e.Parent)
+	prefix := "  " + st.dim("├─") + " "
+	if !sameParent && e.Agent != "" {
+		head = st.provider(field(e.Agent)) + st.dim(" · ") + head
+	}
+	if v.State == activity.Running {
+		fmt.Fprintf(w, "%s%s %s\n", prefix, st.cyan("●"), head)
+		if last != nil {
+			*last = v.Number
+		}
+		return
+	}
+	result := st.state(state)
+	if v.ExitCode != nil && *v.ExitCode != 0 {
+		result += st.dim(fmt.Sprintf(" · exit %d", *v.ExitCode))
+	}
+	if last != nil && *last == v.Number {
+		fmt.Fprintf(w, "  %s  %s %s\n", st.dim("│"), st.dim("⎿"), result)
+	} else {
+		fmt.Fprintf(w, "%s%s %s  %s\n", prefix, st.tone(state)("●"), head, result)
+	}
+	if last != nil {
+		*last = e.Parent
 	}
 }
 
