@@ -3,6 +3,8 @@ package terminal
 import (
 	"fmt"
 	"io"
+	"net/url"
+	"regexp"
 	"strings"
 	"unicode"
 
@@ -181,7 +183,7 @@ func (m *markdownStream) flushTable() {
 			if rIdx == 0 {
 				formatted = m.st.bold(stripInlineMarkers(cell))
 			}
-			pad := max(0, widths[c]-lineinput.VisibleWidth(formatted))
+			pad := max(0, widths[c]-lineinput.VisibleWidth(osc8Seq.ReplaceAllString(formatted, "")))
 			b.WriteByte(' ')
 			b.WriteString(formatted)
 			b.WriteString(strings.Repeat(" ", pad+1))
@@ -304,7 +306,9 @@ func parseOrderedList(rest string) (string, string, bool) {
 	return rest[:i], rest[i+2:], true
 }
 
-// formatInline renders `code`, **bold**, ~~strike~~, *italic*, and [label](url).
+// formatInline renders `code`, **bold**, ~~strike~~, *italic*, [label](url),
+// and bare http(s) URLs. Safe http(s) links become OSC 8 hyperlinks so a long
+// URL stays clickable as a short label instead of wrapping across lines.
 func (m *markdownStream) formatInline(s string) string {
 	var b strings.Builder
 	for i := 0; i < len(s); {
@@ -337,20 +341,21 @@ func (m *markdownStream) formatInline(s string) string {
 				}
 			}
 		case '[':
-			if closeBracket := strings.IndexByte(s[i+1:], ']'); closeBracket >= 0 {
-				after := i + 1 + closeBracket + 1
-				if after < len(s) && s[after] == '(' {
-					if closeParen := strings.IndexByte(s[after+1:], ')'); closeParen >= 0 {
-						label := s[i+1 : i+1+closeBracket]
-						url := s[after+1 : after+1+closeParen]
-						b.WriteString(m.st.wrap("4;36", label))
-						if url != "" {
-							b.WriteString(" " + m.st.dim("("+url+")"))
-						}
-						i = after + 1 + closeParen + 1
-						continue
-					}
+			if label, raw, end, ok := parseLink(s, i); ok {
+				text, hint, target := linkParts(label, raw)
+				b.WriteString(m.hyperlink(target, m.st.wrap("4;36", text)))
+				if hint != "" {
+					b.WriteString(" " + m.hyperlink(target, m.st.dim(hint)))
 				}
+				i = end
+				continue
+			}
+		case 'h':
+			if n := bareURLLen(s[i:]); n > 0 {
+				link := s[i : i+n]
+				b.WriteString(m.hyperlink(link, m.st.wrap("4;36", link)))
+				i += n
+				continue
 			}
 		}
 		b.WriteByte(s[i])
@@ -359,12 +364,128 @@ func (m *markdownStream) formatInline(s string) string {
 	return b.String()
 }
 
+// osc8Seq matches the OSC 8 open/close sequences hyperlink emits, which
+// lineinput.VisibleWidth would otherwise count as visible text.
+var osc8Seq = regexp.MustCompile(`\x1b\]8;;[^\x1b]*\x1b\\`)
+
+// hyperlink wraps text in an OSC 8 hyperlink to target. target must come from
+// webURL, which admits printable ASCII only, so it can never end the sequence
+// early or smuggle other escapes.
+func (m *markdownStream) hyperlink(target, text string) string {
+	if !m.st.on || target == "" {
+		return text
+	}
+	return "\x1b]8;;" + target + "\x1b\\" + text + "\x1b]8;;\x1b\\"
+}
+
+// parseLink parses [label](url) starting at s[i] == '[' and returns the index
+// just past the closing ')'.
+func parseLink(s string, i int) (label, raw string, end int, ok bool) {
+	closeBracket := strings.IndexByte(s[i+1:], ']')
+	if closeBracket < 0 {
+		return "", "", 0, false
+	}
+	after := i + 1 + closeBracket + 1
+	if after >= len(s) || s[after] != '(' {
+		return "", "", 0, false
+	}
+	closeParen := strings.IndexByte(s[after+1:], ')')
+	if closeParen < 0 {
+		return "", "", 0, false
+	}
+	return s[i+1 : i+1+closeBracket], s[after+1 : after+1+closeParen], after + 1 + closeParen + 1, true
+}
+
+// linkParts decides how [label](raw) reads: the visible text, a dim hint after
+// it, and the OSC 8 target. A safe http(s) link shows only its host as the
+// hint, so the real destination stays visible without a long query string;
+// any other link keeps the raw URL as a non-clickable hint.
+func linkParts(label, raw string) (text, hint, target string) {
+	u, ok := webURL(raw)
+	if !ok {
+		if raw != "" {
+			hint = "(" + raw + ")"
+		}
+		return label, hint, ""
+	}
+	if label == "" {
+		label = raw
+	}
+	if label != raw && label != u.Host {
+		hint = "(" + u.Host + ")"
+	}
+	return label, hint, raw
+}
+
+// webURL accepts an absolute http(s) URL made only of printable ASCII, so it
+// carries no whitespace, ESC, BEL, or other control byte into OSC 8.
+func webURL(raw string) (*url.URL, bool) {
+	for i := range len(raw) {
+		if raw[i] <= ' ' || raw[i] > '~' {
+			return nil, false
+		}
+	}
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return nil, false
+	}
+	return u, true
+}
+
+// bareURLLen returns the length of the http(s) URL at the start of s, leaving
+// out trailing sentence punctuation and an unmatched closing bracket, or 0 when
+// s does not start with a safe URL. Non-ASCII such as 。 or 、 ends the URL.
+func bareURLLen(s string) int {
+	if !strings.HasPrefix(s, "http://") && !strings.HasPrefix(s, "https://") {
+		return 0
+	}
+	n := 0
+	for n < len(s) && s[n] > ' ' && s[n] <= '~' && !strings.ContainsRune("<>\"`", rune(s[n])) {
+		n++
+	}
+trim:
+	for n > 0 {
+		switch s[n-1] {
+		case '.', ',', ';', ':', '!', '?', '\'', '*', '_', '~':
+		case ')':
+			if strings.Count(s[:n], "(") >= strings.Count(s[:n], ")") {
+				break trim
+			}
+		case ']':
+			if strings.Count(s[:n], "[") >= strings.Count(s[:n], "]") {
+				break trim
+			}
+		default:
+			break trim
+		}
+		n--
+	}
+	if _, ok := webURL(s[:n]); !ok {
+		return 0
+	}
+	return n
+}
+
+// stripInlineMarkers drops bold, strike, and code markers and reduces
+// [label](url) to the text formatInline shows for it, so table columns size to
+// the rendered link rather than its raw Markdown.
 func stripInlineMarkers(s string) string {
 	var b strings.Builder
 	for i := 0; i < len(s); {
 		if strings.HasPrefix(s[i:], "**") || strings.HasPrefix(s[i:], "~~") {
 			i += 2
 			continue
+		}
+		if s[i] == '[' {
+			if label, raw, end, ok := parseLink(s, i); ok {
+				text, hint, _ := linkParts(label, raw)
+				b.WriteString(text)
+				if hint != "" {
+					b.WriteString(" " + hint)
+				}
+				i = end
+				continue
+			}
 		}
 		if s[i] == '`' {
 			i++
