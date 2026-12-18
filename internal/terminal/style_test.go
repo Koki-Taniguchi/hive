@@ -38,7 +38,7 @@ func TestStyleDisabledAndNoColor(t *testing.T) {
 		if got := st.prompt("新規", "codex"); got != "[新規 codex] › " {
 			t.Fatal(got)
 		}
-		if got := st.banner("/work"); got != "hive  /work  /help で操作一覧\n" {
+		if got := st.banner("/work", "codex", 80); got != "hive  /work  /help で操作一覧\n" {
 			t.Fatal(got)
 		}
 		if got := st.errorLine("bad"); got != "hive: bad" {
@@ -132,7 +132,7 @@ func TestStyleColorsAndDiff(t *testing.T) {
 	if got := st.prompt("th1", "claude/opus +メモ"); !strings.Contains(got, "\033[35mclaude/opus") || !strings.Contains(got, "\033[2m+メモ") || !strings.Contains(got, "\033[1;36m›") {
 		t.Fatal(got)
 	}
-	if got := st.banner("/repo"); !strings.Contains(got, "\033[1;36mhive") || !strings.Contains(got, "/repo") {
+	if got := st.banner("/repo", "claude/opus auto", 60); !strings.Contains(got, "\033[1;36m✻ hive") || !strings.Contains(got, "\033[35mclaude/opus\033[0m \033[2mauto") || !strings.Contains(got, "\033[1m/repo") {
 		t.Fatal(got)
 	}
 	if got := st.errorLine("boom\x1b[31m"); !strings.Contains(got, "\033[1;31mhive:") || strings.Contains(got, "boom\x1b[31m") {
@@ -177,7 +177,7 @@ func TestStyledRenderingViews(t *testing.T) {
 	errOut.Reset()
 	in := answers(t, "yes")
 	dec := c.review(context.Background(), in, agent.Approval{Run: "r1", Action: agent.FileChangeAction, Details: "+line\n-old"})
-	if !dec.Allow || !strings.Contains(errOut.String(), "\033[1;33m【承認要求 r1】") || !strings.Contains(errOut.String(), "\033[32m+line") {
+	if !dec.Allow || !strings.Contains(errOut.String(), "\033[33m●\033[0m \033[1mファイル変更\033[0m  \033[2m承認待ち · codex") || !strings.Contains(errOut.String(), "\033[32m+line") {
 		t.Fatal(dec, errOut.String())
 	}
 	errOut.Reset()

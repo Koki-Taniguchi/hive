@@ -123,21 +123,26 @@ func (c Client) reviewOverlay(ctx context.Context, in lineReader, a agent.Approv
 		return agent.Decision{}, false
 	}
 	st := c.style()
+	// On a styled terminal the decision hangs under the approval card.
+	hang := ""
+	if st.on {
+		hang = "  " + st.dim("⎿") + " "
+	}
 	switch idx {
 	case 0:
-		fmt.Fprintln(c.Err, st.green("✓ 許可しました"))
+		fmt.Fprintln(c.Err, hang+st.green("✓ 許可しました"))
 		return agent.Decision{Allow: true}, true
 	case 2:
-		fmt.Fprint(c.Err, st.yellow("拒否理由 > "))
+		fmt.Fprint(c.Err, hang+st.yellow("拒否理由 > "))
 		reason, err := in.ReadLine(ctx)
 		if err != nil || ctx.Err() != nil || strings.TrimSpace(reason) == "" {
-			fmt.Fprintln(c.Err, st.red("✗ 拒否しました"))
+			fmt.Fprintln(c.Err, hang+st.red("✗ 拒否しました"))
 			return agent.Decision{}, true
 		}
-		fmt.Fprintln(c.Err, st.yellow("✗ 理由を添えて拒否しました"))
+		fmt.Fprintln(c.Err, hang+st.yellow("✗ 理由を添えて拒否しました"))
 		return a.Check(agent.Decision{Message: reason}), true
 	default:
-		fmt.Fprintln(c.Err, st.red("✗ 拒否しました"))
+		fmt.Fprintln(c.Err, hang+st.red("✗ 拒否しました"))
 		return agent.Decision{}, true
 	}
 }

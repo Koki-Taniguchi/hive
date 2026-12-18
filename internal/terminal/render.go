@@ -38,29 +38,26 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 	var progress bool
 	var spin *spinner
 	var md *markdownStream
+	// The call whose line is the latest output, so its result can hang under it.
+	var last int
 	titleLabel := q.Thread
 	if titleLabel == "" {
 		titleLabel = q.Submit.Thread
 	}
 	if !machine {
 		st := c.style()
-		width := 80
-		if c.Width != nil {
-			if w := c.Width(); w >= 40 {
-				width = w
-			}
-		}
-		md = newMarkdownStream(c.Out, st, width)
+		md = newMarkdownStream(c.Out, st, c.width())
 		waiting := q.Op == host.Send && !q.Detach || q.Op == host.Follow
 		if waiting {
 			setWindowTitle(c.Err, c.ANSI, "実行中", titleLabel)
-			spin = startSpinner(c.Err, st, c.ANSI, "応答待ち", 0)
+			spin = startSpinner(c.Err, st, c.ANSI, "", 0)
 			defer spin.stop()
 		}
 		if interactive != nil {
 			if interactive.Confirm != nil {
 				h.Confirm = func(ctx context.Context, a agent.Approval) agent.Decision {
 					spin.pause()
+					last = 0
 					setWindowTitle(c.Err, c.ANSI, "承認待ち", titleLabel)
 					d := interactive.Confirm(ctx, a)
 					setWindowTitle(c.Err, c.ANSI, "実行中", titleLabel)
@@ -71,6 +68,7 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 			if interactive.Input != nil {
 				h.Input = func(ctx context.Context, q agent.Question) []string {
 					spin.pause()
+					last = 0
 					setWindowTitle(c.Err, c.ANSI, "回答待ち", titleLabel)
 					ans := interactive.Input(ctx, q)
 					setWindowTitle(c.Err, c.ANSI, "実行中", titleLabel)
@@ -84,7 +82,10 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 		}
 		h.Started = func(thread, key string) {
 			spin.pause()
-			fmt.Fprintf(c.Err, "%s %s  %s\n", st.dim("["+field(thread)+"]"), st.cyan("開始"), st.dim("request="+field(key)))
+			// A styled terminal shows the spinner instead; IDs stay in /status.
+			if !st.on {
+				fmt.Fprintf(c.Err, "%s %s  %s\n", st.dim("["+field(thread)+"]"), st.cyan("開始"), st.dim("request="+field(key)))
+			}
 			spin.resume("思考中")
 		}
 		if mode := c.activityMode(); mode != "none" && mode != "final" {
@@ -92,12 +93,20 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 			h.Activity = func(e activity.Event) {
 				spin.pause()
 				progress = true
-				c.progress(c.Err, e)
+				c.progressAt(c.Err, e, &last)
+				if e.Item.State == activity.Running {
+					spin.setDetail(kindNames[e.Item.Kind])
+					spin.resume("")
+				} else {
+					spin.setDetail("")
+				}
 			}
 		}
 		if c.activityMode() != "final" {
 			h.Text = func(text string) {
 				spin.pause()
+				last = 0
+				spin.addOutputBytes(len(text))
 				streamed.WriteString(text)
 				md.Write(text)
 			}

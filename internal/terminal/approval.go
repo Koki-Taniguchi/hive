@@ -1,9 +1,13 @@
 package terminal
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/Koki-Taniguchi/hive/internal/agent"
 )
@@ -16,13 +20,17 @@ func (c Client) review(ctx context.Context, in lineReader, a agent.Approval) age
 	}
 
 	st := c.style()
-	fmt.Fprintf(c.Err, "\n%s\n%q\n", st.boldYellow(fmt.Sprintf("【承認要求 %s】", field(a.Run))), a.Action)
-	if a.Action == agent.FileChangeAction {
-		for row := range strings.SplitSeq(a.Details, "\n") {
-			fmt.Fprintf(c.Err, "%s %s\n", st.dim("│"), st.diffLine(row))
-		}
+	if st.on {
+		c.approvalCard(a)
 	} else {
-		fmt.Fprintf(c.Err, "%q\n", a.Details)
+		fmt.Fprintf(c.Err, "\n%s\n%q\n", st.boldYellow(fmt.Sprintf("【承認要求 %s】", field(a.Run))), a.Action)
+		if a.Action == agent.FileChangeAction {
+			for row := range strings.SplitSeq(a.Details, "\n") {
+				fmt.Fprintf(c.Err, "%s %s\n", st.dim("│"), st.diffLine(row))
+			}
+		} else {
+			fmt.Fprintf(c.Err, "%q\n", a.Details)
+		}
 	}
 	if dec, ok := c.reviewOverlay(ctx, in, a); ok {
 		return dec
@@ -42,4 +50,123 @@ func (c Client) review(ctx context.Context, in lineReader, a agent.Approval) age
 		return agent.Decision{}
 	}
 	return a.Check(agent.Decision{Message: line})
+}
+
+// approvalCard names the tool and its main argument on one line and lists
+// every other parameter below: an approval must never hide what it releases.
+func (c Client) approvalCard(a agent.Approval) {
+	st := c.style()
+	origin, tool, ok := strings.Cut(a.Action, " ")
+	if !ok {
+		origin, tool = "", a.Action
+	}
+	name, arg, rows := field(toolLabel(tool)), "", []string(nil)
+	switch a.Action {
+	case agent.FileChangeAction:
+		name = "ファイル変更"
+		for row := range strings.SplitSeq(a.Details, "\n") {
+			rows = append(rows, st.diffLine(row))
+		}
+	case "codex command":
+		name = "コマンド"
+		dir, command, _ := strings.Cut(a.Details, "\n")
+		if strings.Contains(command, "\n") {
+			for row := range strings.SplitSeq(command, "\n") {
+				rows = append(rows, Safe(row))
+			}
+		} else {
+			arg = field(command)
+		}
+		rows = append(rows, st.dim("作業先 ")+field(dir))
+	default:
+		arg, rows = toolInput(a.Details, st)
+	}
+	head := st.bold(name)
+	if arg != "" {
+		head += "(" + arg + ")"
+	}
+	note := "承認待ち"
+	if origin != "" {
+		note += " · " + field(origin)
+	}
+	fmt.Fprintf(c.Err, "\n%s %s  %s\n", st.yellow("●"), head, st.dim(note))
+	for _, row := range rows {
+		fmt.Fprintf(c.Err, "  %s %s\n", st.dim("│"), row)
+	}
+}
+
+// toolLabel spells a provider tool name the way it reads: "WebSearch" as
+// "Web Search" and "mcp__server__tool" as "server · tool (MCP)".
+func toolLabel(tool string) string {
+	if rest, ok := strings.CutPrefix(tool, "mcp__"); ok {
+		server, name, _ := strings.Cut(rest, "__")
+		return server + " · " + name + " (MCP)"
+	}
+	var b strings.Builder
+	prev := ' '
+	for _, r := range tool {
+		if unicode.IsUpper(r) && unicode.IsLower(prev) {
+			b.WriteRune(' ')
+		}
+		b.WriteRune(r)
+		prev = r
+	}
+	return b.String()
+}
+
+// Keys a reader looks for first; the first single-line one heads the card.
+var primaryKeys = []string{"command", "file_path", "notebook_path", "path", "url", "pattern", "query"}
+
+// toolInput splits a JSON object into its main argument and one row per
+// remaining field, in key order. Anything else is shown line by line.
+func toolInput(details string, st style) (string, []string) {
+	var fields map[string]json.RawMessage
+	if details == "" {
+		return "", nil
+	}
+	if json.Unmarshal([]byte(details), &fields) != nil || fields == nil {
+		var rows []string
+		for row := range strings.SplitSeq(details, "\n") {
+			rows = append(rows, Safe(row))
+		}
+		return "", rows
+	}
+	text := func(raw json.RawMessage) (string, bool) {
+		var s string
+		return s, json.Unmarshal(raw, &s) == nil
+	}
+	var arg, main string
+	for _, key := range primaryKeys {
+		if s, ok := text(fields[key]); ok && s != "" && !strings.Contains(s, "\n") {
+			arg, main = field(s), key
+			break
+		}
+	}
+	keys := make([]string, 0, len(fields))
+	for key := range fields {
+		if key != main {
+			keys = append(keys, key)
+		}
+	}
+	slices.Sort(keys)
+	var rows []string
+	for _, key := range keys {
+		label := st.dim(field(key) + ":")
+		s, ok := text(fields[key])
+		if !ok {
+			var b bytes.Buffer
+			_ = json.Compact(&b, fields[key])
+			rows = append(rows, label+" "+field(b.String()))
+			continue
+		}
+		if !strings.Contains(s, "\n") {
+			rows = append(rows, label+" "+field(s))
+			continue
+		}
+		rows = append(rows, label)
+		for row := range strings.SplitSeq(s, "\n") {
+			rows = append(rows, "  "+Safe(row))
+		}
+	}
+	return arg, rows
 }

@@ -29,6 +29,13 @@ var stateNames = map[activity.State]string{
 }
 
 func (c Client) progress(w io.Writer, e activity.Event) {
+	c.progressAt(w, e, nil)
+}
+
+// progressAt renders one tool event. On a styled terminal, last holds the
+// number of the call whose line is the latest output, so its result hangs
+// under it instead of repeating the call; nil never assumes adjacency.
+func (c Client) progressAt(w io.Writer, e activity.Event, last *int) {
 	mode := c.activityMode()
 	v := e.Item
 	if mode == "none" || mode == "final" || mode == "failures" && (v.State == activity.Running || v.State == activity.Completed) {
@@ -39,6 +46,10 @@ func (c Client) progress(w io.Writer, e activity.Event) {
 		return
 	}
 	st := c.style()
+	if st.on {
+		c.toolTree(w, e, kind, state, last)
+		return
+	}
 	if !e.Delta {
 		fmt.Fprintf(w, "  %s %s  %s", st.dim(fmt.Sprintf("#%d", v.Number)), kind, st.state(state))
 		if v.ExitCode != nil {
@@ -59,6 +70,52 @@ func (c Client) progress(w io.Writer, e activity.Event) {
 	}
 	if e.Truncated {
 		fmt.Fprintf(w, "  %s %s\n", st.dim(fmt.Sprintf("#%d │", v.Number)), st.yellow("詳細の一部を省略しました"))
+	}
+}
+
+// toolTree draws a call as "● 種類(引数)", its output on a "│" gutter and
+// its result as "⎿ 状態". A result that does not follow its own call
+// repeats the call on one line, so interleaved calls are never mixed up.
+func (c Client) toolTree(w io.Writer, e activity.Event, kind, state string, last *int) {
+	st, v := c.style(), e.Item
+	head := st.bold(kind)
+	if c.Verbose && e.Input != "" {
+		head += st.dim("(" + truncateCells(field(e.Input), 72) + ")")
+	}
+	var rows []string
+	if c.Verbose && e.Output != "" {
+		for row := range strings.SplitSeq(strings.TrimSuffix(e.Output, "\n"), "\n") {
+			rows = append(rows, Safe(row))
+		}
+	}
+	if c.Verbose && e.Truncated {
+		rows = append(rows, st.yellow("詳細の一部を省略しました"))
+	}
+	open := last != nil && *last == v.Number
+	if !open && (v.State == activity.Running || len(rows) > 0) {
+		fmt.Fprintf(w, "%s %s\n", st.cyan("●"), head)
+		open = true
+	}
+	for _, row := range rows {
+		fmt.Fprintf(w, "  %s %s\n", st.dim("│"), row)
+	}
+	if v.State == activity.Running {
+		if last != nil {
+			*last = v.Number
+		}
+		return
+	}
+	result := st.state(state)
+	if v.ExitCode != nil && *v.ExitCode != 0 {
+		result += st.dim(fmt.Sprintf(" · exit %d", *v.ExitCode))
+	}
+	if open {
+		fmt.Fprintf(w, "  %s %s\n", st.dim("⎿"), result)
+	} else {
+		fmt.Fprintf(w, "%s %s  %s\n", st.tone(state)("●"), head, result)
+	}
+	if last != nil {
+		*last = 0
 	}
 }
 

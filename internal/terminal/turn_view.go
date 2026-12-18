@@ -2,6 +2,7 @@ package terminal
 
 import (
 	"fmt"
+	"time"
 
 	"github.com/Koki-Taniguchi/hive/internal/domain"
 	"github.com/Koki-Taniguchi/hive/internal/host"
@@ -17,22 +18,30 @@ func (c Client) renderTurn(result *usecase.Outcome, streamed string) {
 	}
 	if text != "" && text != streamed {
 		if streamed != "" {
-			fmt.Fprintln(w, st.dim("[確定した応答]"))
+			corrected := "[確定した応答]"
+			if st.on {
+				corrected = "── 確定した応答 ──"
+			}
+			fmt.Fprintln(w, st.dim(corrected))
 		}
 		fmt.Fprintln(w, c.renderMarkdown(text))
 	}
-	label := string(t.Status)
-	if t.Plan {
-		label += " plan"
+	if st.on {
+		c.turnSummary(t, result.Replayed)
+	} else {
+		label := string(t.Status)
+		if t.Plan {
+			label += " plan"
+		}
+		if t.At.Permission != "" {
+			label += " " + t.At.Permission.Name()
+		}
+		if result.Replayed {
+			label += " (再送)"
+		}
+		fmt.Fprintf(c.Err, "%s %s  %s  %s  %s\n",
+			st.dim("["+field(t.At.Thread)+"]"), st.state(field(label)), st.provider(target(t.At.Target)), st.dim(field(string(t.Route))), st.dim("request="+field(t.Key)))
 	}
-	if t.At.Permission != "" {
-		label += " " + t.At.Permission.Name()
-	}
-	if result.Replayed {
-		label += " (再送)"
-	}
-	fmt.Fprintf(c.Err, "%s %s  %s  %s  %s\n",
-		st.dim("["+field(t.At.Thread)+"]"), st.state(field(label)), st.provider(target(t.At.Target)), st.dim(field(string(t.Route))), st.dim("request="+field(t.Key)))
 	if t.Excerpt {
 		fmt.Fprintln(c.Err, st.yellow(fmt.Sprintf("引き継ぎに直前のやりとりの抜粋を使用しました（全文を省いたターン %d 件）", t.Omitted)))
 	} else if t.Omitted != 0 {
@@ -54,6 +63,61 @@ func (c Client) renderTurn(result *usecase.Outcome, streamed string) {
 		fmt.Fprintln(c.Err, st.yellow("チェックポイント取得失敗"), Safe(t.CaptureError))
 	}
 	renderFailureStyled(c.Err, t, st)
+}
+
+// turnSummary closes a turn with one line: "● claude/opus · 12s · 705 tokens".
+// Thread and request IDs stay available through /status and /context.
+func (c Client) turnSummary(t domain.Turn, replayed bool) {
+	st := c.style()
+	var notes []string
+	if t.Status != domain.Completed {
+		notes = append(notes, st.state(field(string(t.Status))))
+	}
+	if t.Plan {
+		notes = append(notes, "plan")
+	}
+	if p := t.At.Permission; p != "" && p != policy.Default {
+		notes = append(notes, field(p.Name()))
+	}
+	if replayed {
+		notes = append(notes, "再送")
+	}
+	if d := t.Ended.Sub(t.Started); !t.Started.IsZero() && d > 0 {
+		notes = append(notes, turnElapsed(d))
+	}
+	if n := t.Reply.Usage.Tokens; n != nil {
+		notes = append(notes, tokenCount(*n)+" tokens")
+	}
+	line := st.tone(string(t.Status))("●") + " " + st.provider(target(t.At.Target))
+	for _, note := range notes {
+		line += st.dim(" · ") + note
+	}
+	fmt.Fprintf(c.Err, "\n%s\n", line)
+}
+
+// turnElapsed reads like "8s", "2m05s" or "1h02m".
+func turnElapsed(d time.Duration) string {
+	s := int(d.Round(time.Second) / time.Second)
+	switch {
+	case s < 60:
+		return fmt.Sprintf("%ds", s)
+	case s < 3600:
+		return fmt.Sprintf("%dm%02ds", s/60, s%60)
+	default:
+		return fmt.Sprintf("%dh%02dm", s/3600, s%3600/60)
+	}
+}
+
+// tokenCount reads like "705", "12.3k" or "1.2M".
+func tokenCount(n int64) string {
+	switch {
+	case n < 1000:
+		return fmt.Sprint(n)
+	case n < 999_950:
+		return fmt.Sprintf("%.1fk", float64(n)/1000)
+	default:
+		return fmt.Sprintf("%.1fM", float64(n)/1_000_000)
+	}
 }
 
 func (c Client) renderTimeline(op host.Op, v *usecase.Timeline, pending *domain.Turn) {

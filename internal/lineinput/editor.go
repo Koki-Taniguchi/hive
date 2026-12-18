@@ -34,6 +34,7 @@ type Editor struct {
 	Complete    func(prefix string) Completion
 	Popup       func(prefix string) Popup
 	OnBackTab   func() (prompt string)
+	Echo        func(text string) string
 	Placeholder string
 	Footer      func(width int) string
 	Chrome      bool
@@ -206,6 +207,11 @@ func (e *Editor) EditWithInitial(ctx context.Context, prompt, initial string) (s
 			}
 			st.hints = nil
 			st.popup = Popup{}
+			if e.Echo != nil && len(st.buf) > 0 {
+				st.clear(e.Out)
+				fmt.Fprint(e.Out, strings.ReplaceAll(e.Echo(string(st.buf)), "\n", "\r\n"))
+				return st.expandPastes(), nil
+			}
 			st.chrome = false
 			st.footer = ""
 			st.placeholder = ""

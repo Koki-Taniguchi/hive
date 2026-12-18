@@ -346,4 +346,13 @@ func TestEditorChromePlaceholderAndFooterInPackage(t *testing.T) {
 	if err != nil || got3 != "hi" || !toggled || !strings.Contains(out3.String(), "auto › ") || !strings.Contains(out3.String(), "▸▸ auto mode on") {
 		t.Fatalf("backtab got (%q, %v, toggled=%v, out=%q)", got3, err, toggled, out3.String())
 	}
+
+	// Custom Echo replaces submitted line cleanly using \r\n.
+	ed4, out4, _ := newTestEditor("hello\r")
+	ed4.Chrome = true
+	ed4.Echo = func(text string) string { return "USER: " + text + "\n" }
+	got4, err := ed4.Edit(context.Background(), "› ")
+	if err != nil || got4 != "hello" || !strings.Contains(out4.String(), "USER: hello\r\n") {
+		t.Fatalf("echo got (%q, %v, out=%q)", got4, err, out4.String())
+	}
 }

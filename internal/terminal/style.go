@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"math"
 	"strings"
+
+	"github.com/Koki-Taniguchi/hive/internal/lineinput"
 )
 
 const ansiReset = "\033[0m"
@@ -19,6 +21,16 @@ func (c Client) style() style {
 	return style{on: c.ANSI && !c.NoColor}
 }
 
+// width is the layout width, never narrower than 40 cells.
+func (c Client) width() int {
+	if c.Width != nil {
+		if w := c.Width(); w >= 40 {
+			return w
+		}
+	}
+	return 80
+}
+
 func (s style) wrap(code, text string) string {
 	if !s.on || text == "" {
 		return text
@@ -26,14 +38,14 @@ func (s style) wrap(code, text string) string {
 	return "\033[" + code + "m" + text + ansiReset
 }
 
-func (s style) bold(text string) string        { return s.wrap("1", text) }
-func (s style) dim(text string) string         { return s.wrap("2", text) }
-func (s style) red(text string) string         { return s.wrap("31", text) }
-func (s style) green(text string) string       { return s.wrap("32", text) }
-func (s style) yellow(text string) string      { return s.wrap("33", text) }
-func (s style) blue(text string) string        { return s.wrap("34", text) }
-func (s style) magenta(text string) string     { return s.wrap("35", text) }
-func (s style) cyan(text string) string        { return s.wrap("36", text) }
+func (s style) bold(text string) string       { return s.wrap("1", text) }
+func (s style) dim(text string) string        { return s.wrap("2", text) }
+func (s style) red(text string) string        { return s.wrap("31", text) }
+func (s style) green(text string) string      { return s.wrap("32", text) }
+func (s style) yellow(text string) string     { return s.wrap("33", text) }
+func (s style) blue(text string) string       { return s.wrap("34", text) }
+func (s style) magenta(text string) string    { return s.wrap("35", text) }
+func (s style) cyan(text string) string       { return s.wrap("36", text) }
 func (s style) boldRed(text string) string    { return s.wrap("1;31", text) }
 func (s style) boldYellow(text string) string { return s.wrap("1;33", text) }
 func (s style) boldCyan(text string) string   { return s.wrap("1;36", text) }
@@ -61,19 +73,24 @@ func (s style) state(text string) string {
 	if !s.on {
 		return text
 	}
+	return s.tone(text)(text)
+}
+
+// tone picks the color state gives text, so a "●" can share it.
+func (s style) tone(text string) func(string) string {
 	switch {
 	case strings.Contains(text, "失敗"), strings.Contains(text, "拒否"), strings.Contains(text, "上限"), strings.HasPrefix(text, "failed"):
-		return s.red(text)
+		return s.red
 	case strings.Contains(text, "承認待ち"), strings.Contains(text, "回答待ち"), strings.Contains(text, "中断"), strings.Contains(text, "不明"), strings.HasPrefix(text, "interrupted"):
-		return s.yellow(text)
+		return s.yellow
 	case strings.Contains(text, "実行中"), strings.HasPrefix(text, "running"):
-		return s.cyan(text)
+		return s.cyan
 	case strings.Contains(text, "完了"), strings.HasPrefix(text, "completed"):
-		return s.green(text)
+		return s.green
 	case text == "待機":
-		return s.dim(text)
+		return s.dim
 	default:
-		return text
+		return func(text string) string { return text }
 	}
 }
 
@@ -141,12 +158,68 @@ func (s style) prompt(label, choice string) string {
 	return s.dim("[") + s.bold(l) + " " + styledChoice + s.dim("]") + " " + s.boldCyan("›") + " "
 }
 
-func (s style) banner(dir string) string {
+// banner frames the session start on a styled terminal. choice is the next
+// target as the prompt shows it; plain output keeps the one-line form.
+func (s style) banner(dir, choice string, width int) string {
 	d := field(dir)
 	if !s.on {
 		return fmt.Sprintf("hive  %s  /help で操作一覧\n", d)
 	}
-	return fmt.Sprintf("%s  %s  %s\n", s.boldCyan("hive"), s.bold(d), s.dim("/help で操作一覧"))
+	target := func(text string) string {
+		prov, rest, ok := strings.Cut(text, " ")
+		if ok {
+			return s.provider(prov) + " " + s.dim(rest)
+		}
+		return s.provider(prov)
+	}
+	rows := []struct {
+		text  string
+		paint func(string) string
+	}{
+		{"✻ hive", s.boldCyan},
+		{"", s.dim},
+		{"  " + field(choice), target},
+		{"  " + d, s.bold},
+		{"", s.dim},
+		{"  /help で操作一覧 · @ で委任/ファイル", s.dim},
+	}
+	inner := 0
+	for _, r := range rows {
+		inner = max(inner, lineinput.VisibleWidth(r.text))
+	}
+	// Keep a one-cell margin inside each border and a steady minimum frame.
+	inner = min(max(inner+2, 50), max(width, 24)-2)
+	var b strings.Builder
+	b.WriteString(s.dim("╭"+strings.Repeat("─", inner)+"╮") + "\n")
+	for _, r := range rows {
+		text := r.text
+		if lineinput.VisibleWidth(text) > inner-2 {
+			text = truncateCells(text, inner-3)
+		}
+		pad := strings.Repeat(" ", inner-2-lineinput.VisibleWidth(text))
+		indent := len(text) - len(strings.TrimLeft(text, " "))
+		b.WriteString(s.dim("│") + " " + text[:indent] + r.paint(text[indent:]) + pad + " " + s.dim("│") + "\n")
+	}
+	b.WriteString(s.dim("╰"+strings.Repeat("─", inner)+"╯") + "\n")
+	return b.String()
+}
+
+// userTurn redraws a submitted prompt on a shaded band so each exchange has
+// a visible start. Plain output keeps the editor's own echo.
+func (s style) userTurn(text string) string {
+	var b strings.Builder
+	for i, line := range strings.Split(Safe(text), "\n") {
+		mark := "  "
+		if i == 0 {
+			mark = "› "
+		}
+		if !s.on {
+			b.WriteString(mark + line + "\n")
+			continue
+		}
+		b.WriteString(s.wrap("48;5;236;38;5;255", " "+mark+line+" ") + "\n")
+	}
+	return b.String()
 }
 
 func (s style) errorLine(msg string) string {

@@ -52,7 +52,6 @@ const moreCommands = `/new [provider]    新しい会話           /threads [状
 
 func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 	st := c.style()
-	fmt.Fprint(c.Out, st.banner(initial.dir))
 	events := host.Events{
 		Input: func(ctx context.Context, q agent.Question) []string { return c.ask(ctx, in, q) },
 		Confirm: func(ctx context.Context, a agent.Approval) agent.Decision {
@@ -68,6 +67,7 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 		resumedPrompts = prompts
 	}
 	d := newDialogue(initial)
+	fmt.Fprint(c.Out, st.banner(initial.dir, d.choice(), c.width()))
 	var info statusSummary
 	info.observeThread(initial.selected)
 	var drafts draftBox
@@ -97,6 +97,13 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 			Footer:      func(w int) string { return c.composerFooter(d, info, len(drafts.items), w) },
 			Complete:    func(prefix string) lineinput.Completion { return c.complete(d, prefix) },
 			Popup:       func(prefix string) lineinput.Popup { return c.popup(d, prefix, filesFor) },
+			OnBackTab: func() string {
+				c.cycleMode(&d)
+				return c.composerPrompt(d, info)
+			},
+		}
+		if st.on {
+			ed.Echo = st.userTurn
 		}
 		for _, p := range resumedPrompts {
 			ed.AddHistory(p)

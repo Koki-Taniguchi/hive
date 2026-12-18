@@ -1,0 +1,272 @@
+package terminal
+
+import (
+	"context"
+	"errors"
+	"io"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Koki-Taniguchi/hive/internal/activity"
+	"github.com/Koki-Taniguchi/hive/internal/agent"
+	"github.com/Koki-Taniguchi/hive/internal/domain"
+	"github.com/Koki-Taniguchi/hive/internal/host"
+	"github.com/Koki-Taniguchi/hive/internal/lineinput"
+	"github.com/Koki-Taniguchi/hive/internal/policy"
+	"github.com/Koki-Taniguchi/hive/internal/usecase"
+)
+
+var sgr = regexp.MustCompile("\033\\[[0-9;]*m")
+
+// withoutSGR keeps the layout of styled output and drops only its colors.
+func withoutSGR(s string) string { return sgr.ReplaceAllString(s, "") }
+
+func TestToolTreeHangsResultsUnderTheirCall(t *testing.T) {
+	c := Client{ANSI: true, Verbose: true}
+	code, zero := 2, 0
+	var b strings.Builder
+	last := 0
+	for _, e := range []activity.Event{
+		{Item: activity.Item{Number: 1, Kind: activity.Command, State: activity.Running}, Input: "go test\n./...\x1b"},
+		{Item: activity.Item{Number: 1, Kind: activity.Command, State: activity.Running}, Output: "ok\nFAIL\n", Delta: true},
+		{Item: activity.Item{Number: 1, Kind: activity.Command, State: activity.Failed, ExitCode: &code}, Truncated: true},
+		{Item: activity.Item{Number: 2, Kind: activity.Read, State: activity.Running}, Input: strings.Repeat("長", 40)},
+		{Item: activity.Item{Number: 3, Kind: activity.Search, State: activity.Running}},
+		{Item: activity.Item{Number: 3, Kind: activity.Search, State: activity.Completed}},
+		{Item: activity.Item{Number: 2, Kind: activity.Read, State: activity.Running}, Output: "late", Delta: true},
+		{Item: activity.Item{Number: 4, Kind: activity.Command, State: activity.Completed, ExitCode: &zero}},
+		{Item: activity.Item{Number: 2, Kind: activity.Read, State: activity.Unknown}},
+	} {
+		c.progressAt(&b, e, &last)
+	}
+	want := "● コマンド(go test\\n./...�)\n" +
+		"  │ ok\n  │ FAIL\n" +
+		"  │ 詳細の一部を省略しました\n" +
+		"  ⎿ 失敗 · exit 2\n" +
+		"● 読み取り(" + strings.Repeat("長", 36) + "…)\n" +
+		"● 検索\n" +
+		"  ⎿ 完了\n" +
+		"● 読み取り\n  │ late\n" +
+		"● コマンド  完了\n" +
+		"● 読み取り  結果不明\n"
+	if got := withoutSGR(b.String()); got != want || last != 0 {
+		t.Fatalf("got\n%s\nwant\n%s", got, want)
+	}
+	if !strings.Contains(b.String(), "\033[32m●\033[0m \033[1mコマンド\033[0m  \033[32m完了") || !strings.Contains(b.String(), "\033[36m●") {
+		t.Fatal(b.String())
+	}
+}
+
+func TestToolTreeKeepsFiltersAndHidesInputWithoutVerbose(t *testing.T) {
+	failed := activity.Event{Item: activity.Item{Number: 5, Kind: activity.Edit, State: activity.Failed}, Input: "private", Output: "private", Truncated: true}
+	for _, tc := range []struct {
+		mode string
+		e    activity.Event
+		want string
+	}{
+		{"", failed, "● ファイル変更  失敗\n"},
+		{"none", failed, ""},
+		{"", activity.Event{Item: activity.Item{Number: 5, Kind: activity.Edit, State: activity.Running}}, ""},
+		{"all", activity.Event{Item: activity.Item{Number: 5, Kind: activity.Edit, State: activity.Declined}}, "● ファイル変更  拒否\n"},
+	} {
+		var b strings.Builder
+		(Client{ANSI: true, Activity: tc.mode}).progress(&b, tc.e)
+		if got := withoutSGR(b.String()); got != tc.want {
+			t.Errorf("%q got %q want %q", tc.mode, got, tc.want)
+		}
+	}
+}
+
+func TestRichCallHidesStartAndResetsAdjacency(t *testing.T) {
+	item := activity.Item{Number: 1, Kind: activity.Command, State: activity.Running}
+	done := item
+	done.State = activity.Completed
+	api := fakeAPI(func(ctx context.Context, _ host.Request, h host.Events) (host.Response, error) {
+		h.Started("thread", "key")
+		h.Activity(activity.Event{Item: item})
+		h.Text("text")
+		h.Activity(activity.Event{Item: done})
+		h.Activity(activity.Event{Item: item})
+		h.Confirm(ctx, agent.Approval{})
+		h.Activity(activity.Event{Item: done})
+		h.Activity(activity.Event{Item: item})
+		h.Input(ctx, agent.Question{})
+		h.Activity(activity.Event{Item: done})
+		return host.Response{}, context.Canceled
+	})
+	hooks := &host.Events{Confirm: func(context.Context, agent.Approval) agent.Decision { return agent.Decision{} }, Input: func(context.Context, agent.Question) []string { return nil }}
+	var out, logs strings.Builder
+	c := Client{API: api, ANSI: true, Activity: "all", Out: &out, Err: &logs}
+	if _, err := c.call(t.Context(), host.Request{Op: host.Send}, false, hooks); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	got := withoutSGR(logs.String())
+	if strings.Contains(got, "開始") || strings.Contains(got, "request=") || strings.Count(got, "● コマンド  完了") != 3 || strings.Contains(got, "⎿") {
+		t.Fatal(got)
+	}
+}
+
+func TestApprovalCardShowsEveryParameter(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		a    agent.Approval
+		want string
+	}{
+		{"claude json", agent.Approval{Action: "claude WebSearch", Details: `{"query":"hive TUI","allowed_domains":["a.dev"],"prompt":"line1\nline2","max_uses":3,"blocked":"x\u001b"}`},
+			"● Web Search(hive TUI)  承認待ち · claude\n  │ allowed_domains: [\"a.dev\"]\n  │ blocked: x�\n  │ max_uses: 3\n  │ prompt:\n  │   line1\n  │   line2\n"},
+		{"multiline primary", agent.Approval{Action: "claude Bash", Details: `{"command":"a\nb","description":"two"}`},
+			"● Bash  承認待ち · claude\n  │ command:\n  │   a\n  │   b\n  │ description: two\n"},
+		{"mcp", agent.Approval{Action: "claude mcp__github__create_issue", Details: `{"title":"t"}`},
+			"● github · create_issue (MCP)  承認待ち · claude\n  │ title: t\n"},
+		{"not json", agent.Approval{Action: "agy Run command", Details: "ls\n-la"},
+			"● Run command  承認待ち · agy\n  │ ls\n  │ -la\n"},
+		{"json null", agent.Approval{Action: "agy Tool", Details: "null"},
+			"● Tool  承認待ち · agy\n  │ null\n"},
+		{"no details", agent.Approval{Action: "bash"},
+			"● bash  承認待ち\n"},
+		{"codex command", agent.Approval{Action: "codex command", Details: "/repo\ngo test ./..."},
+			"● コマンド(go test ./...)  承認待ち · codex\n  │ 作業先 /repo\n"},
+		{"codex script", agent.Approval{Action: "codex command", Details: "/repo\nset -e\nmake"},
+			"● コマンド  承認待ち · codex\n  │ set -e\n  │ make\n  │ 作業先 /repo\n"},
+		{"file change", agent.Approval{Action: agent.FileChangeAction, Details: "+a\n-b"},
+			"● ファイル変更  承認待ち · codex\n  │ +a\n  │ -b\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var errOut strings.Builder
+			c := Client{ANSI: true, Err: &errOut}
+			if dec := c.review(t.Context(), answers(t, "yes"), tc.a); !dec.Allow {
+				t.Fatal(dec)
+			}
+			got := withoutSGR(errOut.String())
+			want := "\n" + tc.want + "今回のみ許可するには yes を入力 > "
+			if tc.a.Feedback {
+				t.Fatal("unexpected feedback")
+			}
+			if got != want {
+				t.Fatalf("got\n%q\nwant\n%q", got, want)
+			}
+		})
+	}
+}
+
+func TestApprovalDecisionHangsUnderCard(t *testing.T) {
+	var errOut strings.Builder
+	c := Client{ANSI: true, Err: &errOut, Raw: func() (func(), error) { return func() {}, nil }}
+	a := agent.Approval{Run: "r1", Action: "claude Read", Details: `{"file_path":"/a"}`, Feedback: true}
+	if dec := c.review(t.Context(), lineinput.New(strings.NewReader("y"), io.Discard), a); !dec.Allow {
+		t.Fatal(dec)
+	}
+	got := withoutSGR(errOut.String())
+	if !strings.HasPrefix(got, "\n● Read(/a)  承認待ち · claude\n") || !strings.HasSuffix(got, "  ⎿ ✓ 許可しました\n") {
+		t.Fatalf("%q", got)
+	}
+}
+
+func TestTurnSummaryIsOneQuietLine(t *testing.T) {
+	start := time.Unix(1_000, 0)
+	for _, tc := range []struct {
+		name   string
+		edit   func(*domain.Turn)
+		replay bool
+		want   string
+	}{
+		{"plain", func(*domain.Turn) {}, false, "● pi"},
+		{"full", func(v *domain.Turn) {
+			v.At.Target.Model = "opus"
+			v.Started, v.Ended = start, start.Add(12*time.Second)
+			v.Reply.Usage.Tokens = new(int64(705))
+		}, false, "● pi/opus · 12s · 705 tokens"},
+		{"notes", func(v *domain.Turn) {
+			v.Status, v.Plan, v.At.Permission = domain.Failed, true, policy.Auto
+			v.Started, v.Ended = start, start.Add(125*time.Second)
+			v.Reply.Usage.Tokens = new(int64(12_345))
+		}, true, "● pi · failed · plan · auto · 再送 · 2m05s · 12.3k tokens"},
+		{"default permission and no end", func(v *domain.Turn) {
+			v.At.Permission = policy.Default
+			v.Started = start
+		}, false, "● pi"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var out, stderr strings.Builder
+			turn := displayedTurn()
+			tc.edit(&turn)
+			c := Client{ANSI: true, Out: &out, Err: &stderr, Activity: "final"}
+			c.renderTurn(&usecase.Outcome{Turn: turn, Replayed: tc.replay}, "")
+			if got := withoutSGR(stderr.String()); !strings.HasPrefix(got, "\n"+tc.want+"\n") {
+				t.Fatalf("got %q want %q", got, tc.want)
+			}
+		})
+	}
+	var out, stderr strings.Builder
+	c := Client{ANSI: true, Out: &out, Err: &stderr}
+	turn := displayedTurn()
+	turn.Reply.Text = "確定"
+	c.renderTurn(&usecase.Outcome{Turn: turn}, "途中")
+	if got := withoutSGR(out.String()); !strings.HasPrefix(got, "── 確定した応答 ──\n") || !strings.Contains(stderr.String(), "\033[32m●") {
+		t.Fatal(got, stderr.String())
+	}
+}
+
+func TestTurnElapsedAndTokenCount(t *testing.T) {
+	for d, want := range map[time.Duration]string{
+		400 * time.Millisecond: "0s", 59 * time.Second: "59s", time.Minute: "1m00s",
+		59*time.Minute + 59*time.Second: "59m59s", time.Hour: "1h00m", 3*time.Hour + 7*time.Minute: "3h07m",
+	} {
+		if got := turnElapsed(d); got != want {
+			t.Errorf("%v got %q want %q", d, got, want)
+		}
+	}
+	for n, want := range map[int64]string{0: "0", 999: "999", 1000: "1.0k", 999_949: "999.9k", 999_950: "1.0M", 2_500_000: "2.5M"} {
+		if got := tokenCount(n); got != want {
+			t.Errorf("%d got %q want %q", n, got, want)
+		}
+	}
+}
+
+func TestBannerFramesTargetAndDirectory(t *testing.T) {
+	st := (Client{ANSI: true}).style()
+	got := withoutSGR(st.banner("/repo", "codex", 80))
+	want := "╭" + strings.Repeat("─", 50) + "╮\n" +
+		"│ ✻ hive" + strings.Repeat(" ", 42) + " │\n" +
+		"│ " + strings.Repeat(" ", 48) + " │\n" +
+		"│   codex" + strings.Repeat(" ", 41) + " │\n" +
+		"│   /repo" + strings.Repeat(" ", 41) + " │\n" +
+		"│ " + strings.Repeat(" ", 48) + " │\n" +
+		"│   /help で操作一覧 · @ で委任/ファイル" + strings.Repeat(" ", 10) + " │\n" +
+		"╰" + strings.Repeat("─", 50) + "╯\n"
+	if got != want {
+		t.Fatalf("got\n%s\nwant\n%s", got, want)
+	}
+	long := withoutSGR(st.banner("/"+strings.Repeat("d", 100)+"\x1b", "claude/opus", 40))
+	for row := range strings.SplitSeq(strings.TrimSuffix(long, "\n"), "\n") {
+		if w := lineinput.VisibleWidth(row); w != 40 {
+			t.Fatalf("row width %d: %q", w, row)
+		}
+	}
+	if !strings.Contains(long, "│   /"+strings.Repeat("d", 32)+"… │") || strings.Contains(long, "\x1b") {
+		t.Fatal(long)
+	}
+}
+
+func TestUserTurnShadesEachLine(t *testing.T) {
+	on := (Client{ANSI: true}).style()
+	if got := on.userTurn("hello\nworld\x1b"); got != "\033[48;5;236;38;5;255m › hello \033[0m\n\033[48;5;236;38;5;255m   world� \033[0m\n" {
+		t.Fatalf("%q", got)
+	}
+	if got := (style{}).userTurn("a\nb"); got != "› a\n  b\n" {
+		t.Fatalf("%q", got)
+	}
+}
+
+func TestLayoutWidthHasAFloor(t *testing.T) {
+	for _, tc := range []struct {
+		width func() int
+		want  int
+	}{{nil, 80}, {func() int { return 39 }, 80}, {func() int { return 40 }, 40}, {func() int { return 132 }, 132}} {
+		if got := (Client{Width: tc.width}).width(); got != tc.want {
+			t.Errorf("got %d want %d", got, tc.want)
+		}
+	}
+}

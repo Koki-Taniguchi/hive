@@ -145,7 +145,9 @@ func TestCallUpdatesSpinnerAndWindowTitle(t *testing.T) {
 
 	errOut.buf.Reset()
 	failClient := Client{
-		API:  fakeAPI(func(context.Context, host.Request, host.Events) (host.Response, error) { return host.Response{}, errors.New("boom") }),
+		API: fakeAPI(func(context.Context, host.Request, host.Events) (host.Response, error) {
+			return host.Response{}, errors.New("boom")
+		}),
 		ANSI: true, Out: &out, Err: &errOut,
 	}
 	if _, err := failClient.call(context.Background(), req, false, nil); err == nil {
