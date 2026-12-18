@@ -10,7 +10,7 @@ import (
 )
 
 var slashCommands = []string{
-	"/archive", "/bg", "/busy", "/clear", "/compact", "/context", "/diff", "/draft", "/exit",
+	"/archive", "/auto", "/bg", "/busy", "/clear", "/compact", "/context", "/dangerous", "/diff", "/draft", "/exit",
 	"/follow", "/fork", "/git", "/global-memory", "/help", "/history", "/memory", "/mention",
 	"/model", "/new", "/permissions", "/pin", "/plan", "/queue", "/rename",
 	"/restore", "/resume", "/retitle", "/rewind", "/scratch", "/search", "/settle",
@@ -23,7 +23,9 @@ var delegateMentions = []string{
 }
 
 var subcommandCandidates = map[string][]string{
+	"/auto":          {"off", "on"},
 	"/busy":          {"queue", "reject", "steer"},
+	"/dangerous":     {"off", "on"},
 	"/diff":          {"--ignore-space", "--path", "--revision", "--search", "--source"},
 	"/draft":         {"drop", "list", "pop", "save"},
 	"/global-memory": {"list", "off", "on", "remove", "search", "set", "show", "undo"},

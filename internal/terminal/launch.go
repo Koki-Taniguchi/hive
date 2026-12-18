@@ -21,6 +21,7 @@ type launch struct {
 	files                                      mention.Batch
 	choices                                    []string
 	plan                                       bool
+	dangerous                                  bool
 	verbose                                    bool
 	initialPermission                          policy.Permission
 	budget                                     int
@@ -138,6 +139,17 @@ func parseLaunch(projects Projects, args []string) (launch, error) {
 				l.mcp = true
 			case "--no-memory":
 				l.skip = true
+			case "--auto":
+				if l.permission != "" || l.plan {
+					return l, errLaunch
+				}
+				l.permission = policy.Auto
+			case "--dangerous", "--dangerously-skip-permissions":
+				if l.permission != "" || l.plan {
+					return l, errLaunch
+				}
+				l.permission = policy.Bypass
+				l.dangerous = true
 			default:
 				return l, errLaunch
 			}

@@ -37,7 +37,7 @@ func newDialogue(l launch) dialogue {
 	if l.model != "" {
 		d.model = l.model
 	}
-	d.access = permissionChoice{saved: l.initialPermission, next: l.permission, plan: l.planning()}
+	d.access = permissionChoice{saved: l.initialPermission, next: l.permission, plan: l.planning(), dangerous: l.dangerous}
 	if !l.fork && d.provider == t.Target.Provider {
 		d.access.saved = t.Permission
 	}
@@ -139,7 +139,7 @@ func (d *dialogue) applied(op host.Op, r host.Response) {
 			return
 		}
 		t := r.Outcome.Turn
-		d.access = permissionChoice{saved: t.NextPermission(), plan: t.Plan}
+		d.access = permissionChoice{saved: t.NextPermission(), plan: t.Plan, dangerous: d.access.dangerous}
 		if t.At.Project != "" {
 			d.dir, d.scratch = t.At.Project, false
 		}

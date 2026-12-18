@@ -28,6 +28,8 @@ hive -p, --print [本文]                     1回だけ送信。省略時は標
 hive exec [resume] [オプション] [本文]     非対話で実行
   -C, --cd パス    -m, --model 名前    --provider codex|claude|agy|pi
   --permission-mode モード            plan で計画を依頼。権限の選択肢は /permissions
+  --auto                              Auto モード（自動審査）で起動
+  --dangerous, --dangerously-skip-permissions  確認なしで全許可（セッション継続）
   --file パス[#L開始-L終了]            次の送信に添付。複数指定可
   --history-budget 数値               引き継ぐ履歴の上限（1024〜64000 バイト）
   --mcp                               現在の会話の読み返しを許可

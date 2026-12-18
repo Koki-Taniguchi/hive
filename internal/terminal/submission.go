@@ -75,8 +75,10 @@ type submissionOptions struct {
 // or context. A queued message can consume an explicit, non-bypass choice.
 func (d *dialogue) prepareSubmission(q *host.Request, opts submissionOptions) error {
 	if q.Op == host.Enqueue || q.Op == host.Steer {
-		if d.access.next == policy.Bypass {
-			d.access.next = policy.Default
+		if d.access.next == policy.Bypass || d.access.dangerous {
+			if !d.access.dangerous {
+				d.access.next = policy.Default
+			}
 			return errors.New("今回の権限指定を解除しました。キューや追加指示には適用できません")
 		}
 		if !d.files.Empty() {

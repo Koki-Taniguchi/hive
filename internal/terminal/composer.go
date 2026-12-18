@@ -7,6 +7,7 @@ import (
 
 	"github.com/Koki-Taniguchi/hive/internal/domain"
 	"github.com/Koki-Taniguchi/hive/internal/lineinput"
+	"github.com/Koki-Taniguchi/hive/internal/policy"
 	"github.com/Koki-Taniguchi/hive/internal/usecase"
 )
 
@@ -61,8 +62,14 @@ func (c Client) composerPrompt(d dialogue, info statusSummary) string {
 		}
 		return st.boldCyan("実行中 › ")
 	}
+	if d.access.dangerous {
+		return st.boldRed("DANGEROUS › ")
+	}
 	if d.access.plan {
 		return st.boldYellow("plan › ")
+	}
+	if d.access.current() == policy.Auto {
+		return st.green("auto › ")
 	}
 	return st.boldCyan("› ")
 }
@@ -78,7 +85,14 @@ func (c Client) composerFooter(d dialogue, info statusSummary, drafts int, width
 	left = append(left, st.provider(field(prov)))
 
 	if mode := d.access.display(); mode != "" {
-		left = append(left, st.yellow(mode))
+		switch {
+		case d.access.dangerous:
+			left = append(left, st.boldRed("⚠ "+mode))
+		case d.access.current() == policy.Auto:
+			left = append(left, st.green(mode))
+		default:
+			left = append(left, st.yellow(mode))
+		}
 	}
 	if d.id != "" {
 		left = append(left, st.dim(field(d.label())))

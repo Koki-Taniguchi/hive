@@ -20,7 +20,7 @@ const commands = `/resume [ID・名前]   会話を再開（--all で別のプ�
 /compact            これまでの会話を短く引き継ぐ
 /model [モデル名]    CLI とモデルを選択（--refresh で候補を更新）
 /mention パス[#L行]  次の依頼に添付。/mention で一覧と操作を表示
-/permissions        権限モードを確認・変更
+/permissions        権限モードを確認・変更（/auto・/dangerous ショートカット対応）
 /status             実行状況、作業先、文脈と利用枠
 /usage              トークンと利用枠（--refresh で更新、--all で全会話、--since 7d で7日間の集計）
 /memory             プロジェクトのメモを表示
@@ -226,7 +226,17 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 			}
 			continue
 		case "/permissions":
-			c.permissions(d.provider, &d.access, arg)
+			if arg == "" {
+				c.pickPermission(ctx, d.provider, &d.access, in)
+			} else {
+				c.permissions(d.provider, &d.access, arg)
+			}
+			continue
+		case "/auto":
+			c.enableAuto(d.provider, &d.access, arg)
+			continue
+		case "/dangerous":
+			c.toggleDangerous(d.provider, &d.access, arg)
 			continue
 		case "/model":
 			if err := c.chooseModel(ctx, &d, arg, in); err != nil {
