@@ -24,7 +24,7 @@ func TestDraftLifecycleWithAttachmentsAndLimits(t *testing.T) {
 	d := dialogue{dir: "/repo", provider: "codex"}
 
 	// Empty list shows help.
-	if _, err := c.handleDraft(&d, &box, "", false); err != nil || !strings.Contains(out.String(), "退避した下書きはありません") {
+	if _, err := c.handleDraft(&d, &box, "", false); err != nil || !strings.Contains(out.String(), "No saved drafts") {
 		t.Fatalf("empty list: err=%v out=%q", err, out.String())
 	}
 	// Error paths.
@@ -42,23 +42,23 @@ func TestDraftLifecycleWithAttachmentsAndLimits(t *testing.T) {
 	d.files = batch
 	out.Reset()
 	longBody := strings.Repeat("あ", 70)
-	if _, err := c.handleDraft(&d, &box, "save "+longBody, false); err != nil || !d.files.Empty() || !strings.Contains(out.String(), "添付 1 件を含む") {
+	if _, err := c.handleDraft(&d, &box, "save "+longBody, false); err != nil || !d.files.Empty() || !strings.Contains(out.String(), "with 1 attachments") {
 		t.Fatalf("save with attachment: err=%v files=%d out=%q", err, d.files.Len(), out.String())
 	}
 	if _, err := c.handleDraft(&d, &box, "save second draft", false); err != nil {
 		t.Fatal(err)
 	}
 	out.Reset()
-	if _, err := c.handleDraft(&d, &box, "list", false); err != nil || !strings.Contains(out.String(), "+添付1") || !strings.Contains(out.String(), "…") {
+	if _, err := c.handleDraft(&d, &box, "list", false); err != nil || !strings.Contains(out.String(), "+1 files") || !strings.Contains(out.String(), "…") {
 		t.Fatalf("list: err=%v out=%q", err, out.String())
 	}
 	// Drop #2 and pop #1 in cooked mode.
 	out.Reset()
-	if _, err := c.handleDraft(&d, &box, "drop 2", false); err != nil || !strings.Contains(out.String(), "下書き 2 を破棄しました") {
+	if _, err := c.handleDraft(&d, &box, "drop 2", false); err != nil || !strings.Contains(out.String(), "Dropped draft #2") {
 		t.Fatalf("drop: err=%v out=%q", err, out.String())
 	}
 	out.Reset()
-	if restored, err := c.handleDraft(&d, &box, "pop 1", false); err != nil || restored != "" || d.files.Len() != 1 || !strings.Contains(out.String(), "下書きを復元しました") {
+	if restored, err := c.handleDraft(&d, &box, "pop 1", false); err != nil || restored != "" || d.files.Len() != 1 || !strings.Contains(out.String(), "Restored draft:") {
 		t.Fatalf("cooked pop: restored=%q err=%v files=%d out=%q", restored, err, d.files.Len(), out.String())
 	}
 	// Pop out of range when non-empty.

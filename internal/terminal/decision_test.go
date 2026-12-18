@@ -23,7 +23,7 @@ func TestOnlyExplicitYesAllowsClaudeTool(t *testing.T) {
 			}
 			return answerFor(q, domain.Turn{Status: domain.Completed}), nil
 		})
-		if n, _, log := client(t, api, "do it\n"+line+"\n/exit\n", true); n != 0 || !strings.Contains(log, "拒否理由") {
+		if n, _, log := client(t, api, "do it\n"+line+"\n/exit\n", true); n != 0 || !strings.Contains(log, "as feedback") {
 			t.Fatal(n, log)
 		}
 	}

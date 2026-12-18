@@ -20,11 +20,11 @@ func TestStoppedAtLimitAcrossProcesses(t *testing.T) {
 	}
 	for _, cmd := range []string{"thread show root", "thread status root", "usage root"} {
 		out := w.run(t, "", 0, strings.Fields(cmd)...)
-		if !strings.Contains(out, "使用量の上限") || !strings.Contains(out, "codex/5h") || !strings.Contains(out, time.Unix(4070908800, 0).Local().Format(time.RFC3339)) || strings.Contains(out, "diagnostic-for-test") {
+		if !strings.Contains(out, "usage limit") || !strings.Contains(out, "codex/5h") || !strings.Contains(out, time.Unix(4070908800, 0).Local().Format(time.RFC3339)) || strings.Contains(out, "diagnostic-for-test") {
 			t.Fatal(cmd, out)
 		}
 	}
-	if v := w.run(t, "", 0, "thread", "list"); !strings.Contains(v, "上限で停止") {
+	if v := w.run(t, "", 0, "thread", "list"); !strings.Contains(v, "rate-limited") {
 		t.Fatal(v)
 	}
 	w.run(t, "", 0, "thread", "snooze", "root", "reset")
@@ -34,7 +34,7 @@ func TestStoppedAtLimitAcrossProcesses(t *testing.T) {
 	if v := w.run(t, "", 0, "--resume", "root", "-p", "after-stop"); !strings.Contains(v, "echo after-stop") {
 		t.Fatal(v)
 	}
-	if v := w.run(t, "", 0, "thread", "status", "root"); strings.Contains(v, "上限") {
+	if v := w.run(t, "", 0, "thread", "status", "root"); strings.Contains(v, "usage limit") {
 		t.Fatal(v)
 	}
 	w.run(t, "", 1, "thread", "snooze", "root", "reset")

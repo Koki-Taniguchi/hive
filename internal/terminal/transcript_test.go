@@ -65,12 +65,12 @@ func TestBackgroundTranscript(t *testing.T) {
 	if n := c.Run(t.Context(), []string{dir}); n != 0 || len(ops) != 8 {
 		t.Fatal(n, ops, logs.String())
 	}
-	for _, msg := range []string{"/threads", "[note] hello", "受理", "実行中 request=running", "claude/little", "会話 1", "partial", "failed", "会話 2（未送信）", "停止を要求", "履歴は保持", "利用枠は未取得"} {
+	for _, msg := range []string{"/threads", "[note] hello", "accepted", "running request=running", "claude/little", "Session 1", "partial", "failed", "Session 2 (no turns yet)", "Stop requested", "history preserved", "quota not fetched"} {
 		if !strings.Contains(out.String(), msg) {
 			t.Fatal(msg, out.String())
 		}
 	}
-	for _, msg := range []string{"/memory on", "未対応", "再開できる会話がありません"} {
+	for _, msg := range []string{"/memory on", "Unknown command", "no conversations to resume"} {
 		if !strings.Contains(logs.String(), msg) {
 			t.Fatal(msg, logs.String())
 		}
@@ -84,7 +84,7 @@ func TestPayloadAndEmptyStates(t *testing.T) {
 	c.render(host.EditNote, host.Response{}, "")
 	c.render(host.Send, host.Response{Outcome: &usecase.Outcome{Replayed: true, Turn: domain.Turn{Omitted: 3, Failure: "error", Reply: agent.Result{Text: "final"}}}}, "partial")
 	c.render(host.Send, host.Response{Outcome: &usecase.Outcome{Turn: domain.Turn{Omitted: 1, Excerpt: true}}}, "")
-	for _, s := range []string{"直前のやりとりの抜粋", "スレッドはありません", "使用量の記録はありません", "更新しました", "確定した応答", "final", "再送", "省略したターン 3", "error"} {
+	for _, s := range []string{"Excerpted prior turns", "No threads", "No usage records yet", "Updated", "Final response", "final", "replay", "Omitted 3 prior turns", "error"} {
 		if !strings.Contains(out.String(), s) {
 			t.Fatal(s, out.String())
 		}
@@ -157,7 +157,7 @@ func TestRenderImportedText(t *testing.T) {
 		{Route: policy.Imported, Key: "two", Reply: agent.Result{Text: "reply"}},
 	}}}, "")
 	got := out.String()
-	if strings.Contains(got, "\x1b") || strings.Count(got, "› ") != 1 || !strings.Contains(got, "200 件取り込み（省略 1 件）") || !strings.Contains(got, "/clear") || !strings.Contains(got, "reply") {
+	if strings.Contains(got, "\x1b") || strings.Count(got, "› ") != 1 || !strings.Contains(got, "Imported 200 turns from codex (1 omitted)") || !strings.Contains(got, "/clear") || !strings.Contains(got, "reply") {
 		t.Fatal(got)
 	}
 }

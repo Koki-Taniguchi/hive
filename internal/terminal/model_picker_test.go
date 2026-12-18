@@ -33,7 +33,7 @@ func TestPickerRendersOneStablePage(t *testing.T) {
 	if err != nil || p != "pi" || m != "provider/02" {
 		t.Fatal(p, m, err)
 	}
-	want := "使用中  pi  Default\n1  Codex    2  Claude Code    3  Antigravity    4  Pi\npi  同梱の候補\n 5  Default  CLI の既定\n 6  provider/01  Model 01\n 7  provider/02  Model 02\n番号またはモデル名（空欄で取消） › "
+	want := "Current  pi  Default\n1  Codex    2  Claude Code    3  Antigravity    4  Pi\npi  bundled\n 5  Default  Provider default\n 6  provider/01  Model 01\n 7  provider/02  Model 02\nNumber or model ID (blank to cancel) › "
 	if out.String() != want {
 		t.Fatalf("menu %q", out.String())
 	}
@@ -56,11 +56,11 @@ func TestPickerChecksPagesAndChoiceBounds(t *testing.T) {
 		v := modelMenu(tc.n)
 		c := Client{Out: &out, Err: &log}
 		p, m, e := c.pickModel(t.Context(), v, "my-model", answers(t, tc.lines...))
-		if p != "pi" || m != tc.want || e != nil || strings.Count(log.String(), "一覧の番号かモデル名を入力してください") != tc.warnings || strings.Count(out.String(), "番号またはモデル名") != tc.pages {
+		if p != "pi" || m != tc.want || e != nil || strings.Count(log.String(), "Enter a valid number or model ID") != tc.warnings || strings.Count(out.String(), "Number or model ID") != tc.pages {
 			t.Fatal(tc, p, m, e, out.String(), log.String())
 		}
 		menu := out.String()
-		if !strings.Contains(menu, "使用中  pi  my-model\n") || strings.Contains(menu, "n 次へ / p 前へ") != (tc.n >= 10) {
+		if !strings.Contains(menu, "Current  pi  my-model\n") || strings.Contains(menu, "n next / p prev") != (tc.n >= 10) {
 			t.Fatal(menu)
 		}
 		if tc.n == 20 && (strings.Count(menu, "14  provider/09") != 2 || strings.Count(menu, "15  provider/10") != 2 || strings.Count(menu, "25  provider/20") != 2) {
@@ -75,7 +75,7 @@ func TestModelCancelAndEndOfInputReturnNoSelection(t *testing.T) {
 		var out, log strings.Builder
 		c := Client{Out: &out, Err: &log}
 		p, m, err := c.pickModel(t.Context(), v, "", script(t, raw))
-		if err != nil || p != "" || m != "" || log.Len() != 0 || strings.Count(out.String(), "番号またはモデル名") != 1 || !strings.Contains(out.String(), "14  provider/09") || strings.Contains(out.String(), "15  provider/10") {
+		if err != nil || p != "" || m != "" || log.Len() != 0 || strings.Count(out.String(), "Number or model ID") != 1 || !strings.Contains(out.String(), "14  provider/09") || strings.Contains(out.String(), "15  provider/10") {
 			t.Fatal(raw, p, m, err, out.String(), log.String())
 		}
 	}

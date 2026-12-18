@@ -90,7 +90,7 @@ func TestEditorCtrlRHistorySearchPopup(t *testing.T) {
 	if err != nil || got != "review auth middleware now" {
 		t.Fatalf("got (%q, %v)", got, err)
 	}
-	if !strings.Contains(out.String(), "履歴検索") || !strings.Contains(out.String(), "一致する候補がありません") {
+	if !strings.Contains(out.String(), "History search") || !strings.Contains(out.String(), "No matching items") {
 		t.Fatalf("missing history search UI: %q", out.String())
 	}
 
@@ -108,7 +108,7 @@ func TestEditorCtrlRHistorySearchPopup(t *testing.T) {
 	if _, err := ed3.Edit(context.Background(), "› "); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out3.String(), "一致する候補がありません") {
+	if !strings.Contains(out3.String(), "No matching items") {
 		t.Fatalf("missing plain empty notice: %q", out3.String())
 	}
 }

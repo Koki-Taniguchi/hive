@@ -46,7 +46,7 @@ func TestComparisonRejectsMixedOrUnrelatedResponses(t *testing.T) {
 		if got.Member != m || got.Outcome != r.Outcome || got.Accepted != r.Accepted || got.Failure != "" {
 			t.Fatal(got)
 		}
-		for msg, want := range map[string]string{"": "実行に失敗しました", "offline": "offline"} {
+		for msg, want := range map[string]string{"": "execution failed", "offline": "offline"} {
 			bad := memberResult(m, true, r, errors.New(msg))
 			if bad.Member != m || bad.Outcome != nil || bad.Accepted != nil || bad.Failure != want {
 				t.Fatal(bad)
@@ -108,7 +108,7 @@ func TestComparisonProgressAndErrorsDoNotCorruptFollowingAnswers(t *testing.T) {
 			if mode == "final" {
 				expected = "[g-2] pi/fast\n回答\n"
 			}
-			if err != nil || code != 1 || out.String() != expected || !strings.HasPrefix(log.String(), "比較 g  基準 base  2件\n[g-1] lost�\n[g-2] completed") {
+			if err != nil || code != 1 || out.String() != expected || !strings.HasPrefix(log.String(), "Compare g  base base  (2 targets)\n[g-1] lost�\n[g-2] completed") {
 				t.Fatal(code, err, out.String(), log.String())
 			}
 		})

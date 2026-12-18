@@ -47,7 +47,7 @@ func TestClearAndResumeDoNotRewriteParent(t *testing.T) {
 	})
 	line := "/status\n/resume\n1\n/status\n/usage --all\n/usage bad\n/clear wrong\n/clear\n/clear\none\n/resume --all\n1\ntwo\n/resume original\n/fork\nthree\n/exit\n"
 	code, out, logs := client(t, api, line, true, "--no-memory")
-	if code != 0 || len(requests) != 3 || len(usage) != 3 || usage[1] != "original" || usage[2] != "" || !strings.Contains(logs, "usage unavailable") || !strings.Contains(logs, "引数は不要") || !strings.Contains(out, "作業先") || strings.Contains(out, "\x1b") {
+	if code != 0 || len(requests) != 3 || len(usage) != 3 || usage[1] != "original" || usage[2] != "" || !strings.Contains(logs, "usage unavailable") || !strings.Contains(logs, "takes no arguments") || !strings.Contains(out, "Workspace") || strings.Contains(out, "\x1b") {
 		t.Fatal(requests, usage, out, logs)
 	}
 	for i, s := range requests {

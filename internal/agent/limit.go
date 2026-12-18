@@ -28,13 +28,13 @@ const (
 func (l *StopLimit) Error() string {
 	switch l.Kind {
 	case RateLimit:
-		return "使用量の上限に達しました（リクエスト制限）"
+		return "usage limit reached (rate limit)"
 	case SpendLimit:
-		return "使用量の上限に達しました（支出上限）"
+		return "usage limit reached (spend limit)"
 	case SessionBudget:
-		return "使用量の上限に達しました（セッション予算）"
+		return "usage limit reached (session budget)"
 	default:
-		return "使用量の上限に達しました"
+		return "usage limit reached"
 	}
 }
 

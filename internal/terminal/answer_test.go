@@ -65,7 +65,7 @@ func TestApprovalConsumesOnlyAnExplicitYes(t *testing.T) {
 				t.Fatal(feedback, len(line), got)
 			}
 			out := b.String()
-			if !strings.Contains(out, "承認要求 run") || !strings.Contains(out, "\"edit\"\n\"path\\nnext\"") || !strings.Contains(out, "今回のみ許可するには yes") || strings.Contains(out, "拒否理由") != feedback {
+			if !strings.Contains(out, "Approval required run") || !strings.Contains(out, "\"edit\"\n\"path\\nnext\"") || !strings.Contains(out, `Type "yes" to allow once`) || strings.Contains(out, "as feedback") != feedback {
 				t.Fatal(out)
 			}
 		}
@@ -122,19 +122,19 @@ func TestQuestionMenuMatchesAcceptedAnswers(t *testing.T) {
 			t.Fatal(mask, got)
 		}
 		out := b.String()
-		for _, marker := range []string{"【質問 run · cli】 scope\nwhere?", "1. \"A\"  first\n  2. \"B\"  second", "空欄で質問全体を辞退", "秘密情報", "回答を確認してください"} {
+		for _, marker := range []string{"[Question run · cli] scope\nwhere?", "1. \"A\"  first\n  2. \"B\"  second", "Leave blank to skip", "Never enter secrets", "Invalid answer"} {
 			if !strings.Contains(out, marker) {
 				t.Fatal(mask, marker, out)
 			}
 		}
-		hint := "番号"
+		hint := "Number"
 		if q.Multiple {
-			hint += "（複数は 1,2 のように指定）"
+			hint += " (comma-separated, e.g. 1,2)"
 		}
 		if q.Freeform {
-			hint += " または =自由記述"
+			hint += " or =custom"
 		}
-		if strings.Count(out, hint+" > ") != 2 || strings.Contains(out, "外部アプリ") != q.ConfirmSend || strings.Contains(out, "Codex に [\"B\"] を送るには yes") != q.ConfirmSend {
+		if strings.Count(out, hint+" > ") != 2 || strings.Contains(out, "external app") != q.ConfirmSend || strings.Contains(out, `Type "yes" to send ["B"] to Codex`) != q.ConfirmSend {
 			t.Fatal(mask, out)
 		}
 	}
@@ -163,7 +163,7 @@ func TestDecliningAQuestionDoesNotReadTheNextPrompt(t *testing.T) {
 		if line == "自由回答" {
 			want = []string{line}
 		}
-		if !slices.Equal(got, want) || !strings.HasSuffix(b.String(), "回答 > ") {
+		if !slices.Equal(got, want) || !strings.HasSuffix(b.String(), "Answer > ") {
 			t.Fatal(line, b.String(), got)
 		}
 	}

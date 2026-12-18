@@ -36,7 +36,7 @@ func TestLiveMemoryAcrossProcesses(t *testing.T) {
 	invoke(t, 1, "memory", "auto", "--global", "on")
 	invoke(t, 1, "memory", "auto", "maybe")
 	invoke(t, 0, "memory", "auto", "--project", w.dir, "on")
-	if log := invoke(t, 0, "memory", "list", "--project", w.dir); !strings.Contains(log, "自動更新") {
+	if log := invoke(t, 0, "memory", "list", "--project", w.dir); !strings.Contains(log, "Auto-memory") {
 		t.Fatal(log)
 	}
 	dir := os.Getenv("HIVE_HOME")

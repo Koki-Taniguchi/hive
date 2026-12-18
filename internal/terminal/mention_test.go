@@ -47,30 +47,30 @@ func TestMentionPreviewAndRenumber(t *testing.T) {
 		}
 		return out.String()
 	}
-	if s := run("some file#L2-L4 -- 確認"); s != "添付 1  some file#L2-L4 -- 確認\n" {
+	if s := run("some file#L2-L4 -- 確認"); s != "Attached #1  some file#L2-L4 -- 確認\n" {
 		t.Fatal(s)
 	}
-	if s := run("dir"); s != "添付 2  dir（フォルダのパスのみ）\n" {
+	if s := run("dir"); s != "Attached #2  dir (directory path only)\n" {
 		t.Fatal(s)
 	}
 	run("lines")
-	want := fmt.Sprintf("1  some file#L2-L4 -- 確認\n2  dir（フォルダのパスのみ）\n3  lines\n次の送信に添付 3件  %d / 64000 バイト\n%s\n", len(d.files.Content()), fileHelp)
-	if s := run(""); s != want || d.choice() != "codex +添付3" {
+	want := fmt.Sprintf("1  some file#L2-L4 -- 確認\n2  dir (directory path only)\n3  lines\nAttachments: 3  (%d / 64000 bytes)\n%s\n", len(d.files.Content()), fileHelp)
+	if s := run(""); s != want || d.choice() != "codex +files:3" {
 		t.Fatal(s, d.choice())
 	}
 	if s := run("--show 1"); s != "1  some file#L2-L4 -- 確認\nselected /project/some file#L2-L4��\n" {
 		t.Fatal(s)
 	}
-	if s := run("--remove 1"); s != "添付 1 を外しました\n" || d.files.Len() != 2 {
+	if s := run("--remove 1"); s != "Removed attachment #1\n" || d.files.Len() != 2 {
 		t.Fatal(s)
 	}
-	if s := run("--show 1"); s != "1  dir（フォルダのパスのみ）\n" {
+	if s := run("--show 1"); s != "1  dir (directory path only)\n" {
 		t.Fatal(s)
 	}
 	if s := run("--show 2"); s != "2  lines\nfirst\nsecond\n" {
 		t.Fatal(s)
 	}
-	if s := run("--clear"); s != "添付をすべて外しました\n" || !d.files.Empty() || d.choice() != "codex" {
+	if s := run("--clear"); s != "Cleared all attachments\n" || !d.files.Empty() || d.choice() != "codex" {
 		t.Fatal(s, d)
 	}
 }
@@ -208,12 +208,12 @@ func TestMentionSendRetriesAndDiscard(t *testing.T) {
 		}
 		return answerFor(q, domain.Turn{Status: domain.Completed, Files: s.Files.References(), At: policy.Anchor{Project: testProject, Target: policy.Target{Provider: "codex"}}}), nil
 	})
-	if code := c.Run(t.Context(), nil); code != 0 || requests != 3 || strings.Count(out.String(), "+添付1") != 2 || !strings.Contains(log.String(), "hive: read error\n") || !strings.Contains(log.String(), domain.ErrBusy.Error()) {
+	if code := c.Run(t.Context(), nil); code != 0 || requests != 3 || strings.Count(out.String(), "+files:1") != 2 || !strings.Contains(log.String(), "hive: read error\n") || !strings.Contains(log.String(), domain.ErrBusy.Error()) {
 		t.Fatal(code, requests, out.String(), log.String())
 	}
 	out.Reset()
 	c.renderTimeline(host.Show, &usecase.Timeline{Thread: domain.Thread{ID: "a"}, Turns: []domain.Turn{{Prompt: "hello", Files: seen.References()}}}, nil)
-	if !strings.Contains(out.String(), "↳ 添付 @claude -- @pi review") || strings.Contains(out.String(), "selected /project") {
+	if !strings.Contains(out.String(), "↳ file @claude -- @pi review") || strings.Contains(out.String(), "selected /project") {
 		t.Fatal(out.String())
 	}
 }

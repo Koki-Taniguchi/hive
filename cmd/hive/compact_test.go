@@ -14,7 +14,7 @@ func TestCompactInNewProcesses(t *testing.T) {
 	if raw := w.run(t, "", 0, "thread", "compact", "--json", "root"); strings.TrimSpace(raw) != `{"compacted":3}` {
 		t.Fatal(raw)
 	}
-	if raw := w.run(t, "", 0, "thread", "status", "root"); !strings.Contains(raw, "履歴の圧縮位置") {
+	if raw := w.run(t, "", 0, "thread", "status", "root"); !strings.Contains(raw, "Compacted through") {
 		t.Fatal(raw)
 	}
 	if raw := w.run(t, "", 0, "-c", "-p", "check-compact"); raw != "echo check-compact\n" {

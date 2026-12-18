@@ -54,13 +54,13 @@ func (c Client) selectThread(ctx context.Context, l launch, in lineReader) (doma
 	}
 	rows := choices(v.Threads, l)
 	if len(rows) == 0 {
-		return domain.Thread{}, errors.New("再開できる会話がありません。別のプロジェクトを含めるには resume --all を使えます")
+		return domain.Thread{}, errors.New("no conversations to resume (use resume --all to include other projects)")
 	}
 	if l.last || l.selector != "" && len(rows) == 1 {
 		return rows[0], nil
 	}
 	if !c.Interactive || l.print {
-		return domain.Thread{}, errors.New("再開する会話の ID を指定してください")
+		return domain.Thread{}, errors.New("specify a conversation ID to resume")
 	}
 	return c.pickThread(ctx, rows, in)
 }
@@ -74,12 +74,12 @@ func (c Client) pickThread(ctx context.Context, rows []domain.Thread, in lineRea
 			state = " plan"
 		}
 		if t.Active != "" {
-			state += " 実行中"
+			state += " running"
 		}
 		label := fmt.Sprintf("%s  %s%s  %s  [%s]  %s", t.Updated.Local().Format("01-02 15:04"), target(t.Target), state, field(t.Title), field(t.ID), field(t.Dir()))
 		items[i] = pickerItem{label: label, search: strings.ToLower(label)}
 	}
-	if idx, handled, err := c.pickInteractive(ctx, in, "再開する会話を選択", items); handled {
+	if idx, handled, err := c.pickInteractive(ctx, in, "Resume conversation", items); handled {
 		if err != nil || idx < 0 {
 			return domain.Thread{}, err
 		}
@@ -92,7 +92,7 @@ func (c Client) pickThread(ctx context.Context, rows []domain.Thread, in lineRea
 		for i := start; i < end; i++ {
 			fmt.Fprintf(c.Out, "%2d  %s\n", i+1, items[i].label)
 		}
-		fmt.Fprint(c.Out, "番号または ID で再開  n 次へ / p 前へ / 空欄で取消 › ")
+		fmt.Fprint(c.Out, "Number or ID to resume  n next / p prev / blank to cancel › ")
 		answer, err := in.ReadLine(ctx)
 		if errors.Is(err, io.EOF) {
 			return domain.Thread{}, nil
@@ -124,6 +124,6 @@ func (c Client) pickThread(ctx context.Context, rows []domain.Thread, in lineRea
 				return t, nil
 			}
 		}
-		fmt.Fprintln(c.Err, "一覧の番号か ID を入力してください")
+		fmt.Fprintln(c.Err, "Enter a valid number or thread ID")
 	}
 }

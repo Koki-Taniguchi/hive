@@ -37,7 +37,7 @@ func (c Client) routeMessage(ctx context.Context, d dialogue, text string, detac
 				case v.CanSteer:
 					q.Op, q.Key = host.Steer, run
 				default:
-					return host.Request{}, errors.New("この実行には追加指示を送れません。/queue add 本文 で次のターンに登録できます")
+					return host.Request{}, errors.New("this run cannot be steered; use /queue add <message> to queue for the next turn")
 				}
 			}
 		}
@@ -59,7 +59,7 @@ func (c Client) checkedStatus(ctx context.Context, id string) (*usecase.ThreadSt
 func (c Client) checkPlanSteer(ctx context.Context, q host.Request) error {
 	v, err := c.checkedStatus(ctx, q.Submit.Thread)
 	if err != nil || !v.Thread.Plan || v.Thread.Active != q.Key {
-		return errors.New("通常の実行には計画の追加指示を送れません。/queue add 本文 をお使いください")
+		return errors.New("cannot steer a normal run with plan mode; use /queue add <message>")
 	}
 	return nil
 }
@@ -79,7 +79,7 @@ func (d *dialogue) prepareSubmission(q *host.Request, opts submissionOptions) er
 			if !d.access.dangerous {
 				d.access.next = policy.Default
 			}
-			return errors.New("今回の権限指定を解除しました。キューや追加指示には適用できません")
+			return errors.New("cleared one-off permission override (cannot apply to queued or steered turns)")
 		}
 		if !d.files.Empty() {
 			return usecase.ErrAttachmentDelivery

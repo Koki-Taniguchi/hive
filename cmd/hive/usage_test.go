@@ -62,7 +62,7 @@ func TestRefreshAllDoesNotCreateConversations(t *testing.T) {
 		}
 	}
 	raw := w.run(t, "", 0, "usage", "--refresh", "--all")
-	for _, want := range []string{"通常利用不可", "リセットクレジット 0", "残り 40.0%", "codex/5h", "上限到達", "今回の応答に利用枠の値はありません", "未対応"} {
+	for _, want := range []string{"unavailable", "reset credits 0", "left 40.0%", "codex/5h", "limit reached", "no quota data in response", "does not support"} {
 		if !strings.Contains(raw, want) {
 			t.Fatal(want, raw)
 		}

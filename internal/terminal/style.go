@@ -78,16 +78,17 @@ func (s style) state(text string) string {
 
 // tone picks the color state gives text, so a "●" can share it.
 func (s style) tone(text string) func(string) string {
+	low := strings.ToLower(text)
 	switch {
-	case strings.Contains(text, "失敗"), strings.Contains(text, "拒否"), strings.Contains(text, "上限"), strings.HasPrefix(text, "failed"):
+	case strings.Contains(low, "failed"), strings.Contains(low, "declined"), strings.Contains(low, "denied"), strings.Contains(low, "limit"):
 		return s.red
-	case strings.Contains(text, "承認待ち"), strings.Contains(text, "回答待ち"), strings.Contains(text, "中断"), strings.Contains(text, "不明"), strings.HasPrefix(text, "interrupted"):
+	case strings.Contains(low, "approval"), strings.Contains(low, "waiting"), strings.Contains(low, "interrupted"), strings.Contains(low, "unknown"), strings.Contains(low, "paused"):
 		return s.yellow
-	case strings.Contains(text, "実行中"), strings.HasPrefix(text, "running"):
+	case strings.Contains(low, "running"), strings.Contains(low, "started"):
 		return s.cyan
-	case strings.Contains(text, "完了"), strings.HasPrefix(text, "completed"):
+	case strings.Contains(low, "done"), strings.Contains(low, "completed"):
 		return s.green
-	case text == "待機":
+	case low == "idle":
 		return s.dim
 	default:
 		return func(text string) string { return text }
@@ -163,7 +164,7 @@ func (s style) prompt(label, choice string) string {
 func (s style) banner(dir, choice string, width int) string {
 	d := field(dir)
 	if !s.on {
-		return fmt.Sprintf("hive  %s  /help で操作一覧\n", d)
+		return fmt.Sprintf("hive  %s  (/help for commands)\n", d)
 	}
 	target := func(text string) string {
 		prov, rest, ok := strings.Cut(text, " ")
@@ -181,7 +182,7 @@ func (s style) banner(dir, choice string, width int) string {
 		{"  " + field(choice), target},
 		{"  " + d, s.bold},
 		{"", s.dim},
-		{"  /help で操作一覧 · @ で委任/ファイル", s.dim},
+		{"  /help for commands · @ to mention or delegate", s.dim},
 	}
 	inner := 0
 	for _, r := range rows {

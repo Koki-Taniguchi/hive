@@ -16,7 +16,7 @@ func (c Client) settings(warn bool) domain.Settings {
 	cfg, err := c.Settings()
 	if err != nil || cfg.Validate() != nil {
 		if warn {
-			fmt.Fprintln(c.Err, "userdata/settings.json を読み込めません。設定と権限を確認してください。")
+			fmt.Fprintln(c.Err, "Could not load userdata/settings.json; check file format and permissions.")
 		}
 		return domain.Settings{}
 	}
@@ -43,26 +43,26 @@ func (c Client) settingsStatus(dir, provider string, budget int, scratch bool) {
 	cfg := c.settings(true)
 	v := cfg.Choose(dir, provider)
 	if v.Disabled {
-		fmt.Fprintf(c.Out, "このプロジェクトでは %s への送信が無効です\n", field(v.Provider))
+		fmt.Fprintf(c.Out, "Provider %s is disabled for this project\n", field(v.Provider))
 	}
-	origin := "組み込み"
+	origin := "built-in"
 	if budget != 0 {
-		origin = "起動引数"
+		origin = "flag"
 	} else {
 		budget = v.HistoryBudget
 		if cfg.Projects[dir].HistoryBudget != 0 {
-			origin = "プロジェクト設定"
+			origin = "project settings"
 		} else if budget != 0 {
-			origin = "全体設定"
+			origin = "user defaults"
 		}
 	}
 	limit, _ := domain.HistoryBudget(budget)
-	fmt.Fprintf(c.Out, "履歴の上限  %d バイト（%s）\n", limit, origin)
+	fmt.Fprintf(c.Out, "History budget  %d bytes (%s)\n", limit, origin)
 	user, project := cfg.Instructions(dir)
 	if user != "" {
-		fmt.Fprintln(c.Out, "共通指示  全体設定")
+		fmt.Fprintln(c.Out, "Instructions    user defaults")
 	}
 	if project != "" {
-		fmt.Fprintln(c.Out, "共通指示  プロジェクト設定")
+		fmt.Fprintln(c.Out, "Instructions    project settings")
 	}
 }

@@ -29,7 +29,7 @@ func usageRequest(args []string, id string, interactive bool, current string) (h
 	}
 	if q.Refresh || q.Provider != "" {
 		if f.NArg() != 0 || q.Period != "" {
-			return q, machine, errors.New("利用枠を取得するときは ID や期間を指定できません")
+			return q, machine, errors.New("cannot specify thread ID or --since with --refresh")
 		}
 		q.Thread = ""
 		if q.Provider == "" && !all {
@@ -52,36 +52,36 @@ func usageRequest(args []string, id string, interactive bool, current string) (h
 }
 
 func renderReport(w io.Writer, v meter.Report) {
-	fmt.Fprintf(w, "%s  %s 〜 %s\n", field(v.Period), v.From.Local().Format(time.RFC3339), v.Until.Local().Format(time.RFC3339))
+	fmt.Fprintf(w, "%s  %s .. %s\n", field(v.Period), v.From.Local().Format(time.RFC3339), v.Until.Local().Format(time.RFC3339))
 	if len(v.Rows) == 0 {
-		fmt.Fprintln(w, "この期間の使用量の記録はありません")
+		fmt.Fprintln(w, "No usage records in this period")
 		return
 	}
 	var priced bool
 	for _, g := range v.Rows {
 		model := g.Model
 		if model == "" {
-			model = "既定"
+			model = "default"
 		}
 		tokens := "?"
 		if g.Measured > 0 {
 			tokens = number(&g.Tokens)
 		}
-		fmt.Fprintf(w, "%s/%s  [%s]  %s tokens  計測 %d/%dターン\n", field(g.Provider), field(model), field(g.Profile[:min(len(g.Profile), 8)]), tokens, g.Measured, g.Turns)
+		fmt.Fprintf(w, "%s/%s  [%s]  %s tokens  measured %d/%d turns\n", field(g.Provider), field(model), field(g.Profile[:min(len(g.Profile), 8)]), tokens, g.Measured, g.Turns)
 		if g.Detailed > 0 {
 			x := g.Breakdown
-			fmt.Fprintf(w, "  内訳 %d件  通常入力 %d  出力 %d  キャッシュ読込 %d  書込 %d", g.Detailed, x.Input, x.Output, x.Read, x.Write)
+			fmt.Fprintf(w, "  breakdown %d  in %d  out %d  cache-read %d  cache-write %d", g.Detailed, x.Input, x.Output, x.Read, x.Write)
 			if g.CachePercent != nil {
-				fmt.Fprintf(w, "  ヒット率 %.1f%%", *g.CachePercent)
+				fmt.Fprintf(w, "  hit %.1f%%", *g.CachePercent)
 			}
 			fmt.Fprintln(w)
 		}
 		if g.APIUSD != nil {
-			fmt.Fprintf(w, "  API 換算 $%.6f\n", *g.APIUSD)
+			fmt.Fprintf(w, "  est. API $%.6f\n", *g.APIUSD)
 			priced = true
 		}
 	}
 	if priced {
-		fmt.Fprintln(w, "API 換算は設定した単価による目安です。契約の請求額とは異なります。")
+		fmt.Fprintln(w, "Estimated API cost is based on configured prices and may differ from your plan billing.")
 	}
 }

@@ -15,51 +15,51 @@ type commandDoc struct {
 }
 
 var popupCommands = []commandDoc{
-	{"/model", "CLI とモデルを選択", true},
-	{"/effort", "推論 Effort (low/medium/high/xhigh/max) を選択", true},
-	{"/orch", "ロール別自動ルーティング＆自律委任を切替", true},
-	{"/team", "ロールごとのモデル・effort 編成を表示・変更", true},
-	{"/resume", "会話を一覧から再開", true},
-	{"/status", "実行状況・作業先・利用枠を表示", true},
-	{"/usage", "トークン使用量と利用枠を確認", true},
-	{"/diff", "作業先の差分を表示", true},
-	{"/mention", "ファイルや行範囲を次の依頼に添付", false},
-	{"/permissions", "権限モードを選択・変更", true},
-	{"/auto", "Auto モード（自動審査）を有効化", true},
-	{"/dangerous", "DANGEROUS モード（確認なし継続）を切替", true},
-	{"/plan", "計画モードに切替 / 計画を依頼", false},
-	{"/memory", "プロジェクトメモを表示・編集", true},
-	{"/global-memory", "全体メモを表示・編集", true},
-	{"/draft", "下書きと添付を退避・復元", true},
-	{"/compact", "これまでの会話を短く引き継ぐ", true},
-	{"/clear", "画面を消して新しい会話を開始", true},
-	{"/new", "新しい会話を開始", true},
-	{"/worktree", "専用ブランチ・worktree で開始", false},
-	{"/scratch", "一時的な作業先で開始", true},
-	{"/fork", "現在の会話から分岐", false},
-	{"/rewind", "指定した実行IDまで巻き戻す", false},
-	{"/history", "スレッドのすべての履歴を表示", true},
-	{"/context", "現在の会話履歴を表示", true},
-	{"/threads", "スレッド一覧を表示", true},
-	{"/search", "会話と本文を検索", false},
-	{"/git", "Git の状態を表示", true},
-	{"/queue", "待機列を表示・編集", true},
-	{"/steer", "実行中のターンに追加指示を送信", false},
-	{"/busy", "実行中の通常入力の扱いを選択", false},
-	{"/bg", "バックグラウンドで送信", false},
-	{"/follow", "実行中の応答をライブ表示", true},
-	{"/stop", "実行中の依頼を停止", true},
-	{"/rename", "会話のタイトルを変更", false},
-	{"/retitle", "最初の依頼からタイトルを再生成", true},
-	{"/pin", "一覧の先頭に固定", true},
-	{"/unpin", "固定を解除", true},
-	{"/settle", "済んだ会話として整理", true},
-	{"/snooze", "指定期間またはリセットまで隠す", false},
-	{"/archive", "一覧と検索から外す", true},
-	{"/restore", "整理・スヌーズ・アーカイブから戻す", true},
-	{"/undo-state", "直前の状態変更を5秒以内に取消", true},
-	{"/help", "操作一覧を表示", true},
-	{"/exit", "hive を終了", true},
+	{"/model", "Select CLI and model", true},
+	{"/effort", "Set reasoning effort (low/medium/high/xhigh/max)", true},
+	{"/orch", "Toggle role-based auto routing & delegation", true},
+	{"/team", "View or edit specialist role roster", true},
+	{"/resume", "Resume a saved conversation", true},
+	{"/status", "Show active run, workspace, and quota", true},
+	{"/usage", "Show token usage and rate limits", true},
+	{"/diff", "Show workspace diff", true},
+	{"/mention", "Attach file or line range to next prompt", false},
+	{"/permissions", "View or change permission mode", true},
+	{"/auto", "Enable auto-review permission mode", true},
+	{"/dangerous", "Toggle DANGEROUS mode (skip all prompts)", true},
+	{"/plan", "Switch to plan mode / request a plan", false},
+	{"/memory", "View or edit project memory notes", true},
+	{"/global-memory", "View or edit global memory notes", true},
+	{"/draft", "Stash or restore draft prompts & attachments", true},
+	{"/compact", "Compact prior conversation turns", true},
+	{"/clear", "Clear screen and start a fresh session", true},
+	{"/new", "Start a new conversation", true},
+	{"/worktree", "Start in a dedicated git worktree", false},
+	{"/scratch", "Start in a temporary scratch workspace", true},
+	{"/fork", "Fork from current conversation", false},
+	{"/rewind", "Rewind thread to a specific run ID", false},
+	{"/history", "Show full thread history", true},
+	{"/context", "Show active conversation context", true},
+	{"/threads", "List threads", true},
+	{"/search", "Search threads and messages", false},
+	{"/git", "Show git status", true},
+	{"/queue", "View or edit pending turn queue", true},
+	{"/steer", "Send steering guidance to active turn", false},
+	{"/busy", "Set behavior for input while busy", false},
+	{"/bg", "Send prompt in background", false},
+	{"/follow", "Follow an active turn live", true},
+	{"/stop", "Stop the active turn", true},
+	{"/rename", "Rename current thread", false},
+	{"/retitle", "Regenerate thread title from first prompt", true},
+	{"/pin", "Pin thread to top of list", true},
+	{"/unpin", "Unpin thread", true},
+	{"/settle", "Mark thread as settled", true},
+	{"/snooze", "Snooze thread until duration or reset", false},
+	{"/archive", "Archive thread", true},
+	{"/restore", "Restore thread to active list", true},
+	{"/undo-state", "Undo last state change within 5s", true},
+	{"/help", "Show command help", true},
+	{"/exit", "Quit hive", true},
 }
 
 type mentionDoc struct {
@@ -68,13 +68,13 @@ type mentionDoc struct {
 }
 
 var popupDelegates = []mentionDoc{
-	{"@codex", "Codex に委任"},
-	{"@claude", "Claude Code に委任"},
-	{"@agy", "Antigravity に委任"},
-	{"@pi", "Pi に委任"},
-	{"@opus", "Claude Opus に委任"},
-	{"@sonnet", "Claude Sonnet に委任"},
-	{"@haiku", "Claude Haiku に委任"},
+	{"@codex", "Delegate to Codex"},
+	{"@claude", "Delegate to Claude Code"},
+	{"@agy", "Delegate to Antigravity"},
+	{"@pi", "Delegate to Pi"},
+	{"@opus", "Delegate to Claude Opus"},
+	{"@sonnet", "Delegate to Claude Sonnet"},
+	{"@haiku", "Delegate to Claude Haiku"},
 }
 
 func (c Client) popup(d dialogue, prefix string, cachedFiles func(dir string) []string) lineinput.Popup {
@@ -124,7 +124,7 @@ func (c Client) popup(d dialogue, prefix string, cachedFiles func(dir string) []
 		if len(items) == 1 && items[0].Label == q {
 			return lineinput.Popup{}
 		}
-		return lineinput.Popup{Title: "コマンド", Start: 0, Items: items}
+		return lineinput.Popup{Title: "Commands", Start: 0, Items: items}
 	}
 
 	// 2. /mention file fuzzy search popup.
@@ -143,7 +143,7 @@ func (c Client) popup(d dialogue, prefix string, cachedFiles func(dir string) []
 					Submit:      true,
 				}
 			}
-			return lineinput.Popup{Title: "ファイル添付 (/mention)", Start: start, Items: items}
+			return lineinput.Popup{Title: "Attach file (/mention)", Start: start, Items: items}
 		}
 	}
 
@@ -170,12 +170,12 @@ func (c Client) popup(d dialogue, prefix string, cachedFiles func(dir string) []
 			for _, p := range filterWorkspaceFiles(files, query, 12) {
 				items = append(items, lineinput.PopupItem{
 					Label:       "@" + p,
-					Description: "ファイル参照",
+					Description: "file",
 					Insert:      p + " ",
 				})
 			}
 		}
-		return lineinput.Popup{Title: "@ 委任 / ファイル参照", Start: wordStart, Items: items}
+		return lineinput.Popup{Title: "@ Agents / Files", Start: wordStart, Items: items}
 	}
 	return lineinput.Popup{}
 }

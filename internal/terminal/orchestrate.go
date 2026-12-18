@@ -53,7 +53,7 @@ func (c Client) pickMember(ctx context.Context, role domain.RoleSpec, dir string
 		if i == 0 {
 			return m, ""
 		}
-		return m, fmt.Sprintf("%s を回避してフォールバック", field(role.Primary.Provider))
+		return m, fmt.Sprintf("fallback from %s", field(role.Primary.Provider))
 	}
 	return role.Primary, ""
 }
@@ -166,7 +166,7 @@ func (c Client) sendWithFallback(ctx context.Context, d *dialogue, orch *orchest
 		if base.Submit.Delegate && !d.access.plan {
 			base.Submit.DelegateTargets, base.Submit.TeamGuide = domain.DelegationRoster(orch.roles, d.provider, d.model)
 		}
-		fmt.Fprintln(c.Err, st.yellow(fmt.Sprintf("↻ %s が利用不可/上限のため %s へフォールバックします", field(prev), m.String())))
+		fmt.Fprintln(c.Err, st.yellow(fmt.Sprintf("↻ %s unavailable/limited, falling back to %s", field(prev), m.String())))
 		opts.key = newID()
 		r, err = attempt()
 		if !shouldFallback(r, err) || ctx.Err() != nil {
@@ -180,10 +180,10 @@ func parseMemberSpec(spec string, effortArg string) (domain.MemberSpec, error) {
 	p, m, hasModel := strings.Cut(spec, "/")
 	p = policy.CanonicalProvider(p)
 	if !knownProvider(p) {
-		return domain.MemberSpec{}, fmt.Errorf("CLI %q は未対応です（codex / claude / agy / pi）", p)
+		return domain.MemberSpec{}, fmt.Errorf("unknown provider %q (use codex / claude / agy / pi)", p)
 	}
 	if hasModel && (m == "" || !models.ValidID(m)) {
-		return domain.MemberSpec{}, fmt.Errorf("モデル名 %q が無効です", m)
+		return domain.MemberSpec{}, fmt.Errorf("invalid model ID %q", m)
 	}
 	if m == models.Default {
 		m = ""
@@ -198,20 +198,20 @@ func parseMemberSpec(spec string, effortArg string) (domain.MemberSpec, error) {
 func (c Client) handleEffort(d *dialogue, arg string, ctx context.Context, in lineReader) {
 	st := c.style()
 	if arg == "" {
-		choices := []overlayChoice{{label: "default", desc: "CLI の既定値"}}
+		choices := []overlayChoice{{label: "default", desc: "Provider default"}}
 		for _, e := range policy.Efforts() {
 			desc := map[policy.Effort]string{
-				policy.EffortLow:    "高速・低消費（Web検索・軽量タスク向け）",
-				policy.EffortMedium: "標準バランス",
-				policy.EffortHigh:   "深い推論（コーディング向け）",
-				policy.EffortXHigh:  "最高難度の設計・レビュー向け",
-				policy.EffortMax:    "最大推論（対応 CLI は max、Codex/Agy は xhigh）",
+				policy.EffortLow:    "Fast, low cost (search & quick tasks)",
+				policy.EffortMedium: "Balanced default",
+				policy.EffortHigh:   "Deep reasoning (coding)",
+				policy.EffortXHigh:  "Maximum rigor (design & review)",
+				policy.EffortMax:    "Max effort (max where supported, xhigh on Codex/Agy)",
 			}[e]
 			choices = append(choices, overlayChoice{label: string(e), desc: desc})
 		}
-		idx, handled := c.chooseOverlay(ctx, c.Out, in, fmt.Sprintf("推論 Effort を選択（現在: %s）", d.effort.Name()), choices)
+		idx, handled := c.chooseOverlay(ctx, c.Out, in, fmt.Sprintf("Select reasoning effort (current: %s)", d.effort.Name()), choices)
 		if !handled {
-			fmt.Fprintf(c.Out, "現在の effort  %s\n/effort default | low | medium | high | xhigh | max\n", field(d.effort.Name()))
+			fmt.Fprintf(c.Out, "Current effort  %s\n/effort default | low | medium | high | xhigh | max\n", field(d.effort.Name()))
 			return
 		}
 		if idx < 0 {
@@ -221,7 +221,7 @@ func (c Client) handleEffort(d *dialogue, arg string, ctx context.Context, in li
 	}
 	if arg == "default" {
 		d.effort = policy.EffortNone
-		fmt.Fprintln(c.Out, st.green("effort を CLI の既定（default）に戻しました"))
+		fmt.Fprintln(c.Out, st.green("Reset effort to provider default"))
 		return
 	}
 	eff := policy.Effort(arg)
@@ -230,7 +230,7 @@ func (c Client) handleEffort(d *dialogue, arg string, ctx context.Context, in li
 		return
 	}
 	d.effort = eff
-	fmt.Fprintln(c.Out, st.green("effort を "+string(eff)+" に設定しました"))
+	fmt.Fprintln(c.Out, st.green("Set effort to "+string(eff)))
 }
 
 func (c Client) handleOrch(orch *orchestratorState, d *dialogue, arg string) {
@@ -251,10 +251,10 @@ func (c Client) handleOrch(orch *orchestratorState, d *dialogue, arg string) {
 			orch.roles = c.settings(false).Team(d.dir)
 			orch.loaded = true
 		}
-		fmt.Fprintln(c.Out, st.green("✦ オーケストレーションモードを有効にしました（タスクに応じて最適モデル＋effort を自動選択し、自律委任を許可します）"))
+		fmt.Fprintln(c.Out, st.green("✦ Orchestration enabled (auto-routing by role + autonomous delegation)"))
 		return
 	}
-	fmt.Fprintln(c.Out, st.dim("オーケストレーションモードをオフにしました（現在のモデル "+d.provider+" を固定使用）"))
+	fmt.Fprintln(c.Out, st.dim("Orchestration disabled (pinned to "+d.provider+")"))
 }
 
 func (c Client) handleTeam(ctx context.Context, orch *orchestratorState, d *dialogue, arg string) {
@@ -274,7 +274,7 @@ func (c Client) handleTeam(ctx context.Context, orch *orchestratorState, d *dial
 		if orch.enabled {
 			state = "ON"
 		}
-		fmt.Fprintf(c.Out, "%s  オーケストレーション %s\n", st.boldCyan("✦ チーム編成"), st.cyan(state))
+		fmt.Fprintf(c.Out, "%s  orchestration %s\n", st.boldCyan("✦ Team Roster"), st.cyan(state))
 		for _, r := range orch.roles {
 			var fbs []string
 			for _, fb := range r.Fallback {
@@ -286,7 +286,7 @@ func (c Client) handleTeam(ctx context.Context, orch *orchestratorState, d *dial
 			}
 			fmt.Fprintf(c.Out, "  %-13s %s  %s%s\n", st.bold(r.ID), st.provider(r.Primary.String()), st.dim(r.Label), fbText)
 		}
-		fmt.Fprintln(c.Out, st.dim("/orch on で自動ルーティング＆自律委任  /team set coding claude/opus xhigh で永続変更  /team use writer で即切替"))
+		fmt.Fprintln(c.Out, st.dim("/orch on to auto-route  ·  /team set coding claude/opus xhigh to save  ·  /team use writer to switch"))
 	case "set":
 		fields := strings.Fields(rest)
 		if len(fields) < 2 || len(fields) > 3 {
@@ -303,41 +303,41 @@ func (c Client) handleTeam(ctx context.Context, orch *orchestratorState, d *dial
 			return
 		}
 		if !orch.setRole(fields[0], spec) {
-			fmt.Fprintf(c.Err, "ロール %q が見つかりません。/team で一覧を確認できます\n", field(fields[0]))
+			fmt.Fprintf(c.Err, "Unknown role %q. Run /team to list roles\n", field(fields[0]))
 			return
 		}
 		saved := ""
 		if c.SaveRole != nil {
 			if err := c.SaveRole(ctx, fields[0], &spec); err != nil {
-				fmt.Fprintln(c.Err, st.yellow("設定ファイルの保存に失敗しました: "+Safe(err.Error())))
+				fmt.Fprintln(c.Err, st.yellow("Failed to save settings: "+Safe(err.Error())))
 			} else {
-				saved = " " + st.dim("(保存済)")
+				saved = " " + st.dim("(saved)")
 			}
 		}
-		fmt.Fprintf(c.Out, "%s の担当を %s に更新しました%s\n", st.bold(fields[0]), st.provider(spec.String()), saved)
+		fmt.Fprintf(c.Out, "Updated %s → %s%s\n", st.bold(fields[0]), st.provider(spec.String()), saved)
 	case "use":
 		role, ok := domain.RoleByID(orch.roles, rest)
 		if !ok {
-			fmt.Fprintf(c.Err, "ロール %q が見つかりません。/team で一覧を確認できます\n", field(rest))
+			fmt.Fprintf(c.Err, "Unknown role %q. Run /team to list roles\n", field(rest))
 			return
 		}
 		d.provider = policy.CanonicalProvider(role.Primary.Provider)
 		d.model = role.Primary.Model
 		d.effort = role.Primary.Effort
 		orch.lastRole = role.ID
-		fmt.Fprintf(c.Out, "送信先を %s (%s) に切り替えました\n", st.provider(role.Primary.String()), role.ID)
+		fmt.Fprintf(c.Out, "Switched target to %s (%s)\n", st.provider(role.Primary.String()), role.ID)
 	case "reset":
 		if rest != "" {
-			fmt.Fprintln(c.Err, "/team reset に引数は不要です")
+			fmt.Fprintln(c.Err, "/team reset takes no arguments")
 			return
 		}
 		orch.roles = domain.DefaultTeam()
 		if c.SaveRole != nil {
 			if err := c.SaveRole(ctx, "", nil); err != nil {
-				fmt.Fprintln(c.Err, st.yellow("設定ファイルのリセットに失敗しました: "+Safe(err.Error())))
+				fmt.Fprintln(c.Err, st.yellow("Failed to reset settings: "+Safe(err.Error())))
 			}
 		}
-		fmt.Fprintln(c.Out, st.green("チーム編成を既定値に戻しました"))
+		fmt.Fprintln(c.Out, st.green("Reset team roster to defaults"))
 	default:
 		fmt.Fprintln(c.Err, "/team [list | set <role> <provider[/model]> [effort] | use <role> | reset]")
 	}

@@ -20,7 +20,7 @@ func TestBundledChoices(t *testing.T) {
 		"pi":      {{"deepseek/deepseek-chat", "DeepSeek (Self-host)"}, {"anthropic/claude-sonnet-4-6", "Claude Sonnet 4.6"}, {"openai/gpt-5.4", "GPT-5.4"}},
 		"unknown": nil,
 	} {
-		want := append([]Option{{"Default", "CLI の既定"}}, choices...)
+		want := append([]Option{{"Default", "Provider default"}}, choices...)
 		got := Build(provider, Snapshot{}, nil)
 		if got.Provider != provider || got.Source != "bundled" || !got.At.IsZero() || !slices.Equal(got.Options, want) {
 			t.Error(provider, got)
@@ -76,7 +76,7 @@ func TestConfiguredNamesPreserveIDsAndDoNotChangeSource(t *testing.T) {
 	labels := map[string]string{"z": "Z", "one": "custom", "a": "A"}
 	input := []Option{{"two", "Two"}, {"one", "One"}}
 	got := Build("claude", Snapshot{at, input}, labels)
-	want := []Option{{"Default", "CLI の既定"}, {"two", "Two"}, {"one", "custom"}, {"a", "A"}, {"z", "Z"}}
+	want := []Option{{"Default", "Provider default"}, {"two", "Two"}, {"one", "custom"}, {"a", "A"}, {"z", "Z"}}
 	if got.Source != "cache" || got.At != at || got.Provider != "claude" || got.Refresh != "" || !slices.Equal(got.Options, want) {
 		t.Fatal(got)
 	}
@@ -88,7 +88,7 @@ func TestConfiguredNamesPreserveIDsAndDoNotChangeSource(t *testing.T) {
 
 func TestEveryIDOccursOnceRegardlessOfOverrideOrderProperty(t *testing.T) {
 	prop := func(ids, custom []uint8) bool {
-		labels, want := map[string]string{}, map[string]string{"Default": "CLI の既定", "base": "Base"}
+		labels, want := map[string]string{}, map[string]string{"Default": "Provider default", "base": "Base"}
 		v := Snapshot{At: time.Unix(1, 0), Options: []Option{{"base", "Base"}}}
 		for _, n := range ids {
 			id := fmt.Sprint(n)

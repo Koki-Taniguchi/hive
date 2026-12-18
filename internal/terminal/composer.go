@@ -52,15 +52,15 @@ func (c Client) composerPrompt(d dialogue, info statusSummary) string {
 	st := c.style()
 	if !st.on {
 		if info.activeRun != "" {
-			return "実行中 › "
+			return "running › "
 		}
 		return "› "
 	}
 	if info.activeRun != "" {
 		if info.canSteer {
-			return st.boldCyan("実行中(追加指示可) › ")
+			return st.boldCyan("running (steer) › ")
 		}
-		return st.boldCyan("実行中 › ")
+		return st.boldCyan("running › ")
 	}
 	if d.access.dangerous {
 		return st.boldRed("DANGEROUS › ")
@@ -155,38 +155,38 @@ func (c Client) composerFooter(d dialogue, info statusSummary, orch orchestrator
 		}
 	}
 	if d.share {
-		line1 = append(line1, st.green("+メモ"))
+		line1 = append(line1, st.green("+memory"))
 	}
 	if d.global {
-		line1 = append(line1, st.green("+全体メモ"))
+		line1 = append(line1, st.green("+global"))
 	}
 	if !d.files.Empty() {
-		line1 = append(line1, st.cyan(fmt.Sprintf("+添付%d", d.files.Len())))
+		line1 = append(line1, st.cyan(fmt.Sprintf("+%d files", d.files.Len())))
 	}
 	if info.activeRun != "" {
-		badge := "● 実行中"
+		badge := "● running"
 		if info.canSteer {
-			badge += "(steer可)"
+			badge += " (steer)"
 		}
 		line1 = append(line1, st.cyan(badge))
 	}
 	if info.waiting > 0 {
-		line1 = append(line1, st.yellow(fmt.Sprintf("待機%d", info.waiting)))
+		line1 = append(line1, st.yellow(fmt.Sprintf("queue %d", info.waiting)))
 	}
 	if drafts > 0 {
-		line1 = append(line1, st.dim(fmt.Sprintf("下書き%d", drafts)))
+		line1 = append(line1, st.dim(fmt.Sprintf("drafts %d", drafts)))
 	}
 	if d.busy != "reject" {
 		line1 = append(line1, st.dim("busy="+d.busy))
 	}
 
 	topLeft := strings.Join(line1, st.dim(" · "))
-	topRight := st.dim("/ コマンド · @ 委任 · Ctrl+R 履歴")
+	topRight := st.dim("/ commands · @ files/agents · Ctrl+R history")
 	if info.activeRun != "" {
 		if info.canSteer {
-			topRight = st.dim("/steer 本文 · /queue add · /follow · /stop")
+			topRight = st.dim("/steer <msg> · /queue add · /follow · /stop")
 		} else {
-			topRight = st.dim("/queue add 本文 · /follow · /stop")
+			topRight = st.dim("/queue add <msg> · /follow · /stop")
 		}
 	}
 	row1 := joinColumns(topLeft, topRight, width)

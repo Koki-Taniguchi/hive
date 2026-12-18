@@ -56,14 +56,14 @@ func TestStatusAndSteerRendering(t *testing.T) {
 		t.Fatal(n, out)
 	}
 	n, out, _ = client(t, api, "", false, "thread", "status", "t")
-	if n != 0 || !strings.Contains(out, "request=r") || !strings.Contains(out, "追加指示可") || !strings.Contains(out, "未送信 2 件（保留中）") {
+	if n != 0 || !strings.Contains(out, "request=r") || !strings.Contains(out, "(steerable)") || !strings.Contains(out, "queued 2 (paused)") {
 		t.Fatal(n, out)
 	}
 	var text bytes.Buffer
 	c := Client{Out: &text}
 	c.render(host.Status, host.Response{Status: &usecase.ThreadStatus{Once: true}}, "")
 	c.render(host.Show, host.Response{Timeline: &usecase.Timeline{Turns: []domain.Turn{{Steers: []domain.Steer{{Key: "key", Delivery: agent.Unknown, Text: "line\n\x1b[31m"}}}}}}, "")
-	if !strings.Contains(text.String(), "先頭のみ実行") || !strings.Contains(text.String(), `追加指示 key [unknown] line\n`) || strings.ContainsRune(text.String(), '\x1b') {
+	if !strings.Contains(text.String(), "next only") || !strings.Contains(text.String(), `steer key [unknown] line\n`) || strings.ContainsRune(text.String(), '\x1b') {
 		t.Fatal(text.String())
 	}
 }
@@ -117,7 +117,7 @@ func TestBusyModeUsesExactObservedRun(t *testing.T) {
 	if n != 0 || !slices.Equal(actions, want) || probes != 6 || !strings.Contains(out, "busy=steer") || !strings.Contains(out, "accepted") {
 		t.Fatal(n, actions, probes, out, logs)
 	}
-	for _, msg := range []string{"入力してください", "/busy reject", "追加指示を送れません", "no status"} {
+	for _, msg := range []string{"open a thread", "/busy reject", "cannot be steered", "no status"} {
 		if !strings.Contains(logs, msg) {
 			t.Fatal(logs)
 		}

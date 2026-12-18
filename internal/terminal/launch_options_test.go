@@ -125,7 +125,7 @@ func TestExplicitModelBeatsDefaultAndPrintKeepsInputErrors(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.Interactive = true
-	if _, _, err := c.start(t.Context(), []string{"-p"}); err == nil || !strings.Contains(err.Error(), "パイプ入力") {
+	if _, _, err := c.start(t.Context(), []string{"-p"}); err == nil || !strings.Contains(err.Error(), "piped stdin") {
 		t.Fatal(err)
 	}
 	c.Capabilities = func(name string) agent.Capabilities { return agent.Capabilities{Plan: false} }

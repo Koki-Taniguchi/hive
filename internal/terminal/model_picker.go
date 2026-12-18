@@ -49,7 +49,7 @@ func (c Client) chooseModel(ctx context.Context, d *dialogue, arg string, in lin
 		}
 	}
 	if !models.ValidID(m) {
-		fmt.Fprintln(c.Err, "/model [CLI/モデル名 | モデル名 | --refresh]")
+		fmt.Fprintln(c.Err, "/model [provider/model | model | --refresh]")
 		return nil
 	}
 	if d.access.plan && !c.supportsPlan(p) {
@@ -71,14 +71,14 @@ func (c Client) pickModel(ctx context.Context, v models.Catalog, active string, 
 	providerNames := [...]string{"Codex", "Claude Code", "Antigravity", "Pi"}
 	items := make([]pickerItem, 0, len(providers)+len(v.Options))
 	for i, p := range providers {
-		label := fmt.Sprintf("CLI 切替  %s (%s)", providerNames[i], p)
+		label := fmt.Sprintf("Switch CLI  %s (%s)", providerNames[i], p)
 		items = append(items, pickerItem{label: label, search: strings.ToLower(p + " " + providerNames[i]), active: p == v.Provider && active == models.Default})
 	}
 	for _, o := range v.Options {
 		label := fmt.Sprintf("%s  %s", field(o.ID), field(o.Label))
 		items = append(items, pickerItem{label: label, search: strings.ToLower(v.Provider + " " + o.ID + " " + o.Label), active: o.ID == active})
 	}
-	if idx, handled, err := c.pickInteractive(ctx, in, fmt.Sprintf("モデルを選択 (%s / %s)", field(v.Provider), field(active)), items); handled {
+	if idx, handled, err := c.pickInteractive(ctx, in, fmt.Sprintf("Select model (%s / %s)", field(v.Provider), field(active)), items); handled {
 		if err != nil || idx < 0 {
 			return "", "", err
 		}
@@ -87,7 +87,7 @@ func (c Client) pickModel(ctx context.Context, v models.Catalog, active string, 
 		}
 		return v.Provider, v.Options[idx-len(providers)].ID, nil
 	}
-	fmt.Fprintf(c.Out, "使用中  %s  %s\n1  Codex    2  Claude Code    3  Antigravity    4  Pi\n", field(v.Provider), field(active))
+	fmt.Fprintf(c.Out, "Current  %s  %s\n1  Codex    2  Claude Code    3  Antigravity    4  Pi\n", field(v.Provider), field(active))
 	modelHeader(c.Out, v)
 	const page = 10
 	start := 0
@@ -98,9 +98,9 @@ func (c Client) pickModel(ctx context.Context, v models.Catalog, active string, 
 			fmt.Fprintf(c.Out, "%2d  %s  %s\n", len(providers)+1+i, field(o.ID), field(o.Label))
 		}
 		if len(v.Options) > page {
-			fmt.Fprint(c.Out, "n 次へ / p 前へ  ")
+			fmt.Fprint(c.Out, "n next / p prev  ")
 		}
-		fmt.Fprint(c.Out, "番号またはモデル名（空欄で取消） › ")
+		fmt.Fprint(c.Out, "Number or model ID (blank to cancel) › ")
 		answer, err := in.ReadLine(ctx)
 		if errors.Is(err, io.EOF) {
 			return "", "", nil
@@ -130,7 +130,7 @@ func (c Client) pickModel(ctx context.Context, v models.Catalog, active string, 
 		}
 		n, err := strconv.Atoi(answer)
 		if err != nil || n < 1 || n > len(providers)+len(v.Options) {
-			fmt.Fprintln(c.Err, "一覧の番号かモデル名を入力してください")
+			fmt.Fprintln(c.Err, "Enter a valid number or model ID")
 			continue
 		}
 		if n <= len(providers) {

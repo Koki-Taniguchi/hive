@@ -49,7 +49,7 @@ func (c Client) chooseOverlay(ctx context.Context, w io.Writer, in lineReader, t
 		var b strings.Builder
 		b.WriteString(st.dim("╭─ "))
 		b.WriteString(st.boldYellow(title))
-		b.WriteString(st.dim("  (↑/↓ 選択 · Enter 決定 · Esc 拒否)"))
+		b.WriteString(st.dim("  (↑/↓ select · Enter confirm · Esc cancel)"))
 		lines := 1
 		for i, ch := range choices {
 			b.WriteString("\r\n")
@@ -112,13 +112,13 @@ func (c Client) chooseOverlay(ctx context.Context, w io.Writer, in lineReader, t
 
 func (c Client) reviewOverlay(ctx context.Context, in lineReader, a agent.Approval) (agent.Decision, bool) {
 	choices := []overlayChoice{
-		{key: 'y', label: "[y] 今回のみ許可", desc: "この操作だけを実行"},
-		{key: 'n', label: "[n] 拒否", desc: "実行せずに戻す"},
+		{key: 'y', label: "[y] Allow once", desc: "Run this action once"},
+		{key: 'n', label: "[n] Deny", desc: "Decline and return"},
 	}
 	if a.Feedback {
-		choices = append(choices, overlayChoice{key: 'r', label: "[r] 理由を添えて拒否", desc: "修正方針をエージェントへ伝える"})
+		choices = append(choices, overlayChoice{key: 'r', label: "[r] Deny with feedback", desc: "Send guidance to the agent"})
 	}
-	idx, handled := c.chooseOverlay(ctx, c.Err, in, "承認を選択", choices)
+	idx, handled := c.chooseOverlay(ctx, c.Err, in, "Approve action", choices)
 	if !handled {
 		return agent.Decision{}, false
 	}
@@ -130,19 +130,19 @@ func (c Client) reviewOverlay(ctx context.Context, in lineReader, a agent.Approv
 	}
 	switch idx {
 	case 0:
-		fmt.Fprintln(c.Err, hang+st.green("✓ 許可しました"))
+		fmt.Fprintln(c.Err, hang+st.green("✓ Allowed"))
 		return agent.Decision{Allow: true}, true
 	case 2:
-		fmt.Fprint(c.Err, hang+st.yellow("拒否理由 > "))
+		fmt.Fprint(c.Err, hang+st.yellow("Feedback > "))
 		reason, err := in.ReadLine(ctx)
 		if err != nil || ctx.Err() != nil || strings.TrimSpace(reason) == "" {
-			fmt.Fprintln(c.Err, hang+st.red("✗ 拒否しました"))
+			fmt.Fprintln(c.Err, hang+st.red("✗ Denied"))
 			return agent.Decision{}, true
 		}
-		fmt.Fprintln(c.Err, hang+st.yellow("✗ 理由を添えて拒否しました"))
+		fmt.Fprintln(c.Err, hang+st.yellow("✗ Denied with feedback"))
 		return a.Check(agent.Decision{Message: reason}), true
 	default:
-		fmt.Fprintln(c.Err, hang+st.red("✗ 拒否しました"))
+		fmt.Fprintln(c.Err, hang+st.red("✗ Denied"))
 		return agent.Decision{}, true
 	}
 }
@@ -166,10 +166,10 @@ func (c Client) askOverlay(ctx context.Context, in lineReader, q agent.Question)
 	freeIdx := -1
 	if q.Freeform {
 		freeIdx = len(choices)
-		choices = append(choices, overlayChoice{label: "自由記述で回答", desc: "テキストを入力"})
+		choices = append(choices, overlayChoice{label: "Custom answer", desc: "Type a freeform response"})
 	}
 	declineIdx := len(choices)
-	choices = append(choices, overlayChoice{label: "辞退", desc: "回答せずに続行"})
+	choices = append(choices, overlayChoice{label: "Skip", desc: "Continue without answering"})
 
 	idx, handled := c.chooseOverlay(ctx, c.Err, in, field(q.Header), choices)
 	if !handled {
@@ -180,7 +180,7 @@ func (c Client) askOverlay(ctx context.Context, in lineReader, q agent.Question)
 	}
 	var values []string
 	if idx == freeIdx {
-		fmt.Fprint(c.Err, "自由記述 > ")
+		fmt.Fprint(c.Err, "Answer > ")
 		text, err := in.ReadLine(ctx)
 		if err != nil || ctx.Err() != nil || strings.TrimSpace(text) == "" {
 			return nil, true
@@ -193,9 +193,9 @@ func (c Client) askOverlay(ctx context.Context, in lineReader, q agent.Question)
 		return nil, true
 	}
 	if q.ConfirmSend {
-		confirmIdx, ok := c.chooseOverlay(ctx, c.Err, in, fmt.Sprintf("Codex に %q を送信しますか？", values[0]), []overlayChoice{
-			{key: 'y', label: "[y] 送信する"},
-			{key: 'n', label: "[n] 取り消す"},
+		confirmIdx, ok := c.chooseOverlay(ctx, c.Err, in, fmt.Sprintf("Send %q to Codex?", values[0]), []overlayChoice{
+			{key: 'y', label: "[y] Send"},
+			{key: 'n', label: "[n] Cancel"},
 		})
 		if !ok || confirmIdx != 0 {
 			return nil, true

@@ -60,7 +60,7 @@ func (e *Editor) buildHistoryPopup(query []rune) Popup {
 			Insert: entry,
 		})
 	}
-	title := "履歴検索"
+	title := "History search"
 	if len(query) > 0 {
 		title += ": " + string(query)
 	}
@@ -108,7 +108,7 @@ func (s *editState) renderPopup(b *strings.Builder) int {
 	rows := 0
 	if s.popup.Title != "" {
 		b.WriteString("\r\n")
-		header := fmt.Sprintf("  %s (%d)  ↑/↓ 選択 · Tab/Enter 確定 · Esc 閉じる", s.popup.Title, len(s.popup.Items))
+		header := fmt.Sprintf("  %s (%d)  ↑/↓ select · Tab/Enter confirm · Esc close", s.popup.Title, len(s.popup.Items))
 		header = truncateWidth(header, s.width)
 		if s.ansi {
 			b.WriteString("\033[2m")
@@ -121,7 +121,7 @@ func (s *editState) renderPopup(b *strings.Builder) int {
 	}
 	if len(s.popup.Items) == 0 {
 		b.WriteString("\r\n")
-		msg := "  一致する候補がありません"
+		msg := "  No matching items"
 		if s.ansi {
 			b.WriteString("\033[2m" + msg + "\033[0m")
 		} else {

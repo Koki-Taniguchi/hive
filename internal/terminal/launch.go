@@ -35,7 +35,7 @@ type launch struct {
 	selected                                   domain.Thread
 }
 
-var errLaunch = errors.New("引数を確認してください。hive --help で使い方を表示します")
+var errLaunch = errors.New("invalid arguments (run hive --help for usage)")
 
 func parseLaunch(projects Projects, args []string) (launch, error) {
 	var l launch
@@ -204,7 +204,7 @@ func parseLaunch(projects Projects, args []string) (launch, error) {
 			if projects.IsDir(l.prompt) {
 				path, l.prompt = l.prompt, ""
 			} else if strings.HasPrefix(l.prompt, "/") || strings.HasPrefix(l.prompt, "./") || strings.HasPrefix(l.prompt, "../") {
-				return l, errors.New("ディレクトリを確認してください。作業先は -C でも指定できます")
+				return l, errors.New("invalid directory (you can also pass -C <path>)")
 			}
 		}
 	}
@@ -242,7 +242,7 @@ func (c *Client) start(ctx context.Context, args []string) (host.Request, bool, 
 	}
 	c.Verbose = l.verbose
 	if !l.print && !c.Interactive {
-		return host.Request{}, false, errors.New("対話端末が必要です。1回だけ送るには hive -p を使ってください")
+		return host.Request{}, false, errors.New("interactive TTY required (use hive -p for non-interactive runs)")
 	}
 	if err = c.bind(ctx, !l.print); err != nil {
 		return host.Request{}, l.json, err
@@ -290,7 +290,7 @@ func (c *Client) start(ctx context.Context, args []string) (host.Request, bool, 
 	if l.print {
 		if l.prompt == "" || l.prompt == "-" {
 			if c.Interactive {
-				return host.Request{}, l.json, errors.New("-p には本文またはパイプ入力が必要です")
+				return host.Request{}, l.json, errors.New("-p requires a prompt argument or piped stdin")
 			}
 			l.prompt, err = content(c.In, "-")
 			if err != nil {
@@ -298,7 +298,7 @@ func (c *Client) start(ctx context.Context, args []string) (host.Request, bool, 
 			}
 		}
 		if strings.TrimSpace(l.prompt) == "" {
-			return host.Request{}, l.json, errors.New("本文が空です")
+			return host.Request{}, l.json, errors.New("prompt is empty")
 		}
 		return l.request(), l.json, nil
 	}

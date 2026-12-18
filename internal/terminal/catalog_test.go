@@ -48,7 +48,7 @@ func TestInteractiveOrganization(t *testing.T) {
 	script := "/pin\n/search\n/resume id\n/rename\n/archive wrong\n/rename API 調査\n/retitle\n/pin\n/threads pinned\n/unpin\n/snooze 1h\n/settle\n/archive\n/undo-state\n/restore\n/search user input\n/quit\n"
 	code, _, logs := client(t, api, script, true)
 	want := []string{"rename API 調査", "retitle", "pin", "list pinned", "unpin", "snooze 1h", "settle", "archive", "undo-state", "restore", "list user input"}
-	if code != 0 || !slices.Equal(ops, want) || strings.Count(logs, "対象スレッド") != 3 || !strings.Contains(logs, "/search 検索語") {
+	if code != 0 || !slices.Equal(ops, want) || strings.Count(logs, "Open a thread and check arguments") != 3 || !strings.Contains(logs, "/search <query>") {
 		t.Fatal(ops, code, logs)
 	}
 }

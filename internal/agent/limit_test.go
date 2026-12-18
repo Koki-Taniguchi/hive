@@ -8,8 +8,8 @@ import (
 )
 
 func TestStopLimitMessages(t *testing.T) {
-	for typ, suffix := range map[LimitKind]string{UsageLimit: "", SpendLimit: "（支出上限）", RateLimit: "（リクエスト制限）", SessionBudget: "（セッション予算）", "unknown": ""} {
-		if got := (&StopLimit{Kind: typ}).Error(); got != "使用量の上限に達しました"+suffix {
+	for typ, suffix := range map[LimitKind]string{UsageLimit: "", SpendLimit: " (spend limit)", RateLimit: " (rate limit)", SessionBudget: " (session budget)", "unknown": ""} {
+		if got := (&StopLimit{Kind: typ}).Error(); got != "usage limit reached"+suffix {
 			t.Fatal(typ, got)
 		}
 	}

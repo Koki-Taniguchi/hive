@@ -40,9 +40,9 @@ func TestWindowTitleSanitizesAndRespectsANSI(t *testing.T) {
 	if b.Len() != 0 {
 		t.Fatalf("unexpected output without ANSI: %q", b.String())
 	}
-	setWindowTitle(&b, true, "実行中", "t1\x07\x1b[31m")
+	setWindowTitle(&b, true, "running", "t1\x07\x1b[31m")
 	got := b.String()
-	if !strings.HasPrefix(got, "\033]0;hive · 実行中 · t1") || !strings.HasSuffix(got, "\007") {
+	if !strings.HasPrefix(got, "\033]0;hive · running · t1") || !strings.HasSuffix(got, "\007") {
 		t.Fatalf("unexpected title: %q", got)
 	}
 	if strings.Count(got, "\x07") != 1 || strings.Count(got, "\x1b") != 1 {
@@ -78,7 +78,7 @@ func TestSpinnerLifecycleAndNilSafety(t *testing.T) {
 		s.stop() // idempotent
 
 		out := buf.String()
-		for _, want := range []string{"·", "✢", "↓ 10 tokens", "WebSearch", "処", "理", "Ctrl+C 中断", "\r\033[2K"} {
+		for _, want := range []string{"·", "✢", "↓ 10 tokens", "WebSearch", "処", "理", "ctrl+c to cancel", "\r\033[2K"} {
 			if !strings.Contains(out, want) {
 				t.Errorf("spinner output missing %q in %q", want, out)
 			}
@@ -132,11 +132,11 @@ func TestCallUpdatesSpinnerAndWindowTitle(t *testing.T) {
 	}
 	gotErr := errOut.String()
 	for _, want := range []string{
-		"\033]0;hive · 実行中 · t1\007",
-		"\033]0;hive · 承認待ち · t1\007",
-		"\033]0;hive · 回答待ち · t1\007",
-		"\033]0;hive · 待機 · t1\007",
-		"Ctrl+C 中断",
+		"\033]0;hive · running · t1\007",
+		"\033]0;hive · approval · t1\007",
+		"\033]0;hive · input · t1\007",
+		"\033]0;hive · idle · t1\007",
+		"ctrl+c to cancel",
 	} {
 		if !strings.Contains(gotErr, want) {
 			t.Errorf("stderr missing %q in %q", want, gotErr)
@@ -153,7 +153,7 @@ func TestCallUpdatesSpinnerAndWindowTitle(t *testing.T) {
 	if _, err := failClient.call(context.Background(), req, false, nil); err == nil {
 		t.Fatal("expected error")
 	}
-	if !strings.Contains(errOut.String(), "\033]0;hive · エラー · t1\007") {
+	if !strings.Contains(errOut.String(), "\033]0;hive · error · t1\007") {
 		t.Fatalf("expected error title, got %q", errOut.String())
 	}
 }

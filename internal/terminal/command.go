@@ -19,95 +19,85 @@ import (
 	"github.com/Koki-Taniguchi/hive/internal/mention"
 )
 
-const Help = `hive [ディレクトリ | 本文]                対話を開始（/help で操作一覧）
-hive -c, --continue [本文]                 このプロジェクトの直近の会話を再開
-hive -r, --resume [ID または名前] [本文]    一覧から選択、または直接再開
-hive resume [--last] [--all] [ID] [本文]    --all は別プロジェクトを含む
-hive fork [--last] [ID] [本文]              以前の会話から分岐
-hive -p, --print [本文]                     1回だけ送信。省略時は標準入力
-hive exec [resume] [オプション] [本文]     非対話で実行
-  -C, --cd パス    -m, --model 名前    --provider codex|claude|agy|pi
-  --permission-mode モード            plan で計画を依頼。権限の選択肢は /permissions
-  --auto                              Auto モード（自動審査）で起動
-  --dangerous, --dangerously-skip-permissions  確認なしで全許可（セッション継続）
-  --effort low|medium|high|xhigh|max  推論の強さを指定
-  --orch                              ロール別自動モデル選択＆自律委任を有効化
-  --file パス[#L開始-L終了]            次の送信に添付。複数指定可
-  --history-budget 数値               引き継ぐ履歴の上限（1024〜64000 バイト）
-  --mcp                               現在の会話の読み返しを許可
-  --verbose                           作業の詳細を標準エラーに表示
-  --fork-session   --no-memory         --output-format text|json（-p のみ）
-  会話の再開には hive の履歴を使います。各 CLI には毎回新しい会話を渡します。
-hive serve [--idle-timeout 30m]           ローカルサーバーを起動
-hive serve status | stop                   動作確認・待機中のサーバーを停止
-hive providers [--verbose | --json]        CLI のパスと対応機能を表示
+const Help = `hive [dir | prompt]                       Start interactive session (/help inside)
+hive -c, --continue [prompt]               Resume most recent thread in project
+hive -r, --resume [id|title] [prompt]      Pick or directly resume a thread
+hive resume [--last] [--all] [id] [prompt] --all includes other projects
+hive fork [--last] [id] [prompt]           Fork from an existing thread
+hive -p, --print [prompt]                  Single-turn print mode (reads stdin if omitted)
+hive exec [resume] [options] [prompt]      Non-interactive execution
+  -C, --cd <path>  -m, --model <name>  --provider codex|claude|agy|pi
+  --permission-mode <mode>            plan, default, workspace-write, acceptEdits, auto, bypassPermissions
+  --auto                              Start in Auto mode (automatic review)
+  --dangerous, --dangerously-skip-permissions  Skip all prompts for this session
+  --effort low|medium|high|xhigh|max  Set reasoning effort level
+  --orch / --no-orch                  Enable/disable role-based auto routing & delegation
+  --file <path>[#Lstart-Lend]         Attach file or line range (repeatable)
+  --history-budget <bytes>            Handoff history budget (1024-64000)
+  --mcp                               Expose hive MCP tools for current thread
+  --verbose                           Show tool details on stderr
+  --fork-session   --no-memory        --output-format text|json (-p only)
+hive serve [--idle-timeout 30m]            Start local daemon server
+hive serve status | stop                   Check status or stop idle server
+hive providers [--verbose | --json]        Show installed CLIs and capabilities
 hive providers --models [--provider NAME] [--refresh] [--json]
-                                          選択できるモデルを表示
-hive import --help                        選んだ CLI の過去の会話を取り込む
-hive mcp --help                           外部 MCP サーバーの登録と確認
-hive upgrade [--dry-run] [--json] [名前...]  CLI を一括・個別に更新
-hive thread start [オプション] [パス] 本文
-hive thread send  [オプション] ID 本文
-hive thread list [--project パス] [--state 状態]
-hive thread search [--project パス] [--exact] 検索語
-hive thread show ID | context ID | compact ID | clear ID
-hive thread follow ID リクエストID         その実行の応答を最後まで表示
-hive thread fork [--at 実行ID] [開始オプション] ID 本文
-hive thread rewind [--before] [--files] ID 実行ID
-hive thread move ID パス                  会話を区切り作業先を変更（ファイルは保持）
-hive git status|branches|commits|worktrees ID
-hive git diff [--source working|base|commit|turn] [--revision 参照]
-              [--path パス] [--search 文字列] [--ignore-space] ID [実行ID]
-  --path パス、--search 検索語、--ignore-space で差分を絞り込む
-hive thread rename ID タイトル | retitle ID
-hive thread pin ID | unpin ID | settle ID | archive ID | restore ID
-hive thread snooze ID 期間                例 30m、2h、RFC3339、forever、reset（利用枠）
-hive thread undo-state ID                 直前の状態変更を5秒以内に取り消し
-hive thread configure [--provider 名前] [--model 名前] ID
-hive thread stop ID リクエストID          常駐中のその実行だけを停止
-hive thread status ID                      実行ID・追加指示の可否・待機数を表示
-hive thread steer [--steer-id 名前] ID リクエストID 本文
-                                           実行中の Codex・Pi に追加指示
-hive queue add [送信オプション] ID 本文   次のターンに登録（サーバーを自動起動）
-hive queue list ID                        未送信の依頼を順に表示
-hive queue edit ID リクエストID 本文      未送信の本文を差し替え
-hive queue cancel ID リクエストID         未送信の依頼を取り消し
-hive queue now ID リクエストID            次に実行。保留中はこの1件だけ
-hive queue pause ID | resume ID           待機列を保留・再開
-hive usage [ID]                            記録した直近の使用量
-hive usage --refresh [--provider 名前 | --all]   会話を始めずに利用枠を取得
-hive usage --since 24h|7d|30d|90d [--model 名前] [ID]  期間別集計
-hive memory list | show 名前 | search 検索語
-hive memory set 名前 本文 | remove 名前 | undo
-hive memory auto on|off                   このプロジェクトで自動更新を許可・解除
-  --global で全体メモを選択。変更時は --if-revision 番号 で競合を検出
+                                           List selectable models
+hive import --help                         Import past sessions from a CLI
+hive mcp --help                            Manage external MCP servers
+hive upgrade [--dry-run] [--json] [name...] Upgrade installed CLIs
+hive thread start [options] [path] <prompt>
+hive thread send  [options] <id> <prompt>
+hive thread list [--project <path>] [--state <state>]
+hive thread search [--project <path>] [--exact] <query>
+hive thread show <id> | context <id> | compact <id> | clear <id>
+hive thread follow <id> <request-id>       Follow an active run until completion
+hive thread fork [--at <run-id>] [options] <id> <prompt>
+hive thread rewind [--before] [--files] <id> <run-id>
+hive thread move <id> <path>               Change thread workspace (files untouched)
+hive git status|branches|commits|worktrees <id>
+hive git diff [--source working|base|commit|turn] [--revision <ref>]
+              [--path <path>] [--search <text>] [--ignore-space] <id> [run-id]
+hive thread rename <id> <title> | retitle <id>
+hive thread pin|unpin|settle|archive|restore <id>
+hive thread snooze <id> <duration>         e.g. 30m, 2h, RFC3339, forever, reset
+hive thread undo-state <id>                Undo last state change within 5s
+hive thread configure [--provider <name>] [--model <name>] <id>
+hive thread stop <id> <request-id>         Stop an active run
+hive thread status <id>                    Show active run, steerability, and queue count
+hive thread steer [--steer-id <name>] <id> <request-id> <message>
+hive queue add [options] <id> <prompt>     Enqueue next turn
+hive queue list <id>                       List pending queued turns
+hive queue edit <id> <request-id> <prompt> Replace queued prompt text
+hive queue cancel <id> <request-id>        Cancel a queued turn
+hive queue now <id> <request-id>           Move queued turn to front and run
+hive queue pause <id> | resume <id>        Pause or resume queue execution
+hive usage [id]                            Show recent token usage and quota
+hive usage --refresh [--provider <name> | --all]  Refresh quota without starting a turn
+hive usage --since 24h|7d|30d|90d [--model <name>] [id]  Usage report over period
+hive memory list | show <name> | search <query>
+hive memory set <name> <text> | remove <name> | undo
+hive memory auto on|off                    Toggle automatic project memory updates
+  --global selects global memory; --if-revision <n> guards against concurrent edits
 
-start の作業領域
-  --worktree                       専用ブランチ・作業ディレクトリを作成
-  --branch 名前 --base 参照         新しいブランチ名と分岐元（既定 HEAD）
-  --scratch                        プロジェクトなしの専用ディレクトリを作成
-  --checkpoints                    未追跡を含めターン前後を記録（Git 除外は対象外）
+Workspace options (start):
+  --worktree                       Create a dedicated git branch and worktree
+  --branch <name> --base <ref>     Branch name and base ref (default HEAD)
+  --scratch                        Create a temporary projectless workspace
+  --checkpoints                    Capture before/after snapshots for each turn
 
-start / send のオプション
-  --provider codex|claude|agy|pi   初期値 codex。Pi は会話のみ
-  --provider CLI[/モデル] を複数指定すると -p または thread start で並行比較
-  --model 名前                     Default で CLI の既定に戻す
-  --permission-mode モード         plan、default、workspace-write、acceptEdits、auto など
-  --file パス[#L開始-L終了]          テキストを添付（キューと新規作業先では利用不可）
-  --request-id ID                  同じ操作の再送に使用
-  --memory                         プロジェクトメモを共有
-  --global-memory                  全体メモを共有（--memory と併用可）
-  --no-memory                      この依頼ではメモの共有と自動更新を停止
-  --mcp                            hive の道具で現在の会話を参照
-  --memory-write                   この依頼だけプロジェクトメモの自動更新を許可
-  --read-threads                   同じプロジェクトの他スレッドの読み取りを許可
-  --history-budget 数値            引き継ぎ量の上限（1024〜64000、既定16000）
-  --detach                         受理直後に戻る（サーバーを自動起動）
-  --queue                          send を待機列に登録（--detach と併用不可）
-  本文に - を指定すると標準入力を使用。承認要求は対話画面以外では拒否。
-thread / queue / usage / memory は --json 対応。オプションは位置引数の前に指定。
-list の状態は active、running、pinned、settled、snoozed、archived、all。
-memory の対象はカレントディレクトリ。--project パス で変更。
+Turn options (start / send):
+  --provider codex|claude|agy|pi   Repeat --provider CLI[/model] on -p/start to compare in worktrees
+  --model <name>                   Use Default for provider's built-in default
+  --permission-mode <mode>         plan, default, workspace-write, acceptEdits, auto, bypassPermissions
+  --file <path>[#Lstart-Lend]      Attach file content (unavailable for queue/new workspaces)
+  --request-id <id>                Idempotent request ID
+  --memory / --global-memory / --no-memory
+  --mcp / --memory-write / --read-threads
+  --history-budget <bytes>         Handoff budget (1024-64000, default 16000)
+  --detach                         Return immediately after accepting
+  --queue                          Enqueue send (cannot combine with --detach)
+Use "-" as prompt to read from stdin. thread/queue/usage/memory support --json.
+List states: active, running, pinned, settled, snoozed, archived, all.
 `
 
 // Projects resolves paths in the caller's workspace. IsDir recognizes the

@@ -59,16 +59,16 @@ func (c Client) pickInteractive(ctx context.Context, in lineReader, title string
 	render := func() {
 		clearDrawn()
 		var b strings.Builder
-		header := fmt.Sprintf("%s  %s  %s", st.boldCyan(title), st.dim(fmt.Sprintf("(%d/%d)", len(matched), len(items))), st.dim("↑/↓ 選択 · Enter 決定 · Esc 取消"))
+		header := fmt.Sprintf("%s  %s  %s", st.boldCyan(title), st.dim(fmt.Sprintf("(%d/%d)", len(matched), len(items))), st.dim("↑/↓ select · Enter confirm · Esc cancel"))
 		b.WriteString(header)
 		b.WriteString("\r\n")
-		b.WriteString(st.cyan("検索 › "))
+		b.WriteString(st.cyan("Filter › "))
 		b.WriteString(string(query))
 		lines := 2
 
 		if len(matched) == 0 {
 			b.WriteString("\r\n")
-			b.WriteString(st.dim("  一致する候補がありません"))
+			b.WriteString(st.dim("  No matching items"))
 			lines++
 		} else {
 			if cursor < offset {
@@ -96,7 +96,7 @@ func (c Client) pickInteractive(ctx context.Context, in lineReader, title string
 			}
 			if len(matched) > pickerPageSize {
 				b.WriteString("\r\n")
-				b.WriteString(st.dim(fmt.Sprintf("  %d–%d / %d 件", offset+1, end, len(matched))))
+				b.WriteString(st.dim(fmt.Sprintf("  %d–%d of %d", offset+1, end, len(matched))))
 				lines++
 			}
 		}

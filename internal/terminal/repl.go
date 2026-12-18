@@ -15,42 +15,42 @@ import (
 	"github.com/Koki-Taniguchi/hive/internal/usecase"
 )
 
-const commands = `/resume [ID・名前]   会話を再開（--all で別のプロジェクトを含める）
-/clear              画面を消し、新しい会話を始める
-/compact            これまでの会話を短く引き継ぐ
-/model [モデル名]    CLI とモデルを選択（--refresh で候補を更新）
-/effort [レベル]     推論の強さを選択（default|low|medium|high|xhigh|max）
-/orch [on|off]       ロール別の自動モデル選択＆自律委任を切替
-/team [set|use]      ロールごとのモデル・effort 編成を表示・変更
-/mention パス[#L行]  次の依頼に添付。/mention で一覧と操作を表示
-/permissions        権限モードを確認・変更（/auto・/dangerous ショートカット対応）
-/status             実行状況、作業先、文脈と利用枠
-/usage              トークンと利用枠（--refresh で更新、--all で全会話、--since 7d で7日間の集計）
-/memory             プロジェクトのメモを表示
-/diff [実行ID]       ファイルの変更を確認（--path、--search で絞り込み）
-/fork [本文]         現在の会話から分岐
-/rewind 実行ID       指定ターンまで巻き戻す
-/rename タイトル     会話の名前を変更
-/exit               終了
-/help all           すべての操作を表示
+const commands = `/resume [id|title]   Resume a conversation (--all for other projects)
+/clear               Clear screen and start a fresh session
+/compact             Compact prior conversation turns
+/model [model]       Select CLI and model (--refresh to update)
+/effort [level]      Set reasoning effort (default|low|medium|high|xhigh|max)
+/orch [on|off]       Toggle role-based auto routing & delegation
+/team [set|use]      View or edit specialist role roster
+/mention path[#L]    Attach file or line range to next prompt
+/permissions         View or change permission mode (/auto · /dangerous)
+/status              Show active run, workspace, context, and quota
+/usage               Token usage and rate limits (--refresh, --all, --since 7d)
+/memory              Show project memory notes
+/diff [run-id]       Show workspace diff (--path, --search)
+/fork [text]         Fork from current conversation
+/rewind <run-id>     Rewind thread to a specific turn
+/rename <title>      Rename current conversation
+/exit                Quit hive
+/help all            Show all commands
 `
 
-const moreCommands = `/new [provider]    新しい会話           /threads [状態]  一覧
-/draft save|pop    下書きと添付を退避・復元
-/worktree [分岐元] 専用ブランチ         /scratch         一時的な作業先
-/history           すべての履歴         /context         現在の会話履歴
-/search 検索語     会話と本文を検索     /git             Git の状態
+const moreCommands = `/new [provider]    New conversation       /threads [state]  List threads
+/draft save|pop    Stash or restore draft & attachments
+/worktree [base]   Dedicated git branch   /scratch          Temp workspace
+/history           Full thread history    /context          Active context
+/search <query>    Search conversations   /git              Git status
 /retitle  /pin  /unpin  /settle  /snooze 30m|reset  /archive  /restore  /undo-state
-/memory on|off|list|undo                /memory auto on|off
-/memory show 名前 | search 検索語 | set 名前 本文 | remove 名前
-/global-memory on|off|list              全体メモの共有・表示
-/bg 本文           常駐中に別送         /follow             実行中の応答を表示
-/stop [ID]         実行を停止           /steer [ID] 本文    実行中に追加指示
-/busy reject|queue|steer                実行中の通常入力の扱いを選択
-/queue             待機列を表示         /queue add 本文  次のターンに登録
-/queue edit リクエストID 本文          /queue cancel リクエストID
-/queue now リクエストID                /queue pause | /queue resume
-// で始めると先頭の / を本文として送信
+/memory on|off|list|undo                  /memory auto on|off
+/memory show <name> | search <q> | set <name> <text> | remove <name>
+/global-memory on|off|list                Share or list global notes
+/bg <text>         Send in background     /follow           Follow active run
+/stop [id]         Stop active run        /steer [id] <msg> Steer active run
+/busy reject|queue|steer                  Behavior for input while busy
+/queue             List queued turns      /queue add <msg>  Queue next turn
+/queue edit <req-id> <msg>                /queue cancel <req-id>
+/queue now <req-id>                       /queue pause | /queue resume
+Start with // to send a literal leading /
 `
 
 func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
@@ -102,7 +102,7 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 			Width:       c.Width,
 			ANSI:        c.ANSI,
 			Chrome:      true,
-			Placeholder: "依頼を入力（/ でコマンド · @ で委任/ファイル · Ctrl+R 履歴）",
+			Placeholder: "Ask anything (/ commands · @ files/agents · Ctrl+R history)",
 			Footer:      func(w int) string { return c.composerFooter(d, info, orch, len(drafts.items), w) },
 			Complete:    func(prefix string) lineinput.Completion { return c.complete(d, prefix) },
 			Popup:       func(prefix string) lineinput.Popup { return c.popup(d, prefix, filesFor) },
@@ -138,9 +138,9 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 			}
 		}
 		if info.activeRun != "" {
-			setWindowTitle(c.Out, c.ANSI, "実行中", d.label())
+			setWindowTitle(c.Out, c.ANSI, "running", d.label())
 		} else {
-			setWindowTitle(c.Out, c.ANSI, "待機", d.label())
+			setWindowTitle(c.Out, c.ANSI, "idle", d.label())
 		}
 		var line string
 		var err error
@@ -171,7 +171,7 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 		case "/help":
 			fmt.Fprint(c.Out, commands)
 			if c.supportsPlan(d.provider) {
-				fmt.Fprintln(c.Out, "/plan [本文]         計画を依頼。/permissions default で作業に戻る")
+				fmt.Fprintln(c.Out, "/plan [text]         Request a plan (/permissions default to resume work)")
 			}
 			if arg == "all" {
 				fmt.Fprint(c.Out, moreCommands)
@@ -179,7 +179,7 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 			continue
 		case "/clear":
 			if arg != "" {
-				fmt.Fprintln(c.Err, "/clear に引数は不要です")
+				fmt.Fprintln(c.Err, "/clear takes no arguments")
 				continue
 			}
 			d.clear(initial.skip)
@@ -199,14 +199,14 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 			q.Query.State = arg
 		case "/search":
 			if arg == "" {
-				fmt.Fprintln(c.Err, "/search 検索語")
+				fmt.Fprintln(c.Err, "/search <query>")
 				continue
 			}
 			q.Op, q.Query.Text = host.List, arg
 		case "/rename", "/retitle", "/pin", "/unpin", "/settle", "/snooze", "/archive", "/restore", "/undo-state":
 			needsValue := cmd == "/rename" || cmd == "/snooze"
 			if d.id == "" || needsValue != (arg != "") {
-				fmt.Fprintln(c.Err, "対象スレッドと引数を確認してください。/help で操作一覧を表示できます")
+				fmt.Fprintln(c.Err, "Open a thread and check arguments (see /help)")
 				continue
 			}
 			q.Op, q.Thread = host.Organize, d.id
@@ -260,7 +260,7 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 			}
 			if orch.enabled && arg != "--refresh" {
 				orch.enabled = false
-				fmt.Fprintln(c.Err, st.dim("モデルを固定したためオーケストレーションを一時オフにしました（/orch on で再開）"))
+				fmt.Fprintln(c.Err, st.dim("Pinned model; orchestration paused (/orch on to resume)"))
 			}
 			continue
 		case "/effort":
@@ -275,14 +275,14 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 		case "/diff", "/git", "/context", "/fork", "/rewind", "/history", "/stop", "/compact", "/follow":
 			if cmd == "/follow" {
 				if d.id == "" {
-					fmt.Fprintln(c.Err, "先にスレッドを開いてください")
+					fmt.Fprintln(c.Err, "Open a thread first")
 					continue
 				}
 				run := arg
 				if run == "" {
 					stRes, e := c.checkedStatus(ctx, d.id)
 					if e != nil || stRes.Thread.Active == "" {
-						fmt.Fprintln(c.Err, "実行中の依頼はありません")
+						fmt.Fprintln(c.Err, "No active run to follow")
 						continue
 					}
 					run = stRes.Thread.Active
@@ -306,9 +306,9 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 		case "/status":
 			label := d.dir
 			if d.scratch {
-				label = "scratch（未確定）"
+				label = "scratch (unassigned)"
 			}
-			fmt.Fprintf(c.Out, "次の送信先  %s  作業プロジェクト  %s\n", field(d.choice()), field(label))
+			fmt.Fprintf(c.Out, "Next target  %s  Workspace  %s\n", field(d.choice()), field(label))
 			c.settingsStatus(d.dir, d.provider, initial.budget, d.scratch)
 			if d.id == "" {
 				q.Op = host.Usage
@@ -341,7 +341,7 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 		case "/usage":
 			q, _, err = usageRequest(strings.Fields(arg), d.id, true, d.provider)
 			if err != nil {
-				fmt.Fprintln(c.Err, "/usage [--all] [--since 24h|7d|30d|90d] [--model 名前]  /usage --refresh [--provider 名前 | --all]")
+				fmt.Fprintln(c.Err, "/usage [--all] [--since 24h|7d|30d|90d] [--model NAME]  /usage --refresh [--provider NAME | --all]")
 				continue
 			}
 		case "/memory", "/global-memory":
@@ -357,7 +357,7 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 				continue
 			}
 			if d.scratch && cmd == "/memory" {
-				fmt.Fprintln(c.Err, "作業先が決まるまでプロジェクトのメモは操作できません。送信後に /status で確認してください")
+				fmt.Fprintln(c.Err, "Project memory is unavailable until the scratch workspace is assigned (send a turn first)")
 				continue
 			}
 			q, err = noteCommand(scope, arg)
@@ -376,7 +376,7 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 					continue
 				}
 				d.access = permissionChoice{plan: true}
-				fmt.Fprintln(c.Out, "計画のみを依頼します。/permissions default で通常の作業に戻ります。")
+				fmt.Fprintln(c.Out, "Switched to plan mode. Use /permissions default to resume normal work.")
 				if arg == "" {
 					continue
 				}
@@ -387,7 +387,7 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 			case strings.HasPrefix(line, "//"):
 				line = line[1:]
 			case strings.HasPrefix(line, "/"):
-				fmt.Fprintln(c.Err, "未対応の操作です。/help で一覧を表示できます")
+				fmt.Fprintln(c.Err, "Unknown command (see /help)")
 				continue
 			}
 			var orchTargets, orchGuide string

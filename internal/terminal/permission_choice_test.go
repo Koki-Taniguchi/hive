@@ -46,9 +46,9 @@ func TestPermissionMenuListsOnlyProviderModesAndNeverGrantsThem(t *testing.T) {
 			c := Client{Out: &out, Err: &log}
 			c.permissions(provider, &p, "")
 			menu := out.String()
-			if p != old || log.Len() != 0 || !strings.Contains(menu, "/permissions モード  "+options+"\n") ||
-				!strings.Contains(menu, "bypassPermissions は今回のみ") || strings.Contains(menu, "計画モードです") != plan ||
-				strings.Contains(menu, "次の送信  "+provider+"  default") == plan {
+			if p != old || log.Len() != 0 || !strings.Contains(menu, "/permissions <mode>  "+options+"\n") ||
+				!strings.Contains(menu, "bypassPermissions applies to the next turn only") || strings.Contains(menu, "Currently in plan mode") != plan ||
+				strings.Contains(menu, "Next turn  "+provider+"  default") == plan {
 				t.Fatal(provider, plan, p, menu, log.String())
 			}
 		}
@@ -62,9 +62,9 @@ func TestPermissionChangesAndInvalidChoices(t *testing.T) {
 			p := permissionChoice{saved: policy.Auto, plan: plan}
 			c := Client{Out: &out, Err: &log}
 			c.permissions("codex", &p, string(mode))
-			label := map[policy.Permission]string{policy.WorkspaceWrite: "workspace-write", policy.Bypass: "bypassPermissions（今回のみ）"}[mode]
+			label := map[policy.Permission]string{policy.WorkspaceWrite: "workspace-write", policy.Bypass: "bypassPermissions (once)"}[mode]
 			if p != (permissionChoice{saved: policy.Auto, next: mode}) || p.display() != label ||
-				strings.Contains(out.String(), "計画モードを解除") != plan || strings.Contains(log.String(), "/permissions default") != (mode == policy.Bypass) {
+				strings.Contains(out.String(), "Exited plan mode") != plan || strings.Contains(log.String(), "/permissions default") != (mode == policy.Bypass) {
 				t.Fatal(plan, mode, p, out.String(), log.String())
 			}
 			out.Reset()

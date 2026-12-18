@@ -73,7 +73,7 @@ func TestModelReadIsOfflineUntilRequested(t *testing.T) {
 		t.Fatal(before, e, cache, calls)
 	}
 	got, e := s.Models(t.Context(), "/p", "", true)
-	want := []models.Option{{ID: "Default", Label: "CLI の既定"}, {ID: "sample", Label: "Override"}}
+	want := []models.Option{{ID: "Default", Label: "Provider default"}, {ID: "sample", Label: "Override"}}
 	if e != nil || calls != 1 || got.Refresh != "updated" || got.Source != "cache" || got.Provider != "pi" || got.At != time.Unix(7, 0).UTC() || !slices.Equal(got.Options, want) {
 		t.Fatal(got, e, calls)
 	}

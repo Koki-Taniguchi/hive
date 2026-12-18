@@ -47,18 +47,18 @@ func newDialogue(l launch) dialogue {
 
 func (d dialogue) label() string {
 	if d.fork {
-		return d.id + " 分岐"
+		return d.id + " fork"
 	}
 	if d.id != "" {
 		return d.id
 	}
 	if d.worktree {
-		return "新規 worktree"
+		return "new worktree"
 	}
 	if d.scratch {
-		return "新規 scratch"
+		return "new scratch"
 	}
-	return "新規"
+	return "new"
 }
 
 func (d dialogue) choice() string {
@@ -73,13 +73,13 @@ func (d dialogue) choice() string {
 		v += " " + mode
 	}
 	if d.share {
-		v += " +メモ"
+		v += " +memory"
 	}
 	if d.global {
-		v += " +全体メモ"
+		v += " +global"
 	}
 	if !d.files.Empty() {
-		v += " +添付" + strconv.Itoa(d.files.Len())
+		v += " +files:" + strconv.Itoa(d.files.Len())
 	}
 	if d.busy != "reject" {
 		v += " busy=" + d.busy

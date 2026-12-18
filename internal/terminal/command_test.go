@@ -137,7 +137,7 @@ func TestDisplayUnknownDoesNotMeanZero(t *testing.T) {
 	now := time.Unix(150, 0)
 	zero := int64(0)
 	renderUsage(&out, usecase.Observation{Ended: now.Add(time.Hour), LimitsAt: now, Usage: agent.Usage{Tokens: &zero, Limits: []agent.Quota{{Name: "week", UsedPercent: 32, ResetsAt: &now}}}}, now)
-	for _, want := range []string{"ターン 0", "累計 ?", "文脈 ?/?", "残り 68.0%", "最終取得"} {
+	for _, want := range []string{"turn 0", "session ?", "context ?/?", "left 68.0%", "quota fetched"} {
 		if !strings.Contains(out.String(), want) {
 			t.Fatal(out.String())
 		}

@@ -46,7 +46,7 @@ func TestInteractiveThreadPickerFilterAndScroll(t *testing.T) {
 	if err != nil || got.ID != "th-12" {
 		t.Fatalf("got (%+v, %v)", got, err)
 	}
-	if !strings.Contains(out.String(), "一致する候補がありません") || !strings.Contains(out.String(), "…") {
+	if !strings.Contains(out.String(), "No matching items") || !strings.Contains(out.String(), "…") {
 		t.Fatalf("expected empty-match notice and truncation in %q", out.String())
 	}
 

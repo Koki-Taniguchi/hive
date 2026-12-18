@@ -66,7 +66,7 @@ func TestNativePermissionsAtLaunchAndInThread(t *testing.T) {
 		"/permissions auto", "/queue add safe", "/clear", "/permissions auto", "q6", "/exit", "",
 	}
 	code, out, logs := client(t, api, strings.Join(commands, "\n"), true, "-c")
-	if code != 0 || !strings.Contains(out, "claude acceptEdits") || !strings.Contains(out, "bypassPermissions（今回のみ）") || !strings.Contains(logs, "確認なし") || !strings.Contains(logs, "適用できません") || !strings.Contains(logs, "選べません") {
+	if code != 0 || !strings.Contains(out, "claude acceptEdits") || !strings.Contains(out, "bypassPermissions (once)") || !strings.Contains(logs, "skip command/edit prompts") || !strings.Contains(logs, "cannot apply") || !strings.Contains(logs, "not supported") {
 		t.Fatal(code, out, logs)
 	}
 	want := []policy.Permission{policy.Bypass, "", policy.Default, policy.WorkspaceWrite, policy.Default, policy.Auto, policy.Auto}

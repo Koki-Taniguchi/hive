@@ -49,7 +49,7 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 		md = newMarkdownStream(c.Out, st, c.width())
 		waiting := q.Op == host.Send && !q.Detach || q.Op == host.Follow
 		if waiting {
-			setWindowTitle(c.Err, c.ANSI, "実行中", titleLabel)
+			setWindowTitle(c.Err, c.ANSI, "running", titleLabel)
 			spin = startSpinner(c.Err, st, c.ANSI, "", 0)
 			defer spin.stop()
 		}
@@ -58,10 +58,10 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 				h.Confirm = func(ctx context.Context, a agent.Approval) agent.Decision {
 					spin.pause()
 					last = 0
-					setWindowTitle(c.Err, c.ANSI, "承認待ち", titleLabel)
+					setWindowTitle(c.Err, c.ANSI, "approval", titleLabel)
 					d := interactive.Confirm(ctx, a)
-					setWindowTitle(c.Err, c.ANSI, "実行中", titleLabel)
-					spin.resume("処理中")
+					setWindowTitle(c.Err, c.ANSI, "running", titleLabel)
+					spin.resume("Working")
 					return d
 				}
 			}
@@ -69,10 +69,10 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 				h.Input = func(ctx context.Context, q agent.Question) []string {
 					spin.pause()
 					last = 0
-					setWindowTitle(c.Err, c.ANSI, "回答待ち", titleLabel)
+					setWindowTitle(c.Err, c.ANSI, "input", titleLabel)
 					ans := interactive.Input(ctx, q)
-					setWindowTitle(c.Err, c.ANSI, "実行中", titleLabel)
-					spin.resume("処理中")
+					setWindowTitle(c.Err, c.ANSI, "running", titleLabel)
+					spin.resume("Working")
 					return ans
 				}
 			}
@@ -84,9 +84,9 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 			spin.pause()
 			// A styled terminal shows the spinner instead; IDs stay in /status.
 			if !st.on {
-				fmt.Fprintf(c.Err, "%s %s  %s\n", st.dim("["+field(thread)+"]"), st.cyan("開始"), st.dim("request="+field(key)))
+				fmt.Fprintf(c.Err, "%s %s  %s\n", st.dim("["+field(thread)+"]"), st.cyan("started"), st.dim("request="+field(key)))
 			}
-			spin.resume("思考中")
+			spin.resume("Thinking")
 		}
 		if mode := c.activityMode(); mode != "none" && mode != "final" {
 			h.Details = c.Verbose && q.Op == host.Send && !q.Detach
@@ -134,12 +134,12 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 	}
 	if err != nil {
 		if !machine && (q.Op == host.Send && !q.Detach || q.Op == host.Follow) {
-			setWindowTitle(c.Err, c.ANSI, "エラー", titleLabel)
+			setWindowTitle(c.Err, c.ANSI, "error", titleLabel)
 		}
 		return r, err
 	}
 	if !machine && (q.Op == host.Send && !q.Detach || q.Op == host.Follow) {
-		setWindowTitle(c.Err, c.ANSI, "待機", titleLabel)
+		setWindowTitle(c.Err, c.ANSI, "idle", titleLabel)
 	}
 	if !responseMatches(q, r) {
 		return host.Response{}, usecase.ErrChanged
@@ -152,7 +152,7 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 		if !progress {
 			c.pastActivity(c.Err, log, false)
 		} else if log.Limited {
-			fmt.Fprintln(c.Err, "  作業の記録は最初の 256 件までです")
+			fmt.Fprintln(c.Err, "  showing first 256 tool calls")
 		}
 	}
 	c.render(q.Op, r, streamed.String())
@@ -225,14 +225,14 @@ func (c Client) render(op host.Op, r host.Response, streamed string) {
 		renderStatusStyled(w, r.Status, time.Now(), st)
 	case host.Enqueue:
 		v := r.Enqueued
-		label := "キューに登録"
+		label := "queued"
 		switch {
 		case !v.Waiting:
-			label = "受理済み"
+			label = "accepted"
 		case v.Paused:
-			label = "保留中"
+			label = "paused"
 		case v.Replayed:
-			label = "登録済み"
+			label = "already queued"
 		}
 		fmt.Fprintf(w, "[%s] %s  request=%s\n", field(v.Thread), st.cyan(label), field(v.Key))
 	case host.Queue:
@@ -241,7 +241,7 @@ func (c Client) render(op host.Op, r host.Response, streamed string) {
 		renderThreadsStyled(w, r.Threads, st)
 	case host.Send, host.Follow:
 		if r.Accepted != nil {
-			fmt.Fprintf(w, "[%s] %s  request=%s\n", field(r.Accepted.Thread), st.cyan("受理"), field(r.Accepted.Key))
+			fmt.Fprintf(w, "[%s] %s  request=%s\n", field(r.Accepted.Thread), st.cyan("accepted"), field(r.Accepted.Key))
 			return
 		}
 		c.renderTurn(r.Outcome, streamed)
@@ -255,21 +255,21 @@ func (c Client) render(op host.Op, r host.Response, streamed string) {
 			return
 		}
 		if len(r.Usage) == 0 {
-			fmt.Fprintln(w, "使用量の記録はありません")
+			fmt.Fprintln(w, "No usage records yet")
 		}
 		now := time.Now()
 		for _, u := range r.Usage {
 			renderUsageStyled(w, u, now, st)
 		}
 	case host.Stop:
-		fmt.Fprintln(w, "停止を要求しました")
+		fmt.Fprintln(w, "Stop requested")
 	case host.Rewind:
-		fmt.Fprintln(w, "会話を巻き戻しました。/context で現在の履歴を確認できます")
+		fmt.Fprintln(w, "Rewound conversation (use /context to view)")
 	case host.Compact:
-		fmt.Fprintf(w, "次回から、ここまでの %d ターンを短く引き継ぎます。全文は /history で確認できます\n", r.Compacted)
+		fmt.Fprintf(w, "Next turn will compact %d prior turns (full log in /history)\n", r.Compacted)
 	case host.Clear:
-		fmt.Fprintln(w, "次の送信から新しい会話を始めます。以前の履歴は保持します")
+		fmt.Fprintln(w, "Next turn starts a fresh session (history preserved)")
 	default:
-		fmt.Fprintln(w, "更新しました")
+		fmt.Fprintln(w, "Updated")
 	}
 }

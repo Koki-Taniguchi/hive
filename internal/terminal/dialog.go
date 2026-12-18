@@ -16,7 +16,7 @@ func clearScreen(out io.Writer, ansi bool) {
 	if ansi {
 		fmt.Fprint(out, "\033[2J\033[H")
 	}
-	fmt.Fprintln(out, "新しい会話を開始します。以前の履歴は保持され、/resume で再開できます")
+	fmt.Fprintln(out, "Started a fresh session (previous history preserved; use /resume to reopen)")
 }
 
 func (c Client) resumeDialogue(ctx context.Context, dir, arg string, in lineReader) (domain.Thread, error) {
@@ -66,7 +66,7 @@ func (c Client) openSelectedWithPrompts(ctx context.Context, t domain.Thread) (d
 	if p := v.Pending; p != nil {
 		// The committed context never contains a running turn. Display its
 		// question once here, regardless of a concurrent completion.
-		fmt.Fprintf(c.Out, "› %s\n[%s] 実行中の応答を表示します。Ctrl+C で表示を終了できます\n", Safe(p.Prompt), field(p.Key))
+		fmt.Fprintf(c.Out, "› %s\n[%s] Following active run (press Ctrl+C to detach)\n", Safe(p.Prompt), field(p.Key))
 		r, err := c.call(ctx, host.Request{Op: host.Follow, Thread: t.ID, Key: t.Active}, false, nil)
 		if err != nil {
 			return domain.Thread{}, nil, err

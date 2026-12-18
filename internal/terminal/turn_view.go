@@ -18,9 +18,9 @@ func (c Client) renderTurn(result *usecase.Outcome, streamed string) {
 	}
 	if text != "" && text != streamed {
 		if streamed != "" {
-			corrected := "[確定した応答]"
+			corrected := "[Final response]"
 			if st.on {
-				corrected = "── 確定した応答 ──"
+				corrected = "── Final response ──"
 			}
 			fmt.Fprintln(w, st.dim(corrected))
 		}
@@ -37,30 +37,30 @@ func (c Client) renderTurn(result *usecase.Outcome, streamed string) {
 			label += " " + t.At.Permission.Name()
 		}
 		if result.Replayed {
-			label += " (再送)"
+			label += " (replay)"
 		}
 		fmt.Fprintf(c.Err, "%s %s  %s  %s  %s\n",
 			st.dim("["+field(t.At.Thread)+"]"), st.state(field(label)), st.provider(target(t.At.Target)), st.dim(field(string(t.Route))), st.dim("request="+field(t.Key)))
 	}
 	if t.Excerpt {
-		fmt.Fprintln(c.Err, st.yellow(fmt.Sprintf("引き継ぎに直前のやりとりの抜粋を使用しました（全文を省いたターン %d 件）", t.Omitted)))
+		fmt.Fprintln(c.Err, st.yellow(fmt.Sprintf("Excerpted prior turns for handoff (%d omitted)", t.Omitted)))
 	} else if t.Omitted != 0 {
-		fmt.Fprintln(c.Err, st.dim(fmt.Sprintf("引き継ぎで省略したターン %d 件", t.Omitted)))
+		fmt.Fprintln(c.Err, st.dim(fmt.Sprintf("Omitted %d prior turns for handoff", t.Omitted)))
 	}
 	if t.SettingsWarning {
-		fmt.Fprintln(c.Err, st.yellow("userdata/settings.json を読み込めず、既定値で実行しました。設定と権限を確認してください。"))
+		fmt.Fprintln(c.Err, st.yellow("Could not load userdata/settings.json; using defaults. Check settings and permissions."))
 	}
 	if t.ToolWarning != "" {
 		fmt.Fprintln(c.Err, st.yellow("MCP"), Safe(t.ToolWarning))
 	}
 	if t.MemoryNote != "" {
-		fmt.Fprintf(c.Err, "%s  %s  %s\n", st.green("メモを保存"), field(t.MemoryNote), st.dim("/memory で確認できます"))
+		fmt.Fprintf(c.Err, "%s  %s  %s\n", st.green("Saved memory"), field(t.MemoryNote), st.dim("view with /memory"))
 	}
 	if t.MemorySkipped {
-		fmt.Fprintln(c.Err, st.yellow("メモの上限に達したため自動保存を見送りました"))
+		fmt.Fprintln(c.Err, st.yellow("Skipped auto-memory: note limit reached"))
 	}
 	if t.CaptureError != "" {
-		fmt.Fprintln(c.Err, st.yellow("チェックポイント取得失敗"), Safe(t.CaptureError))
+		fmt.Fprintln(c.Err, st.yellow("Checkpoint failed"), Safe(t.CaptureError))
 	}
 	renderFailureStyled(c.Err, t, st)
 }
@@ -80,7 +80,7 @@ func (c Client) turnSummary(t domain.Turn, replayed bool) {
 		notes = append(notes, field(p.Name()))
 	}
 	if replayed {
-		notes = append(notes, "再送")
+		notes = append(notes, "replay")
 	}
 	if d := t.Ended.Sub(t.Started); !t.Started.IsZero() && d > 0 {
 		notes = append(notes, turnElapsed(d))
@@ -124,10 +124,10 @@ func (c Client) renderTimeline(op host.Op, v *usecase.Timeline, pending *domain.
 	w, st := c.Out, c.style()
 	fmt.Fprintf(w, "%s %s  %s  %s\n", st.dim("["+field(v.Thread.ID)+"]"), st.bold(field(v.Thread.Title)), st.provider(target(v.Thread.Target)), st.dim(field(v.Thread.Dir())))
 	if origin := v.Thread.Import; origin.Provider != "" {
-		fmt.Fprintf(w, "%s から %d 件取り込み（省略 %d 件）\n", field(origin.Provider), origin.Read-origin.Omitted, origin.Omitted)
+		fmt.Fprintf(w, "Imported %d turns from %s (%d omitted)\n", origin.Read-origin.Omitted, field(origin.Provider), origin.Omitted)
 	}
 	if v.Thread.DelegatedBy != "" {
-		fmt.Fprintf(w, "委任元 %s  実行ID %s\n", field(v.Thread.Parent), field(v.Thread.DelegatedBy))
+		fmt.Fprintf(w, "Delegated by %s  run=%s\n", field(v.Thread.Parent), field(v.Thread.DelegatedBy))
 	} else if v.Thread.Parent != "" || v.Thread.Prefix != "" {
 		fmt.Fprintf(w, "parent=%s  prefix=%s\n", field(v.Thread.Parent), field(v.Thread.Prefix))
 	}
@@ -138,15 +138,15 @@ func (c Client) renderTimeline(op host.Op, v *usecase.Timeline, pending *domain.
 	var source string
 	for _, turn := range v.Turns {
 		if source != turn.At.Thread && turn.At.Thread != "" && turn.At.Thread != v.Thread.ID {
-			fmt.Fprintf(w, "--- 引き継ぎ元 %s ---\n", field(turn.At.Thread))
+			fmt.Fprintf(w, "--- Handoff from %s ---\n", field(turn.At.Thread))
 		}
 		if epoch != turn.At.Epoch || source != turn.At.Thread {
 			source = turn.At.Thread
 			epoch = turn.At.Epoch
-			fmt.Fprintln(w, st.dim(fmt.Sprintf("--- 会話 %d ---", epoch)))
+			fmt.Fprintln(w, st.dim(fmt.Sprintf("--- Session %d ---", epoch)))
 		}
 		if turn.Route == policy.Imported {
-			fmt.Fprintf(w, "%s\n", st.dim(fmt.Sprintf("[取り込み %s / %s]", target(turn.At.Target), field(turn.Key))))
+			fmt.Fprintf(w, "%s\n", st.dim(fmt.Sprintf("[Imported %s / %s]", target(turn.At.Target), field(turn.Key))))
 			if turn.Prompt != "" {
 				fmt.Fprintf(w, "%s %s\n", st.boldCyan("›"), Safe(turn.Prompt))
 			}
@@ -158,10 +158,10 @@ func (c Client) renderTimeline(op host.Op, v *usecase.Timeline, pending *domain.
 			fmt.Fprintf(w, "%s %s\n[%s%s / %s / %s]\n", st.boldCyan("›"), Safe(turn.Prompt), st.provider(target(turn.At.Target)), mode, st.state(field(string(turn.Status))), st.dim(field(turn.Key)))
 		}
 		for _, ref := range turn.Files {
-			fmt.Fprintf(w, "  ↳ 添付 %s\n", fileLabel(ref))
+			fmt.Fprintf(w, "  ↳ file %s\n", fileLabel(ref))
 		}
 		for _, extra := range turn.Steers {
-			fmt.Fprintf(w, "  ↳ 追加指示 %s [%s] %s\n", field(extra.Key), field(string(extra.Delivery)), field(extra.Text))
+			fmt.Fprintf(w, "  ↳ steer %s [%s] %s\n", field(extra.Key), field(string(extra.Delivery)), field(extra.Text))
 		}
 		c.pastActivity(w, turn.Reply.Activity, op == host.Show)
 		if turn.Reply.Text != "" {
@@ -172,13 +172,13 @@ func (c Client) renderTimeline(op host.Op, v *usecase.Timeline, pending *domain.
 			fmt.Fprintln(w, c.renderMarkdown(text))
 		}
 		if turn.CaptureError != "" {
-			fmt.Fprintln(w, "チェックポイント取得失敗", Safe(turn.CaptureError))
+			fmt.Fprintln(w, "Checkpoint failed", Safe(turn.CaptureError))
 		}
 		renderFailureStyled(w, turn, st)
 	}
 	if v.Thread.Active != "" && pending == nil && op == host.Context {
-		fmt.Fprintf(w, "実行中 request=%s  実行元の端末で進捗を確認してください\n", field(v.Thread.Active))
+		fmt.Fprintf(w, "Running request=%s (check progress in originating terminal)\n", field(v.Thread.Active))
 	} else if (v.Thread.Active == "" || op == host.Show) && (epoch != v.Thread.Epoch || source != v.Thread.ID) {
-		fmt.Fprintf(w, "--- 会話 %d（未送信）---\n", v.Thread.Epoch)
+		fmt.Fprintf(w, "--- Session %d (no turns yet) ---\n", v.Thread.Epoch)
 	}
 }

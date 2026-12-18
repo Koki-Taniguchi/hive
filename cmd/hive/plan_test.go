@@ -32,7 +32,7 @@ func TestPlanPersistsOnlyInHive(t *testing.T) {
 			t.Fatal(args, v)
 		}
 		status := w.run(t, "", 0, "thread", "status", "root")
-		if strings.Contains(status, "計画のみ") != want {
+		if strings.Contains(status, "Mode        plan") != want {
 			t.Fatal(args, status)
 		}
 	}

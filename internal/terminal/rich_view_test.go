@@ -41,20 +41,20 @@ func TestToolTreeHangsResultsUnderTheirCall(t *testing.T) {
 	} {
 		c.progressAt(&b, e, &last)
 	}
-	want := "● コマンド(go test\\n./...�)\n" +
+	want := "● Command(go test\\n./...�)\n" +
 		"  │ ok\n  │ FAIL\n" +
-		"  │ 詳細の一部を省略しました\n" +
-		"  ⎿ 失敗 · exit 2\n" +
-		"● 読み取り(" + strings.Repeat("長", 36) + "…)\n" +
-		"● 検索\n" +
-		"  ⎿ 完了\n" +
-		"● 読み取り\n  │ late\n" +
-		"● コマンド  完了\n" +
-		"● 読み取り  結果不明\n"
+		"  │ output truncated\n" +
+		"  ⎿ failed · exit 2\n" +
+		"● Read(" + strings.Repeat("長", 36) + "…)\n" +
+		"● Search\n" +
+		"  ⎿ done\n" +
+		"● Read\n  │ late\n" +
+		"● Command  done\n" +
+		"● Read  unknown\n"
 	if got := withoutSGR(b.String()); got != want || last != 0 {
 		t.Fatalf("got\n%s\nwant\n%s", got, want)
 	}
-	if !strings.Contains(b.String(), "\033[32m●\033[0m \033[1mコマンド\033[0m  \033[32m完了") || !strings.Contains(b.String(), "\033[36m●") {
+	if !strings.Contains(b.String(), "\033[32m●\033[0m \033[1mCommand\033[0m  \033[32mdone") || !strings.Contains(b.String(), "\033[36m●") {
 		t.Fatal(b.String())
 	}
 }
@@ -66,10 +66,10 @@ func TestToolTreeKeepsFiltersAndHidesInputWithoutVerbose(t *testing.T) {
 		e    activity.Event
 		want string
 	}{
-		{"", failed, "● ファイル変更  失敗\n"},
+		{"", failed, "● Edit  failed\n"},
 		{"none", failed, ""},
 		{"", activity.Event{Item: activity.Item{Number: 5, Kind: activity.Edit, State: activity.Running}}, ""},
-		{"all", activity.Event{Item: activity.Item{Number: 5, Kind: activity.Edit, State: activity.Declined}}, "● ファイル変更  拒否\n"},
+		{"all", activity.Event{Item: activity.Item{Number: 5, Kind: activity.Edit, State: activity.Declined}}, "● Edit  declined\n"},
 	} {
 		var b strings.Builder
 		(Client{ANSI: true, Activity: tc.mode}).progress(&b, tc.e)
@@ -103,7 +103,7 @@ func TestRichCallHidesStartAndResetsAdjacency(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := withoutSGR(logs.String())
-	if strings.Contains(got, "開始") || strings.Contains(got, "request=") || strings.Count(got, "● コマンド  完了") != 3 || strings.Contains(got, "⎿") {
+	if strings.Contains(got, "開始") || strings.Contains(got, "request=") || strings.Count(got, "● Command  done") != 3 || strings.Contains(got, "⎿") {
 		t.Fatal(got)
 	}
 }
@@ -115,23 +115,23 @@ func TestApprovalCardShowsEveryParameter(t *testing.T) {
 		want string
 	}{
 		{"claude json", agent.Approval{Action: "claude WebSearch", Details: `{"query":"hive TUI","allowed_domains":["a.dev"],"prompt":"line1\nline2","max_uses":3,"blocked":"x\u001b"}`},
-			"● Web Search(hive TUI)  承認待ち · claude\n  │ allowed_domains: [\"a.dev\"]\n  │ blocked: x�\n  │ max_uses: 3\n  │ prompt:\n  │   line1\n  │   line2\n"},
+			"● Web Search(hive TUI)  approval required · claude\n  │ allowed_domains: [\"a.dev\"]\n  │ blocked: x�\n  │ max_uses: 3\n  │ prompt:\n  │   line1\n  │   line2\n"},
 		{"multiline primary", agent.Approval{Action: "claude Bash", Details: `{"command":"a\nb","description":"two"}`},
-			"● Bash  承認待ち · claude\n  │ command:\n  │   a\n  │   b\n  │ description: two\n"},
+			"● Bash  approval required · claude\n  │ command:\n  │   a\n  │   b\n  │ description: two\n"},
 		{"mcp", agent.Approval{Action: "claude mcp__github__create_issue", Details: `{"title":"t"}`},
-			"● github · create_issue (MCP)  承認待ち · claude\n  │ title: t\n"},
+			"● github · create_issue (MCP)  approval required · claude\n  │ title: t\n"},
 		{"not json", agent.Approval{Action: "agy Run command", Details: "ls\n-la"},
-			"● Run command  承認待ち · agy\n  │ ls\n  │ -la\n"},
+			"● Run command  approval required · agy\n  │ ls\n  │ -la\n"},
 		{"json null", agent.Approval{Action: "agy Tool", Details: "null"},
-			"● Tool  承認待ち · agy\n  │ null\n"},
+			"● Tool  approval required · agy\n  │ null\n"},
 		{"no details", agent.Approval{Action: "bash"},
-			"● bash  承認待ち\n"},
+			"● bash  approval required\n"},
 		{"codex command", agent.Approval{Action: "codex command", Details: "/repo\ngo test ./..."},
-			"● コマンド(go test ./...)  承認待ち · codex\n  │ 作業先 /repo\n"},
+			"● Command(go test ./...)  approval required · codex\n  │ cwd /repo\n"},
 		{"codex script", agent.Approval{Action: "codex command", Details: "/repo\nset -e\nmake"},
-			"● コマンド  承認待ち · codex\n  │ set -e\n  │ make\n  │ 作業先 /repo\n"},
+			"● Command  approval required · codex\n  │ set -e\n  │ make\n  │ cwd /repo\n"},
 		{"file change", agent.Approval{Action: agent.FileChangeAction, Details: "+a\n-b"},
-			"● ファイル変更  承認待ち · codex\n  │ +a\n  │ -b\n"},
+			"● Edit  approval required · codex\n  │ +a\n  │ -b\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var errOut strings.Builder
@@ -140,7 +140,7 @@ func TestApprovalCardShowsEveryParameter(t *testing.T) {
 				t.Fatal(dec)
 			}
 			got := withoutSGR(errOut.String())
-			want := "\n" + tc.want + "今回のみ許可するには yes を入力 > "
+			want := "\n" + tc.want + `Type "yes" to allow once > `
 			if tc.a.Feedback {
 				t.Fatal("unexpected feedback")
 			}
@@ -159,7 +159,7 @@ func TestApprovalDecisionHangsUnderCard(t *testing.T) {
 		t.Fatal(dec)
 	}
 	got := withoutSGR(errOut.String())
-	if !strings.HasPrefix(got, "\n● Read(/a)  承認待ち · claude\n") || !strings.HasSuffix(got, "  ⎿ ✓ 許可しました\n") {
+	if !strings.HasPrefix(got, "\n● Read(/a)  approval required · claude\n") || !strings.HasSuffix(got, "  ⎿ ✓ Allowed\n") {
 		t.Fatalf("%q", got)
 	}
 }
@@ -182,7 +182,7 @@ func TestTurnSummaryIsOneQuietLine(t *testing.T) {
 			v.Status, v.Plan, v.At.Permission = domain.Failed, true, policy.Auto
 			v.Started, v.Ended = start, start.Add(125*time.Second)
 			v.Reply.Usage.Tokens = new(int64(12_345))
-		}, true, "● pi · failed · plan · auto · 再送 · 2m05s · 12.3k tokens"},
+		}, true, "● pi · failed · plan · auto · replay · 2m05s · 12.3k tokens"},
 		{"default permission and no end", func(v *domain.Turn) {
 			v.At.Permission = policy.Default
 			v.Started = start
@@ -204,7 +204,7 @@ func TestTurnSummaryIsOneQuietLine(t *testing.T) {
 	turn := displayedTurn()
 	turn.Reply.Text = "確定"
 	c.renderTurn(&usecase.Outcome{Turn: turn}, "途中")
-	if got := withoutSGR(out.String()); !strings.HasPrefix(got, "── 確定した応答 ──\n") || !strings.Contains(stderr.String(), "\033[32m●") {
+	if got := withoutSGR(out.String()); !strings.HasPrefix(got, "── Final response ──\n") || !strings.Contains(stderr.String(), "\033[32m●") {
 		t.Fatal(got, stderr.String())
 	}
 }
@@ -234,7 +234,7 @@ func TestBannerFramesTargetAndDirectory(t *testing.T) {
 		"│   codex" + strings.Repeat(" ", 41) + " │\n" +
 		"│   /repo" + strings.Repeat(" ", 41) + " │\n" +
 		"│ " + strings.Repeat(" ", 48) + " │\n" +
-		"│   /help で操作一覧 · @ で委任/ファイル" + strings.Repeat(" ", 10) + " │\n" +
+		"│   /help for commands · @ to mention or delegate  │\n" +
 		"╰" + strings.Repeat("─", 50) + "╯\n"
 	if got != want {
 		t.Fatalf("got\n%s\nwant\n%s", got, want)
@@ -287,9 +287,9 @@ func TestSubagentDelegateTreeAndSpinnerCount(t *testing.T) {
 	}
 	got := withoutSGR(logs.String())
 	for _, want := range []string{
-		"● 委任(claude/opus [high] · テスト実装)",
-		"● 委任(agy/gemini-4-hydrogen-low [low] · 仕様調査)",
-		"  ⎿ 完了",
+		"● Delegate(claude/opus [high] · テスト実装)",
+		"● Delegate(agy/gemini-4-hydrogen-low [low] · 仕様調査)",
+		"  ⎿ done",
 		"2 agents",
 		"1 agent",
 	} {

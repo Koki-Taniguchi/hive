@@ -48,7 +48,7 @@ func (c *Reader) ReadLine(ctx context.Context) (string, error) {
 		if err := ctx.Err(); err != nil {
 			return "", err
 		}
-		fmt.Fprintln(c.warn, "前の入力は取り消されました。Enter でその行を破棄してから、改めて入力してください。")
+		fmt.Fprintln(c.warn, "Previous input was canceled. Press Enter to discard that line, then try again.")
 		select {
 		case <-ctx.Done():
 			return "", ctx.Err()

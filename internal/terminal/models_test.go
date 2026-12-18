@@ -41,7 +41,7 @@ func TestModelCommandReturnsOnlyTheCatalog(t *testing.T) {
 	})
 	args := []string{"providers", "--models", "--provider", "pi", "--refresh"}
 	code, out, log := client(t, api, "", false, args...)
-	want := "pi  取得済み 2026-12-17 03:07\n  Default  CLI の既定\n  a/b  Sample\n"
+	want := "pi  cached 2026-12-17 03:07\n  Default  Provider default\n  a/b  Sample\n"
 	if code != 0 || out != want || log != "" {
 		t.Fatal(code, out, log)
 	}
@@ -54,12 +54,12 @@ func TestModelCommandReturnsOnlyTheCatalog(t *testing.T) {
 
 func TestModelHeaderShowsRefreshFailureWithoutControlSequences(t *testing.T) {
 	for state, want := range map[string]string{
-		"": "", "disabled": "設定でこの CLI は無効です。更新は行いませんでした。\n",
-		"busy\x1b": "候補を更新できませんでした（busy�）。保存済みまたは同梱の候補を表示します。\n",
+		"": "", "disabled": "Provider is disabled in settings; refresh skipped.\n",
+		"busy\x1b": "Could not refresh models (busy�); showing cached or bundled list.\n",
 	} {
 		var b strings.Builder
 		modelHeader(&b, models.Catalog{Provider: "claude", Refresh: state, Source: "bundled"})
-		if b.String() != "claude  同梱の候補\n"+want {
+		if b.String() != "claude  bundled\n"+want {
 			t.Error(state, b.String())
 		}
 	}

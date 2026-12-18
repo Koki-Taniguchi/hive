@@ -21,7 +21,7 @@ func TestDialogueSelectsMatchingSavedModeAndModel(t *testing.T) {
 		{"claude", "sonnet", false, "t", "claude/sonnet acceptEdits"},
 		{"codex", "", false, "t", "codex"},
 		{"codex", "other", false, "t", "codex/other"},
-		{"", "", true, "t 分岐", "claude/opus"},
+		{"", "", true, "t fork", "claude/opus"},
 	} {
 		d := newDialogue(launch{selected: selected, dir: testProject, provider: tc.provider, model: tc.model, fork: tc.fork, skip: true})
 		if d.label() != tc.label || d.choice() != tc.choice || !d.skip || d.dir != testProject {
@@ -29,15 +29,15 @@ func TestDialogueSelectsMatchingSavedModeAndModel(t *testing.T) {
 		}
 	}
 	d := newDialogue(launch{initialPermission: policy.Auto, permission: policy.WorkspaceWrite})
-	if d.label() != "新規" || d.choice() != "codex workspace-write" || d.access.saved != policy.Auto {
+	if d.label() != "new" || d.choice() != "codex workspace-write" || d.access.saved != policy.Auto {
 		t.Fatal(d)
 	}
 	d.share = true
-	if d.choice() != "codex workspace-write +メモ" {
+	if d.choice() != "codex workspace-write +memory" {
 		t.Fatal(d.choice())
 	}
 	d.busy, d.global = "queue", true
-	if d.choice() != "codex workspace-write +メモ +全体メモ busy=queue" {
+	if d.choice() != "codex workspace-write +memory +global busy=queue" {
 		t.Fatal(d.choice())
 	}
 }
@@ -61,10 +61,10 @@ func TestDialogueChangingProjectsAndCancellingSelection(t *testing.T) {
 	cfg := domain.Settings{Defaults: domain.Preferences{Providers: map[string]domain.ProviderPreferences{"claude": {Permission: policy.Auto, Model: "model"}}}}
 	old := dialogue{dir: testProject, id: "t", provider: "pi", model: "old", access: permissionChoice{next: policy.Bypass}, busy: "queue", share: true, global: true, fork: true}
 	for _, tc := range []struct{ cmd, arg, label, choice, base string }{
-		{"/new", "", "新規", "pi busy=queue", ""},
-		{"/new", "claude", "新規", "claude/model auto busy=queue", ""},
-		{"/worktree", "topic", "新規 worktree", "pi busy=queue", "topic"},
-		{"/scratch", "claude", "新規 scratch", "claude busy=queue", ""},
+		{"/new", "", "new", "pi busy=queue", ""},
+		{"/new", "claude", "new", "claude/model auto busy=queue", ""},
+		{"/worktree", "topic", "new worktree", "pi busy=queue", "topic"},
+		{"/scratch", "claude", "new scratch", "claude busy=queue", ""},
 	} {
 		t.Run(tc.cmd+tc.arg, func(t *testing.T) {
 			d := old

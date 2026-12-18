@@ -74,8 +74,8 @@ func DefaultTeam() []RoleSpec {
 	return []RoleSpec{
 		{
 			ID:      "orchestrator",
-			Label:   "オーケストレーター / 監視役",
-			Summary: "計画立案・タスク分解・各専門モデルへの委任と最終レビュー統合",
+			Label:   "Orchestrator / Supervisor",
+			Summary: "Planning, task decomposition, specialist delegation, and final synthesis",
 			Primary: MemberSpec{Provider: "codex", Model: "gpt-6.3-astra", Effort: policy.EffortXHigh},
 			Fallback: []MemberSpec{
 				{Provider: "claude", Model: "opus", Effort: policy.EffortXHigh},
@@ -84,8 +84,8 @@ func DefaultTeam() []RoleSpec {
 		},
 		{
 			ID:      "coding",
-			Label:   "実装 / コーディング",
-			Summary: "本格的な設計実装・リファクタリング・テスト作成",
+			Label:   "Coding / Implementation",
+			Summary: "Feature implementation, refactoring, debugging, and test authoring",
 			Primary: MemberSpec{Provider: "claude", Model: "opus", Effort: policy.EffortHigh},
 			Fallback: []MemberSpec{
 				{Provider: "agy", Model: "gemini-4-neon-high", Effort: policy.EffortHigh},
@@ -94,8 +94,8 @@ func DefaultTeam() []RoleSpec {
 		},
 		{
 			ID:      "review",
-			Label:   "レビュー / 監査",
-			Summary: "差分・バグ・設計整合性・セキュリティの厳密な検証",
+			Label:   "Review / Audit",
+			Summary: "Diff review, bug hunting, architectural consistency, and security checks",
 			Primary: MemberSpec{Provider: "codex", Model: "gpt-6.3-astra", Effort: policy.EffortXHigh},
 			Fallback: []MemberSpec{
 				{Provider: "claude", Model: "opus", Effort: policy.EffortHigh},
@@ -104,8 +104,8 @@ func DefaultTeam() []RoleSpec {
 		},
 		{
 			ID:      "writer",
-			Label:   "文章・ドキュメント生成",
-			Summary: "日本語の構成が重要なドキュメント・README・設計書・報告書・テキスト生成",
+			Label:   "Writing / Docs",
+			Summary: "Structured prose, READMEs, design docs, reports, and Japanese/English writing",
 			Primary: MemberSpec{Provider: "claude", Model: "opus", Effort: policy.EffortMedium},
 			Fallback: []MemberSpec{
 				{Provider: "agy", Model: "gemini-4-neon-medium", Effort: policy.EffortMedium},
@@ -114,8 +114,8 @@ func DefaultTeam() []RoleSpec {
 		},
 		{
 			ID:      "search",
-			Label:   "Web検索 / 軽量調査",
-			Summary: "Web検索・ニュース取得・ドキュメント確認・軽量な調べ物",
+			Label:   "Web Search / Research",
+			Summary: "Web search, news lookups, documentation checks, and lightweight research",
 			Primary: MemberSpec{Provider: "agy", Model: "gemini-4-hydrogen-low", Effort: policy.EffortLow},
 			Fallback: []MemberSpec{
 				{Provider: "claude", Model: "haiku", Effort: policy.EffortLow},
@@ -125,8 +125,8 @@ func DefaultTeam() []RoleSpec {
 		},
 		{
 			ID:      "fast",
-			Label:   "高速・軽量タスク",
-			Summary: "短い質問・要約・変換・簡単な確認（低コスト・低レイテンシ）",
+			Label:   "Fast / Quick Tasks",
+			Summary: "Short questions, quick summaries, and simple transformations (low latency)",
 			Primary: MemberSpec{Provider: "claude", Model: "haiku", Effort: policy.EffortLow},
 			Fallback: []MemberSpec{
 				{Provider: "agy", Model: "gemini-4-hydrogen-low", Effort: policy.EffortLow},
@@ -178,37 +178,37 @@ func (s Settings) Team(project string) []RoleSpec {
 // and planning flag so lightweight searches do not burn frontier coding quotas.
 func ClassifyRole(prompt string, plan bool) (roleID, reason string) {
 	if plan {
-		return "orchestrator", "計画モード"
+		return "orchestrator", "plan mode"
 	}
 	lower := strings.ToLower(prompt)
 	reviewHints := []string{"review", "レビュー", "監査", "audit", "バグ", "不具合", "見落とし", "セキュリティ", "チェックして", "検証して", "prを確認"}
 	for _, kw := range reviewHints {
 		if strings.Contains(lower, kw) {
-			return "review", "レビュー・検証タスク"
+			return "review", "review & audit"
 		}
 	}
 	writerHints := []string{"readme", "ドキュメント", "設計書", "仕様書", "報告書", "記事", "ブログ", "文章", "資料", "まとめて書", "要約書", "リリースノート", "changelog", "メール文", "markdown", "提案書", "マニュアル", "説明書"}
 	for _, kw := range writerHints {
 		if strings.Contains(lower, kw) {
-			return "writer", "文章・ドキュメント生成タスク"
+			return "writer", "writing & docs"
 		}
 	}
 	codingHints := []string{"実装", "修正", "リファクタ", "refactor", "テストを書", "テスト追加", "コード", "追加して", "作って", "直して", "fix ", "implement", "build ", "feature", "バグ修正", "関数", "ファイル変更"}
 	for _, kw := range codingHints {
 		if strings.Contains(lower, kw) {
-			return "coding", "実装・コーディングタスク"
+			return "coding", "coding"
 		}
 	}
 	searchHints := []string{"ニュース", "検索", "調べて", "調査", "最新", "search", "web", "ドキュメント", "公式", "天気", "相場", "価格", "比較して", "とは", "教えて"}
 	for _, kw := range searchHints {
 		if strings.Contains(lower, kw) {
-			return "search", "調査・Web検索タスク"
+			return "search", "research & web"
 		}
 	}
 	if len([]rune(strings.TrimSpace(prompt))) <= 40 {
-		return "fast", "短い質問・軽量タスク"
+		return "fast", "quick task"
 	}
-	return "orchestrator", "複合・オーケストレーションタスク"
+	return "orchestrator", "orchestration"
 }
 
 // RoleByID looks up a role from a resolved roster.

@@ -23,14 +23,14 @@ func TestApprovalOverlayAllowDenyAndFeedback(t *testing.T) {
 
 	// 1) Hotkey 'y' allows immediately.
 	dec := c.review(context.Background(), lineinput.New(strings.NewReader("y"), &errOut), a)
-	if !dec.Allow || !strings.Contains(errOut.String(), "✓ 許可しました") {
+	if !dec.Allow || !strings.Contains(errOut.String(), "✓ Allowed") {
 		t.Fatalf("allow got %+v, err=%q", dec, errOut.String())
 	}
 
 	// 2) Down arrow + Enter denies.
 	errOut.Reset()
 	dec = c.review(context.Background(), lineinput.New(strings.NewReader("\x1b[B\r"), &errOut), a)
-	if dec.Allow || dec.Message != "" || !strings.Contains(errOut.String(), "✗ 拒否しました") {
+	if dec.Allow || dec.Message != "" || !strings.Contains(errOut.String(), "✗ Denied") {
 		t.Fatalf("deny got %+v, err=%q", dec, errOut.String())
 	}
 

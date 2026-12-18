@@ -37,7 +37,7 @@ func TestOnlyForegroundMentionsMayDelegate(t *testing.T) {
 		t.Fatal(got)
 	}
 	n, out, log := client(t, api, "/threads\n/resume child\nask @claude to help\n/bg ask @codex\n/exit\n", true)
-	if n != 0 || !strings.Contains(out, "委任元 root") || !strings.Contains(out, "↳ root") {
+	if n != 0 || !strings.Contains(out, "Delegated by root") || !strings.Contains(out, "↳ root") {
 		t.Fatal(n, out, log)
 	}
 	if n, _, _ := client(t, api, "ask @claude", false, "-p"); n != 0 || count != 3 {

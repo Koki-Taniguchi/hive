@@ -90,10 +90,10 @@ func TestReportDistinguishesUnpricedAndUnknownUsage(t *testing.T) {
 	}}
 	var buf strings.Builder
 	renderReport(&buf, v)
-	want := "24h  " + start.Format(time.RFC3339) + " 〜 " + end.Format(time.RFC3339) + "\n" +
-		"pi/既定  [short]  ? tokens  計測 0/2ターン\n" +
-		"codex/m  [long-eno]  15 tokens  計測 1/1ターン\n" +
-		"  内訳 1件  通常入力 7  出力 5  キャッシュ読込 2  書込 1\n"
+	want := "24h  " + start.Format(time.RFC3339) + " .. " + end.Format(time.RFC3339) + "\n" +
+		"pi/default  [short]  ? tokens  measured 0/2 turns\n" +
+		"codex/m  [long-eno]  15 tokens  measured 1/1 turns\n" +
+		"  breakdown 1  in 7  out 5  cache-read 2  cache-write 1\n"
 	if buf.String() != want {
 		t.Fatalf("got %q want %q", buf.String(), want)
 	}
@@ -124,7 +124,7 @@ func TestPeriodReport(t *testing.T) {
 	if n != 0 || calls != 1 {
 		t.Fatal(n, out, e)
 	}
-	for _, want := range []string{"claude/opus  [01234567]", "12 tokens", "ヒット率 30.0%", "$0.007800", "請求額", "pi/既定", "? tokens", "0 tokens", "内訳 1件"} {
+	for _, want := range []string{"claude/opus  [01234567]", "12 tokens", "hit 30.0%", "$0.007800", "billing", "pi/default", "? tokens", "0 tokens", "breakdown 1"} {
 		if !strings.Contains(out, want) {
 			t.Fatal(out, want)
 		}
@@ -135,7 +135,7 @@ func TestPeriodReport(t *testing.T) {
 	}
 	var b bytes.Buffer
 	renderReport(&b, meter.Report{})
-	if !strings.Contains(b.String(), "記録はありません") {
+	if !strings.Contains(b.String(), "No usage records") {
 		t.Fatal(b.String())
 	}
 	b.Reset()
@@ -182,7 +182,7 @@ func TestRefreshScopeAndMessages(t *testing.T) {
 	v.Check = "busy"
 	ok = false
 	renderUsage(&b, v, now)
-	for _, want := range []string{"更新中", "通常利用可", "通常利用不可", "リセットクレジット 0", "最終取得", "上限到達", "予定時刻を経過"} {
+	for _, want := range []string{"update in progress", "available", "unavailable", "reset credits 0", "quota fetched", "limit reached", "past reset time"} {
 		if !strings.Contains(b.String(), want) {
 			t.Fatal(want, b.String())
 		}

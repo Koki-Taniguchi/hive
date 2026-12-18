@@ -73,7 +73,7 @@ func TestBadComparisonResponseNeverLaunches(t *testing.T) {
 			return host.Response{Comparison: v}, nil
 		})
 		n, out, log := client(t, fn, "", false, "-p", "--provider", "a", "--provider", "b/n", "message")
-		want := "比較の準備結果を確認できません"
+		want := "could not verify comparison plan"
 		if i == 0 {
 			want = "no Git"
 		}
@@ -153,11 +153,11 @@ func TestComparisonOutputAndNonInteractiveCalls(t *testing.T) {
 				t.Fatal(out, log)
 			}
 		case "detach":
-			if out != "[group-1] 受理  request=group-1\n[group-2] 受理  request=group-2\n" || strings.Count(log, "開始") != 2 {
+			if out != "[group-1] accepted  request=group-1\n[group-2] accepted  request=group-2\n" || strings.Count(log, "started") != 2 {
 				t.Fatal(out, log)
 			}
 		default:
-			includes(t, log, "比較 group  基準 sha  2件", "[group-1]   #1 コマンド  実行中  look", "[group-2]   #1 コマンド  実行中  look")
+			includes(t, log, "Compare group  base sha  (2 targets)", "[group-1]   #1 Command  running  look", "[group-2]   #1 Command  running  look")
 			if last == "error" {
 				includes(t, log, "[group-2] offline")
 			}

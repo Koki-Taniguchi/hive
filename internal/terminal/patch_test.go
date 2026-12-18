@@ -20,7 +20,7 @@ func TestApprovalDiffIsBoundedByVisibleMargins(t *testing.T) {
 			return answerFor(q, domain.Turn{Status: domain.Completed}), nil
 		})
 		code, _, logs := client(t, api, "check\n"+reply+"\n/exit\n", true)
-		if code != 0 || strings.ContainsAny(logs, "\x1b\u202e") || !strings.Contains(logs, "│ edit \"file\"\n│ -old\n│ +new\n│ �[2J�\n今回のみ") {
+		if code != 0 || strings.ContainsAny(logs, "\x1b\u202e") || !strings.Contains(logs, "│ edit \"file\"\n│ -old\n│ +new\n│ �[2J�\nType \"yes\" to allow once") {
 			t.Fatal(code, logs)
 		}
 	}

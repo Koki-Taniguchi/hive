@@ -119,7 +119,7 @@ func TestFileFlagsUseTheSelectedProjectOrThread(t *testing.T) {
 			if code := c.Run(t.Context(), strings.Fields(tc.args)); code != 0 || count != 1 {
 				t.Fatal(code, count, out.String(), log.String())
 			}
-			if strings.Contains(out.String(), "+添付2") != strings.HasPrefix(tc.input, "ask\n") {
+			if strings.Contains(out.String(), "+files:2") != strings.HasPrefix(tc.input, "ask\n") {
 				t.Fatal(out.String())
 			}
 		})
@@ -168,7 +168,7 @@ func TestResumeAnotherProjectBeforeSelectingMoreFiles(t *testing.T) {
 			return host.Response{}, nil
 		}
 	})
-	if code := c.Run(t.Context(), []string{"--resume=old", "--all", "--file", "a"}); code != 0 || log.Len() != 0 || !strings.Contains(out.String(), "添付 2  b") {
+	if code := c.Run(t.Context(), []string{"--resume=old", "--all", "--file", "a"}); code != 0 || log.Len() != 0 || !strings.Contains(out.String(), "Attached #2  b") {
 		t.Fatal(code, log.String(), out.String())
 	}
 }

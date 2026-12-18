@@ -59,17 +59,17 @@ func matchesModels(provider string, v *models.Catalog) bool {
 }
 
 func modelHeader(w io.Writer, v models.Catalog) {
-	from := "同梱の候補"
+	from := "bundled"
 	if v.Source == "cache" {
-		from = "取得済み " + v.At.Local().Format("2006-01-02 15:04")
+		from = "cached " + v.At.Local().Format("2006-01-02 15:04")
 	}
 	fmt.Fprintf(w, "%s  %s\n", field(v.Provider), from)
 	switch v.Refresh {
 	case "", "updated":
 	case "disabled":
-		fmt.Fprintln(w, "設定でこの CLI は無効です。更新は行いませんでした。")
+		fmt.Fprintln(w, "Provider is disabled in settings; refresh skipped.")
 	default:
-		fmt.Fprintf(w, "候補を更新できませんでした（%s）。保存済みまたは同梱の候補を表示します。\n", field(v.Refresh))
+		fmt.Fprintf(w, "Could not refresh models (%s); showing cached or bundled list.\n", field(v.Refresh))
 	}
 }
 

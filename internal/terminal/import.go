@@ -6,16 +6,16 @@ import (
 	"io"
 )
 
-const ImportHelp = `hive import --provider codex|claude|pi [--project パス] [--list]
-hive import --provider 名前 [--project パス] ID...
-hive import --provider 名前 [--project パス] --file ファイル.jsonl
-hive import --provider 名前 [--project パス] --recent
+const ImportHelp = `hive import --provider codex|claude|pi [--project <path>] [--list]
+hive import --provider <name> [--project <path>] <id>...
+hive import --provider <name> [--project <path>] --file <file.jsonl>
+hive import --provider <name> [--project <path>] --recent
 
-  ID の指定がなければ候補の一覧だけを表示。--file は指定した1件だけを取り込み
-  --recent          「最近」の候補を取り込み（最大100会話）
-  --fork-session    元の履歴を独立した会話として取り込み
-  --json            結果を JSON で出力
-  取り込んだ本文は hive の保存先に平文で残ります。元の履歴は変更しません。
+  Lists available sessions if no ID is given; --file imports a single file.
+  --recent          Import recent sessions (up to 100)
+  --fork-session    Import as a detached independent conversation
+  --json            Output JSON
+  Imported text is stored in plain text in HIVE_HOME; original CLI history is untouched.
 `
 
 type ImportOptions struct {

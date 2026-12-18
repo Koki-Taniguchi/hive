@@ -66,7 +66,7 @@ func TestPlanSelectionAndResume(t *testing.T) {
 	subs = nil
 	lines := []string{"/help", "/permissions bypassPermissions", "/plan", "/permissions", "/plan @pi inspect", "/model pi", "question", "/model claude", "/queue add wait", "/fork child", "/fork", "child2", "/bg background", "/status", "after", "/permissions default", "now", "/resume root", "restored", "/clear", "fresh", "/new agy", "/permissions bypassPermissions", "/plan forbidden", "/new claude", "/plan ask", "/exit", ""}
 	n, out, log := planClient(t, api, strings.Join(lines, "\n"), "")
-	if n != 0 || strings.Count(log, usecase.ErrPlanUnavailable.Error()) != 2 || !strings.Contains(out, "/plan [本文]") || !strings.Contains(out, "計画モードを解除") || !strings.Contains(out, "計画のみ") || !strings.Contains(out, "claude plan") {
+	if n != 0 || strings.Count(log, usecase.ErrPlanUnavailable.Error()) != 2 || !strings.Contains(out, "/plan [text]") || !strings.Contains(out, "Exited plan mode") || !strings.Contains(out, "plan mode") || !strings.Contains(out, "claude plan") {
 		t.Fatal(n, out, log)
 	}
 	want := []string{"@pi inspect", "question", "wait", "child", "child2", "background", "after", "now", "restored", "fresh", "ask"}
@@ -136,7 +136,7 @@ func TestSteeringInPlanMustTargetTheActivePlan(t *testing.T) {
 		return host.Response{}, nil
 	})
 	n, out, log := planClient(t, api, "/plan\n/steer now a\n/steer now b\n/steer now c\n/steer old d\n/busy steer\nsafe\n/exit\n", "-c")
-	if n != 0 || calls != 1 || strings.Count(log, "通常の実行には") != 4 {
+	if n != 0 || calls != 1 || strings.Count(log, "cannot steer a normal run") != 4 {
 		t.Fatal(n, out, log)
 	}
 }

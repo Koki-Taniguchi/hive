@@ -20,16 +20,16 @@ func TestComposerPromptAndFooter(t *testing.T) {
 	if got := (Client{}).composerPrompt(dialogue{}, statusSummary{}); got != "› " {
 		t.Fatalf("plain prompt = %q", got)
 	}
-	if got := (Client{}).composerPrompt(dialogue{}, statusSummary{activeRun: "r1"}); got != "実行中 › " {
+	if got := (Client{}).composerPrompt(dialogue{}, statusSummary{activeRun: "r1"}); got != "running › " {
 		t.Fatalf("plain active prompt = %q", got)
 	}
 	if got := c.composerPrompt(dialogue{access: permissionChoice{plan: true}}, statusSummary{}); !strings.Contains(got, "plan › ") {
 		t.Fatalf("plan prompt = %q", got)
 	}
-	if got := c.composerPrompt(dialogue{}, statusSummary{activeRun: "r1", canSteer: true}); !strings.Contains(got, "実行中(追加指示可) › ") {
+	if got := c.composerPrompt(dialogue{}, statusSummary{activeRun: "r1", canSteer: true}); !strings.Contains(got, "running (steer) › ") {
 		t.Fatalf("steer prompt = %q", got)
 	}
-	if got := c.composerPrompt(dialogue{}, statusSummary{activeRun: "r1"}); !strings.Contains(got, "実行中 › ") {
+	if got := c.composerPrompt(dialogue{}, statusSummary{activeRun: "r1"}); !strings.Contains(got, "running › ") {
 		t.Fatalf("active prompt = %q", got)
 	}
 	if got := c.composerPrompt(dialogue{}, statusSummary{}); !strings.Contains(got, "› ") {
@@ -56,7 +56,7 @@ func TestComposerPromptAndFooter(t *testing.T) {
 		busy:     "queue",
 	}
 	wide := c.composerFooter(d, info, orchestratorState{}, 2, 160)
-	for _, want := range []string{"claude/opus", "acceptEdits", "th1", "⎇ feat/ui", "ctx 90%", "+メモ", "+全体メモ", "+添付1", "下書き2", "busy=queue", "/ コマンド"} {
+	for _, want := range []string{"claude/opus", "acceptEdits", "th1", "⎇ feat/ui", "ctx 90%", "+memory", "+global", "+1 files", "drafts 2", "busy=queue", "/ commands"} {
 		if !strings.Contains(wide, want) {
 			t.Errorf("wide footer missing %q in %q", want, wide)
 		}
@@ -170,12 +170,12 @@ func TestMidTurnSteerFollowStopAndRunningFooter(t *testing.T) {
 		Waiting:  2,
 	})
 	f1 := c.composerFooter(dialogue{id: "t1", provider: "codex", busy: "reject"}, info, orchestratorState{}, 0, 160)
-	if !strings.Contains(f1, "● 実行中(steer可)") || !strings.Contains(f1, "待機2") || !strings.Contains(f1, "/steer 本文") {
+	if !strings.Contains(f1, "● running (steer)") || !strings.Contains(f1, "queue 2") || !strings.Contains(f1, "/steer <msg>") {
 		t.Fatalf("running steer footer = %q", f1)
 	}
 	info.canSteer = false
 	f2 := c.composerFooter(dialogue{id: "t1", provider: "claude", busy: "reject"}, info, orchestratorState{}, 0, 160)
-	if !strings.Contains(f2, "/queue add 本文") {
+	if !strings.Contains(f2, "/queue add <msg>") {
 		t.Fatalf("running non-steer footer = %q", f2)
 	}
 
@@ -247,7 +247,7 @@ func TestMidTurnSteerFollowStopAndRunningFooter(t *testing.T) {
 	if followedRun != steeredRun || stoppedRun == "" {
 		t.Fatalf("follow=%q stop=%q steer=%q", followedRun, stoppedRun, steeredRun)
 	}
-	if !strings.Contains(errOut.String(), "先にスレッドを開いてください") || !strings.Contains(errOut.String(), "実行中の依頼はありません") {
+	if !strings.Contains(errOut.String(), "Open a thread first") || !strings.Contains(errOut.String(), "No active run to follow") {
 		t.Fatalf("unexpected stderr: %q", errOut.String())
 	}
 }

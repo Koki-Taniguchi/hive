@@ -40,7 +40,7 @@ func (p Permission) Name() string {
 
 func (p Permission) Validate(provider string) error {
 	if p != "" && !slices.Contains(Permissions(provider), p) {
-		return fmt.Errorf("%s では権限モード %q を選べません。選択肢 %v", provider, p, Permissions(provider))
+		return fmt.Errorf("permission mode %q is not supported by %s (valid: %v)", p, provider, Permissions(provider))
 	}
 	return nil
 }

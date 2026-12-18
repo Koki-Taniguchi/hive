@@ -61,7 +61,7 @@ func TestBudgetAppliesToEveryNewSubmission(t *testing.T) {
 		return host.Response{}, nil
 	})
 	code, out, log := client(t, api, "/status\n/steer req later\n/queue add second\n/fork try\nlater\n/clear\nagain\n/exit\n", true, "--history-budget", "32000", "--mcp", "-c", "first")
-	if code != 0 || runs != 5 || !strings.Contains(out, "履歴の上限  32000 バイト") {
+	if code != 0 || runs != 5 || !strings.Contains(out, "History budget  32000 bytes") {
 		t.Fatal(code, runs, out, log)
 	}
 }
@@ -85,7 +85,7 @@ func TestCompactRequiresOpenConversation(t *testing.T) {
 		return host.Response{}, nil
 	})
 	code, out, log := client(t, api, "/compact\nask\n/compact now\n/compact\n/fork\n/compact\n/exit\n", true)
-	if code != 0 || n != 1 || !strings.Contains(out, "1 ターン") || strings.Count(log, "/compact") != 3 {
+	if code != 0 || n != 1 || !strings.Contains(out, "1 prior turns") || strings.Count(log, "/compact") != 3 {
 		t.Fatal(code, out, log, n)
 	}
 	if code, out, log := client(t, api, "", false, "thread", "compact", "--json", current); code != 0 || strings.TrimSpace(out) != `{"compacted":1}` {

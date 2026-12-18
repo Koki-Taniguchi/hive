@@ -19,13 +19,13 @@ func TestProgressVisibilityByState(t *testing.T) {
 		label   string
 		problem bool
 	}{
-		{activity.Command, activity.Running, "コマンド  実行中", false},
-		{activity.Edit, activity.Completed, "ファイル変更  完了", false},
-		{activity.Read, activity.Failed, "読み取り  失敗", true},
-		{activity.Search, activity.Declined, "検索  拒否", true},
-		{activity.MCP, activity.Interrupted, "MCP  中断", true},
-		{activity.Delegate, activity.Unknown, "委任  結果不明", true},
-		{activity.Other, activity.Failed, "ツール  失敗", true},
+		{activity.Command, activity.Running, "Command  running", false},
+		{activity.Edit, activity.Completed, "Edit  done", false},
+		{activity.Read, activity.Failed, "Read  failed", true},
+		{activity.Search, activity.Declined, "Search  declined", true},
+		{activity.MCP, activity.Interrupted, "MCP  interrupted", true},
+		{activity.Delegate, activity.Unknown, "Delegate  unknown", true},
+		{activity.Other, activity.Failed, "Tool  failed", true},
 		{activity.Edit, "other", "", false},
 		{"other", activity.Failed, "", false},
 	} {
@@ -56,7 +56,7 @@ func TestVerboseActivityDeliversEachDeltaOnce(t *testing.T) {
 	c.progress(&b, e)
 	e.Delta, e.Input, e.Output, e.Truncated = false, "", "", false
 	c.progress(&b, e)
-	want := "  #3 コマンド  失敗  exit=7  a\\nb\n  #3 │ line1\n  #3 │ line2�\n  #3 │ next\n  #3 │ 詳細の一部を省略しました\n  #3 コマンド  失敗  exit=7\n"
+	want := "  #3 Command  failed  exit=7  a\\nb\n  #3 │ line1\n  #3 │ line2�\n  #3 │ next\n  #3 │ output truncated\n  #3 Command  failed  exit=7\n"
 	if c.activityMode() != "all" || b.String() != want {
 		t.Fatalf("got %q want %q", b.String(), want)
 	}
@@ -70,9 +70,9 @@ func TestPastActivitySummaryIsScopedToHistory(t *testing.T) {
 		want          string
 	}{
 		{"none", true, true, ""}, {"final", true, true, ""},
-		{"", true, false, "  作業 1 件\n  #1 読み取り  失敗\n"},
-		{"", false, false, "  #1 読み取り  失敗\n"},
-		{"all", true, true, "  #1 読み取り  失敗\n  作業の記録は最初の 256 件までです\n"},
+		{"", true, false, "  1 tool calls\n  #1 Read  failed\n"},
+		{"", false, false, "  #1 Read  failed\n"},
+		{"all", true, true, "  #1 Read  failed\n  showing first 256 tool calls\n"},
 	} {
 		var b strings.Builder
 		c := Client{Activity: tc.mode}

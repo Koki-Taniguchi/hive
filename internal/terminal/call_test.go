@@ -56,7 +56,7 @@ func TestStreamEndsOnItsOwnLineEvenWhenInterrupted(t *testing.T) {
 			return host.Response{}, context.Canceled
 		})
 		c := Client{API: api, Activity: "none", Out: &out, Err: &logs}
-		if _, err := c.call(t.Context(), host.Request{Op: host.Send}, false, nil); !errors.Is(err, context.Canceled) || out.String() != tc.want || logs.String() != "[thread\\nlabel] 開始  request=key\\tvalue\n" {
+		if _, err := c.call(t.Context(), host.Request{Op: host.Send}, false, nil); !errors.Is(err, context.Canceled) || out.String() != tc.want || logs.String() != "[thread\\nlabel] started  request=key\\tvalue\n" {
 			t.Fatalf("output %q log %q err %v", out.String(), logs.String(), err)
 		}
 	}
@@ -75,7 +75,7 @@ func TestCallPrintsLiveOrRecordedActivityExactlyOnce(t *testing.T) {
 				return answerFor(q, turn), nil
 			})
 			n, out, logs := client(t, api, "", false, "thread", "start", "ask")
-			if n != 0 || out != "途中\n回答\n" || strings.Count(logs, "#1 検索  失敗") != 1 || strings.Contains(logs, "作業 1 件") || strings.Contains(logs, "最初の 256") != limited {
+			if n != 0 || out != "途中\n回答\n" || strings.Count(logs, "#1 Search  failed") != 1 || strings.Contains(logs, "作業 1 件") || strings.Contains(logs, "first 256") != limited {
 				t.Fatal(n, live, limited, out, logs)
 			}
 		}

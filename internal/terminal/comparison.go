@@ -47,12 +47,12 @@ func memberResult(m usecase.Member, detach bool, r host.Response, err error) com
 	case err != nil:
 		entry.Failure = err.Error()
 		if entry.Failure == "" {
-			entry.Failure = "実行に失敗しました"
+			entry.Failure = "execution failed"
 		}
 	case responseMatches(q, r):
 		entry.Accepted, entry.Outcome = r.Accepted, r.Outcome
 	default:
-		entry.Failure = "実行結果を確認できませんでした"
+		entry.Failure = "could not verify execution result"
 	}
 	return entry
 }
@@ -81,11 +81,11 @@ func (c Client) compare(ctx context.Context, q host.Request, machine bool) (int,
 	}
 	batch := v.Comparison
 	if batch == nil || !batch.Matches(q.Submit.Key, q.Choices) {
-		return 1, errors.New("比較の準備結果を確認できません")
+		return 1, errors.New("could not verify comparison plan")
 	}
 	result := comparisonResult{Key: batch.Key, Base: batch.Base, Members: make([]comparisonMember, len(batch.Members))}
 	if !machine {
-		fmt.Fprintf(c.Err, "比較 %s  基準 %s  %d件\n", field(batch.Key), field(batch.Base), len(batch.Members))
+		fmt.Fprintf(c.Err, "Compare %s  base %s  (%d targets)\n", field(batch.Key), field(batch.Base), len(batch.Members))
 	}
 	var workers sync.WaitGroup
 	var log sync.Mutex
@@ -96,7 +96,7 @@ func (c Client) compare(ctx context.Context, q host.Request, machine bool) (int,
 				h.Started = func(id, key string) {
 					log.Lock()
 					defer log.Unlock()
-					fmt.Fprintf(c.Err, "[%s] 開始  %s/%s\n", field(id), field(m.Provider), field(m.Model))
+					fmt.Fprintf(c.Err, "[%s] started  %s/%s\n", field(id), field(m.Provider), field(m.Model))
 				}
 				if !detach && c.activityMode() != "final" && c.activityMode() != "none" {
 					h.Details = c.Verbose

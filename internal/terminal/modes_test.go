@@ -57,7 +57,7 @@ func TestAutoAndDangerousFlagsAndModes(t *testing.T) {
 	c := Client{ANSI: true, Out: &out, Err: &errOut}
 	p = permissionChoice{}
 	c.enableAuto("codex", &p, "")
-	if p.current() != policy.Auto || !strings.Contains(out.String(), "Auto モードを有効") {
+	if p.current() != policy.Auto || !strings.Contains(out.String(), "Auto mode enabled") {
 		t.Fatalf("enableAuto codex: p=%+v out=%q", p, out.String())
 	}
 	c.enableAuto("codex", &p, "bad")
@@ -66,7 +66,7 @@ func TestAutoAndDangerousFlagsAndModes(t *testing.T) {
 	}
 	errOut.Reset()
 	c.enableAuto("pi", &p, "on")
-	if !strings.Contains(errOut.String(), "選べません") {
+	if !strings.Contains(errOut.String(), "not supported") {
 		t.Fatalf("unsupported /auto on pi: %q", errOut.String())
 	}
 	c.enableAuto("codex", &p, "off")
@@ -91,13 +91,13 @@ func TestAutoAndDangerousFlagsAndModes(t *testing.T) {
 	}
 	c.toggleDangerous("claude", &p, "on")
 	c.permissions("claude", &p, "default") // /permissions default clears dangerous
-	if p.dangerous || !strings.Contains(out.String(), "DANGEROUS モードを解除") {
+	if p.dangerous || !strings.Contains(out.String(), "DANGEROUS mode disabled") {
 		t.Fatalf("permissions default should clear dangerous: p=%+v out=%q", p, out.String())
 	}
 	c.toggleDangerous("claude", &p, "off")
 	c.toggleDangerous("claude", &p, "invalid")
 	c.toggleDangerous("unknown", &p, "on")
-	if !strings.Contains(errOut.String(), "/dangerous [on|off]") || !strings.Contains(errOut.String(), "選べません") {
+	if !strings.Contains(errOut.String(), "/dangerous [on|off]") || !strings.Contains(errOut.String(), "not supported") {
 		t.Fatalf("unexpected errOut: %q", errOut.String())
 	}
 

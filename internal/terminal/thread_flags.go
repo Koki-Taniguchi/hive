@@ -109,7 +109,7 @@ func parseThread(projects Projects, in io.Reader, op string, args []string, enqu
 		q.Op = host.Send
 		if enqueue {
 			if q.Detach {
-				return q, machine, errors.New("--queue と --detach は併用できません")
+				return q, machine, errors.New("cannot combine --queue with --detach")
 			}
 			q.Op = host.Enqueue
 		}

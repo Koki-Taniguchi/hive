@@ -101,7 +101,7 @@ func TestREPLPopupCachesWorkspaceFileList(t *testing.T) {
 	if listCalls != 1 {
 		t.Fatalf("expected 1 cached ListFiles call, got %d", listCalls)
 	}
-	if !strings.Contains(out.String(), "添付 1  a.go") {
+	if !strings.Contains(out.String(), "Attached #1  a.go") {
 		t.Fatalf("expected attachment confirmation in %q", out.String())
 	}
 }

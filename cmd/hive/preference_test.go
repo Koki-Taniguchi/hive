@@ -15,7 +15,7 @@ func TestAutomaticPreferenceFromPrint(t *testing.T) {
 		t.Fatal(out)
 	}
 	log := invoke(t, 0, "memory", "list")
-	for _, word := range []string{"自動保存", "codex", "変更の前にテストを実行して", "rev=2"} {
+	for _, word := range []string{"auto-saved", "codex", "変更の前にテストを実行して", "rev=2"} {
 		if !strings.Contains(log, word) {
 			t.Fatal(log)
 		}

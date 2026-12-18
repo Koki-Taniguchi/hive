@@ -26,7 +26,7 @@ func TestStyleDisabledAndNoColor(t *testing.T) {
 		if got := st.provider("codex/o3"); got != "codex/o3" {
 			t.Fatal(got)
 		}
-		if got := st.state("失敗"); got != "失敗" {
+		if got := st.state("failed"); got != "failed" {
 			t.Fatal(got)
 		}
 		if got := st.usageBar(50); got != "" {
@@ -35,10 +35,10 @@ func TestStyleDisabledAndNoColor(t *testing.T) {
 		if got := st.diffText("+add\n-del"); got != "+add\n-del" {
 			t.Fatal(got)
 		}
-		if got := st.prompt("新規", "codex"); got != "[新規 codex] › " {
+		if got := st.prompt("new", "codex"); got != "[new codex] › " {
 			t.Fatal(got)
 		}
-		if got := st.banner("/work", "codex", 80); got != "hive  /work  /help で操作一覧\n" {
+		if got := st.banner("/work", "codex", 80); got != "hive  /work  (/help for commands)\n" {
 			t.Fatal(got)
 		}
 		if got := st.errorLine("bad"); got != "hive: bad" {
@@ -72,16 +72,16 @@ func TestStyleColorsAndDiff(t *testing.T) {
 	for _, tc := range []struct {
 		in, wantCode string
 	}{
-		{"失敗", "\033[31m"},
 		{"failed", "\033[31m"},
-		{"上限で停止", "\033[31m"},
-		{"承認待ち", "\033[33m"},
+		{"failed", "\033[31m"},
+		{"rate-limited", "\033[31m"},
+		{"waiting for approval", "\033[33m"},
 		{"interrupted", "\033[33m"},
-		{"実行中 request=r1", "\033[36m"},
+		{"running request=r1", "\033[36m"},
 		{"running", "\033[36m"},
-		{"完了", "\033[32m"},
+		{"done", "\033[32m"},
 		{"completed", "\033[32m"},
-		{"待機", "\033[2m"},
+		{"idle", "\033[2m"},
 		{"custom", "custom"},
 	} {
 		if got := st.state(tc.in); !strings.Contains(got, tc.wantCode) {
@@ -129,7 +129,7 @@ func TestStyleColorsAndDiff(t *testing.T) {
 			t.Errorf("diffText missing %q in %q", want, styled)
 		}
 	}
-	if got := st.prompt("th1", "claude/opus +メモ"); !strings.Contains(got, "\033[35mclaude/opus") || !strings.Contains(got, "\033[2m+メモ") || !strings.Contains(got, "\033[1;36m›") {
+	if got := st.prompt("th1", "claude/opus +memory"); !strings.Contains(got, "\033[35mclaude/opus") || !strings.Contains(got, "\033[2m+memory") || !strings.Contains(got, "\033[1;36m›") {
 		t.Fatal(got)
 	}
 	if got := st.banner("/repo", "claude/opus auto", 60); !strings.Contains(got, "\033[1;36m✻ hive") || !strings.Contains(got, "\033[35mclaude/opus\033[0m \033[2mauto") || !strings.Contains(got, "\033[1m/repo") {
@@ -160,30 +160,30 @@ func TestStyledRenderingViews(t *testing.T) {
 	c.render(host.Status, host.Response{Status: &usecase.ThreadStatus{
 		Thread: domain.Thread{ID: "t1", Target: policy.Target{Provider: "claude"}, Active: "r1"},
 	}}, "")
-	if !strings.Contains(out.String(), "\033[35mclaude") || !strings.Contains(out.String(), "\033[36m実行中") {
+	if !strings.Contains(out.String(), "\033[35mclaude") || !strings.Contains(out.String(), "\033[36mrunning") {
 		t.Fatal(out.String())
 	}
 	out.Reset()
 	c.render(host.List, host.Response{Threads: []domain.Thread{
 		{ID: "t1", Title: "fix", Target: policy.Target{Provider: "agy"}, Updated: now},
 	}}, "")
-	if !strings.Contains(out.String(), "\033[36magy") || !strings.Contains(out.String(), "\033[2m待機") {
+	if !strings.Contains(out.String(), "\033[36magy") || !strings.Contains(out.String(), "\033[2midle") {
 		t.Fatal(out.String())
 	}
 	c.progress(&errOut, activity.Event{Item: activity.Item{Number: 1, Kind: activity.Command, State: activity.Failed}})
-	if !strings.Contains(errOut.String(), "\033[31m失敗") {
+	if !strings.Contains(errOut.String(), "\033[31mfailed") {
 		t.Fatal(errOut.String())
 	}
 	errOut.Reset()
 	in := answers(t, "yes")
 	dec := c.review(context.Background(), in, agent.Approval{Run: "r1", Action: agent.FileChangeAction, Details: "+line\n-old"})
-	if !dec.Allow || !strings.Contains(errOut.String(), "\033[33m●\033[0m \033[1mファイル変更\033[0m  \033[2m承認待ち · codex") || !strings.Contains(errOut.String(), "\033[32m+line") {
+	if !dec.Allow || !strings.Contains(errOut.String(), "\033[33m●\033[0m \033[1mEdit\033[0m  \033[2mapproval required · codex") || !strings.Contains(errOut.String(), "\033[32m+line") {
 		t.Fatal(dec, errOut.String())
 	}
 	errOut.Reset()
 	in2 := answers(t, "1")
 	ans := c.ask(context.Background(), in2, agent.Question{Run: "r1", Origin: "claude", Header: "H", Text: "Q", Options: []agent.Option{{Label: "A", Description: "desc"}}})
-	if len(ans) != 1 || ans[0] != "A" || !strings.Contains(errOut.String(), "\033[1;36m【質問 r1 · claude】") {
+	if len(ans) != 1 || ans[0] != "A" || !strings.Contains(errOut.String(), "\033[1;36m[Question r1 · claude]") {
 		t.Fatal(ans, errOut.String())
 	}
 }

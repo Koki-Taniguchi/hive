@@ -34,7 +34,7 @@ func TestScratchDoesNotChangePreviousProjectNotes(t *testing.T) {
 		return host.Response{}, nil
 	})
 	n, out, log := client(t, api, "/scratch\n/status\n/memory auto on\n/memory set name value\n/memory\n/global-memory\nask\n/memory\n/exit\n", true)
-	if n != 0 || !slices.Equal(projects, []string{domain.GlobalMemory, "/scratch/unique"}) || strings.Count(log, "作業先が決まるまで") != 3 || strings.Contains(out, "作業プロジェクト  "+testProject) {
+	if n != 0 || !slices.Equal(projects, []string{domain.GlobalMemory, "/scratch/unique"}) || strings.Count(log, "scratch workspace is assigned") != 3 || strings.Contains(out, "Workspace  "+testProject) {
 		t.Fatalf("projects %q\nstdout %s\nstderr %s", projects, out, log)
 	}
 }
@@ -91,7 +91,7 @@ func TestDetachedScratchResolvesOnlyItsOwnDirectory(t *testing.T) {
 			if failFirst {
 				want = want[1:]
 			}
-			if n != 0 || checks != 2 || !slices.Equal(projects, want) || strings.Contains(log, "作業先が決まるまで") != failFirst {
+			if n != 0 || checks != 2 || !slices.Equal(projects, want) || strings.Contains(log, "scratch workspace is assigned") != failFirst {
 				t.Fatal(n, checks, projects, out, log)
 			}
 		})

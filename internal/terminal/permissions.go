@@ -48,7 +48,7 @@ func (p permissionChoice) display() string {
 		return ""
 	}
 	if mode == policy.Bypass {
-		return "bypassPermissions（今回のみ）"
+		return "bypassPermissions (once)"
 	}
 	return field(mode.Name())
 }
@@ -70,19 +70,19 @@ func (p *permissionChoice) apply(c *usecase.Submit) {
 func (c Client) permissions(provider string, p *permissionChoice, arg string) {
 	if arg == "" {
 		if p.plan {
-			fmt.Fprintln(c.Out, "計画モードです。権限を選ぶと通常の作業に戻ります。")
+			fmt.Fprintln(c.Out, "Currently in plan mode. Select a permission mode to resume normal work.")
 		} else if p.dangerous {
-			fmt.Fprintf(c.Out, "次の送信  %s  bypassPermissions（セッション継続・DANGEROUS）\n", field(provider))
+			fmt.Fprintf(c.Out, "Next turn  %s  bypassPermissions (session-wide · DANGEROUS)\n", field(provider))
 		} else {
-			fmt.Fprintf(c.Out, "次の送信  %s  %s\n", field(provider), field(p.current().Name()))
+			fmt.Fprintf(c.Out, "Next turn  %s  %s\n", field(provider), field(p.current().Name()))
 		}
 		var names []string
 		for _, mode := range policy.Permissions(provider) {
 			names = append(names, mode.Name())
 		}
-		fmt.Fprintf(c.Out, "/permissions モード  %s\n", strings.Join(names, " | "))
-		fmt.Fprintln(c.Out, "ショートカット  /auto（自動審査モード）  /dangerous（確認なし継続）  /permissions default（通常に戻す）")
-		fmt.Fprintln(c.Out, "bypassPermissions は今回のみ。確認なしでコマンドやファイル変更を許可します。")
+		fmt.Fprintf(c.Out, "/permissions <mode>  %s\n", strings.Join(names, " | "))
+		fmt.Fprintln(c.Out, "Shortcuts: /auto (auto review) · /dangerous (skip prompts) · /permissions default")
+		fmt.Fprintln(c.Out, "bypassPermissions applies to the next turn only and skips command/edit prompts.")
 		return
 	}
 	chosen := policy.Permission(arg)
@@ -94,16 +94,16 @@ func (c Client) permissions(provider string, p *permissionChoice, arg string) {
 		return
 	}
 	if p.plan {
-		fmt.Fprintln(c.Out, "計画モードを解除しました。次の送信から通常の作業に戻ります。")
+		fmt.Fprintln(c.Out, "Exited plan mode. Next turn resumes normal work.")
 	}
 	if p.dangerous {
-		fmt.Fprintln(c.Out, "DANGEROUS モードを解除しました。")
+		fmt.Fprintln(c.Out, "Disabled DANGEROUS mode.")
 	}
 	p.plan = false
 	p.dangerous = false
 	p.next = chosen
 	if chosen == policy.Bypass {
-		fmt.Fprintln(c.Err, "次の依頼では確認なしでコマンド実行やファイル変更が可能です。/permissions default で解除できます。")
+		fmt.Fprintln(c.Err, "Next turn will skip command/edit prompts. Run /permissions default to cancel.")
 	}
 }
 
@@ -114,21 +114,21 @@ func permissionDescriptions(provider string) []overlayChoice {
 		var desc string
 		switch mode {
 		case policy.Default:
-			desc = "初期設定（操作ごとに確認）"
+			desc = "Default (prompt before actions)"
 		case policy.WorkspaceWrite:
-			desc = "作業先内の編集・コマンドを許可（Codex）"
+			desc = "Allow workspace edits & commands (Codex)"
 		case policy.AcceptEdits:
-			desc = "ファイル編集を自動承認（Claude Code）"
+			desc = "Auto-approve file edits (Claude Code)"
 		case policy.Auto:
-			desc = "プロバイダの自動審査に任せる（Auto mode）"
+			desc = "Provider automatic review (Auto mode)"
 		case policy.Bypass:
-			desc = "今回のみ確認なしで全許可"
+			desc = "Skip all prompts for next turn only"
 		}
 		choices = append(choices, overlayChoice{label: mode.Name(), desc: desc})
 	}
 	choices = append(choices, overlayChoice{
 		label: "dangerous",
-		desc:  "セッション中ずっと確認なしで全許可（/dangerous）",
+		desc:  "Skip all prompts for this session (/dangerous)",
 	})
 	return choices
 }
@@ -137,7 +137,7 @@ func permissionDescriptions(provider string) []overlayChoice {
 // is available, falling back to the standard text summary otherwise.
 func (c Client) pickPermission(ctx context.Context, provider string, p *permissionChoice, in lineReader) {
 	choices := permissionDescriptions(provider)
-	idx, handled := c.chooseOverlay(ctx, c.Out, in, fmt.Sprintf("権限モードを選択 (%s)", field(provider)), choices)
+	idx, handled := c.chooseOverlay(ctx, c.Out, in, fmt.Sprintf("Select permission mode (%s)", field(provider)), choices)
 	if !handled {
 		c.permissions(provider, p, "")
 		return
@@ -169,7 +169,7 @@ func (c Client) enableAuto(provider string, p *permissionChoice, arg string) {
 	p.plan = false
 	p.dangerous = false
 	p.next = policy.Auto
-	fmt.Fprintln(c.Out, st.green("Auto モードを有効にしました（"+field(provider)+"）。/permissions default で通常に戻ります。"))
+	fmt.Fprintln(c.Out, st.green("Auto mode enabled ("+field(provider)+"). Use /permissions default to revert."))
 }
 
 func (c Client) toggleDangerous(provider string, p *permissionChoice, arg string) {
@@ -178,13 +178,13 @@ func (c Client) toggleDangerous(provider string, p *permissionChoice, arg string
 	case "off":
 		p.dangerous = false
 		p.next = policy.Default
-		fmt.Fprintln(c.Out, st.green("DANGEROUS モードを解除し、default に戻しました。"))
+		fmt.Fprintln(c.Out, st.green("DANGEROUS mode disabled (back to default)."))
 		return
 	case "", "on":
 		if arg == "" && p.dangerous {
 			p.dangerous = false
 			p.next = policy.Default
-			fmt.Fprintln(c.Out, st.green("DANGEROUS モードを解除し、default に戻しました。"))
+			fmt.Fprintln(c.Out, st.green("DANGEROUS mode disabled (back to default)."))
 			return
 		}
 	default:
@@ -198,5 +198,5 @@ func (c Client) toggleDangerous(provider string, p *permissionChoice, arg string
 	p.plan = false
 	p.dangerous = true
 	p.next = policy.Bypass
-	fmt.Fprintln(c.Err, st.boldRed("⚠ DANGEROUS モードを有効にしました（"+field(provider)+"）: このセッションのすべての依頼を確認なしで実行します。/dangerous off または /permissions default で解除できます。"))
+	fmt.Fprintln(c.Err, st.boldRed("⚠ DANGEROUS mode enabled ("+field(provider)+"): skipping all prompts for this session. Use /dangerous off or /permissions default to disable."))
 }

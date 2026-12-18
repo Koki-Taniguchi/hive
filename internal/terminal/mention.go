@@ -11,15 +11,15 @@ import (
 	"github.com/Koki-Taniguchi/hive/internal/mention"
 )
 
-const fileHelp = `/mention パス[#L12-L20] [-- コメント]
-/mention --show 番号    選択した内容を確認
-/mention --remove 番号  1件を外す
-/mention --clear        すべて外す`
+const fileHelp = `/mention <path>[#L12-L20] [-- comment]
+/mention --show <index>    Preview attached snippet
+/mention --remove <index>  Remove one attachment
+/mention --clear           Remove all attachments`
 
 func fileLabel(r mention.Reference) string {
 	label := field(r.String())
 	if r.Folder {
-		label += "（フォルダのパスのみ）"
+		label += " (directory path only)"
 	}
 	if r.Comment != "" {
 		label += " -- " + field(r.Comment)
@@ -55,14 +55,14 @@ func (c Client) mention(ctx context.Context, d *dialogue, arg string) error {
 		for i, ref := range d.files.References() {
 			fmt.Fprintf(c.Out, "%d  %s\n", i+1, fileLabel(ref))
 		}
-		fmt.Fprintf(c.Out, "次の送信に添付 %d件  %d / %d バイト\n%s\n", d.files.Len(), len(d.files.Content()), mention.MaxBytes, fileHelp)
+		fmt.Fprintf(c.Out, "Attachments: %d  (%d / %d bytes)\n%s\n", d.files.Len(), len(d.files.Content()), mention.MaxBytes, fileHelp)
 		return nil
 	case "--clear":
 		if tail != "" {
 			return errors.New(fileHelp)
 		}
 		d.files = mention.Batch{}
-		fmt.Fprintln(c.Out, "添付をすべて外しました")
+		fmt.Fprintln(c.Out, "Cleared all attachments")
 		return nil
 	case "--show", "--remove":
 		n, err := strconv.Atoi(tail)
@@ -72,7 +72,7 @@ func (c Client) mention(ctx context.Context, d *dialogue, arg string) error {
 		if cmd == "--remove" {
 			d.files, err = d.files.Remove(n)
 			if err == nil {
-				fmt.Fprintf(c.Out, "添付 %d を外しました\n", n)
+				fmt.Fprintf(c.Out, "Removed attachment #%d\n", n)
 			}
 			return err
 		}
@@ -101,7 +101,7 @@ func (c Client) mention(ctx context.Context, d *dialogue, arg string) error {
 			return err
 		}
 		item, _ := d.files.At(d.files.Len())
-		fmt.Fprintf(c.Out, "添付 %d  %s\n", d.files.Len(), fileLabel(item.Reference))
+		fmt.Fprintf(c.Out, "Attached #%d  %s\n", d.files.Len(), fileLabel(item.Reference))
 		return nil
 	}
 }

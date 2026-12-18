@@ -36,7 +36,7 @@ func TestCodexReceivesOnlyTheSelectedLines(t *testing.T) {
 	if out := w.run(t, "", 0, "-c", "-p", "inspect-after"); !strings.Contains(out, "echo inspect-after") {
 		t.Fatal(out)
 	}
-	if out := w.run(t, "", 0, "thread", "show", "review"); !strings.Contains(out, "添付 a b.txt#L2-L3 -- review") || strings.Contains(out, "private-marker") {
+	if out := w.run(t, "", 0, "thread", "show", "review"); !strings.Contains(out, "file a b.txt#L2-L3 -- review") || strings.Contains(out, "private-marker") {
 		t.Fatal(out)
 	}
 	write("binary\x00text")

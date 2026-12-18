@@ -142,7 +142,7 @@ func (s *spinner) drawLocked() {
 	if s.detail != "" {
 		meta += " · " + field(s.detail)
 	}
-	fmt.Fprintf(s.w, "\r\033[2K%s %s %s", glyph, s.shimmer(verb+"…"), s.st.dim("("+meta+" · Ctrl+C 中断)"))
+	fmt.Fprintf(s.w, "\r\033[2K%s %s %s", glyph, s.shimmer(verb+"…"), s.st.dim("("+meta+" · ctrl+c to cancel)"))
 	s.drawn = true
 }
 

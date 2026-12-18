@@ -14,14 +14,14 @@ import (
 
 func TestRefreshOutcomesExposeOnlyProfilePrefix(t *testing.T) {
 	for state, message := range map[string]string{
-		"updated":              "利用枠を取得しました",
-		"unavailable":          "取得失敗。ログイン状態や接続を確認してください",
-		"no_data":              "今回の応答に利用枠の値はありません",
-		"unsupported":          "この CLI は利用枠の取得に未対応です",
-		"busy":                 "CLI の更新中です",
-		"not_installed":        "CLI が見つかりません",
-		"unknown\nraw details": "利用枠の取得状況は不明です",
-		"":                     "利用枠は未取得",
+		"updated":              "quota updated",
+		"unavailable":          "fetch failed (check login status or network)",
+		"no_data":              "no quota data in response",
+		"unsupported":          "provider does not support quota fetch",
+		"busy":                 "provider update in progress",
+		"not_installed":        "provider CLI not installed",
+		"unknown\nraw details": "quota fetch status unknown",
+		"":                     "quota not fetched",
 	} {
 		t.Run(state, func(t *testing.T) {
 			var out strings.Builder
@@ -48,20 +48,20 @@ func TestUsageWindowAtResetAndAtCapacity(t *testing.T) {
 		}}
 	renderUsage(&b, v, now)
 	want := "pi/actual  [th]  " + stamp + "\n" +
-		"  ターン 0  CLI累計 ?  文脈 4/100 tokens\n" +
-		"  前回の実行  使用量の上限に達しました（支出上限）\n" +
-		"  停止時の枠  budget  リセット " + past.Format(time.RFC3339) + "\n" +
-		"  契約枠の情報 " + stamp + "\n" +
-		"  week  使用 99.0%  残り 1.0%  リセット " + future.Format(time.RFC3339) + "\n" +
-		"  full  使用 100.0%  残り 0.0%  リセット 不明（上限到達）\n" +
-		"  expired  使用 101.0%  残り 0.0%  リセット " + stamp + "（リセット予定時刻を経過。再取得してください）\n"
+		"  turn 0  session ?  context 4/100 tokens\n" +
+		"  last run  usage limit reached (spend limit)\n" +
+		"  window  budget  resets " + past.Format(time.RFC3339) + "\n" +
+		"  plan " + stamp + "\n" +
+		"  week  used 99.0%  left 1.0%  resets " + future.Format(time.RFC3339) + "\n" +
+		"  full  used 100.0%  left 0.0%  resets unknown (limit reached)\n" +
+		"  expired  used 101.0%  left 0.0%  resets " + stamp + " (past reset time; refresh to update)\n"
 	if b.String() != want {
 		t.Fatalf("got %q want %q", b.String(), want)
 	}
 	b.Reset()
 	v.Check = "unavailable"
 	renderUsage(&b, v, now)
-	includes(t, b.String(), "取得失敗", "利用枠の最終取得 "+stamp)
+	includes(t, b.String(), "fetch failed", "quota fetched "+stamp)
 }
 
 func TestLimitMessageSupersedesProviderFailure(t *testing.T) {
@@ -69,7 +69,7 @@ func TestLimitMessageSupersedesProviderFailure(t *testing.T) {
 	turn := domain.Turn{Failure: "sensitive"}
 	turn.Reply.Usage.Limit = &agent.StopLimit{Kind: agent.RateLimit}
 	renderFailure(&out, turn)
-	if out.String() != "使用量の上限に達しました（リクエスト制限）\n  リセット時刻は不明です\n" {
+	if out.String() != "usage limit reached (rate limit)\n  reset time unknown\n" {
 		t.Fatal(out.String())
 	}
 }

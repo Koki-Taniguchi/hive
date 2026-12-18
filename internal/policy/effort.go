@@ -26,7 +26,7 @@ func Efforts() []Effort {
 // Validate checks that e is empty or a recognized effort level.
 func (e Effort) Validate() error {
 	if e != "" && !slices.Contains(Efforts(), e) {
-		return fmt.Errorf("effort %q は選べません。選択肢 %v", e, Efforts())
+		return fmt.Errorf("invalid effort %q (valid: %v)", e, Efforts())
 	}
 	return nil
 }

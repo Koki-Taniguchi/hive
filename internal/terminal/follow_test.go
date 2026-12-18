@@ -81,7 +81,7 @@ func TestResumeInProgressIsReadOnly(t *testing.T) {
 	for _, m := range []string{"foreign", "wrong", "cancel", "next", "absent", "finished"} {
 		mode = m
 		code, out, log := client(t, api, "/exit\n", true, "-c")
-		if (code == 0) != (m == "absent" || m == "finished") || m == "cancel" && code != 130 || m == "absent" && !strings.Contains(out, "実行元") || m == "finished" && !strings.Contains(out, "finished") {
+		if (code == 0) != (m == "absent" || m == "finished") || m == "cancel" && code != 130 || m == "absent" && !strings.Contains(out, "originating terminal") || m == "finished" && !strings.Contains(out, "finished") {
 			t.Fatal(m, code, out, log)
 		}
 	}

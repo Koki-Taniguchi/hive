@@ -52,7 +52,7 @@ func TestLineageCommands(t *testing.T) {
 		return host.Response{}, nil
 	})
 	code, out, log := client(t, api, "/context\n/resume a\n/context\n/fork next\n/rewind turn\n/quit\n", true)
-	if code != 0 || child == "" || !rewound || !strings.Contains(out, "parent=prev") || !strings.Contains(out, "巻き戻し") || !strings.Contains(log, "スレッドを開き") {
+	if code != 0 || child == "" || !rewound || !strings.Contains(out, "parent=prev") || !strings.Contains(out, "Rewound") || !strings.Contains(log, "/resume first") {
 		t.Fatal(out, log)
 	}
 }

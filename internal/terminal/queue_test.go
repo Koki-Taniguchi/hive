@@ -53,7 +53,7 @@ func TestQueueCLIOutput(t *testing.T) {
 	for _, tc := range []struct{ line, part string }{
 		{"queue add --json t text", `"waiting":true`}, {"queue list --json t", `"items":[`},
 		{"queue cancel --json t key", `"ok":true`}, {"queue list t", `request=key  line\n`},
-		{"thread send --queue t hello", "キューに登録"},
+		{"thread send --queue t hello", "queued"},
 	} {
 		n, out, logs := client(t, api, "", false, strings.Fields(tc.line)...)
 		if n != 0 || logs != "" || !strings.Contains(out, tc.part) || strings.ContainsAny(out, "\x1b\a") ||
@@ -69,7 +69,7 @@ func TestQueueCLIOutput(t *testing.T) {
 	for _, v := range []usecase.QueueView{{}, {Items: []usecase.Submit{item}}, {Items: []usecase.Submit{item}, Once: true}} {
 		c.render(host.Queue, host.Response{Queue: &v}, "")
 	}
-	for _, label := range []string{"受理済み", "保留中", "登録済み", "未送信の依頼はありません", "順次実行", "先頭の1件だけ実行"} {
+	for _, label := range []string{"accepted", "paused", "already queued", "queue is empty", "active", "running head only"} {
 		if !strings.Contains(out.String(), label) {
 			t.Fatal(label, out.String())
 		}
@@ -105,7 +105,7 @@ func TestInteractiveQueue(t *testing.T) {
 	input := "/queue\n/resume t\n/memory on\n/queue\n/queue add please check\n/queue pause\n/queue edit q revised text\n/queue now q\n/queue resume\n/queue cancel q\n/queue edit\n/quit\n"
 	n, _, logs := client(t, api, input, true)
 	want := []string{"list t", "add please check", "pause", "edit q revised text", "now q", "resume", "cancel q"}
-	if n != 0 || !slices.Equal(got, want) || !strings.Contains(logs, "先にスレッド") || !strings.Contains(logs, "引数を確認") {
+	if n != 0 || !slices.Equal(got, want) || !strings.Contains(logs, "open a thread first") || !strings.Contains(logs, "invalid /queue arguments") {
 		t.Fatal(n, got, logs)
 	}
 }

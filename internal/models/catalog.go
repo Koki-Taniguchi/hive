@@ -118,7 +118,7 @@ func Build(provider string, s Snapshot, labels map[string]string) Catalog {
 		out.Source = "bundled"
 		s.Options = bundled(provider)
 	}
-	out.Options = []Option{{Default, "CLI の既定"}}
+	out.Options = []Option{{Default, "Provider default"}}
 	extra := maps.Clone(labels)
 	for _, o := range s.Options {
 		if label, ok := extra[o.ID]; ok {

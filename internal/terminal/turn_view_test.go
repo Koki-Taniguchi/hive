@@ -24,7 +24,7 @@ func TestRenderTurnSeparatesDiagnosticsAndDoesNotRepeatStream(t *testing.T) {
 	for _, tc := range []struct{ name, mode, streamed, text, want string }{
 		{"no stream", "", "", "途中\n回答", "途中\n回答\n"},
 		{"identical", "", "途中\n回答", "途中\n回答", ""},
-		{"corrected", "", "途中", "確定\x1b", "[確定した応答]\n確定�\n"},
+		{"corrected", "", "途中", "確定\x1b", "[Final response]\n確定�\n"},
 		{"missing reply", "", "途中", "", ""},
 		{"last message", "final", "", "途中\n回答", "回答\n"},
 	} {
@@ -53,10 +53,10 @@ func TestRenderTurnExplainsRecoveryAndSkippedWrites(t *testing.T) {
 	if out.String() != "途中\n回答\n" {
 		t.Fatal(out.String())
 	}
-	includes(t, stderr.String(), "[current] failed plan auto (再送)  pi  fresh  request=run\n",
-		"引き継ぎで省略したターン 2 件", "userdata/settings.json", "MCP not connected",
-		"メモの上限", "チェックポイント取得失敗 unavailable", "stopped\n")
-	if strings.Contains(stderr.String(), "メモを保存") {
+	includes(t, stderr.String(), "[current] failed plan auto (replay)  pi  fresh  request=run\n",
+		"Omitted 2 prior turns", "userdata/settings.json", "MCP not connected",
+		"note limit reached", "Checkpoint failed unavailable", "stopped\n")
+	if strings.Contains(stderr.String(), "Saved memory") {
 		t.Fatal(stderr.String())
 	}
 
@@ -64,8 +64,8 @@ func TestRenderTurnExplainsRecoveryAndSkippedWrites(t *testing.T) {
 	turn = displayedTurn()
 	turn.Omitted, turn.Excerpt, turn.MemoryNote = 1, true, "preference\nname"
 	c.renderTurn(&usecase.Outcome{Turn: turn}, "")
-	includes(t, stderr.String(), "抜粋を使用しました（全文を省いたターン 1 件）", "メモを保存  preference\\nname  /memory")
-	if strings.Contains(stderr.String(), "引き継ぎで省略") {
+	includes(t, stderr.String(), "Excerpted prior turns for handoff (1 omitted)", "Saved memory  preference\\nname  view with /memory")
+	if strings.Contains(stderr.String(), "Omitted") {
 		t.Fatal(stderr.String())
 	}
 }
@@ -87,28 +87,28 @@ func TestTimelinePreservesSourcesEpochsAndImportedTurns(t *testing.T) {
 		Turns: []domain.Turn{first, second, seed, next}}
 	(Client{Out: &out, Activity: "final"}).renderTimeline(host.Context, &v, nil)
 	want := `[current] task  pi  /dir
-codex から 2 件取り込み（省略 3 件）
+Imported 2 turns from codex (3 omitted)
 parent=parent  prefix=second
 branch=topic  project=/project
---- 引き継ぎ元 parent ---
---- 会話 1 ---
-[取り込み codex / first]
-[取り込み codex / second]
+--- Handoff from parent ---
+--- Session 1 ---
+[Imported codex / first]
+[Imported codex / second]
 › hello
 world
---- 会話 1 ---
+--- Session 1 ---
 › request
 [pi plan / completed / run]
-  ↳ 追加指示 extra [accepted] a\nb
+  ↳ steer extra [accepted] a\nb
 回答
---- 会話 2 ---
+--- Session 2 ---
 › request
 [pi / failed / fail]
 途中
 回答
-チェックポイント取得失敗 miss
+Checkpoint failed miss
 cancelled
---- 会話 3（未送信）---
+--- Session 3 (no turns yet) ---
 `
 	if out.String() != want {
 		t.Fatalf("timeline\n%s\nwant\n%s", out.String(), want)
@@ -125,7 +125,7 @@ func TestTimelineOnlyShowsExistingLineageAndWorkspaceFields(t *testing.T) {
 		v := usecase.Timeline{Thread: domain.Thread{ID: "current", Title: "Title", Target: policy.Target{Provider: "pi"}, Project: testProject, Epoch: 1, Parent: tc.parent, Prefix: tc.prefix}}
 		var out strings.Builder
 		(Client{Out: &out}).renderTimeline(host.Context, &v, nil)
-		want := "[current] Title  pi  /project\n" + tc.want + "--- 会話 1（未送信）---\n"
+		want := "[current] Title  pi  /project\n" + tc.want + "--- Session 1 (no turns yet) ---\n"
 		if out.String() != want {
 			t.Fatal(tc, out.String())
 		}
@@ -144,7 +144,7 @@ func TestTimelineCountsPastActivityOnlyInFullHistory(t *testing.T) {
 		var out strings.Builder
 		(Client{Out: &out}).renderTimeline(op, &v, nil)
 		got := out.String()
-		if strings.Count(got, "--- 引き継ぎ元 ") != 1 || !strings.Contains(got, "--- 引き継ぎ元 parent ---") || strings.Contains(got, "  作業 1 件\n") != (op == host.Show) {
+		if strings.Count(got, "--- Handoff from ") != 1 || !strings.Contains(got, "--- Handoff from parent ---") || strings.Contains(got, "  1 tool calls\n") != (op == host.Show) {
 			t.Error(op, got)
 		}
 	}
@@ -160,10 +160,10 @@ func TestTimelineUsesCurrentIdentityToDecidePendingMarker(t *testing.T) {
 		marker         string
 	}{
 		{"own", host.Context, "current", "", nil, ""},
-		{"ancestor only", host.Context, "other", "", nil, "--- 会話 1（未送信）---\n"},
-		{"context", host.Context, "other", "busy", nil, "実行中 request=busy  実行元の端末で進捗を確認してください\n"},
+		{"ancestor only", host.Context, "other", "", nil, "--- Session 1 (no turns yet) ---\n"},
+		{"context", host.Context, "other", "busy", nil, "Running request=busy (check progress in originating terminal)\n"},
 		{"receiving", host.Context, "other", "busy", &turn, ""},
-		{"history", host.Show, "other", "busy", nil, "--- 会話 1（未送信）---\n"},
+		{"history", host.Show, "other", "busy", nil, "--- Session 1 (no turns yet) ---\n"},
 		{"history active", host.Show, "current", "busy", nil, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -173,7 +173,7 @@ func TestTimelineUsesCurrentIdentityToDecidePendingMarker(t *testing.T) {
 			th := domain.Thread{ID: "current", Epoch: 1, Parent: "owner", DelegatedBy: "delegation", Active: tc.active}
 			(Client{Out: &out}).renderTimeline(tc.op, &usecase.Timeline{Thread: th, Turns: []domain.Turn{past}}, tc.pending)
 			got := out.String()
-			includes(t, got, "委任元 owner  実行ID delegation", "途中\n回答")
+			includes(t, got, "Delegated by owner  run=delegation", "途中\n回答")
 			if strings.Contains(got, "parent=") || !strings.HasSuffix(got, "回答\n"+tc.marker) {
 				t.Fatal(got)
 			}

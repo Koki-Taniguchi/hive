@@ -20,12 +20,12 @@ func (c Client) activityMode() string {
 }
 
 var kindNames = map[activity.Kind]string{
-	activity.Command: "コマンド", activity.Edit: "ファイル変更", activity.Read: "読み取り", activity.Search: "検索",
-	activity.MCP: "MCP", activity.Delegate: "委任", activity.Other: "ツール",
+	activity.Command: "Command", activity.Edit: "Edit", activity.Read: "Read", activity.Search: "Search",
+	activity.MCP: "MCP", activity.Delegate: "Delegate", activity.Other: "Tool",
 }
 var stateNames = map[activity.State]string{
-	activity.Running: "実行中", activity.Completed: "完了", activity.Failed: "失敗", activity.Declined: "拒否",
-	activity.Interrupted: "中断", activity.Unknown: "結果不明",
+	activity.Running: "running", activity.Completed: "done", activity.Failed: "failed", activity.Declined: "declined",
+	activity.Interrupted: "interrupted", activity.Unknown: "unknown",
 }
 
 func (c Client) progress(w io.Writer, e activity.Event) {
@@ -70,12 +70,12 @@ func (c Client) progressAt(w io.Writer, e activity.Event, last *int) {
 		}
 	}
 	if e.Truncated {
-		fmt.Fprintf(w, "  %s %s\n", st.dim(fmt.Sprintf("#%d │", v.Number)), st.yellow("詳細の一部を省略しました"))
+		fmt.Fprintf(w, "  %s %s\n", st.dim(fmt.Sprintf("#%d │", v.Number)), st.yellow("output truncated"))
 	}
 }
 
-// toolTree draws a call as "● 種類(引数)", its output on a "│" gutter and
-// its result as "⎿ 状態". A result that does not follow its own call
+// toolTree draws a call as "● Kind(arg)", its output on a "│" gutter and
+// its result as "⎿ state". A result that does not follow its own call
 // repeats the call on one line, so interleaved calls are never mixed up.
 func (c Client) toolTree(w io.Writer, e activity.Event, kind, state string, last *int) {
 	st, v := c.style(), e.Item
@@ -90,7 +90,7 @@ func (c Client) toolTree(w io.Writer, e activity.Event, kind, state string, last
 		}
 	}
 	if c.Verbose && e.Truncated {
-		rows = append(rows, st.yellow("詳細の一部を省略しました"))
+		rows = append(rows, st.yellow("output truncated"))
 	}
 	open := last != nil && *last == v.Number
 	if !open && (v.State == activity.Running || len(rows) > 0) {
@@ -126,12 +126,12 @@ func (c Client) pastActivity(w io.Writer, log activity.Log, show bool) {
 	}
 	mode := c.activityMode()
 	if show && mode == "failures" {
-		fmt.Fprintf(w, "  作業 %d 件\n", len(log.Items))
+		fmt.Fprintf(w, "  %d tool calls\n", len(log.Items))
 	}
 	for _, v := range log.Items {
 		c.progress(w, activity.Event{Item: v})
 	}
 	if log.Limited && mode != "none" && mode != "final" {
-		fmt.Fprintln(w, "  作業の記録は最初の 256 件までです")
+		fmt.Fprintln(w, "  showing first 256 tool calls")
 	}
 }

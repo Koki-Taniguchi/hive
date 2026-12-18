@@ -11,10 +11,10 @@ import (
 
 const maxDrafts = 100
 
-const draftHelp = `/draft save 本文         下書きと添付を退避
-/draft [list]            退避した下書きの一覧
-/draft pop [番号]        下書きと添付を復元して入力欄に戻す
-/draft drop 番号         下書きを破棄`
+const draftHelp = `/draft save <text>       Stash draft text and attachments
+/draft [list]            List saved drafts
+/draft pop [index]       Restore draft & attachments into composer
+/draft drop <index>      Delete a saved draft`
 
 type savedDraft struct {
 	text  string
@@ -27,10 +27,10 @@ type draftBox struct {
 
 func (b *draftBox) save(text string, files mention.Batch) (int, error) {
 	if strings.TrimSpace(text) == "" {
-		return 0, errors.New("退避する本文を指定してください。/draft save 本文")
+		return 0, errors.New("specify draft text: /draft save <text>")
 	}
 	if len(b.items) >= maxDrafts {
-		return 0, fmt.Errorf("下書きは %d 件まで退避できます。不要な下書きを /draft drop で削除してください", maxDrafts)
+		return 0, fmt.Errorf("draft limit reached (%d); remove old ones with /draft drop", maxDrafts)
 	}
 	b.items = append(b.items, savedDraft{text: text, files: files})
 	return len(b.items), nil
@@ -38,13 +38,13 @@ func (b *draftBox) save(text string, files mention.Batch) (int, error) {
 
 func (b *draftBox) pop(index int) (savedDraft, error) {
 	if len(b.items) == 0 {
-		return savedDraft{}, errors.New("退避した下書きはありません")
+		return savedDraft{}, errors.New("no saved drafts")
 	}
 	if index == 0 {
 		index = len(b.items)
 	}
 	if index < 1 || index > len(b.items) {
-		return savedDraft{}, errors.New("下書きの番号を確認してください")
+		return savedDraft{}, errors.New("invalid draft number")
 	}
 	item := b.items[index-1]
 	b.items = append(b.items[:index-1], b.items[index:]...)
@@ -65,7 +65,7 @@ func (c Client) handleDraft(d *dialogue, box *draftBox, arg string, hasEditor bo
 			return "", errors.New(draftHelp)
 		}
 		if len(box.items) == 0 {
-			fmt.Fprintf(c.Out, "退避した下書きはありません\n%s\n", draftHelp)
+			fmt.Fprintf(c.Out, "No saved drafts\n%s\n", draftHelp)
 			return "", nil
 		}
 		for i, item := range box.items {
@@ -75,11 +75,11 @@ func (c Client) handleDraft(d *dialogue, box *draftBox, arg string, hasEditor bo
 			}
 			extra := ""
 			if !item.files.Empty() {
-				extra = fmt.Sprintf("  %s", st.dim(fmt.Sprintf("+添付%d", item.files.Len())))
+				extra = fmt.Sprintf("  %s", st.dim(fmt.Sprintf("+%d files", item.files.Len())))
 			}
 			fmt.Fprintf(c.Out, "%s  %s%s\n", st.bold(fmt.Sprintf("%2d", i+1)), preview, extra)
 		}
-		fmt.Fprintf(c.Out, "%s\n", st.dim(fmt.Sprintf("下書き %d/%d 件  /draft pop [番号] で復元", len(box.items), maxDrafts)))
+		fmt.Fprintf(c.Out, "%s\n", st.dim(fmt.Sprintf("%d/%d drafts  /draft pop [index] to restore", len(box.items), maxDrafts)))
 		return "", nil
 	case "save":
 		n, err := box.save(rest, d.files)
@@ -89,9 +89,9 @@ func (c Client) handleDraft(d *dialogue, box *draftBox, arg string, hasEditor bo
 		filesCount := d.files.Len()
 		d.files = mention.Batch{}
 		if filesCount > 0 {
-			fmt.Fprintf(c.Out, "下書き %d を退避しました（添付 %d 件を含む）\n", n, filesCount)
+			fmt.Fprintf(c.Out, "Saved draft #%d (with %d attachments)\n", n, filesCount)
 		} else {
-			fmt.Fprintf(c.Out, "下書き %d を退避しました\n", n)
+			fmt.Fprintf(c.Out, "Saved draft #%d\n", n)
 		}
 		return "", nil
 	case "pop":
@@ -99,7 +99,7 @@ func (c Client) handleDraft(d *dialogue, box *draftBox, arg string, hasEditor bo
 		if rest != "" {
 			n, convErr := strconv.Atoi(rest)
 			if convErr != nil || strconv.Itoa(n) != rest || n < 1 {
-				return "", errors.New("下書きの番号を確認してください")
+				return "", errors.New("invalid draft number")
 			}
 			idx = n
 		}
@@ -109,20 +109,20 @@ func (c Client) handleDraft(d *dialogue, box *draftBox, arg string, hasEditor bo
 		}
 		d.files = item.files
 		if hasEditor {
-			fmt.Fprintln(c.Out, st.dim("下書きを入力欄に復元しました"))
+			fmt.Fprintln(c.Out, st.dim("Restored draft into composer"))
 			return item.text, nil
 		}
-		fmt.Fprintf(c.Out, "下書きを復元しました:\n%s\n", Safe(item.text))
+		fmt.Fprintf(c.Out, "Restored draft:\n%s\n", Safe(item.text))
 		return "", nil
 	case "drop":
 		n, convErr := strconv.Atoi(rest)
 		if convErr != nil || strconv.Itoa(n) != rest || n < 1 {
-			return "", errors.New("下書きの番号を確認してください")
+			return "", errors.New("invalid draft number")
 		}
 		if err := box.drop(n); err != nil {
 			return "", err
 		}
-		fmt.Fprintf(c.Out, "下書き %d を破棄しました\n", n)
+		fmt.Fprintf(c.Out, "Dropped draft #%d\n", n)
 		return "", nil
 	default:
 		return "", errors.New(draftHelp)

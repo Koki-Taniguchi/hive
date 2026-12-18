@@ -47,11 +47,11 @@ func TestPickerHasStableNumbersAndStopsAtBothEnds(t *testing.T) {
 			}
 			first := pages[idx]
 			lines := strings.Split(b.String(), "\n")
-			if len(lines) != 1+min(12, n-first+1) || !strings.Contains(lines[len(lines)-1], "番号または ID で再開") {
+			if len(lines) != 1+min(12, n-first+1) || !strings.Contains(lines[len(lines)-1], "Number or ID to resume") {
 				t.Fatalf("page %d: %q", idx, b.String())
 			}
 			for i, row := range lines[:len(lines)-1] {
-				state := []string{"", " plan", " 実行中", " plan 実行中"}[(i+first-1)%4]
+				state := []string{"", " plan", " running", " plan running"}[(i+first-1)%4]
 				want := fmt.Sprintf("%2d  01-02 12:34  codex/model%s  review  [thread-%02d]  /project", first+i, state, first+i)
 				if row != want {
 					t.Errorf("page %d, row %d: got %q want %q", idx, i, row, want)
@@ -78,7 +78,7 @@ func TestPickerSelectionAndNonSelections(t *testing.T) {
 		if index >= 0 {
 			want = rows[index]
 		}
-		if err != nil || got != want || strings.Count(log.String(), "一覧の番号か ID を入力してください") != 2 {
+		if err != nil || got != want || strings.Count(log.String(), "Enter a valid number or thread ID") != 2 {
 			t.Fatal(answer, got, err, log.String())
 		}
 	}

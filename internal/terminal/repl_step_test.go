@@ -18,7 +18,7 @@ func TestDialogueHelpStopsBeforeAnotherRead(t *testing.T) {
 		var out, log strings.Builder
 		c := Client{Out: &out, Err: &log}
 		err := c.repl(t.Context(), launch{dir: testProject}, answers(t, " \t ", "/help", exit))
-		if err != nil || !strings.HasPrefix(out.String(), "hive  /project  /help で操作一覧\n[新規 codex] › [新規 codex] › ") || !strings.Contains(out.String(), "/compact") || strings.Contains(out.String(), "/threads") || log.Len() != 0 {
+		if err != nil || !strings.HasPrefix(out.String(), "hive  /project  (/help for commands)\n[new codex] › [new codex] › ") || !strings.Contains(out.String(), "/compact") || strings.Contains(out.String(), "/threads") || log.Len() != 0 {
 			t.Fatal(exit, err, out.String(), log.String())
 		}
 	}
@@ -101,7 +101,7 @@ func TestStatusAndUsageRenderAsTextWithTheCurrentScope(t *testing.T) {
 		return host.Response{}, nil
 	})
 	n, out, log := client(t, api, "/status\n/usage bad\n/exit\n", true, "-c")
-	if n != 0 || calls != 4 || !strings.Contains(out, "使用量の記録はありません") || !strings.Contains(log, "/usage --refresh [--provider 名前 | --all]") {
+	if n != 0 || calls != 4 || !strings.Contains(out, "No usage records yet") || !strings.Contains(log, "/usage --refresh [--provider NAME | --all]") {
 		t.Fatal(n, calls, out, log)
 	}
 }
@@ -122,7 +122,7 @@ func TestLocalModeChangesAndFailureDiagnostics(t *testing.T) {
 	})}
 	th := domain.Thread{ID: "one", Target: policy.Target{Provider: "codex"}}
 	err := c.repl(t.Context(), launch{selected: th, dir: testProject}, answers(t, "/busy queue", "ask", "/busy reject", "/resume bad", "/scratch", "/status", "/plan", "/exit"))
-	if err != nil || log.String() != "hive: status�\nhive: list�\n" || !strings.Contains(out.String(), "作業プロジェクト  scratch（未確定）\n") || !strings.Contains(out.String(), "計画のみを依頼します。/permissions default で通常の作業に戻ります。") {
+	if err != nil || log.String() != "hive: status�\nhive: list�\n" || !strings.Contains(out.String(), "Workspace  scratch (unassigned)\n") || !strings.Contains(out.String(), "Switched to plan mode. Use /permissions default to resume normal work.") {
 		t.Fatal(err, out.String(), log.String())
 	}
 }
@@ -167,7 +167,7 @@ func TestRejectedSubmissionDoesNotChangeConversation(t *testing.T) {
 	if err != nil || calls != 4 {
 		t.Fatal(calls, err)
 	}
-	includes(t, out.String(), "["+current+" pi] › ", "次の送信先  pi  作業プロジェクト  /other")
+	includes(t, out.String(), "["+current+" pi] › ", "Next target  pi  Workspace  /other")
 	includes(t, log.String(), "hive: refused�\n", "hive: no usage\n")
 }
 
@@ -226,9 +226,9 @@ func TestRenderAcknowledgementsAndTypedResults(t *testing.T) {
 	}{
 		{host.Inspect, host.Response{}, ""},
 		{host.Inspect, host.Response{Output: "diff\x1b"}, "diff�\n"},
-		{host.Enqueue, host.Response{Enqueued: &usecase.EnqueueResult{Thread: "th", Key: "id", Waiting: true}}, "[th] キューに登録  request=id\n"},
+		{host.Enqueue, host.Response{Enqueued: &usecase.EnqueueResult{Thread: "th", Key: "id", Waiting: true}}, "[th] queued  request=id\n"},
 		{host.Steer, host.Response{Steered: &host.SteerResult{Thread: "th", Run: "run", Key: "id", Delivery: agent.Accepted}}, "[th] request=run  steer=id  accepted\n"},
-		{host.Clear, host.Response{}, "次の送信から新しい会話を始めます。以前の履歴は保持します\n"},
+		{host.Clear, host.Response{}, "Next turn starts a fresh session (history preserved)\n"},
 	} {
 		var b strings.Builder
 		(Client{Out: &b}).render(tc.op, tc.r, "")

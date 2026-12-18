@@ -54,7 +54,7 @@ func TestResumeCanObserveCompletionWhilePickingOrFollowing(t *testing.T) {
 			return host.Response{}, nil
 		})}
 		got, err := c.openSelected(t.Context(), th)
-		if err != nil || got != want || strings.Contains(out.String(), "実行中の応答") != (stage != "before") {
+		if err != nil || got != want || strings.Contains(out.String(), "Following active run") != (stage != "before") {
 			t.Errorf("%s: active=%q limited_by=%q base=%q err=%v", stage, got.Active, got.LimitedBy, got.Workspace.Base, err)
 		}
 	}

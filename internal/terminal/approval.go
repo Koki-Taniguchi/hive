@@ -23,7 +23,7 @@ func (c Client) review(ctx context.Context, in lineReader, a agent.Approval) age
 	if st.on {
 		c.approvalCard(a)
 	} else {
-		fmt.Fprintf(c.Err, "\n%s\n%q\n", st.boldYellow(fmt.Sprintf("【承認要求 %s】", field(a.Run))), a.Action)
+		fmt.Fprintf(c.Err, "\n%s\n%q\n", st.boldYellow(fmt.Sprintf("[Approval required %s]", field(a.Run))), a.Action)
 		if a.Action == agent.FileChangeAction {
 			for row := range strings.SplitSeq(a.Details, "\n") {
 				fmt.Fprintf(c.Err, "%s %s\n", st.dim("│"), st.diffLine(row))
@@ -36,9 +36,9 @@ func (c Client) review(ctx context.Context, in lineReader, a agent.Approval) age
 		return dec
 	}
 	if a.Feedback {
-		fmt.Fprintln(c.Err, st.dim("no または空欄で拒否。ほかの文は拒否理由として Claude に渡します。"))
+		fmt.Fprintln(c.Err, st.dim(`Enter "no" or blank to deny; any other text is sent as feedback.`))
 	}
-	fmt.Fprint(c.Err, st.boldYellow("今回のみ許可するには yes を入力 > "))
+	fmt.Fprint(c.Err, st.boldYellow(`Type "yes" to allow once > `))
 	line, err := in.ReadLine(ctx)
 	if err != nil || ctx.Err() != nil {
 		return agent.Decision{}
@@ -63,12 +63,12 @@ func (c Client) approvalCard(a agent.Approval) {
 	name, arg, rows := field(toolLabel(tool)), "", []string(nil)
 	switch a.Action {
 	case agent.FileChangeAction:
-		name = "ファイル変更"
+		name = "Edit"
 		for row := range strings.SplitSeq(a.Details, "\n") {
 			rows = append(rows, st.diffLine(row))
 		}
 	case "codex command":
-		name = "コマンド"
+		name = "Command"
 		dir, command, _ := strings.Cut(a.Details, "\n")
 		if strings.Contains(command, "\n") {
 			for row := range strings.SplitSeq(command, "\n") {
@@ -77,7 +77,7 @@ func (c Client) approvalCard(a agent.Approval) {
 		} else {
 			arg = field(command)
 		}
-		rows = append(rows, st.dim("作業先 ")+field(dir))
+		rows = append(rows, st.dim("cwd ")+field(dir))
 	default:
 		arg, rows = toolInput(a.Details, st)
 	}
@@ -85,7 +85,7 @@ func (c Client) approvalCard(a agent.Approval) {
 	if arg != "" {
 		head += "(" + arg + ")"
 	}
-	note := "承認待ち"
+	note := "approval required"
 	if origin != "" {
 		note += " · " + field(origin)
 	}

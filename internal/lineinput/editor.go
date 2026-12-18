@@ -259,7 +259,7 @@ func (e *Editor) EditWithInitial(ctx context.Context, prompt, initial string) (s
 			st.popup = Popup{}
 			if len(st.buf) == 0 {
 				st.clear(e.Out)
-				fmt.Fprint(e.Out, "終了するには /exit または Ctrl+D を入力してください\r\n")
+				fmt.Fprint(e.Out, "Type /exit or press Ctrl+D to quit\r\n")
 				return "", nil
 			}
 			st.buf = nil

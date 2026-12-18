@@ -52,7 +52,7 @@ func TestEffortAndOrchFlagsAndCommands(t *testing.T) {
 	c := Client{ANSI: true, Out: &out, Err: &errOut}
 	d := dialogue{provider: "claude", model: "opus", busy: "reject"}
 	c.handleEffort(&d, "", context.Background(), lineinput.New(strings.NewReader(""), &errOut))
-	if !strings.Contains(out.String(), "現在の effort") {
+	if !strings.Contains(out.String(), "Current effort") {
 		t.Fatalf("cooked effort help = %q", out.String())
 	}
 	c.handleEffort(&d, "xhigh", context.Background(), nil)
@@ -64,7 +64,7 @@ func TestEffortAndOrchFlagsAndCommands(t *testing.T) {
 		t.Fatalf("effort default: %+v", d)
 	}
 	c.handleEffort(&d, "bad", context.Background(), nil)
-	if !strings.Contains(errOut.String(), "選べません") {
+	if !strings.Contains(errOut.String(), "invalid effort") {
 		t.Fatalf("bad effort err=%q", errOut.String())
 	}
 
@@ -140,7 +140,7 @@ func TestEffortAndOrchFlagsAndCommands(t *testing.T) {
 	errOut.Reset()
 	c.handleTeam(ctx, &orch, &d, "set writer claude/opus high")
 	c.handleTeam(ctx, &orch, &d, "reset")
-	if !strings.Contains(errOut.String(), "保存に失敗") || !strings.Contains(errOut.String(), "リセットに失敗") {
+	if !strings.Contains(errOut.String(), "Failed to save settings") || !strings.Contains(errOut.String(), "Failed to reset settings") {
 		t.Fatalf("expected save/reset warnings, got %q", errOut.String())
 	}
 	saveErr = nil
@@ -339,7 +339,7 @@ func TestDefaultOrchAutoEnableModelPauseAndRuntimeFallback(t *testing.T) {
 	if strings.Join(seen, ",") != strings.Join(want, ",") {
 		t.Fatalf("seen=%v want=%v err=%s", seen, want, errOut.String())
 	}
-	if !strings.Contains(errOut.String(), "フォールバック") || !strings.Contains(errOut.String(), "オーケストレーションを一時オフ") {
+	if !strings.Contains(errOut.String(), "falling back") || !strings.Contains(errOut.String(), "orchestration paused") {
 		t.Fatalf("expected fallback and pause notices, err=%q", errOut.String())
 	}
 

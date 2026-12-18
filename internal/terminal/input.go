@@ -25,7 +25,7 @@ func content(in io.Reader, value string) (string, error) {
 		return "", err
 	}
 	if len(data) > max || !utf8.Valid(data) {
-		return "", errors.New("標準入力が大きすぎるか UTF-8 ではありません")
+		return "", errors.New("stdin is too large or not valid UTF-8")
 	}
 	return string(data), nil
 }

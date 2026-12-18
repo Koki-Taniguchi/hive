@@ -38,7 +38,7 @@ func noteCommand(scope, arg string) (host.Request, error) {
 
 func queueCommand(id, arg string) (host.Request, error) {
 	if id == "" {
-		return host.Request{}, errors.New("先にスレッドを開いてください")
+		return host.Request{}, errors.New("open a thread first")
 	}
 	action, rest := split(arg)
 	key, body := split(rest)
@@ -56,15 +56,15 @@ func queueCommand(id, arg string) (host.Request, error) {
 	case action == "edit" && body != "":
 		return q, nil
 	}
-	return host.Request{}, errors.New("/queue [list|add|edit|cancel|now|pause|resume] の引数を確認してください")
+	return host.Request{}, errors.New("invalid /queue arguments: /queue [list|add|edit|cancel|now|pause|resume]")
 }
 
 func (d *dialogue) threadCommand(cmd, arg string) (host.Request, error) {
 	if cmd == "/compact" && (arg != "" || d.id == "" || d.fork) {
-		return host.Request{}, errors.New("会話を開いてから /compact と入力してください")
+		return host.Request{}, errors.New("open a conversation before running /compact")
 	}
 	if d.id == "" {
-		return host.Request{}, errors.New("先に /resume でスレッドを開き、もう一度操作してください")
+		return host.Request{}, errors.New("open a thread with /resume first")
 	}
 	q := host.Request{Thread: d.id}
 	switch {
@@ -92,7 +92,7 @@ func (d *dialogue) threadCommand(cmd, arg string) (host.Request, error) {
 		d.access = permissionChoice{plan: d.access.plan}
 		return host.Request{}, nil
 	default:
-		return host.Request{}, errors.New("引数を確認してください。/help で操作一覧を表示できます")
+		return host.Request{}, errors.New("invalid arguments (see /help)")
 	}
 	return q, nil
 }
@@ -106,13 +106,13 @@ func diffCommand(id, arg string) (host.Request, error) {
 		parser.Comma, parser.TrimLeadingSpace = ' ', true
 		rows, err := parser.ReadAll()
 		if err != nil || len(rows) != 1 {
-			return host.Request{}, errors.New("/diff のパスや検索語に空白がある場合は二重引用符で囲んでください")
+			return host.Request{}, errors.New("quote /diff paths or search terms that contain spaces")
 		}
 		args = rows[0]
 	}
 	q, _, err := parseInspection("diff", args, id)
 	if err != nil {
-		return host.Request{}, errors.New("/diff [--source working|base|commit|turn] [--revision 参照] [--path パス] [--search 文字列] [--ignore-space] [実行ID]")
+		return host.Request{}, errors.New("/diff [--source working|base|commit|turn] [--revision ref] [--path path] [--search text] [--ignore-space] [run-id]")
 	}
 	return q, nil
 }
@@ -120,7 +120,7 @@ func diffCommand(id, arg string) (host.Request, error) {
 func steerCommand(id, arg string) (host.Request, error) {
 	run, text := split(arg)
 	if id == "" || run == "" || text == "" {
-		return host.Request{}, errors.New("スレッドを開き /steer リクエストID 本文 と入力してください")
+		return host.Request{}, errors.New("open a thread and run /steer <request-id> <message>")
 	}
 	return host.Request{Op: host.Steer, Key: run, Submit: usecase.Submit{Thread: id, Text: text}}, nil
 }
