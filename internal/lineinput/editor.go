@@ -1,0 +1,453 @@
+package lineinput
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"slices"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+)
+
+const (
+	maxHistory         = 200
+	continuationPrompt = "  │ "
+)
+
+// Completion reports candidates for the current input prefix up to the cursor.
+// Start is the rune index in the buffer where the replacement begins.
+type Completion struct {
+	Start      int
+	Candidates []string
+}
+
+// Editor provides raw-mode line editing with history, multiline/bracketed-paste
+// support, wide-character cursor tracking, and Tab completion. It shares the
+// underlying Reader so cooked-mode prompts (approvals, questions) never lose
+// buffered bytes.
+type Editor struct {
+	Reader   *Reader
+	Out      io.Writer
+	Raw      func() (func(), error)
+	Width    func() int
+	Complete func(prefix string) Completion
+	ANSI     bool
+
+	history []string
+}
+
+// AddHistory records a non-empty prompt into the navigation ring.
+func (e *Editor) AddHistory(entry string) {
+	if strings.TrimSpace(entry) == "" {
+		return
+	}
+	if len(e.history) > 0 && e.history[len(e.history)-1] == entry {
+		return
+	}
+	e.history = append(e.history, entry)
+	if len(e.history) > maxHistory {
+		e.history = e.history[len(e.history)-maxHistory:]
+	}
+}
+
+// History returns a copy of recorded prompts from oldest to newest.
+func (e *Editor) History() []string {
+	return slices.Clone(e.history)
+}
+
+// KeyDecoder returns a decoder attached to the shared input buffer.
+func (e *Editor) KeyDecoder() *KeyDecoder {
+	return NewKeyDecoder(e.Reader.in)
+}
+
+// Edit displays prompt and reads one submission. When Raw is unavailable or
+// fails, it falls back cleanly to cooked-mode ReadLine.
+func (e *Editor) Edit(ctx context.Context, prompt string) (string, error) {
+	if e.Raw == nil {
+		fmt.Fprint(e.Out, prompt)
+		return e.Reader.ReadLine(ctx)
+	}
+	restore, err := e.Raw()
+	if err != nil {
+		fmt.Fprint(e.Out, prompt)
+		return e.Reader.ReadLine(ctx)
+	}
+	defer restore()
+
+	dec := NewKeyDecoder(e.Reader.in)
+	st := editState{
+		prompt:      prompt,
+		promptWidth: VisibleWidth(prompt),
+		width:       e.termWidth(),
+		histIdx:     len(e.history),
+		ansi:        e.ANSI,
+	}
+	st.render(e.Out)
+
+	for {
+		k, err := dec.Next(ctx)
+		if err != nil {
+			fmt.Fprint(e.Out, "\r\n")
+			return "", err
+		}
+		if st.pasting {
+			switch k.Kind {
+			case KeyPasteEnd:
+				st.pasting = false
+				st.render(e.Out)
+			case KeyEnter, KeyAltEnter:
+				st.insertRune('\n')
+			case KeyTab:
+				st.insertRune('\t')
+			case KeyRune:
+				st.insertRune(k.Rune)
+			}
+			continue
+		}
+
+		// Clear completion hint on the next keystroke unless Tab is pressed again.
+		if k.Kind != KeyTab && len(st.hints) > 0 {
+			st.hints = nil
+		}
+
+		switch k.Kind {
+		case KeyPasteStart:
+			st.pasting = true
+		case KeyEnter:
+			if st.endsWithBackslash() {
+				st.buf = append(st.buf[:st.cursor-1], st.buf[st.cursor:]...)
+				st.cursor--
+				st.insertRune('\n')
+				st.render(e.Out)
+				continue
+			}
+			st.hints = nil
+			st.render(e.Out)
+			fmt.Fprint(e.Out, "\r\n")
+			return string(st.buf), nil
+		case KeyAltEnter:
+			st.insertRune('\n')
+			st.render(e.Out)
+		case KeyRune:
+			st.insertRune(k.Rune)
+			st.render(e.Out)
+		case KeyBackspace:
+			if st.cursor > 0 {
+				st.buf = append(st.buf[:st.cursor-1], st.buf[st.cursor:]...)
+				st.cursor--
+				st.render(e.Out)
+			}
+		case KeyDelete:
+			if st.cursor < len(st.buf) {
+				st.buf = append(st.buf[:st.cursor], st.buf[st.cursor+1:]...)
+				st.render(e.Out)
+			}
+		case KeyCtrlD:
+			if len(st.buf) == 0 {
+				fmt.Fprint(e.Out, "\r\n")
+				return "", io.EOF
+			}
+			if st.cursor < len(st.buf) {
+				st.buf = append(st.buf[:st.cursor], st.buf[st.cursor+1:]...)
+				st.render(e.Out)
+			}
+		case KeyCtrlC:
+			st.hints = nil
+			if len(st.buf) == 0 {
+				st.render(e.Out)
+				fmt.Fprint(e.Out, "\r\n終了するには /exit または Ctrl+D を入力してください\r\n")
+				return "", nil
+			}
+			st.buf = nil
+			st.cursor = 0
+			st.render(e.Out)
+			fmt.Fprint(e.Out, "^C\r\n")
+			return "", nil
+		case KeyLeft, KeyCtrlB:
+			if st.cursor > 0 {
+				st.cursor--
+				st.render(e.Out)
+			}
+		case KeyRight, KeyCtrlF:
+			if st.cursor < len(st.buf) {
+				st.cursor++
+				st.render(e.Out)
+			}
+		case KeyHome, KeyCtrlA:
+			st.cursor = st.lineStart()
+			st.render(e.Out)
+		case KeyEnd, KeyCtrlE:
+			st.cursor = st.lineEnd()
+			st.render(e.Out)
+		case KeyWordLeft:
+			st.cursor = st.prevWord()
+			st.render(e.Out)
+		case KeyWordRight:
+			st.cursor = st.nextWord()
+			st.render(e.Out)
+		case KeyCtrlW:
+			target := st.prevWord()
+			if target < st.cursor {
+				st.buf = append(st.buf[:target], st.buf[st.cursor:]...)
+				st.cursor = target
+				st.render(e.Out)
+			}
+		case KeyCtrlU:
+			start := st.lineStart()
+			if start < st.cursor {
+				st.buf = append(st.buf[:start], st.buf[st.cursor:]...)
+				st.cursor = start
+				st.render(e.Out)
+			}
+		case KeyCtrlK:
+			end := st.lineEnd()
+			if st.cursor < end {
+				st.buf = append(st.buf[:st.cursor], st.buf[end:]...)
+				st.render(e.Out)
+			}
+		case KeyCtrlL:
+			if e.ANSI {
+				fmt.Fprint(e.Out, "\033[2J\033[H")
+			}
+			st.cursorRow = 0
+			st.render(e.Out)
+		case KeyUp, KeyCtrlP:
+			if len(e.history) > 0 && st.histIdx > 0 {
+				if st.histIdx == len(e.history) {
+					st.draft = string(st.buf)
+				}
+				st.histIdx--
+				st.setText(e.history[st.histIdx])
+				st.render(e.Out)
+			}
+		case KeyDown, KeyCtrlN:
+			if st.histIdx < len(e.history) {
+				st.histIdx++
+				if st.histIdx == len(e.history) {
+					st.setText(st.draft)
+				} else {
+					st.setText(e.history[st.histIdx])
+				}
+				st.render(e.Out)
+			}
+		case KeyTab:
+			e.applyCompletion(&st)
+			st.render(e.Out)
+		}
+	}
+}
+
+func (e *Editor) termWidth() int {
+	if e.Width != nil {
+		if w := e.Width(); w >= 20 {
+			return w
+		}
+	}
+	return 80
+}
+
+func (e *Editor) applyCompletion(st *editState) {
+	if e.Complete == nil {
+		return
+	}
+	prefix := string(st.buf[:st.cursor])
+	comp := e.Complete(prefix)
+	if len(comp.Candidates) == 0 || comp.Start < 0 || comp.Start > st.cursor {
+		return
+	}
+	if len(comp.Candidates) == 1 {
+		st.replaceRange(comp.Start, st.cursor, comp.Candidates[0])
+		st.hints = nil
+		return
+	}
+	lcp := longestCommonPrefix(comp.Candidates)
+	if len([]rune(lcp)) > st.cursor-comp.Start {
+		st.replaceRange(comp.Start, st.cursor, lcp)
+	}
+	st.hints = comp.Candidates
+}
+
+func longestCommonPrefix(items []string) string {
+	first := []rune(items[0])
+	n := len(first)
+	for _, s := range items[1:] {
+		r := []rune(s)
+		n = min(n, len(r))
+		for i := range n {
+			if r[i] != first[i] {
+				n = i
+				break
+			}
+		}
+	}
+	return string(first[:n])
+}
+
+type editState struct {
+	prompt      string
+	promptWidth int
+	width       int
+	buf         []rune
+	cursor      int
+	histIdx     int
+	draft       string
+	pasting     bool
+	ansi        bool
+	hints       []string
+	cursorRow   int
+}
+
+func (s *editState) byteLen() int {
+	n := 0
+	for _, r := range s.buf {
+		n += utf8.RuneLen(r)
+	}
+	return n
+}
+
+func (s *editState) insertRune(r rune) {
+	if s.byteLen()+utf8.RuneLen(r) > MaxBytes {
+		return
+	}
+	s.buf = append(s.buf, 0)
+	copy(s.buf[s.cursor+1:], s.buf[s.cursor:])
+	s.buf[s.cursor] = r
+	s.cursor++
+}
+
+func (s *editState) setText(text string) {
+	s.buf = []rune(text)
+	s.cursor = len(s.buf)
+}
+
+func (s *editState) replaceRange(start, end int, replacement string) {
+	rep := []rune(replacement)
+	next := make([]rune, 0, len(s.buf)-(end-start)+len(rep))
+	next = append(next, s.buf[:start]...)
+	next = append(next, rep...)
+	next = append(next, s.buf[end:]...)
+	if len(string(next)) > MaxBytes {
+		return
+	}
+	s.buf = next
+	s.cursor = start + len(rep)
+}
+
+func (s *editState) endsWithBackslash() bool {
+	return s.cursor > 0 && s.cursor == len(s.buf) && s.buf[s.cursor-1] == '\\'
+}
+
+func (s *editState) lineStart() int {
+	i := s.cursor
+	for i > 0 && s.buf[i-1] != '\n' {
+		i--
+	}
+	return i
+}
+
+func (s *editState) lineEnd() int {
+	i := s.cursor
+	for i < len(s.buf) && s.buf[i] != '\n' {
+		i++
+	}
+	return i
+}
+
+func (s *editState) prevWord() int {
+	i := s.cursor
+	for i > 0 && unicode.IsSpace(s.buf[i-1]) {
+		i--
+	}
+	for i > 0 && !unicode.IsSpace(s.buf[i-1]) {
+		i--
+	}
+	return i
+}
+
+func (s *editState) nextWord() int {
+	i := s.cursor
+	for i < len(s.buf) && !unicode.IsSpace(s.buf[i]) {
+		i++
+	}
+	for i < len(s.buf) && unicode.IsSpace(s.buf[i]) {
+		i++
+	}
+	return i
+}
+
+// render redraws the prompt, multiline buffer, optional completion hints, and
+// positions the terminal cursor accurately across wrapped lines.
+func (s *editState) render(w io.Writer) {
+	var b strings.Builder
+	// Return to the first line of the previous render and clear below.
+	b.WriteByte('\r')
+	if s.cursorRow > 0 {
+		fmt.Fprintf(&b, "\033[%dA", s.cursorRow)
+	}
+	b.WriteString("\033[J")
+
+	// Render prompt + buffer lines, tracking visual row/col of cursor and end.
+	b.WriteString(s.prompt)
+	contWidth := VisibleWidth(continuationPrompt)
+	row, col := 0, s.promptWidth
+	curRow, curCol := 0, s.promptWidth
+	cursorSet := false
+
+	for i, r := range s.buf {
+		if i == s.cursor {
+			curRow, curCol, cursorSet = row, col, true
+		}
+		if r == '\n' {
+			b.WriteString("\r\n")
+			b.WriteString(continuationPrompt)
+			row++
+			col = contWidth
+			continue
+		}
+		rw := RuneWidth(r)
+		if col+rw > s.width {
+			row++
+			col = 0
+		}
+		b.WriteRune(r)
+		col += rw
+		if col == s.width {
+			row++
+			col = 0
+		}
+	}
+	if !cursorSet {
+		curRow, curCol = row, col
+	}
+
+	endRow := row
+	if len(s.hints) > 0 {
+		limit := min(len(s.hints), 12)
+		line := strings.Join(s.hints[:limit], "  ")
+		if len(s.hints) > limit {
+			line += fmt.Sprintf("  …(+%d)", len(s.hints)-limit)
+		}
+		b.WriteString("\r\n")
+		if s.ansi {
+			b.WriteString("\033[2m")
+			b.WriteString(line)
+			b.WriteString("\033[0m")
+		} else {
+			b.WriteString(line)
+		}
+		hintRows := max(1, (VisibleWidth(line)+s.width-1)/s.width)
+		endRow += hintRows
+	}
+
+	// Move cursor back to (curRow, curCol).
+	if up := endRow - curRow; up > 0 {
+		fmt.Fprintf(&b, "\033[%dA", up)
+	}
+	b.WriteByte('\r')
+	if curCol > 0 {
+		fmt.Fprintf(&b, "\033[%dC", curCol)
+	}
+	s.cursorRow = curRow
+	fmt.Fprint(w, b.String())
+}

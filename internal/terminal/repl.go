@@ -10,6 +10,7 @@ import (
 	"github.com/Koki-Taniguchi/hive/internal/agent"
 	"github.com/Koki-Taniguchi/hive/internal/domain"
 	"github.com/Koki-Taniguchi/hive/internal/host"
+	"github.com/Koki-Taniguchi/hive/internal/lineinput"
 	"github.com/Koki-Taniguchi/hive/internal/policy"
 	"github.com/Koki-Taniguchi/hive/internal/usecase"
 )
@@ -64,17 +65,38 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 		initial.selected = opened
 	}
 	d := newDialogue(initial)
+	var ed *lineinput.Editor
+	if reader, ok := in.(*lineinput.Reader); ok && c.Raw != nil {
+		ed = &lineinput.Editor{
+			Reader:   reader,
+			Out:      c.Out,
+			Raw:      c.Raw,
+			Width:    c.Width,
+			ANSI:     c.ANSI,
+			Complete: func(prefix string) lineinput.Completion { return c.complete(d, prefix) },
+		}
+	}
 	if initial.prompt != "" {
 		v, err := c.call(ctx, initial.request(), false, &events)
 		if err != nil {
 			return err
 		}
 		d.applied(host.Send, v)
+		if ed != nil {
+			ed.AddHistory(initial.prompt)
+		}
 	}
 	for ctx.Err() == nil {
 		setWindowTitle(c.Out, c.ANSI, "待機", d.label())
-		fmt.Fprint(c.Out, st.prompt(d.label(), d.choice()))
-		line, err := in.ReadLine(ctx)
+		prompt := st.prompt(d.label(), d.choice())
+		var line string
+		var err error
+		if ed != nil {
+			line, err = ed.Edit(ctx, prompt)
+		} else {
+			fmt.Fprint(c.Out, prompt)
+			line, err = in.ReadLine(ctx)
+		}
 		if errors.Is(err, io.EOF) {
 			return nil
 		}
@@ -83,6 +105,9 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 		}
 		if strings.TrimSpace(line) == "" {
 			continue
+		}
+		if ed != nil {
+			ed.AddHistory(line)
 		}
 		var q host.Request
 		cmd, arg := split(line)

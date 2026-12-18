@@ -48,6 +48,7 @@ func TestDependencyDirection(t *testing.T) {
 		"infra/mentionfs":   {"mention"},
 		"infra/modelcache":  {"infra/private", "models"},
 		"infra/private":     nil,
+		"infra/tty":         nil,
 		"infra/ipc":         {"activity", "agent", "domain", "domain/tx", "host"},
 		"gitview":           {"domain"},
 		"infra/gitwork":     {"domain", "gitview"},

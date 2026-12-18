@@ -1,0 +1,113 @@
+package terminal
+
+import (
+	"slices"
+	"strings"
+	"unicode"
+
+	"github.com/Koki-Taniguchi/hive/internal/lineinput"
+	"github.com/Koki-Taniguchi/hive/internal/policy"
+)
+
+var slashCommands = []string{
+	"/archive", "/bg", "/busy", "/clear", "/compact", "/context", "/diff", "/exit",
+	"/fork", "/git", "/global-memory", "/help", "/history", "/memory", "/mention",
+	"/model", "/new", "/permissions", "/pin", "/plan", "/queue", "/rename",
+	"/restore", "/resume", "/retitle", "/rewind", "/scratch", "/search", "/settle",
+	"/snooze", "/status", "/steer", "/stop", "/threads", "/undo-state", "/unpin",
+	"/usage", "/worktree",
+}
+
+var delegateMentions = []string{
+	"@agy", "@claude", "@codex", "@haiku", "@opus", "@pi", "@sonnet",
+}
+
+var subcommandCandidates = map[string][]string{
+	"/busy":          {"queue", "reject", "steer"},
+	"/diff":          {"--ignore-space", "--path", "--revision", "--search", "--source"},
+	"/global-memory": {"list", "off", "on", "remove", "search", "set", "show", "undo"},
+	"/help":          {"all"},
+	"/memory":        {"auto", "list", "off", "on", "remove", "search", "set", "show", "undo"},
+	"/mention":       {"--clear", "--remove", "--show"},
+	"/model":         {"--refresh", "agy", "claude", "codex", "pi"},
+	"/queue":         {"add", "cancel", "edit", "list", "now", "pause", "resume"},
+	"/resume":        {"--all"},
+	"/snooze":        {"30m", "2h", "forever", "reset"},
+	"/threads":       {"active", "all", "archived", "pinned", "running", "settled", "snoozed"},
+	"/usage":         {"--all", "--model", "--provider", "--refresh", "--since"},
+}
+
+func (c Client) complete(d dialogue, prefix string) lineinput.Completion {
+	if prefix == "" {
+		return lineinput.Completion{}
+	}
+	// Complete slash command name at start of input.
+	if strings.HasPrefix(prefix, "/") && !strings.ContainsAny(prefix, " \t\n") {
+		var matches []string
+		for _, cmd := range slashCommands {
+			if cmd == "/plan" && !c.supportsPlan(d.provider) {
+				continue
+			}
+			if strings.HasPrefix(cmd, prefix) {
+				matches = append(matches, cmd)
+			}
+		}
+		if len(matches) == 1 {
+			matches[0] += " "
+		}
+		return lineinput.Completion{Start: 0, Candidates: matches}
+	}
+
+	// Complete first argument of a slash command.
+	if strings.HasPrefix(prefix, "/") && !strings.Contains(prefix, "\n") {
+		if cmd, rest, ok := strings.Cut(prefix, " "); ok {
+			trimmed := strings.TrimLeft(rest, " \t")
+			if !strings.ContainsAny(trimmed, " \t") {
+				start := len([]rune(prefix)) - len([]rune(trimmed))
+				return lineinput.Completion{
+					Start:      start,
+					Candidates: matchCandidates(c.argCandidates(d.provider, cmd), trimmed),
+				}
+			}
+		}
+	}
+
+	// Complete @provider / @model delegation mentions at the current word.
+	runes := []rune(prefix)
+	wordStart := len(runes)
+	for wordStart > 0 && !unicode.IsSpace(runes[wordStart-1]) {
+		wordStart--
+	}
+	word := string(runes[wordStart:])
+	if strings.HasPrefix(word, "@") {
+		matches := matchCandidates(delegateMentions, word)
+		if len(matches) == 1 {
+			matches[0] += " "
+		}
+		return lineinput.Completion{Start: wordStart, Candidates: matches}
+	}
+	return lineinput.Completion{}
+}
+
+func (c Client) argCandidates(provider, cmd string) []string {
+	if cmd == "/permissions" {
+		modes := policy.Permissions(provider)
+		names := make([]string, 0, len(modes))
+		for _, m := range modes {
+			names = append(names, m.Name())
+		}
+		slices.Sort(names)
+		return names
+	}
+	return subcommandCandidates[cmd]
+}
+
+func matchCandidates(pool []string, prefix string) []string {
+	var out []string
+	for _, item := range pool {
+		if strings.HasPrefix(item, prefix) {
+			out = append(out, item)
+		}
+	}
+	return out
+}

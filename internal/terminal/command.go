@@ -118,6 +118,8 @@ type Client struct {
 	Files        mention.Reader
 	ANSI         bool
 	NoColor      bool
+	Raw          func() (func(), error)
+	Width        func() int
 	Capabilities func(string) agent.Capabilities
 	Activity     string
 	Verbose      bool

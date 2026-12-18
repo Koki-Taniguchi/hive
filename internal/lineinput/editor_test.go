@@ -1,0 +1,304 @@
+package lineinput
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func TestRuneWidthAndVisibleWidth(t *testing.T) {
+	if RuneWidth('a') != 1 || RuneWidth('あ') != 2 || RuneWidth('😀') != 2 || RuneWidth('\u0301') != 0 || RuneWidth(0) != 0 {
+		t.Fatal("unexpected rune widths")
+	}
+	styled := "\033[1;36m[新規 claude]\033[0m › "
+	if got := VisibleWidth(styled); got != len("[")+4+len(" claude]")+len(" ")+1+len(" ") {
+		t.Fatalf("VisibleWidth(%q) = %d", styled, got)
+	}
+}
+
+func TestKeyDecoderSequences(t *testing.T) {
+	raw := strings.Join([]string{
+		"a", "あ",
+		"\r", "\n", "\x7f", "\t",
+		"\x01", "\x02", "\x03", "\x04", "\x05", "\x06", "\x0b", "\x0c", "\x0e", "\x10", "\x15", "\x17",
+		"\x07", // ignored control char -> KeyNone
+		"\x1b\r", "\x1bb", "\x1bf", "\x1bx",
+		"\x1bOA", "\x1bOB", "\x1bOC", "\x1bOD", "\x1bOH", "\x1bOF", "\x1bOZ",
+		"\x1b[A", "\x1b[B", "\x1b[C", "\x1b[D", "\x1b[H", "\x1b[F", "\x1b[3~",
+		"\x1b[1;5D", "\x1b[1;5C", "\x1b[13;2u", "\x1b[200~", "\x1b[201~", "\x1b[99Z",
+	}, "")
+	dec := NewKeyDecoder(bufio.NewReader(strings.NewReader(raw)))
+	want := []Key{
+		{Kind: KeyRune, Rune: 'a'}, {Kind: KeyRune, Rune: 'あ'},
+		{Kind: KeyEnter}, {Kind: KeyAltEnter}, {Kind: KeyBackspace}, {Kind: KeyTab},
+		{Kind: KeyCtrlA}, {Kind: KeyCtrlB}, {Kind: KeyCtrlC}, {Kind: KeyCtrlD}, {Kind: KeyCtrlE},
+		{Kind: KeyCtrlF}, {Kind: KeyCtrlK}, {Kind: KeyCtrlL}, {Kind: KeyCtrlN}, {Kind: KeyCtrlP},
+		{Kind: KeyCtrlU}, {Kind: KeyCtrlW},
+		{Kind: KeyNone},
+		{Kind: KeyAltEnter}, {Kind: KeyWordLeft}, {Kind: KeyWordRight}, {Kind: KeyEscape},
+		{Kind: KeyUp}, {Kind: KeyDown}, {Kind: KeyRight}, {Kind: KeyLeft}, {Kind: KeyHome}, {Kind: KeyEnd}, {Kind: KeyNone},
+		{Kind: KeyUp}, {Kind: KeyDown}, {Kind: KeyRight}, {Kind: KeyLeft}, {Kind: KeyHome}, {Kind: KeyEnd}, {Kind: KeyDelete},
+		{Kind: KeyWordLeft}, {Kind: KeyWordRight}, {Kind: KeyAltEnter}, {Kind: KeyPasteStart}, {Kind: KeyPasteEnd}, {Kind: KeyNone},
+	}
+	for i, w := range want {
+		got, err := dec.Next(context.Background())
+		if err != nil || got != w {
+			t.Fatalf("step %d: got (%v, %v), want %v", i, got, err, w)
+		}
+	}
+	if _, err := dec.Next(context.Background()); !errors.Is(err, io.EOF) {
+		t.Fatalf("expected EOF, got %v", err)
+	}
+
+	// Standalone Escape and truncated sequences at EOF.
+	for _, seq := range []string{"\x1b", "\x1bO", "\x1b["} {
+		d := NewKeyDecoder(bufio.NewReader(strings.NewReader(seq)))
+		k, err := d.Next(context.Background())
+		if err != nil || k.Kind != KeyEscape {
+			t.Fatalf("seq %q: got (%v, %v)", seq, k, err)
+		}
+	}
+
+	// Overlong CSI sequence terminates with KeyNone.
+	overlong := "\x1b[" + strings.Repeat("1", 40)
+	d := NewKeyDecoder(bufio.NewReader(strings.NewReader(overlong)))
+	if k, err := d.Next(context.Background()); err != nil || k.Kind != KeyNone {
+		t.Fatalf("overlong CSI: got (%v, %v)", k, err)
+	}
+
+	// Cancelled context.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := NewKeyDecoder(bufio.NewReader(strings.NewReader("a"))).Next(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected canceled, got %v", err)
+	}
+}
+
+func TestKeyDecoderBlocksUntilCancel(t *testing.T) {
+	pr, pw := io.Pipe()
+	defer pw.Close()
+	defer pr.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	d := NewKeyDecoder(bufio.NewReader(pr))
+	if _, err := d.Next(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("got %v", err)
+	}
+	// Cancel while blocked in ReadRune.
+	ctx2, cancel2 := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		_, err := d.Next(ctx2)
+		done <- err
+	}()
+	cancel2()
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestKeyDecoderReadErrors(t *testing.T) {
+	errBoom := errors.New("boom")
+	for _, prefix := range []string{"\x1bO", "\x1b["} {
+		d := NewKeyDecoder(bufio.NewReader(io.MultiReader(strings.NewReader(prefix), errReader{err: errBoom})))
+		if _, err := d.Next(context.Background()); !errors.Is(err, errBoom) {
+			t.Fatalf("prefix %q: got %v", prefix, err)
+		}
+	}
+}
+
+type errReader struct{ err error }
+
+func (e errReader) Read([]byte) (int, error) { return 0, e.err }
+
+func newTestEditor(input string) (*Editor, *bytes.Buffer, *int) {
+	var out bytes.Buffer
+	restored := 0
+	ed := &Editor{
+		Reader: New(strings.NewReader(input), &out),
+		Out:    &out,
+		Raw: func() (func(), error) {
+			return func() { restored++ }, nil
+		},
+		Width: func() int { return 40 },
+		ANSI:  true,
+	}
+	return ed, &out, &restored
+}
+
+func TestEditorFallbackToCookedMode(t *testing.T) {
+	var out bytes.Buffer
+	ed := &Editor{Reader: New(strings.NewReader("hello\n"), &out), Out: &out}
+	got, err := ed.Edit(context.Background(), "> ")
+	if err != nil || got != "hello" || out.String() != "> " {
+		t.Fatalf("got (%q, %v, %q)", got, err, out.String())
+	}
+
+	out.Reset()
+	ed2 := &Editor{
+		Reader: New(strings.NewReader("world\n"), &out),
+		Out:    &out,
+		Raw:    func() (func(), error) { return nil, errors.New("not a tty") },
+	}
+	got, err = ed2.Edit(context.Background(), "> ")
+	if err != nil || got != "world" {
+		t.Fatalf("got (%q, %v)", got, err)
+	}
+}
+
+func TestEditorCursorEditingAndWideChars(t *testing.T) {
+	// Type "hello 世界", move left 2, backspace space, Home, Right, Delete, End, Ctrl+W, type "world", Enter.
+	seq := "hello 世界" + "\x1b[D\x1b[D" + "\x7f" + "\x01" + "\x1b[C" + "\x1b[3~" + "\x05" + "\x17" + "world\r"
+	ed, _, restored := newTestEditor(seq)
+	got, err := ed.Edit(context.Background(), "> ")
+	if err != nil || got != "world" || *restored != 1 {
+		t.Fatalf("got (%q, %v, restored=%d)", got, err, *restored)
+	}
+
+	// Word movement, Ctrl+K, Ctrl+U, Ctrl+D mid-line, Ctrl+L.
+	seq2 := "alpha beta gamma" + "\x1bb\x1bb" + "\x0b" + "delta" + "\x1bf" + "\x01" + "\x04" + "\x0c" + "\x05\x15" + "done\r"
+	ed2, out2, _ := newTestEditor(seq2)
+	got2, err := ed2.Edit(context.Background(), "> ")
+	if err != nil || got2 != "done" || !strings.Contains(out2.String(), "\033[2J\033[H") {
+		t.Fatalf("got (%q, %v)", got2, err)
+	}
+}
+
+func TestEditorMultilineAndBracketedPaste(t *testing.T) {
+	// Backslash continuation + Alt+Enter + bracketed paste containing newlines and tab.
+	seq := "line1\\\r" + "line2\x1b\r" + "\x1b[200~pasted1\r\tpasted2\x1b[201~" + "\r"
+	ed, out, _ := newTestEditor(seq)
+	got, err := ed.Edit(context.Background(), "> ")
+	want := "line1\nline2\npasted1\n\tpasted2"
+	if err != nil || got != want {
+		t.Fatalf("got (%q, %v), want %q", got, err, want)
+	}
+	if !strings.Contains(out.String(), continuationPrompt) {
+		t.Fatalf("expected continuation prompt in %q", out.String())
+	}
+}
+
+func TestEditorHistoryNavigationAndDraftPreservation(t *testing.T) {
+	ed, _, _ := newTestEditor("\x1b[A\x1b[A\x1b[B\x1b[B\r")
+	ed.AddHistory("   ")
+	ed.AddHistory("first")
+	ed.AddHistory("first") // deduplicated
+	ed.AddHistory("second")
+	if !slices.Equal(ed.History(), []string{"first", "second"}) {
+		t.Fatalf("history = %v", ed.History())
+	}
+	// Type draft, Up, Up (first), Down (second), Down (restores draft), Enter.
+	ed.Reader = New(strings.NewReader("my draft\x1b[A\x1b[A\x1b[B\x1b[B\r"), ed.Out)
+	got, err := ed.Edit(context.Background(), "> ")
+	if err != nil || got != "my draft" {
+		t.Fatalf("got (%q, %v)", got, err)
+	}
+	// Up twice selects "first" and submits it.
+	ed.Reader = New(strings.NewReader("\x1b[A\x1b[A\r"), ed.Out)
+	got, err = ed.Edit(context.Background(), "> ")
+	if err != nil || got != "first" {
+		t.Fatalf("got (%q, %v)", got, err)
+	}
+	// History cap check.
+	for i := range maxHistory + 5 {
+		ed.AddHistory(strings.Repeat("x", i%5+1) + string(rune('a'+i%26)) + string(rune('0'+i%10)))
+	}
+	if len(ed.History()) != maxHistory {
+		t.Fatalf("len(history) = %d", len(ed.History()))
+	}
+}
+
+func TestEditorTabCompletion(t *testing.T) {
+	complete := func(prefix string) Completion {
+		all := []string{"/memory", "/mention", "/model", "/help"}
+		var matches []string
+		for _, c := range all {
+			if strings.HasPrefix(c, prefix) {
+				matches = append(matches, c)
+			}
+		}
+		return Completion{Start: 0, Candidates: matches}
+	}
+	// Ambiguous prefix "/m" -> expands LCP "/m", prints hints, then "o" + Tab completes "/model".
+	ed, out, _ := newTestEditor("/m\to\t\r")
+	ed.Complete = complete
+	got, err := ed.Edit(context.Background(), "> ")
+	if err != nil || got != "/model" {
+		t.Fatalf("got (%q, %v)", got, err)
+	}
+	if !strings.Contains(out.String(), "/memory") || !strings.Contains(out.String(), "/mention") {
+		t.Fatalf("expected hints in output: %q", out.String())
+	}
+
+	// Many candidates (>12) display overflow count, and non-ANSI hints render without SGR.
+	ed2, out2, _ := newTestEditor("x\t\r")
+	ed2.ANSI = false
+	ed2.Width = nil // uses default 80
+	ed2.Complete = func(string) Completion {
+		many := make([]string, 15)
+		for i := range many {
+			many[i] = "xx" + string(rune('a'+i))
+		}
+		return Completion{Start: 0, Candidates: many}
+	}
+	got2, err := ed2.Edit(context.Background(), "> ")
+	if err != nil || got2 != "xx" || !strings.Contains(out2.String(), "…(+3)") {
+		t.Fatalf("got (%q, %v, %q)", got2, err, out2.String())
+	}
+
+	// No candidates / nil completer leaves buffer unchanged.
+	ed3, _, _ := newTestEditor("hi\t\r")
+	if got3, err := ed3.Edit(context.Background(), "> "); err != nil || got3 != "hi" {
+		t.Fatalf("got (%q, %v)", got3, err)
+	}
+}
+
+func TestEditorCtrlCCtrlDAndLongWrap(t *testing.T) {
+	// Ctrl+C on non-empty line clears it.
+	ed, out, _ := newTestEditor("abc\x03")
+	got, err := ed.Edit(context.Background(), "> ")
+	if err != nil || got != "" || !strings.Contains(out.String(), "^C") {
+		t.Fatalf("got (%q, %v, %q)", got, err, out.String())
+	}
+	// Ctrl+C on empty line shows exit hint.
+	ed2, out2, _ := newTestEditor("\x03")
+	got2, err := ed2.Edit(context.Background(), "> ")
+	if err != nil || got2 != "" || !strings.Contains(out2.String(), "/exit") {
+		t.Fatalf("got (%q, %v, %q)", got2, err, out2.String())
+	}
+	// Ctrl+D on empty line returns EOF.
+	ed3, _, _ := newTestEditor("\x04")
+	if _, err := ed3.Edit(context.Background(), "> "); !errors.Is(err, io.EOF) {
+		t.Fatalf("expected EOF, got %v", err)
+	}
+	// Immediate EOF returns io.EOF.
+	ed4, _, _ := newTestEditor("")
+	if _, err := ed4.Edit(context.Background(), "> "); !errors.Is(err, io.EOF) {
+		t.Fatalf("expected EOF, got %v", err)
+	}
+	// Line wrapping with wide runes and small width.
+	ed5, _, _ := newTestEditor(strings.Repeat("あ", 25) + "\x1b[D\r")
+	ed5.Width = func() int { return 20 }
+	got5, err := ed5.Edit(context.Background(), "> ")
+	if err != nil || got5 != strings.Repeat("あ", 25) {
+		t.Fatalf("got (%q, %v)", got5, err)
+	}
+	if ed5.KeyDecoder() == nil {
+		t.Fatal("KeyDecoder returned nil")
+	}
+	// MaxBytes guard in insertRune and replaceRange.
+	st := editState{buf: []rune(strings.Repeat("a", MaxBytes)), cursor: MaxBytes}
+	st.insertRune('b')
+	if len(st.buf) != MaxBytes {
+		t.Fatalf("insertRune exceeded MaxBytes: %d", len(st.buf))
+	}
+	st.replaceRange(0, 1, "bb")
+	if len(st.buf) != MaxBytes {
+		t.Fatalf("replaceRange exceeded MaxBytes: %d", len(st.buf))
+	}
+}
