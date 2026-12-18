@@ -1,0 +1,183 @@
+package lineinput
+
+import (
+	"fmt"
+	"strings"
+)
+
+const maxPopupRows = 6
+
+// PopupItem is one selectable entry inside the composer's inline popup.
+type PopupItem struct {
+	Label       string // primary text (left column)
+	Description string // optional secondary text (right column)
+	Insert      string // replacement text inserted into the buffer
+	Submit      bool   // submit immediately when accepted with Enter
+}
+
+// Popup describes an active contextual menu beneath the composer.
+type Popup struct {
+	Title string
+	Start int // rune index in buffer replaced when an item is accepted
+	Items []PopupItem
+}
+
+func (e *Editor) refreshPopup(st *editState) {
+	if st.histSearch {
+		st.popup = e.buildHistoryPopup(st.histQuery)
+		st.clampPopup()
+		return
+	}
+	if st.popupDismissed || e.Popup == nil {
+		st.popup = Popup{}
+		st.popupIdx = 0
+		return
+	}
+	st.popup = e.Popup(string(st.buf[:st.cursor]))
+	st.clampPopup()
+}
+
+func (e *Editor) buildHistoryPopup(query []rune) Popup {
+	q := strings.ToLower(strings.TrimSpace(string(query)))
+	tokens := strings.Fields(q)
+	var items []PopupItem
+	for i := len(e.history) - 1; i >= 0; i-- {
+		entry := e.history[i]
+		lower := strings.ToLower(entry)
+		ok := true
+		for _, tok := range tokens {
+			if !strings.Contains(lower, tok) {
+				ok = false
+				break
+			}
+		}
+		if !ok {
+			continue
+		}
+		label := strings.ReplaceAll(entry, "\n", " ↵ ")
+		items = append(items, PopupItem{
+			Label:  label,
+			Insert: entry,
+		})
+	}
+	title := "履歴検索"
+	if len(query) > 0 {
+		title += ": " + string(query)
+	}
+	return Popup{Title: title, Start: 0, Items: items}
+}
+
+func (s *editState) clampPopup() {
+	if len(s.popup.Items) == 0 {
+		s.popupIdx = 0
+		return
+	}
+	if s.popupIdx >= len(s.popup.Items) {
+		s.popupIdx = len(s.popup.Items) - 1
+	}
+	if s.popupIdx < 0 {
+		s.popupIdx = 0
+	}
+}
+
+func (s *editState) acceptPopup(submit bool) bool {
+	if len(s.popup.Items) == 0 {
+		return false
+	}
+	item := s.popup.Items[s.popupIdx]
+	if s.histSearch {
+		s.setText(item.Insert)
+		s.histSearch = false
+		s.histQuery = nil
+		s.popup = Popup{}
+		s.popupIdx = 0
+		return false
+	}
+	if s.popup.Start >= 0 && s.popup.Start <= s.cursor {
+		s.replaceRange(s.popup.Start, s.cursor, item.Insert)
+	}
+	s.popup = Popup{}
+	s.popupIdx = 0
+	return submit && item.Submit
+}
+
+func (s *editState) renderPopup(b *strings.Builder) int {
+	if !s.histSearch && len(s.popup.Items) == 0 {
+		return 0
+	}
+	rows := 0
+	if s.popup.Title != "" {
+		b.WriteString("\r\n")
+		header := fmt.Sprintf("  %s (%d)  ↑/↓ 選択 · Tab/Enter 確定 · Esc 閉じる", s.popup.Title, len(s.popup.Items))
+		header = truncateWidth(header, s.width)
+		if s.ansi {
+			b.WriteString("\033[2m")
+			b.WriteString(header)
+			b.WriteString("\033[0m")
+		} else {
+			b.WriteString(header)
+		}
+		rows++
+	}
+	if len(s.popup.Items) == 0 {
+		b.WriteString("\r\n")
+		msg := "  一致する候補がありません"
+		if s.ansi {
+			b.WriteString("\033[2m" + msg + "\033[0m")
+		} else {
+			b.WriteString(msg)
+		}
+		return rows + 1
+	}
+
+	// Calculate left column width across the ENTIRE filtered set (like Codex)
+	// so columns never jitter while scrolling.
+	colW := 0
+	hasDesc := false
+	for _, item := range s.popup.Items {
+		colW = max(colW, VisibleWidth(item.Label))
+		if item.Description != "" {
+			hasDesc = true
+		}
+	}
+	colW = min(colW, max(12, s.width/2))
+
+	start := 0
+	if s.popupIdx >= maxPopupRows {
+		start = s.popupIdx - maxPopupRows + 1
+	}
+	end := min(len(s.popup.Items), start+maxPopupRows)
+
+	for i := start; i < end; i++ {
+		item := s.popup.Items[i]
+		b.WriteString("\r\n")
+		prefix := "  "
+		if i == s.popupIdx {
+			prefix = "▸ "
+		}
+		var line string
+		if hasDesc {
+			label := truncateWidth(item.Label, colW)
+			pad := max(1, colW-VisibleWidth(label)+2)
+			rem := max(0, s.width-2-VisibleWidth(label)-pad)
+			desc := truncateWidth(item.Description, rem)
+			if i == s.popupIdx && s.ansi {
+				line = "\033[1;36m" + prefix + label + "\033[0m" + strings.Repeat(" ", pad) + "\033[36m" + desc + "\033[0m"
+			} else if s.ansi {
+				line = prefix + label + strings.Repeat(" ", pad) + "\033[2m" + desc + "\033[0m"
+			} else {
+				line = prefix + label + strings.Repeat(" ", pad) + desc
+			}
+		} else {
+			label := truncateWidth(item.Label, max(8, s.width-2))
+			if i == s.popupIdx && s.ansi {
+				line = "\033[1;36m" + prefix + label + "\033[0m"
+			} else {
+				line = prefix + label
+			}
+		}
+		b.WriteString(line)
+		rows++
+	}
+	return rows
+}

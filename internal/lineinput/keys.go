@@ -37,6 +37,7 @@ const (
 	KeyCtrlL
 	KeyCtrlN
 	KeyCtrlP
+	KeyCtrlR
 	KeyCtrlU
 	KeyCtrlW
 	KeyPasteStart
@@ -119,6 +120,8 @@ func (d *KeyDecoder) Next(ctx context.Context) (Key, error) {
 		return Key{Kind: KeyCtrlN}, nil
 	case 0x10:
 		return Key{Kind: KeyCtrlP}, nil
+	case 0x12:
+		return Key{Kind: KeyCtrlR}, nil
 	case 0x15:
 		return Key{Kind: KeyCtrlU}, nil
 	case 0x17:

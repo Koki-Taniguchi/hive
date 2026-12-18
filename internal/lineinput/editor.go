@@ -27,15 +27,16 @@ type Completion struct {
 // underlying Reader so cooked-mode prompts (approvals, questions) never lose
 // buffered bytes.
 type Editor struct {
-	Reader       *Reader
-	Out          io.Writer
-	Raw          func() (func(), error)
-	Width        func() int
-	Complete     func(prefix string) Completion
-	Placeholder  string
-	Footer       func(width int) string
-	Chrome       bool
-	ANSI         bool
+	Reader      *Reader
+	Out         io.Writer
+	Raw         func() (func(), error)
+	Width       func() int
+	Complete    func(prefix string) Completion
+	Popup       func(prefix string) Popup
+	Placeholder string
+	Footer      func(width int) string
+	Chrome      bool
+	ANSI        bool
 
 	history []string
 }
@@ -126,18 +127,81 @@ func (e *Editor) EditWithInitial(ctx context.Context, prompt, initial string) (s
 			st.hints = nil
 		}
 
+		if st.histSearch {
+			switch k.Kind {
+			case KeyEscape, KeyCtrlC:
+				st.histSearch = false
+				st.histQuery = nil
+				st.popup = Popup{}
+				st.render(e.Out)
+			case KeyEnter, KeyTab:
+				st.acceptPopup(false)
+				e.refreshPopup(&st)
+				st.render(e.Out)
+			case KeyUp, KeyCtrlP, KeyCtrlR:
+				if len(st.popup.Items) > 0 {
+					st.popupIdx = (st.popupIdx + 1) % len(st.popup.Items)
+					st.render(e.Out)
+				}
+			case KeyDown, KeyCtrlN:
+				if len(st.popup.Items) > 0 {
+					st.popupIdx = (st.popupIdx - 1 + len(st.popup.Items)) % len(st.popup.Items)
+					st.render(e.Out)
+				}
+			case KeyBackspace:
+				if len(st.histQuery) > 0 {
+					st.histQuery = st.histQuery[:len(st.histQuery)-1]
+					e.refreshPopup(&st)
+					st.render(e.Out)
+				}
+			case KeyCtrlU:
+				st.histQuery = nil
+				e.refreshPopup(&st)
+				st.render(e.Out)
+			case KeyRune:
+				st.histQuery = append(st.histQuery, k.Rune)
+				e.refreshPopup(&st)
+				st.render(e.Out)
+			}
+			continue
+		}
+
 		switch k.Kind {
 		case KeyPasteStart:
 			st.pasting = true
+		case KeyEscape:
+			if len(st.popup.Items) > 0 {
+				st.popupDismissed = true
+				st.popup = Popup{}
+				st.popupIdx = 0
+				st.render(e.Out)
+			}
+		case KeyCtrlR:
+			st.histSearch = true
+			st.histQuery = nil
+			st.popupIdx = 0
+			e.refreshPopup(&st)
+			st.render(e.Out)
 		case KeyEnter:
+			if len(st.popup.Items) > 0 {
+				submitNow := st.acceptPopup(true)
+				if !submitNow {
+					e.refreshPopup(&st)
+					st.render(e.Out)
+					continue
+				}
+			}
 			if st.endsWithBackslash() {
 				st.buf = append(st.buf[:st.cursor-1], st.buf[st.cursor:]...)
 				st.cursor--
 				st.insertRune('\n')
+				st.popupDismissed = false
+				e.refreshPopup(&st)
 				st.render(e.Out)
 				continue
 			}
 			st.hints = nil
+			st.popup = Popup{}
 			st.chrome = false
 			st.footer = ""
 			st.placeholder = ""
@@ -146,19 +210,27 @@ func (e *Editor) EditWithInitial(ctx context.Context, prompt, initial string) (s
 			return string(st.buf), nil
 		case KeyAltEnter:
 			st.insertRune('\n')
+			st.popupDismissed = false
+			e.refreshPopup(&st)
 			st.render(e.Out)
 		case KeyRune:
 			st.insertRune(k.Rune)
+			st.popupDismissed = false
+			e.refreshPopup(&st)
 			st.render(e.Out)
 		case KeyBackspace:
 			if st.cursor > 0 {
 				st.buf = append(st.buf[:st.cursor-1], st.buf[st.cursor:]...)
 				st.cursor--
+				st.popupDismissed = false
+				e.refreshPopup(&st)
 				st.render(e.Out)
 			}
 		case KeyDelete:
 			if st.cursor < len(st.buf) {
 				st.buf = append(st.buf[:st.cursor], st.buf[st.cursor+1:]...)
+				st.popupDismissed = false
+				e.refreshPopup(&st)
 				st.render(e.Out)
 			}
 		case KeyCtrlD:
@@ -168,10 +240,13 @@ func (e *Editor) EditWithInitial(ctx context.Context, prompt, initial string) (s
 			}
 			if st.cursor < len(st.buf) {
 				st.buf = append(st.buf[:st.cursor], st.buf[st.cursor+1:]...)
+				st.popupDismissed = false
+				e.refreshPopup(&st)
 				st.render(e.Out)
 			}
 		case KeyCtrlC:
 			st.hints = nil
+			st.popup = Popup{}
 			if len(st.buf) == 0 {
 				st.clear(e.Out)
 				fmt.Fprint(e.Out, "終了するには /exit または Ctrl+D を入力してください\r\n")
@@ -185,30 +260,38 @@ func (e *Editor) EditWithInitial(ctx context.Context, prompt, initial string) (s
 		case KeyLeft, KeyCtrlB:
 			if st.cursor > 0 {
 				st.cursor--
+				e.refreshPopup(&st)
 				st.render(e.Out)
 			}
 		case KeyRight, KeyCtrlF:
 			if st.cursor < len(st.buf) {
 				st.cursor++
+				e.refreshPopup(&st)
 				st.render(e.Out)
 			}
 		case KeyHome, KeyCtrlA:
 			st.cursor = st.lineStart()
+			e.refreshPopup(&st)
 			st.render(e.Out)
 		case KeyEnd, KeyCtrlE:
 			st.cursor = st.lineEnd()
+			e.refreshPopup(&st)
 			st.render(e.Out)
 		case KeyWordLeft:
 			st.cursor = st.prevWord()
+			e.refreshPopup(&st)
 			st.render(e.Out)
 		case KeyWordRight:
 			st.cursor = st.nextWord()
+			e.refreshPopup(&st)
 			st.render(e.Out)
 		case KeyCtrlW:
 			target := st.prevWord()
 			if target < st.cursor {
 				st.buf = append(st.buf[:target], st.buf[st.cursor:]...)
 				st.cursor = target
+				st.popupDismissed = false
+				e.refreshPopup(&st)
 				st.render(e.Out)
 			}
 		case KeyCtrlU:
@@ -216,12 +299,16 @@ func (e *Editor) EditWithInitial(ctx context.Context, prompt, initial string) (s
 			if start < st.cursor {
 				st.buf = append(st.buf[:start], st.buf[st.cursor:]...)
 				st.cursor = start
+				st.popupDismissed = false
+				e.refreshPopup(&st)
 				st.render(e.Out)
 			}
 		case KeyCtrlK:
 			end := st.lineEnd()
 			if st.cursor < end {
 				st.buf = append(st.buf[:st.cursor], st.buf[end:]...)
+				st.popupDismissed = false
+				e.refreshPopup(&st)
 				st.render(e.Out)
 			}
 		case KeyCtrlL:
@@ -231,15 +318,27 @@ func (e *Editor) EditWithInitial(ctx context.Context, prompt, initial string) (s
 			st.cursorRow = 0
 			st.render(e.Out)
 		case KeyUp, KeyCtrlP:
+			if len(st.popup.Items) > 0 {
+				st.popupIdx = (st.popupIdx - 1 + len(st.popup.Items)) % len(st.popup.Items)
+				st.render(e.Out)
+				continue
+			}
 			if len(e.history) > 0 && st.histIdx > 0 {
 				if st.histIdx == len(e.history) {
 					st.draft = string(st.buf)
 				}
 				st.histIdx--
 				st.setText(e.history[st.histIdx])
+				st.popupDismissed = true
+				st.popup = Popup{}
 				st.render(e.Out)
 			}
 		case KeyDown, KeyCtrlN:
+			if len(st.popup.Items) > 0 {
+				st.popupIdx = (st.popupIdx + 1) % len(st.popup.Items)
+				st.render(e.Out)
+				continue
+			}
 			if st.histIdx < len(e.history) {
 				st.histIdx++
 				if st.histIdx == len(e.history) {
@@ -247,9 +346,17 @@ func (e *Editor) EditWithInitial(ctx context.Context, prompt, initial string) (s
 				} else {
 					st.setText(e.history[st.histIdx])
 				}
+				st.popupDismissed = true
+				st.popup = Popup{}
 				st.render(e.Out)
 			}
 		case KeyTab:
+			if len(st.popup.Items) > 0 {
+				st.acceptPopup(false)
+				e.refreshPopup(&st)
+				st.render(e.Out)
+				continue
+			}
 			e.applyCompletion(&st)
 			st.render(e.Out)
 		}
@@ -310,20 +417,25 @@ func longestCommonPrefix(items []string) string {
 }
 
 type editState struct {
-	prompt      string
-	promptWidth int
-	width       int
-	buf         []rune
-	cursor      int
-	histIdx     int
-	draft       string
-	pasting     bool
-	ansi        bool
-	chrome      bool
-	placeholder string
-	footer      string
-	hints       []string
-	cursorRow   int
+	prompt         string
+	promptWidth    int
+	width          int
+	buf            []rune
+	cursor         int
+	histIdx        int
+	draft          string
+	pasting        bool
+	ansi           bool
+	chrome         bool
+	placeholder    string
+	footer         string
+	hints          []string
+	popup          Popup
+	popupIdx       int
+	popupDismissed bool
+	histSearch     bool
+	histQuery      []rune
+	cursorRow      int
 }
 
 func (s *editState) byteLen() int {
@@ -497,6 +609,7 @@ func (s *editState) render(w io.Writer) {
 		s.writeRule(&b)
 		endRow++
 	}
+	endRow += s.renderPopup(&b)
 	if len(s.hints) > 0 {
 		limit := min(len(s.hints), 12)
 		line := strings.Join(s.hints[:limit], "  ")

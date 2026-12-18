@@ -116,6 +116,7 @@ type Projects interface {
 type Client struct {
 	Projects     Projects
 	Files        mention.Reader
+	ListFiles    func(dir string) []string
 	ANSI         bool
 	NoColor      bool
 	Raw          func() (func(), error)

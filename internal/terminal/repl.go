@@ -74,6 +74,18 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 	var nextInitial string
 	var ed *lineinput.Editor
 	if reader, ok := in.(*lineinput.Reader); ok && c.Raw != nil {
+		var cachedDir string
+		var cachedList []string
+		filesFor := func(dir string) []string {
+			if c.ListFiles == nil || dir == "" {
+				return nil
+			}
+			if dir != cachedDir {
+				cachedDir = dir
+				cachedList = c.ListFiles(dir)
+			}
+			return cachedList
+		}
 		ed = &lineinput.Editor{
 			Reader:      reader,
 			Out:         c.Out,
@@ -81,9 +93,10 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 			Width:       c.Width,
 			ANSI:        c.ANSI,
 			Chrome:      true,
-			Placeholder: "依頼を入力（/ でコマンド · @ で委任 · Alt+Enter 改行）",
+			Placeholder: "依頼を入力（/ でコマンド · @ で委任/ファイル · Ctrl+R 履歴）",
 			Footer:      func(w int) string { return c.composerFooter(d, info, len(drafts.items), w) },
 			Complete:    func(prefix string) lineinput.Completion { return c.complete(d, prefix) },
+			Popup:       func(prefix string) lineinput.Popup { return c.popup(d, prefix, filesFor) },
 		}
 		for _, p := range resumedPrompts {
 			ed.AddHistory(p)
