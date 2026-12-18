@@ -142,7 +142,7 @@ func (s *Service) prepare(ctx context.Context, r tx.ReadOnlyTx, c Submit, held b
 	route, window := c.selectRoute(at, prev, conn.Resumable, thread.CompactedThrough != "")
 	d.window = window
 	d.outcome.Turn = domain.Turn{Plan: plan, Queued: d.server != "", Key: c.Key, At: at, Route: route, Prompt: c.Text, Status: domain.Running, ToolWarning: tools.warning}
-	d.request = agent.Request{Plan: plan, Permission: mode, Ephemeral: !conn.Resumable, Upstreams: tools.upstreams, Key: c.Key, Dir: thread.Dir(), Model: conn.Target.Model, Prompt: c.Text}
+	d.request = agent.Request{Plan: plan, Permission: mode, Effort: c.Effort, Ephemeral: !conn.Resumable, Upstreams: tools.upstreams, Key: c.Key, Dir: thread.Dir(), Model: conn.Target.Model, Prompt: c.Text}
 	if route == policy.Resume {
 		d.request.ResumeID = prev.ID
 		return nil
@@ -184,7 +184,11 @@ func (d *dispatch) buildContext(c Submit) error {
 		d.request.Prompt = agent.MemoryGuide + d.request.Prompt
 	}
 	if names := d.outcome.Turn.At.Tools.Targets; names != "" {
-		d.request.Prompt = fmt.Sprintf(agent.DelegationGuide, names) + d.request.Prompt
+		if c.TeamGuide != "" {
+			d.request.Prompt = c.TeamGuide + "\n\n" + d.request.Prompt
+		} else {
+			d.request.Prompt = fmt.Sprintf(agent.DelegationGuide, names) + d.request.Prompt
+		}
 	}
 	user, project := d.settings.Instructions(d.before.Project)
 	d.outcome.Turn.UserInstructions, d.outcome.Turn.ProjectInstructions = user != "", project != ""

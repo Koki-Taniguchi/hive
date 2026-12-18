@@ -63,6 +63,9 @@ func (c Submission) Validate() error {
 	if err := ValidatePrompt(c.Text); err != nil {
 		return err
 	}
+	if err := c.Effort.Validate(); err != nil {
+		return err
+	}
 	return ValidateModel(c.Model)
 }
 

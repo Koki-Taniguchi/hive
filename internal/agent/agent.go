@@ -24,6 +24,7 @@ type Grant struct {
 type Request struct {
 	Plan       bool
 	Permission policy.Permission
+	Effort     policy.Effort
 	// Ephemeral is enforced by the adapter, independently of prompt content.
 	Ephemeral bool
 	Upstreams *Upstreams

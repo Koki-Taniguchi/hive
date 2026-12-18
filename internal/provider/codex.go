@@ -11,6 +11,7 @@ import (
 
 	"github.com/Koki-Taniguchi/hive/internal/agent"
 	"github.com/Koki-Taniguchi/hive/internal/meter"
+	"github.com/Koki-Taniguchi/hive/internal/policy"
 )
 
 func codexArgs(r agent.Request) []string {
@@ -117,6 +118,13 @@ func codexRun(w Wire, req agent.Request, h agent.Hooks, out *answer) error {
 		return errors.New("codex returned a different thread")
 	}
 	start := object{"threadId": id, "input": []object{{"type": "text", "text": req.Prompt}}}
+	if req.Effort != "" {
+		eff := string(req.Effort)
+		if req.Effort == policy.EffortMax {
+			eff = "xhigh"
+		}
+		start["effort"] = eff
+	}
 	if plan != nil {
 		if strings.TrimSpace(thread.Model) == "" {
 			return errors.New("codex did not report a model for plan mode")

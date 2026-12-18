@@ -148,6 +148,9 @@ func (a adapter) Run(ctx context.Context, r agent.Request, h agent.Hooks) (agent
 	if r.Ephemeral && r.ResumeID != "" {
 		return agent.Result{}, errors.New("cannot attach a saved session to a temporary turn")
 	}
+	if err := r.Effort.Validate(); err != nil {
+		return agent.Result{}, err
+	}
 	for _, arg := range []string{r.ResumeID, r.Model} {
 		if strings.HasPrefix(arg, "-") || strings.ContainsAny(arg, "\x00\r\n") || len(arg) > 4096 {
 			return agent.Result{}, errors.New("invalid native session or model")

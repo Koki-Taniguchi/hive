@@ -36,6 +36,9 @@ func claudeArgs(r agent.Request) []string {
 	if r.Model != "" {
 		args = append(args, "--model", r.Model)
 	}
+	if r.Effort != "" {
+		args = append(args, "--effort", string(r.Effort))
+	}
 	return args
 }
 

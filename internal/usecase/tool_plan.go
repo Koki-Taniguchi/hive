@@ -31,7 +31,15 @@ func (c Submit) selectTools(thread domain.Thread, auto uint64, plan bool, select
 		return result
 	}
 	if c.Delegate {
-		tools.Targets = agent.Targets(c.Text)
+		targets := agent.Targets(c.Text)
+		if c.DelegateTargets != "" {
+			if targets != "" {
+				targets += "," + c.DelegateTargets
+			} else {
+				targets = c.DelegateTargets
+			}
+		}
+		tools.Targets = targets
 		if tools.Targets != "" {
 			tools.Enabled = true
 		}

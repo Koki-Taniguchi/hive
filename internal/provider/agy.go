@@ -5,11 +5,30 @@ import (
 	"errors"
 	"maps"
 	"slices"
+	"strings"
 
 	"github.com/Koki-Taniguchi/hive/internal/agent"
 	"github.com/Koki-Taniguchi/hive/internal/meter"
 	"github.com/Koki-Taniguchi/hive/internal/policy"
 )
+
+// agyModelWithEffort maps a requested Effort onto Antigravity's model-ID
+// effort suffixes (-low, -medium, -high, -xhigh) when the model supports them.
+func agyModelWithEffort(model string, effort policy.Effort) string {
+	if model == "" || effort == "" {
+		return model
+	}
+	suffix := string(effort)
+	if effort == policy.EffortMax {
+		suffix = "xhigh"
+	}
+	for _, existing := range []string{"-xhigh", "-high", "-medium", "-low"} {
+		if base, ok := strings.CutSuffix(model, existing); ok {
+			return base + "-" + suffix
+		}
+	}
+	return model
+}
 
 func agyArgs(r agent.Request) []string {
 	if r.Permission == policy.Bypass {
@@ -72,8 +91,8 @@ func agyRun(w Wire, r agent.Request, h agent.Hooks, out *answer) error {
 		}
 		out.Session = session.SessionID
 	}
-	if r.Model != "" {
-		if err := c.call("session/set_model", object{"sessionId": out.Session, "modelId": r.Model}, nil); err != nil {
+	if model := agyModelWithEffort(r.Model, r.Effort); model != "" {
+		if err := c.call("session/set_model", object{"sessionId": out.Session, "modelId": model}, nil); err != nil {
 			return err
 		}
 	}

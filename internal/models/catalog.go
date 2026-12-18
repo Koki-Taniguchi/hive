@@ -91,13 +91,19 @@ func (s Snapshot) Valid() bool {
 func bundled(provider string) []Option {
 	switch provider {
 	case "codex":
-		return []Option{{"gpt-6.3-astra", "GPT-6.3-Astra"}, {"gpt-6.2-sol", "GPT-6.2-Sol"}, {"gpt-6.2-astra", "GPT-6.2-Astra"}}
+		return []Option{{"gpt-6.3-astra", "GPT-6.3-Astra"}, {"gpt-6.0-luna", "GPT-6.0-Luna"}, {"gpt-6.2-sol", "GPT-6.2-Sol"}, {"gpt-6.2-astra", "GPT-6.2-Astra"}}
 	case "claude":
 		return []Option{{"opus", "Opus"}, {"fable", "Fable"}, {"sonnet", "Sonnet"}, {"haiku", "Haiku"}}
 	case "agy":
-		return []Option{{"gemini-3.8-flash-high", "Gemini 3.8 Flash (High)"}, {"gemini-3.8-flash-low", "Gemini 3.8 Flash (Low)"}}
+		return []Option{
+			{"gemini-4-neon-high", "Gemini 4 Neon (High)"},
+			{"gemini-4-neon-xhigh", "Gemini 4 Neon (XHigh)"},
+			{"gemini-4-hydrogen-medium", "Gemini 4 Hydrogen (Medium)"},
+			{"gemini-4-hydrogen-low", "Gemini 4 Hydrogen (Low)"},
+			{"gemini-4-carbon-high", "Gemini 4 Carbon (High)"},
+		}
 	case "pi":
-		return []Option{{"anthropic/claude-sonnet-4-6", "Claude Sonnet 4.6"}, {"openai/gpt-5.4", "GPT-5.4"}}
+		return []Option{{"deepseek/deepseek-chat", "DeepSeek (Self-host)"}, {"anthropic/claude-sonnet-4-6", "Claude Sonnet 4.6"}, {"openai/gpt-5.4", "GPT-5.4"}}
 	}
 	return nil
 }

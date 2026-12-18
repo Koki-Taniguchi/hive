@@ -14,10 +14,10 @@ import (
 
 func TestBundledChoices(t *testing.T) {
 	for provider, choices := range map[string][]Option{
-		"codex":   {{"gpt-6.3-astra", "GPT-6.3-Astra"}, {"gpt-6.2-sol", "GPT-6.2-Sol"}, {"gpt-6.2-astra", "GPT-6.2-Astra"}},
+		"codex":   {{"gpt-6.3-astra", "GPT-6.3-Astra"}, {"gpt-6.0-luna", "GPT-6.0-Luna"}, {"gpt-6.2-sol", "GPT-6.2-Sol"}, {"gpt-6.2-astra", "GPT-6.2-Astra"}},
 		"claude":  {{"opus", "Opus"}, {"fable", "Fable"}, {"sonnet", "Sonnet"}, {"haiku", "Haiku"}},
-		"agy":     {{"gemini-3.8-flash-high", "Gemini 3.8 Flash (High)"}, {"gemini-3.8-flash-low", "Gemini 3.8 Flash (Low)"}},
-		"pi":      {{"anthropic/claude-sonnet-4-6", "Claude Sonnet 4.6"}, {"openai/gpt-5.4", "GPT-5.4"}},
+		"agy":     {{"gemini-4-neon-high", "Gemini 4 Neon (High)"}, {"gemini-4-neon-xhigh", "Gemini 4 Neon (XHigh)"}, {"gemini-4-hydrogen-medium", "Gemini 4 Hydrogen (Medium)"}, {"gemini-4-hydrogen-low", "Gemini 4 Hydrogen (Low)"}, {"gemini-4-carbon-high", "Gemini 4 Carbon (High)"}},
+		"pi":      {{"deepseek/deepseek-chat", "DeepSeek (Self-host)"}, {"anthropic/claude-sonnet-4-6", "Claude Sonnet 4.6"}, {"openai/gpt-5.4", "GPT-5.4"}},
 		"unknown": nil,
 	} {
 		want := append([]Option{{"Default", "CLI の既定"}}, choices...)
