@@ -60,6 +60,14 @@ func (s *Service) authorizeTool(ctx context.Context, r tx.ReadOnlyTx, g agent.Gr
 
 // ToolAccess is discovery only. CallTool checks again inside each operation.
 func (s *Service) ToolAccess(ctx context.Context, g agent.Grant) (policy.Tools, error) {
+	turn, err := s.toolTurn(ctx, g)
+	if err != nil {
+		return policy.Tools{}, err
+	}
+	return turn.At.Tools, nil
+}
+
+func (s *Service) toolTurn(ctx context.Context, g agent.Grant) (domain.Turn, error) {
 	var turn domain.Turn
 	err := s.Tx.RunReadOnly(ctx, func(r tx.ReadOnlyTx) error {
 		var err error
@@ -67,26 +75,53 @@ func (s *Service) ToolAccess(ctx context.Context, g agent.Grant) (policy.Tools, 
 		return err
 	})
 	if err != nil {
-		return policy.Tools{}, err
+		return domain.Turn{}, err
 	}
 	// A persisted running turn alone cannot keep a capability alive after a crash.
 	release, acquired, err := s.Locks.TryThreadLock(ctx, turn.At.Thread)
 	if err != nil {
-		return policy.Tools{}, err
+		return domain.Turn{}, err
 	}
 	if acquired {
 		release()
-		return policy.Tools{}, ErrToolDenied
+		return domain.Turn{}, ErrToolDenied
 	}
-	return turn.At.Tools, nil
+	return turn, nil
+}
+
+// The code host is called outside any transaction. The checkout and the
+// caller come from the authorized turn, never from the tool arguments.
+func (s *Service) callPR(ctx context.Context, at policy.Anchor, tool string, a agent.ToolInput) (any, error) {
+	if s.PRTools == nil || !at.Tools.PR || tool != "pr_read" && !at.Tools.Write {
+		return nil, ErrToolDenied
+	}
+	project := at.Project
+	if at.Directory != "" {
+		project = at.Directory
+	}
+	switch tool {
+	case "pr_read":
+		return s.PRTools.ReadPR(ctx, project, at.Thread, a.PRURL)
+	case "pr_create":
+		return s.PRTools.CreatePR(ctx, project, at.Thread, a)
+	case "pr_update":
+		return s.PRTools.UpdatePR(ctx, project, at.Thread, a)
+	case "pr_comment":
+		return s.PRTools.CommentPR(ctx, project, at.Thread, a)
+	default:
+		return s.PRTools.MergePR(ctx, project, at.Thread, a)
+	}
 }
 
 func (s *Service) CallTool(ctx context.Context, g agent.Grant, tool string, a agent.ToolInput) (any, error) {
-	access, err := s.ToolAccess(ctx, g)
+	turn, err := s.toolTurn(ctx, g)
 	if err != nil {
 		return nil, err
 	}
+	access := turn.At.Tools
 	switch tool {
+	case "pr_read", "pr_create", "pr_update", "pr_comment", "pr_merge":
+		return s.callPR(ctx, turn.At, tool, a)
 	case "delegate_task":
 		if s.Relay == nil || !a.CanDelegate(access.Targets) {
 			return nil, ErrToolDenied

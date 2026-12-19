@@ -262,15 +262,15 @@ func (g GitHub) MergePR(ctx context.Context, projectDir string, ref prwatch.PRRe
 }
 
 type ghPRView struct {
-	URL              string `json:"url"`
-	State            string `json:"state"`
-	Title            string `json:"title"`
-	IsDraft          bool   `json:"isDraft"`
-	HeadRefOid       string `json:"headRefOid"`
-	BaseRefName      string `json:"baseRefName"`
-	HeadRefName      string `json:"headRefName"`
-	Mergeable        string `json:"mergeable"`
-	MergeStateStatus string `json:"mergeStateStatus"`
+	URL               string `json:"url"`
+	State             string `json:"state"`
+	Title             string `json:"title"`
+	IsDraft           bool   `json:"isDraft"`
+	HeadRefOid        string `json:"headRefOid"`
+	BaseRefName       string `json:"baseRefName"`
+	HeadRefName       string `json:"headRefName"`
+	Mergeable         string `json:"mergeable"`
+	MergeStateStatus  string `json:"mergeStateStatus"`
 	StatusCheckRollup []struct {
 		TypeName   string `json:"__typename"`
 		Name       string `json:"name"`
@@ -440,14 +440,14 @@ func (g GitHub) fetchREST(ctx context.Context, ref prwatch.PRRef) (prwatch.Snaps
 		return prwatch.Snapshot{}, err
 	}
 	var pr struct {
-		HTMLURL   string `json:"html_url"`
-		State     string `json:"state"`
-		Merged    bool   `json:"merged"`
-		Title     string `json:"title"`
-		Draft     bool   `json:"draft"`
-		Mergeable *bool  `json:"mergeable"`
+		HTMLURL        string `json:"html_url"`
+		State          string `json:"state"`
+		Merged         bool   `json:"merged"`
+		Title          string `json:"title"`
+		Draft          bool   `json:"draft"`
+		Mergeable      *bool  `json:"mergeable"`
 		MergeableState string `json:"mergeable_state"`
-		Head      struct {
+		Head           struct {
 			SHA string `json:"sha"`
 			Ref string `json:"ref"`
 		} `json:"head"`

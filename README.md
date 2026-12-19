@@ -48,6 +48,7 @@ hive providers
 | `/usage` | `/usage --refresh` で[利用枠を確認](docs/usage.md#利用枠の確認)。`/usage --all --since 7d` で[全会話の使用量を集計](docs/usage.md#使用量を集計する) |
 | `/diff` | [作業先の差分を確認](docs/usage.md#スレッドごとに作業先を分ける)。`--path` でファイル、`--search` で行を絞り込み。実端末では差分を色分け表示 |
 | `/draft` | 書きかけの下書きと添付を退避・復元（`/draft save`・`/draft pop`） |
+| `/schedule`・`/pr`・`/webhook` | [予約タスク・PR監視・Webhook](docs/usage.md#自動化予約タスクpr監視webhook)の管理 |
 | `/help`、`/exit` | 操作の確認、終了 |
 
 以前の会話を引き継ぐには、プロジェクトで `hive import --provider codex --list` を実行し、[取り込む会話を選びます](docs/usage.md#過去の会話を取り込む)。Claude Code と Pi の履歴も選べます。

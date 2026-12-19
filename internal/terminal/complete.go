@@ -12,10 +12,10 @@ import (
 var slashCommands = []string{
 	"/archive", "/auto", "/bg", "/busy", "/clear", "/compact", "/context", "/dangerous", "/diff", "/draft", "/effort", "/exit",
 	"/follow", "/fork", "/git", "/global-memory", "/help", "/history", "/memory", "/mention",
-	"/model", "/new", "/orch", "/permissions", "/pin", "/plan", "/queue", "/rename",
-	"/restore", "/resume", "/retitle", "/rewind", "/scratch", "/search", "/settle",
+	"/model", "/new", "/orch", "/permissions", "/pin", "/plan", "/pr", "/queue", "/rename",
+	"/restore", "/resume", "/retitle", "/rewind", "/schedule", "/scratch", "/search", "/settle",
 	"/snooze", "/status", "/steer", "/stop", "/team", "/threads", "/undo-state", "/unpin",
-	"/usage", "/worktree",
+	"/usage", "/webhook", "/worktree",
 }
 
 var delegateMentions = []string{
@@ -35,12 +35,15 @@ var subcommandCandidates = map[string][]string{
 	"/mention":       {"--clear", "--remove", "--show"},
 	"/model":         {"--refresh", "agy", "claude", "codex", "pi"},
 	"/orch":          {"off", "on"},
+	"/pr":            {"check", "comment", "create", "link", "list", "merge", "status", "unlink", "unwatch", "watch"},
 	"/queue":         {"add", "cancel", "edit", "list", "now", "pause", "resume"},
 	"/resume":        {"--all"},
+	"/schedule":      {"add", "delete", "edit", "list", "pause", "resume", "run", "show"},
 	"/snooze":        {"30m", "2h", "forever", "reset"},
 	"/team":          {"list", "reset", "set", "use"},
 	"/threads":       {"active", "all", "archived", "pinned", "running", "settled", "snoozed"},
 	"/usage":         {"--all", "--model", "--provider", "--refresh", "--since"},
+	"/webhook":       {"add", "delete", "deliveries", "disable", "enable", "list", "show", "test"},
 }
 
 func (c Client) complete(d dialogue, prefix string) lineinput.Completion {

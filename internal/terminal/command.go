@@ -37,8 +37,15 @@ hive exec [resume] [options] [prompt]      Non-interactive execution
   --mcp                               Expose hive MCP tools for current thread
   --verbose                           Show tool details on stderr
   --fork-session   --no-memory        --output-format text|json (-p only)
-hive serve [--idle-timeout 30m]            Start local daemon server
+hive serve [--idle-timeout 30m] [--webhook-listen 127.0.0.1:8787]
+                                           Start local daemon server
 hive serve status | stop                   Check status or stop idle server
+hive schedule list|add|show|edit|pause|resume|run|delete
+                                           Manage periodic and one-shot scheduled tasks
+hive pr list|watch|unwatch|status|check|link|unlink|create|comment|merge
+                                           Monitor, link, and manage pull requests
+hive webhook list|add|show|enable|disable|delete|deliveries|test|serve
+                                           Manage HMAC-verified webhook triggers
 hive providers [--verbose | --json]        Show installed CLIs and capabilities
 hive providers --models [--provider NAME] [--refresh] [--json]
                                            List selectable models
@@ -112,6 +119,7 @@ type Client struct {
 	Files        mention.Reader
 	ListFiles    func(dir string) []string
 	SaveRole     func(ctx context.Context, roleID string, spec *domain.MemberSpec) error
+	Manage       func(ctx context.Context, kind string, args []string, threadID string, exec host.Executor, out io.Writer) error
 	DefaultOrch  bool
 	ANSI         bool
 	NoColor      bool

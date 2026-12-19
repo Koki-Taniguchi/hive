@@ -32,6 +32,16 @@ type UpstreamRegistry interface {
 	Snapshot() agent.SelectUpstreams
 }
 
+// PRTools reaches the code host for the authorized turn. The project is the
+// turn's checkout and threadID is the caller. Returned PR text is untrusted.
+type PRTools interface {
+	ReadPR(ctx context.Context, project, threadID, url string) (any, error)
+	CreatePR(ctx context.Context, project, threadID string, in agent.ToolInput) (any, error)
+	UpdatePR(ctx context.Context, project, threadID string, in agent.ToolInput) (any, error)
+	CommentPR(ctx context.Context, project, threadID string, in agent.ToolInput) (any, error)
+	MergePR(ctx context.Context, project, threadID string, in agent.ToolInput) (any, error)
+}
+
 type Service struct {
 	ModelCache   ModelCache
 	Installed    func(string) bool
@@ -39,6 +49,7 @@ type Service struct {
 	Prices       func() (meter.Prices, error)
 	Upstreams    UpstreamRegistry
 	Relay        agent.Delegate
+	PRTools      PRTools
 	Workspaces   Workspaces
 	Home         string
 	Tx           tx.Runner

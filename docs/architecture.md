@@ -20,7 +20,10 @@
 | `internal/agent`、`internal/provider` | 1ターンの共通契約と4種類のプロトコル変換を分ける |
 | `internal/gitview` | 差分の比較元、ファイルの絞り込み、Git の表示用引数を決める。コミットと共通祖先の解決は `Revisions`、実行は `infra/gitwork` が担う |
 | `internal/upgrade` | 更新対象を検証し、導入元に対応する固定の引数を選び、個別の結果を返す |
-| `internal/infra` | ファイル、Unix ソケット、子プロセス、更新プログラムを扱う |
+| `internal/schedule` | 予約タスクの cron・間隔・1回実行の次回計算、送り先・届け方の計画、無応答成功の静かな settle 判定を外部入出力なしで行う |
+| `internal/prwatch` | PR URL の正規化、監視スナップショットの差分評価・自動停止判定（コメント連続10回・読み取り失敗連続8回・マージ/クローズ・スレッド非稼働）、サブエージェント監視禁止、マージ時の先頭コミット移動検査を行う |
+| `internal/webhook` | HMAC-SHA256 署名検証、JSON パス抽出・フィルタ、`<webhook_data>` 無害化付きプロンプト生成、7日重複排除、毎分流量制限、まとめ（coalescing）を外部入出力なしで行う |
+| `internal/infra` | ファイル、Unix ソケット、子プロセス、更新プログラム、SCM（`infra/scm`）、予約・PR監視・Webhook の永続化とバックグラウンドループ（`infra/automation`）を扱う |
 
 `host.Services` は利用する操作を送信、待機列、会話、作業先、メモ、使用量、モデル照会の7つに分けます。通常は `host.Bind` が同じユースケースへ接続します。サーバー単体の検証では、例えば待機列の操作だけを差し替えて、再試行と停止の順序を検証できます。
 

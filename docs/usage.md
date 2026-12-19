@@ -703,6 +703,54 @@ Claude Code の Cask と、導入先を特定できる Claude Code・Codex・Pi 
 
 `--dry-run` の `planned` は更新方法を特定できた状態です。実行時に同じ `HIVE_HOME` で使用中・更新中の CLI は `busy` になります。未導入は `missing`、導入元が不明なら `unsupported`、確認や更新に失敗すると `failed` です。残りの CLI は順に処理し、未完了があれば終了コード `1` を返します。`ok` は更新コマンドの正常終了を表し、既に最新版の場合も含みます。
 
+## 自動化（予約タスク・PR監視・Webhook）
+
+`hive serve` はバックグラウンドで予約タスクのスケジューラ、2分間隔の PR 監視ポーラー、Webhook のまとめ・オフライン再送ループを動かします。対話画面からも `/schedule`・`/pr`・`/webhook` で操作できます。
+
+### 予約タスク（`hive schedule`）
+
+定期実行（5フィールド cron・`@hourly`/`@daily`/`@weekly`・`--interval`）と 1 回実行（`--at RFC3339`）に対応します。送り先は `new_thread`（毎回新規スレッド）、`reuse_thread`（同一スレッドで継続）、`fresh_session`（同一スレッドで毎回新しいセッション）の 3 種類、届け方は `queue` または `steer_or_start` を選べます。応答が空の成功時は通知せずに settle します（`--silent=true`）。
+
+```sh
+hive schedule add --name 'Daily triage' --cron '0 9 * * 1-5' --prompt 'Review open PRs' --target reuse_thread
+hive schedule list
+hive schedule show <id>
+hive schedule edit <id> --interval 30m
+hive schedule pause <id> && hive schedule resume <id>
+hive schedule run <id>
+hive schedule delete <id>
+```
+
+### PR 監視と操作（`hive pr`）
+
+GitHub・GitLab・Forgejo・Gitea・Bitbucket の PR URL に対応します（GitHub は `gh` CLI および REST API フォールバック）。サーバーは 2 分ごとに監視対象を確認し、CI 失敗・必須チェック通過・他者のコメント/レビュー・コンフリクト・マージキュー脱落・マージ/クローズで対象スレッドを起こします。マージ/クローズ、スレッドの settle/archive、コメントだけの起床 10 回連続、読み取り失敗 8 回連続で自動停止します。サブエージェントによる PR 監視は拒否されます（親スレッドが監視します）。
+
+```sh
+hive pr watch https://github.com/OWNER/REPO/pull/123 --thread <thread-id>
+hive pr list
+hive pr status <watch-id-or-url>
+hive pr check <watch-id>
+hive pr create --title 'Add feature' --body 'Summary' --thread <thread-id> --watch
+hive pr comment https://github.com/OWNER/REPO/pull/123 --body 'LGTM'
+hive pr merge https://github.com/OWNER/REPO/pull/123 --method squash
+hive pr unwatch <watch-id-or-url>
+```
+
+`hive pr merge` および MCP ツール `pr_merge` は、最後に読み取った先頭コミット（HEAD SHA）から動いていた場合にマージを拒否します。
+
+### Webhook（`hive webhook`）
+
+HMAC-SHA256 署名検証、JSON パスによるフィルタ、7 日間の重複排除、毎分 60 件（既定）の流量制限、10〜3,600 秒のまとめ（coalescing）、オフライン時の保持と自動再送、配達履歴の記録を備えています。プロンプトへ埋め込んだペイロード値は `<webhook_data>` タグで保護し、`$`・`@`・行頭の `/` を無害化します。シークレットは設定本体と分離して `~/.hive/userdata/webhook_secrets.json`（`0600`）に保存します。
+
+```sh
+hive webhook add --name 'Issue triage' --prompt 'Triage {{event}}: {{issue.title}}' --filter 'action:equals:opened' --coalesce 30
+hive webhook list
+hive webhook show <id>
+hive webhook test <id> --event issues --payload '{"action":"opened","issue":{"title":"Bug"}}'
+hive webhook deliveries <id>
+hive serve --webhook-listen 127.0.0.1:8787
+```
+
 ## 保存先と注意点
 
 - 既定の保存先は `~/.hive` です。変更する場合は `HIVE_HOME` に専用ディレクトリの絶対パスを設定します。サーバーとクライアントは同じ保存先を使ってください。別の保存先や hive の外で動く CLI には更新時のロックが及びません。

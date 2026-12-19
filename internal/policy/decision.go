@@ -21,6 +21,7 @@ type Tools struct {
 	Global       bool   `json:"global,omitempty"`
 	Write        bool   `json:"write,omitempty"`
 	Threads      bool   `json:"threads,omitempty"`
+	PR           bool   `json:"pr,omitempty"`
 }
 
 // Anchor identifies the exact conversation prefix a native session represents.

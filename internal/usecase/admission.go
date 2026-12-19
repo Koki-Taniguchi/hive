@@ -122,6 +122,7 @@ func (s *Service) prepare(ctx context.Context, r tx.ReadOnlyTx, c Submit, held b
 	at := thread.Anchor(conn.Target, notes.Revision)
 	at.Permission = mode
 	tools := c.selectTools(thread, auto, plan, d.selectUpstreams)
+	tools.access.PR = s.PRTools != nil && tools.access.Enabled
 	at.Tools = tools.access
 	if c.IncludeGlobal {
 		all, err := s.Memories.Memory(ctx, r, domain.GlobalMemory)

@@ -37,6 +37,16 @@ type ToolInput struct {
 	Request    string        `json:"request,omitempty"`
 	Role       string        `json:"role,omitempty"`
 	ByteOffset int           `json:"byte_offset,omitempty"`
+
+	PRURL           string `json:"url,omitempty"`
+	Title           string `json:"title,omitempty"`
+	Body            string `json:"body,omitempty"`
+	Base            string `json:"base,omitempty"`
+	Head            string `json:"head,omitempty"`
+	Draft           bool   `json:"draft,omitempty"`
+	Method          string `json:"method,omitempty"`
+	ExpectedHeadSHA string `json:"expected_head_sha,omitempty"`
+	DeleteBranch    bool   `json:"delete_branch,omitempty"`
 }
 
 // ValidRead distinguishes a page of visible turns from a chunk of one

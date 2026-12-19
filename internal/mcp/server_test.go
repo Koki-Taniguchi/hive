@@ -110,6 +110,24 @@ func TestRejectInvalidToolArguments(t *testing.T) {
 	}
 }
 
+func TestPRToolRPC(t *testing.T) {
+	b := &backend{access: policy.Tools{Enabled: true, PR: true}}
+	v := transcript(t, b, hello, ready, list, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"pr_read"}}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"pr_merge","arguments":{"url":"u","expected_head_sha":"abc"}}}`)
+	if len(v) != 4 || !strings.Contains(v[1], "pr_read") || strings.Contains(v[1], "pr_merge") || !strings.Contains(v[2], `\"called\":\"pr_read\"`) || !strings.Contains(v[3], "-32602") {
+		t.Fatal(v)
+	}
+	b.access.Write = true
+	v = transcript(t, b, hello, ready, list, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"pr_merge","arguments":{"url":"u","expected_head_sha":"abc","method":"squash"}}}`)
+	if len(v) != 3 || !strings.Contains(v[1], "pr_merge") || !strings.Contains(v[2], `\"called\":\"pr_merge\"`) {
+		t.Fatal(v)
+	}
+	got := b.got[len(b.got)-1]
+	if len(b.got) != 2 || got.PRURL != "u" || got.ExpectedHeadSHA != "abc" || got.Method != "squash" {
+		t.Fatal(b.got)
+	}
+}
+
 type brokenWriter struct{}
 
 func (brokenWriter) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }

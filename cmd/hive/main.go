@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -270,6 +271,30 @@ func (e endpoints) run(ctx context.Context, args []string, in *os.File, out, std
 	ui.SaveRole = func(ctx context.Context, roleID string, spec *domain.MemberSpec) error {
 		return saveTeamRole(ctx, dir, roleID, spec)
 	}
+	ui.Manage = func(ctx context.Context, kind string, subArgs []string, threadID string, exec host.Executor, w io.Writer) error {
+		switch kind {
+		case "schedule":
+			return manageSchedules(ctx, dir, subArgs, exec, w)
+		case "pr":
+			if threadID != "" && len(subArgs) > 0 && (subArgs[0] == "watch" || subArgs[0] == "link" || subArgs[0] == "unlink") {
+				hasThread := false
+				for _, a := range subArgs[1:] {
+					if a == "--thread" || strings.HasPrefix(a, "--thread=") {
+						hasThread = true
+						break
+					}
+				}
+				if !hasThread {
+					subArgs = append(append([]string{}, subArgs...), "--thread", threadID)
+				}
+			}
+			return managePRs(ctx, dir, subArgs, exec, scm.GitHub{}, w)
+		case "webhook":
+			return manageWebhooks(ctx, dir, subArgs, exec, w)
+		default:
+			return fmt.Errorf("unknown management command %q", kind)
+		}
+	}
 	ui.DefaultOrch = true
 	ui.Connect = func(ctx context.Context, persistent bool) (host.Executor, error) {
 		if e.connect != nil {
@@ -318,6 +343,7 @@ func localService(db *journal.DB, dir, exe string) *usecase.Service {
 		},
 		Tx: db, Locks: db, Threads: db, Conversation: db, Receipts: db, Outbox: db, Queues: db, Sessions: db, Memories: db, Quotas: db,
 		Upstreams: upstream.Gateway{Settings: upstream.Settings{Home: dir}, Env: os.Environ()},
+		PRTools:   prToolAdapter{home: dir, client: scm.GitHub{}},
 		Agents:    registry, Now: time.Now, Home: dir, Workspaces: gitwork.Repository{Home: dir},
 	}
 }

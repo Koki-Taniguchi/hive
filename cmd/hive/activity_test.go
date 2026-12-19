@@ -35,7 +35,7 @@ func TestToolOutputSeparatedFromAnswersAndJournal(t *testing.T) {
 			t.Fatal(string(out))
 		}
 		log := stderr.String()
-		if strings.Contains(log, "\033") || strings.Contains(log, "\007") || strings.Contains(log, "Command") != (mode == "verbose" || mode == "all") || strings.Contains(log, "preview text") != (mode == "verbose") || strings.Contains(log, `test-private\narg`) != (mode == "verbose") {
+		if strings.Contains(log, "\033") || strings.Contains(log, "\007") || strings.Contains(log, "Bash") != (mode == "verbose" || mode == "all") || strings.Contains(log, "preview text") != (mode == "verbose") || strings.Contains(log, `test-private\narg`) != (mode == "verbose") {
 			t.Fatal(mode, log)
 		}
 	}

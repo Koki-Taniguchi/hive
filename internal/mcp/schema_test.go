@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Koki-Taniguchi/hive/internal/agent"
 	"github.com/Koki-Taniguchi/hive/internal/policy"
 )
 
@@ -25,10 +26,10 @@ func byName(t *testing.T, grant policy.Tools) map[string]schema {
 }
 
 func TestToolVisibilityForEveryGrant(t *testing.T) {
-	// The 5 independent grants do not imply each other.
-	for mask := range 32 {
-		t.Run(fmt.Sprintf("%05b", mask), func(t *testing.T) {
-			p := policy.Tools{Enabled: true, Threads: mask&1 != 0, Project: mask&2 != 0, Global: mask&4 != 0, Write: mask&8 != 0}
+	// The 6 independent grants do not imply each other.
+	for mask := range 64 {
+		t.Run(fmt.Sprintf("%06b", mask), func(t *testing.T) {
+			p := policy.Tools{Enabled: true, Threads: mask&1 != 0, Project: mask&2 != 0, Global: mask&4 != 0, Write: mask&8 != 0, PR: mask&32 != 0}
 			if mask&16 != 0 {
 				p.Targets = "claude/opus,pi"
 			}
@@ -45,6 +46,12 @@ func TestToolVisibilityForEveryGrant(t *testing.T) {
 			}
 			if p.Targets != "" {
 				want = append(want, "delegate_task", "spawn_agent", "wait_agents")
+			}
+			if p.PR {
+				want = append(want, "pr_read")
+			}
+			if p.PR && p.Write {
+				want = append(want, "pr_create", "pr_update", "pr_comment", "pr_merge")
 			}
 			slices.Sort(want)
 			if got := slices.Sorted(maps.Keys(tools)); !slices.Equal(got, want) {
@@ -77,9 +84,11 @@ func TestReadScopesAndDefault(t *testing.T) {
 }
 
 func TestPublishedToolArguments(t *testing.T) {
-	grant := policy.Tools{Enabled: true, Threads: true, Project: true, Write: true, Targets: "agy,claude/opus"}
+	grant := policy.Tools{Enabled: true, Threads: true, Project: true, Write: true, PR: true, Targets: "agy,claude/opus"}
 	tools := byName(t, grant)
 	str := object{"type": "string"}
+	text := object{"type": "string", "minLength": 1}
+	flag := object{"type": "boolean"}
 	scope := object{"type": "string", "default": "project", "enum": []string{"project"}}
 	count := object{"type": "integer", "minimum": 0}
 	for _, tc := range []struct {
@@ -108,6 +117,14 @@ func TestPublishedToolArguments(t *testing.T) {
 		{"memory_read", []string{"name"}, map[string]object{"name": str, "scope": scope}},
 		{"memory_search", nil, map[string]object{"query": str, "scope": scope}},
 		{"memory_write", []string{"name", "text", "revision"}, map[string]object{"name": str, "text": str, "revision": count}},
+		{"pr_read", nil, map[string]object{"url": str}},
+		{"pr_create", []string{"title"}, map[string]object{"title": text, "body": str, "base": str, "head": str, "draft": flag}},
+		{"pr_update", []string{"url"}, map[string]object{"url": text, "title": str, "body": str, "base": str}},
+		{"pr_comment", []string{"url", "body"}, map[string]object{"url": text, "body": text}},
+		{"pr_merge", []string{"url", "expected_head_sha"}, map[string]object{
+			"url": text, "expected_head_sha": text, "delete_branch": flag,
+			"method": {"type": "string", "enum": []string{"squash", "merge", "rebase"}},
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := tools[tc.name]
@@ -131,11 +148,15 @@ func TestPublishedToolArguments(t *testing.T) {
 }
 
 func TestRequiredAndNullableFieldsCannotReachBackend(t *testing.T) {
-	tools := available(policy.Tools{Enabled: true, Project: true, Write: true, Targets: "pi"})
+	tools := available(policy.Tools{Enabled: true, Project: true, Write: true, PR: true, Targets: "pi"})
 	for _, tc := range []struct {
 		name string
 		args object
 	}{
+		{"pr_create", object{"title": "t"}},
+		{"pr_update", object{"url": "u", "title": "t"}},
+		{"pr_comment", object{"url": "u", "body": "b"}},
+		{"pr_merge", object{"url": "u", "expected_head_sha": "abc"}},
 		{"memory_write", object{"name": "n", "revision": 0, "text": "body"}},
 		{"memory_read", object{"name": "n"}},
 		{"delegate_task", object{"target": "pi", "task": "analyze"}},
@@ -186,5 +207,52 @@ func TestInvalidCallReturnsNoSelectedTool(t *testing.T) {
 		if name, _, ok := parseCall([]byte(data), tools); ok || name != "" {
 			t.Fatalf("invalid call %s selected %q", data, name)
 		}
+	}
+}
+
+func TestPRArgumentsReachBackendIntact(t *testing.T) {
+	tools := available(policy.Tools{Enabled: true, Write: true, PR: true})
+	for _, tc := range []struct {
+		call string
+		want agent.ToolInput
+	}{
+		{`{"name":"pr_read"}`, agent.ToolInput{}},
+		{`{"name":"pr_read","arguments":{"url":"https://example.com/o/r/pull/1"}}`, agent.ToolInput{PRURL: "https://example.com/o/r/pull/1"}},
+		{`{"name":"pr_create","arguments":{"title":"t","body":"b","base":"main","head":"topic","draft":true}}`, agent.ToolInput{Title: "t", Body: "b", Base: "main", Head: "topic", Draft: true}},
+		{`{"name":"pr_update","arguments":{"url":"u","body":""}}`, agent.ToolInput{PRURL: "u"}},
+		{`{"name":"pr_update","arguments":{"url":"u","base":"main"}}`, agent.ToolInput{PRURL: "u", Base: "main"}},
+		{`{"name":"pr_comment","arguments":{"url":"u","body":"b"}}`, agent.ToolInput{PRURL: "u", Body: "b"}},
+		{`{"name":"pr_merge","arguments":{"url":"u","expected_head_sha":"abc"}}`, agent.ToolInput{PRURL: "u", ExpectedHeadSHA: "abc"}},
+		{`{"name":"pr_merge","arguments":{"url":"u","expected_head_sha":"abc","method":"rebase","delete_branch":true}}`, agent.ToolInput{PRURL: "u", ExpectedHeadSHA: "abc", Method: "rebase", DeleteBranch: true}},
+	} {
+		name, got, ok := parseCall([]byte(tc.call), tools)
+		if !ok || !strings.HasPrefix(tc.call, `{"name":"`+name+`"`) || !reflect.DeepEqual(got, tc.want) {
+			t.Fatal(tc.call, name, got)
+		}
+	}
+}
+
+func TestInvalidPRCallsCannotReachBackend(t *testing.T) {
+	tools := available(policy.Tools{Enabled: true, Write: true, PR: true})
+	for _, data := range []string{
+		`{"name":"pr_read","arguments":{"url":null}}`, `{"name":"pr_read","arguments":{"title":"t"}}`, `{"name":"pr_read","arguments":{"url":1}}`,
+		`{"name":"pr_create","arguments":{"title":""}}`, `{"name":"pr_create","arguments":{"title":" "}}`,
+		`{"name":"pr_create","arguments":{"title":"t","url":"u"}}`, `{"name":"pr_create","arguments":{"title":"t","draft":"yes"}}`,
+		`{"name":"pr_update","arguments":{"url":"u"}}`, `{"name":"pr_update","arguments":{"title":"t"}}`, `{"name":"pr_update","arguments":{"url":"","title":"t"}}`,
+		`{"name":"pr_update","arguments":{"url":"u","head":"topic"}}`,
+		`{"name":"pr_comment","arguments":{"url":"u","body":""}}`, `{"name":"pr_comment","arguments":{"url":" ","body":"b"}}`,
+		`{"name":"pr_merge","arguments":{"url":"u","expected_head_sha":""}}`, `{"name":"pr_merge","arguments":{"url":"","expected_head_sha":"abc"}}`,
+		`{"name":"pr_merge","arguments":{"url":"u","expected_head_sha":"abc","method":"fast-forward"}}`,
+		`{"name":"pr_merge","arguments":{"url":"u","expected_head_sha":"abc","method":""}}`,
+		`{"name":"pr_merge","arguments":{"url":"u","expected_head_sha":"abc","delete_branch":"yes"}}`,
+	} {
+		if name, _, ok := parseCall([]byte(data), tools); ok || name != "" {
+			t.Fatalf("invalid call %s selected %q", data, name)
+		}
+	}
+	// A grant without write access never parses a mutating call.
+	read := available(policy.Tools{Enabled: true, PR: true})
+	if name, _, ok := parseCall([]byte(`{"name":"pr_comment","arguments":{"url":"u","body":"b"}}`), read); ok || name != "" {
+		t.Fatal(name)
 	}
 }

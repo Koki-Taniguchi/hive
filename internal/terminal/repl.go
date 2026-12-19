@@ -50,6 +50,9 @@ const moreCommands = `/new [provider]    New conversation       /threads [state]
 /queue             List queued turns      /queue add <msg>  Queue next turn
 /queue edit <req-id> <msg>                /queue cancel <req-id>
 /queue now <req-id>                       /queue pause | /queue resume
+/pr [list|watch|unwatch|status|check|link|create|comment|merge]
+/schedule [list|add|show|edit|pause|resume|run|delete]
+/webhook [list|add|show|enable|disable|delete|deliveries|test]
 Start with // to send a literal leading /
 `
 
@@ -344,6 +347,19 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 				fmt.Fprintln(c.Err, "/usage [--all] [--since 24h|7d|30d|90d] [--model NAME]  /usage --refresh [--provider NAME | --all]")
 				continue
 			}
+		case "/schedule", "/pr", "/webhook":
+			if c.Manage == nil {
+				fmt.Fprintf(c.Err, "%s is unavailable in this session\n", cmd)
+				continue
+			}
+			parsedArgs := splitCommandArgs(arg)
+			if len(parsedArgs) == 0 {
+				parsedArgs = []string{"list"}
+			}
+			if err := c.Manage(ctx, strings.TrimPrefix(cmd, "/"), parsedArgs, d.id, c.API, c.Out); err != nil {
+				fmt.Fprintln(c.Err, Safe(err.Error()))
+			}
+			continue
 		case "/memory", "/global-memory":
 			scope, enabled := d.dir, &d.share
 			if cmd == "/global-memory" {
