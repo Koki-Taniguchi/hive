@@ -785,6 +785,45 @@ hive service uninstall
 hive doctor [--json]
 ```
 
+## ワークフロー・管理ポリシー・汎用 ACP エージェント
+
+### ワークフロー（`hive workflow`）
+
+エージェント実行（`agent`）、JSON 入出力のコード実行（`code`）、人の承認・質問待ち（`approval`）を組み合わせた多段階ワークフローを JSON で定義し、段階ごとに永続化します。サーバー再起動後は最後の確定段階から自動で再開します。
+
+```sh
+hive workflow add --file workflow.json
+hive workflow list
+hive workflow run <workflow-id> [--target NAME] [--state '{"env":"staging"}']
+hive workflow runs [workflow-id]
+hive workflow status <run-id>
+hive workflow approve <run-id> [--reject] [--answer TEXT]
+hive workflow pause <run-id> | resume <run-id> | cancel <run-id>
+```
+
+### 管理ポリシー（`hive policy`）
+
+管理者が既定値、変更禁止項目（`locked`）、上限（`max_permission`、Webhook・中継・worktree コマンド・テレメトリ・更新の可否、プロバイダ許可/拒否リスト）を JSON で定義できます。`HIVE_MANAGED_POLICY`、`~/.hive/managed-policy.json`、`/etc/hive/managed-policy.json` の順に探索し、読めない・壊れたポリシーが存在する場合は起動を拒否します（fail-closed）。
+
+```sh
+hive policy templates strict > ~/.hive/managed-policy.json
+hive policy check
+hive policy show
+hive policy settings
+```
+
+### 汎用 ACP エージェント（`hive providers acp`）
+
+内蔵の 4 CLI（Claude Code・Codex・Antigravity・Pi）に加えて、ACP Registry のエージェント（Kiro・OpenCode 等）や手元の ACP 対応コマンドをシェル展開なしで登録できます（SHA-256 検証、ACP v2-preview → v1 ネゴシエーション、権限モードに応じた自動承認判定）。
+
+```sh
+hive providers acp registry
+hive providers acp add --from-registry kiro
+hive providers acp add --id custom-acp --name "Custom ACP" --command /usr/local/bin/my-agent --arg acp
+hive providers acp list
+hive providers acp remove custom-acp
+```
+
 ## 保存先と注意点
 
 - 既定の保存先は `~/.hive` です。変更する場合は `HIVE_HOME` に専用ディレクトリの絶対パスを設定します。サーバーとクライアントは同じ保存先を使ってください。別の保存先や hive の外で動く CLI には更新時のロックが及びません。

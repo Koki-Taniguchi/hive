@@ -82,6 +82,7 @@ hive -p --provider codex --provider claude '改善案を出して'  # モデル�
 hive thread start --worktree '別ブランチで調査して'  # 作業先を分ける
 hive service install && hive doctor                # 常駐サービス導入と環境診断
 hive up && hive mcp url                            # リモート接続・外部 MCP エンドポイント確認
+hive workflow list && hive policy check            # ワークフロー・管理ポリシーの確認
 hive upgrade --dry-run                             # 各 CLI の更新方法を確認
 ```
 

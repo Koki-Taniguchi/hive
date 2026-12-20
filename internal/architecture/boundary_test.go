@@ -36,6 +36,7 @@ func TestDependencyDirection(t *testing.T) {
 		"mention": nil, "lineinput": nil, "activity": nil, "policy": nil, "history": {"activity", "mention"}, "upgrade": nil, "domain/tx": nil, "queue": nil, "catalog": nil, "memory": nil, "mcpconfig": nil, "meter": nil, "models": nil, "transcript": nil,
 		"schedule": nil, "webhook": nil, "prwatch": nil, "service": nil,
 		"remote": {"policy"}, "extmcp": {"remote"}, "managed": {"policy"},
+		"workflow": nil, "acpclient": {"policy"},
 		"agent": {"policy", "meter", "activity", "models"}, "domain": {"agent", "policy", "catalog", "history", "models", "mention"},
 		"domain/repository": {"domain", "domain/tx", "policy", "queue"},
 		"usecase":           {"activity", "domain", "domain/repository", "domain/tx", "agent", "policy", "history", "queue", "catalog", "memory", "meter", "models", "transcript", "mention"},
@@ -65,6 +66,8 @@ func TestDependencyDirection(t *testing.T) {
 		"infra/sysservice":  {"domain", "host", "infra/private", "service"},
 		"infra/remote":      {"catalog", "extmcp", "host", "infra/private", "policy", "remote", "usecase"},
 		"infra/managed":     {"managed"},
+		"infra/workflows":   {"infra/automation", "infra/private", "workflow"},
+		"infra/acpstore":    {"acpclient", "infra/private"},
 	}
 	// Fixtures may construct inputs for a port without the production package
 	// depending on those constructors. Do not allow a test to reach up a layer.

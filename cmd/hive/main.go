@@ -34,6 +34,7 @@ import (
 	"github.com/Koki-Taniguchi/hive/internal/infra/sysservice"
 	"github.com/Koki-Taniguchi/hive/internal/infra/tty"
 	"github.com/Koki-Taniguchi/hive/internal/infra/upstream"
+	"github.com/Koki-Taniguchi/hive/internal/infra/workflows"
 	"github.com/Koki-Taniguchi/hive/internal/mcp"
 	"github.com/Koki-Taniguchi/hive/internal/meter"
 	"github.com/Koki-Taniguchi/hive/internal/provider"
@@ -125,6 +126,16 @@ func (e endpoints) run(ctx context.Context, args []string, in *os.File, out, std
 		case "providers":
 			if len(args) > 1 && args[1] == "--models" {
 				break
+			}
+			if len(args) > 1 && args[1] == "acp" {
+				dir, homeErr := home()
+				if homeErr != nil {
+					return fail(homeErr)
+				}
+				if err := manageACPProviders(ctx, dir, args[2:], out); err != nil {
+					return fail(err)
+				}
+				return 0
 			}
 			if err := providers(args[1:], out); err != nil {
 				return fail(err)
@@ -228,9 +239,9 @@ func (e endpoints) run(ctx context.Context, args []string, in *os.File, out, std
 		}
 		return 0
 	}
-	if len(args) > 0 && (args[0] == "schedule" || args[0] == "pr" || args[0] == "webhook") {
+	if len(args) > 0 && (args[0] == "schedule" || args[0] == "pr" || args[0] == "webhook" || args[0] == "workflow") {
 		var execHost host.Executor
-		needsHost := len(args) > 1 && (args[1] == "run" || args[1] == "check" || args[1] == "test" || args[1] == "serve" || args[1] == "watch")
+		needsHost := len(args) > 1 && (args[1] == "run" || args[1] == "check" || args[1] == "test" || args[1] == "serve" || args[1] == "watch" || args[1] == "approve" || args[1] == "resume")
 		if needsHost {
 			connect := e.connect
 			if connect == nil {
@@ -260,6 +271,8 @@ func (e endpoints) run(ctx context.Context, args []string, in *os.File, out, std
 			cmdErr = managePRs(ctx, dir, args[1:], execHost, scm.GitHub{}, out)
 		case "webhook":
 			cmdErr = manageWebhooks(ctx, dir, args[1:], execHost, out)
+		case "workflow":
+			cmdErr = manageWorkflows(ctx, dir, args[1:], execHost, out)
 		}
 		if cmdErr != nil {
 			return fail(cmdErr)
@@ -325,6 +338,11 @@ func (e endpoints) run(ctx context.Context, args []string, in *os.File, out, std
 			Dispatch: disp,
 		}
 		go whRecv.StartLoop(serveCtx)
+		wfRunner := workflows.Runner{
+			Store:    workflows.NewStore(dir),
+			Dispatch: disp,
+		}
+		go func() { _, _ = wfRunner.RecoverInterrupted(serveCtx) }()
 		if webhookListen != "" {
 			whSrv := &http.Server{
 				Addr:              webhookListen,

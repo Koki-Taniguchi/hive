@@ -48,6 +48,11 @@ hive environment name|link ...             Name this environment and manage one-
 hive service install|status|restart|uninstall|protect
                                            Manage background OS service (launchd / systemd)
 hive doctor [--json]                       Inspect storage, permissions, CLIs, and daemon health
+hive policy check|show|settings|templates  Validate and inspect administrator managed policies
+hive workflow list|add|show|delete|run|runs|status|approve|pause|resume|cancel
+                                           Manage and run durable multi-step workflows
+hive providers acp registry|list|add|remove
+                                           Manage generic ACP Registry and custom ACP agents
 hive schedule list|add|show|edit|pause|resume|run|delete
                                            Manage periodic and one-shot scheduled tasks
 hive pr list|watch|unwatch|status|check|link|unlink|create|comment|merge
