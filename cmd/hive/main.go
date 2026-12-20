@@ -28,6 +28,7 @@ import (
 	"github.com/Koki-Taniguchi/hive/internal/infra/private"
 	"github.com/Koki-Taniguchi/hive/internal/infra/scm"
 	"github.com/Koki-Taniguchi/hive/internal/infra/stdio"
+	"github.com/Koki-Taniguchi/hive/internal/infra/sysservice"
 	"github.com/Koki-Taniguchi/hive/internal/infra/tty"
 	"github.com/Koki-Taniguchi/hive/internal/infra/upstream"
 	"github.com/Koki-Taniguchi/hive/internal/mcp"
@@ -82,9 +83,7 @@ func (e endpoints) run(ctx context.Context, args []string, in *os.File, out, std
 		return 1
 	}
 	serve := false
-	var management host.Op
-	var cfg ipc.Settings
-	var webhookListen string
+	var sf serveFlags
 	if len(args) > 0 {
 		switch args[0] {
 		case "import":
@@ -107,7 +106,7 @@ func (e endpoints) run(ctx context.Context, args []string, in *os.File, out, std
 			fmt.Fprint(out, terminal.Help)
 			return 0
 		case "version", "--version":
-			fmt.Fprintln(out, "hive 0.1.0-dev")
+			fmt.Fprintln(out, "hive "+hiveVersion)
 			return 0
 		case "upgrade":
 			return upgradeCLI(ctx, args[1:], out, stderr)
@@ -123,16 +122,37 @@ func (e endpoints) run(ctx context.Context, args []string, in *os.File, out, std
 			return 0
 		case "serve":
 			var err error
-			cfg, management, webhookListen, err = parseServerWithWebhook(args[1:])
+			sf, err = parseServeFlags(args[1:])
 			if err != nil {
 				return fail(err)
 			}
-			serve = management == ""
+			serve = sf.Op == ""
 		}
 	}
+	management := sf.Op
+	cfg := sf.IPC
+	webhookListen := sf.WebhookListen
 	dir, err := home()
 	if err != nil {
 		return fail(err)
+	}
+	if len(args) > 0 && (args[0] == "service" || args[0] == "doctor") {
+		mgr := sysservice.Manager{HomeDir: dir}
+		if args[0] == "service" {
+			if err := manageService(ctx, dir, args[1:], mgr, out); err != nil {
+				return fail(err)
+			}
+			return 0
+		}
+		connect := e.connect
+		if connect == nil {
+			connect = ipc.Connect
+		}
+		srv, _ := connect(dir)
+		if err := runDoctor(ctx, dir, args[1:], srv, mgr, out); err != nil {
+			return fail(err)
+		}
+		return 0
 	}
 	if len(args) > 0 && (args[0] == "schedule" || args[0] == "pr" || args[0] == "webhook") {
 		var execHost host.Executor

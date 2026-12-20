@@ -14,45 +14,60 @@ import (
 	"github.com/Koki-Taniguchi/hive/internal/infra/ipc"
 )
 
-func parseServer(args []string) (ipc.Settings, host.Op, error) {
-	cfg, op, _, err := parseServerWithWebhook(args)
-	return cfg, op, err
+type serveFlags struct {
+	IPC           ipc.Settings
+	Op            host.Op
+	WebhookListen string
+	RemoteListen  string
 }
 
-func parseServerWithWebhook(args []string) (ipc.Settings, host.Op, string, error) {
-	cfg := ipc.Settings{Profile: serverProfile()}
+func parseServer(args []string) (ipc.Settings, host.Op, error) {
+	sf, err := parseServeFlags(args)
+	return sf.IPC, sf.Op, err
+}
+
+func parseServeFlags(args []string) (serveFlags, error) {
+	sf := serveFlags{IPC: ipc.Settings{Profile: serverProfile()}}
+	const usage = "usage: hive serve [--idle-timeout 30m] [--webhook-listen 127.0.0.1:8787] [--remote-listen 127.0.0.1:8788] | status | stop"
 	switch {
 	case len(args) == 0:
-		return cfg, "", "", nil
+		return sf, nil
 	case len(args) == 1 && args[0] == "status":
-		return cfg, host.ServerStatus, "", nil
+		sf.Op = host.ServerStatus
+		return sf, nil
 	case len(args) == 1 && args[0] == "stop":
-		return cfg, host.Shutdown, "", nil
+		sf.Op = host.Shutdown
+		return sf, nil
 	}
-	webhookListen := ""
 	for i := 0; i < len(args); {
 		switch args[i] {
 		case "--idle-timeout":
 			if i+1 >= len(args) {
-				return cfg, "", "", errors.New("usage: hive serve [--idle-timeout 30m] [--webhook-listen 127.0.0.1:8787] | status | stop")
+				return sf, errors.New(usage)
 			}
 			timeout, err := time.ParseDuration(args[i+1])
 			if err != nil || timeout < time.Second || timeout%time.Second != 0 {
-				return cfg, "", "", errors.New("usage: hive serve [--idle-timeout 30m] [--webhook-listen 127.0.0.1:8787] | status | stop")
+				return sf, errors.New(usage)
 			}
-			cfg.Idle = timeout
+			sf.IPC.Idle = timeout
 			i += 2
 		case "--webhook-listen":
 			if i+1 >= len(args) || args[i+1] == "" {
-				return cfg, "", "", errors.New("usage: hive serve [--idle-timeout 30m] [--webhook-listen 127.0.0.1:8787] | status | stop")
+				return sf, errors.New(usage)
 			}
-			webhookListen = args[i+1]
+			sf.WebhookListen = args[i+1]
+			i += 2
+		case "--remote-listen":
+			if i+1 >= len(args) || args[i+1] == "" {
+				return sf, errors.New(usage)
+			}
+			sf.RemoteListen = args[i+1]
 			i += 2
 		default:
-			return cfg, "", "", errors.New("usage: hive serve [--idle-timeout 30m] [--webhook-listen 127.0.0.1:8787] | status | stop")
+			return sf, errors.New(usage)
 		}
 	}
-	return cfg, "", webhookListen, nil
+	return sf, nil
 }
 
 // Compare configuration locations only, never send secrets or a client's

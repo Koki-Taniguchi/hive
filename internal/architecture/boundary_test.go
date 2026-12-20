@@ -34,7 +34,7 @@ func TestDependencyDirection(t *testing.T) {
 	// through an interface to acquire a file lock or launch a command themselves.
 	deps := map[string][]string{
 		"mention": nil, "lineinput": nil, "activity": nil, "policy": nil, "history": {"activity", "mention"}, "upgrade": nil, "domain/tx": nil, "queue": nil, "catalog": nil, "memory": nil, "mcpconfig": nil, "meter": nil, "models": nil, "transcript": nil,
-		"schedule": nil, "webhook": nil, "prwatch": nil,
+		"schedule": nil, "webhook": nil, "prwatch": nil, "service": nil,
 		"agent": {"policy", "meter", "activity", "models"}, "domain": {"agent", "policy", "catalog", "history", "models", "mention"},
 		"domain/repository": {"domain", "domain/tx", "policy", "queue"},
 		"usecase":           {"activity", "domain", "domain/repository", "domain/tx", "agent", "policy", "history", "queue", "catalog", "memory", "meter", "models", "transcript", "mention"},
@@ -61,6 +61,7 @@ func TestDependencyDirection(t *testing.T) {
 		"infra/updater":     {"upgrade"},
 		"infra/scm":         {"prwatch"},
 		"infra/automation":  {"catalog", "domain", "host", "infra/private", "policy", "prwatch", "schedule", "usecase", "webhook"},
+		"infra/sysservice":  {"domain", "host", "infra/private", "service"},
 	}
 	// Fixtures may construct inputs for a port without the production package
 	// depending on those constructors. Do not allow a test to reach up a layer.

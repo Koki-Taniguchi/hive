@@ -77,8 +77,8 @@ func manageWebhooks(ctx context.Context, home string, args []string, exec host.E
 			if rate == 0 {
 				rate = webhook.DefaultRateLimitPerMin
 			}
-			fmt.Fprintf(out, "%-18s  %-8s  coalesce=%-4ds  rate=%d/m  /webhooks/%s  %s\n",
-				h.ID, state, h.CoalesceSeconds, rate, h.ID, h.Name)
+			fmt.Fprintf(out, "%-18s  %-8s  coalesce=%-5s  rate=%d/m  /webhooks/%s  %s\n",
+				h.ID, state, fmt.Sprintf("%ds", h.CoalesceSeconds), rate, h.ID, h.Name)
 		}
 		if count == 0 {
 			fmt.Fprintln(out, "No webhooks configured.")
