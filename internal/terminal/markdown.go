@@ -246,21 +246,46 @@ func (m *markdownStream) formatBlockLine(line string) string {
 		return m.st.dim("┃ ") + m.st.dim(m.formatInline(strings.TrimSpace(quote)))
 	}
 	// Task list / unordered list / ordered list with clean left margin.
-	indent := len(line) - len(strings.TrimLeft(line, " "))
+	// Level 1 uses cyan bullets; level 2 and deeper share magenta sub-bullets
+	// so nested items stand apart cleanly from top-level categories.
+	indent, rest := splitIndent(line)
 	pad := "  " + strings.Repeat(" ", indent)
-	rest := line[indent:]
 	switch {
 	case strings.HasPrefix(rest, "- [x] ") || strings.HasPrefix(rest, "- [X] "):
 		return pad + m.st.green("☑") + " " + m.formatInline(rest[6:])
 	case strings.HasPrefix(rest, "- [ ] "):
 		return pad + m.st.dim("☐") + " " + m.formatInline(rest[6:])
-	case strings.HasPrefix(rest, "- ") || strings.HasPrefix(rest, "* "):
-		return pad + m.st.cyan("•") + " " + m.formatInline(rest[2:])
+	case strings.HasPrefix(rest, "- ") || strings.HasPrefix(rest, "* ") || strings.HasPrefix(rest, "+ "):
+		bullet := m.st.cyan("•")
+		if indent > 0 {
+			bullet = m.st.magenta("◦")
+		}
+		return pad + bullet + " " + m.formatInline(rest[2:])
 	}
 	if num, body, ok := parseOrderedList(rest); ok {
-		return pad + m.st.cyan(num+".") + " " + m.formatInline(body)
+		marker := m.st.cyan(num + ".")
+		if indent > 0 {
+			marker = m.st.magenta(num + ".")
+		}
+		return pad + marker + " " + m.formatInline(body)
 	}
 	return m.formatInline(line)
+}
+
+func splitIndent(line string) (cols int, rest string) {
+	i := 0
+	for i < len(line) {
+		switch line[i] {
+		case ' ':
+			cols++
+		case '\t':
+			cols += 2
+		default:
+			return cols, line[i:]
+		}
+		i++
+	}
+	return cols, ""
 }
 
 func isHorizontalRule(trimmed string) bool {
