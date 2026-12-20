@@ -23,6 +23,7 @@ import (
 	"github.com/Koki-Taniguchi/hive/internal/infra/gitwork"
 	"github.com/Koki-Taniguchi/hive/internal/infra/ipc"
 	"github.com/Koki-Taniguchi/hive/internal/infra/journal"
+	managedinfra "github.com/Koki-Taniguchi/hive/internal/infra/managed"
 	"github.com/Koki-Taniguchi/hive/internal/infra/mcpdir"
 	"github.com/Koki-Taniguchi/hive/internal/infra/mentionfs"
 	"github.com/Koki-Taniguchi/hive/internal/infra/modelcache"
@@ -167,6 +168,25 @@ func (e endpoints) run(ctx context.Context, args []string, in *os.File, out, std
 	dir, err := home()
 	if err != nil {
 		return fail(err)
+	}
+	if len(args) > 0 && args[0] == "policy" {
+		if err := managePolicy(dir, args[1:], out); err != nil {
+			return fail(err)
+		}
+		return 0
+	}
+	// OPS-14: fail closed if an administrator managed policy exists and is unreadable or invalid.
+	activePolicy, _, hasPolicy, polErr := managedinfra.Load(dir)
+	if polErr != nil {
+		return fail(polErr)
+	}
+	if hasPolicy {
+		if len(args) > 0 && args[0] == "webhook" && !activePolicy.WebhooksAllowed() {
+			return fail(errors.New("webhooks are disabled by managed policy"))
+		}
+		if webhookListen != "" && !activePolicy.WebhooksAllowed() {
+			return fail(errors.New("webhook listener is disabled by managed policy"))
+		}
 	}
 	if len(args) > 0 && (args[0] == "pair" || args[0] == "auth" || args[0] == "environment" || args[0] == "status") {
 		var cmdErr error
