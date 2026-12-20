@@ -80,6 +80,8 @@ hive -p --file 'main.go#L1-L20' 'この範囲を説明して'   # 選んだ行�
 hive -c -p '失敗しそうなケースも教えて'            # 前の会話を続ける
 hive -p --provider codex --provider claude '改善案を出して'  # モデル別の worktree で比較
 hive thread start --worktree '別ブランチで調査して'  # 作業先を分ける
+hive service install && hive doctor                # 常駐サービス導入と環境診断
+hive up && hive mcp url                            # リモート接続・外部 MCP エンドポイント確認
 hive upgrade --dry-run                             # 各 CLI の更新方法を確認
 ```
 

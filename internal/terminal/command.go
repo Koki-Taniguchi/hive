@@ -37,9 +37,17 @@ hive exec [resume] [options] [prompt]      Non-interactive execution
   --mcp                               Expose hive MCP tools for current thread
   --verbose                           Show tool details on stderr
   --fork-session   --no-memory        --output-format text|json (-p only)
-hive serve [--idle-timeout 30m] [--webhook-listen 127.0.0.1:8787]
+hive serve [--idle-timeout 30m] [--webhook-listen ADDR] [--remote-listen ADDR]
                                            Start local daemon server
 hive serve status | stop                   Check status or stop idle server
+hive up [--listen 127.0.0.1:8788]          Start local daemon with remote & MCP HTTP API
+hive status                                Show local daemon, service, and remote endpoints
+hive pair [--label NAME] [--level LEVEL]   Create a one-time pairing code (read_only|standard|full_access)
+hive auth pairing|session|token ...        Manage pairings, active sessions, and scoped tokens
+hive environment name|link ...             Name this environment and manage one-way environment links
+hive service install|status|restart|uninstall|protect
+                                           Manage background OS service (launchd / systemd)
+hive doctor [--json]                       Inspect storage, permissions, CLIs, and daemon health
 hive schedule list|add|show|edit|pause|resume|run|delete
                                            Manage periodic and one-shot scheduled tasks
 hive pr list|watch|unwatch|status|check|link|unlink|create|comment|merge

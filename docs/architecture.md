@@ -23,7 +23,10 @@
 | `internal/schedule` | 予約タスクの cron・間隔・1回実行の次回計算、送り先・届け方の計画、無応答成功の静かな settle 判定を外部入出力なしで行う |
 | `internal/prwatch` | PR URL の正規化、監視スナップショットの差分評価・自動停止判定（コメント連続10回・読み取り失敗連続8回・マージ/クローズ・スレッド非稼働）、サブエージェント監視禁止、マージ時の先頭コミット移動検査を行う |
 | `internal/webhook` | HMAC-SHA256 署名検証、JSON パス抽出・フィルタ、`<webhook_data>` 無害化付きプロンプト生成、7日重複排除、毎分流量制限、まとめ（coalescing）を外部入出力なしで行う |
-| `internal/infra` | ファイル、Unix ソケット、子プロセス、更新プログラム、SCM（`infra/scm`）、予約・PR監視・Webhook の永続化とバックグラウンドループ（`infra/automation`）を扱う |
+| `internal/remote` | 1回限りのペアリングコード、30日失効のスコープ付きセッション、片方向の環境リンクと権限上限（`CapPermission`）、RTT/優先順による複数経路選択を外部入出力なしで行う |
+| `internal/extmcp` | 外部エージェント向け MCP サーバー（JSON-RPC 2.0・セッション権限によるツール絞り込みと検査）を外部入出力なしで行う |
+| `internal/service` | macOS `launchd` plist・Linux `systemd --user` ユニット生成、メモリ保護設定、`hive doctor` 診断評価、版差分判定を外部入出力なしで行う |
+| `internal/infra` | ファイル、Unix ソケット、子プロセス、更新プログラム、SCM（`infra/scm`）、予約・PR監視・Webhook（`infra/automation`）、リモート HTTP/MCP（`infra/remote`）、OS 常駐サービスと診断収集（`infra/sysservice`）を扱う |
 
 `host.Services` は利用する操作を送信、待機列、会話、作業先、メモ、使用量、モデル照会の7つに分けます。通常は `host.Bind` が同じユースケースへ接続します。サーバー単体の検証では、例えば待機列の操作だけを差し替えて、再試行と停止の順序を検証できます。
 

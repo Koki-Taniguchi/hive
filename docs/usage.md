@@ -751,6 +751,40 @@ hive webhook deliveries <id>
 hive serve --webhook-listen 127.0.0.1:8787
 ```
 
+## リモート接続・外部エージェント連携・常駐サービス
+
+`hive up`（または `hive serve --remote-listen 127.0.0.1:8788`）は、ローカルホスト既定で認証付き HTTP RPC（`/api/v1/rpc`）と外部エージェント向け MCP サーバー（`/mcp`, `/mcp/events`）を待ち受けます。外部公開が必要な場合は Tailscale HTTPS / Tailscale Funnel や SSH ポート転送と組み合わせて使います。
+
+### ペアリング・トークン・環境のリンク
+
+1回限りのペアリングコードとスコープ付きセッション（30日未使用で自動失効）、片方向の環境リンク（`read_only` / `standard` / `full_access`、リンク先での権限上限を強制）を管理します。トークンは `userdata/remote_secrets.json`（`0600`）に分離保存し、発行側のセッションには SHA-256 ハッシュのみ保持します。
+
+```sh
+hive up --listen 127.0.0.1:8788
+hive status
+hive pair --label laptop --level standard --scopes read,write
+hive auth pairing list | hive auth pairing revoke <id>
+hive auth session list | hive auth session revoke <id>
+hive auth token create --label claude-ext --level read_only
+hive environment name workstation
+hive environment link add --name buildbox --url https://buildbox.tail.ts.net --token <token> --level read_only
+hive environment link test buildbox
+hive mcp url
+```
+
+### 常駐サービスと診断（`hive service`・`hive doctor`）
+
+macOS（`launchd` LaunchAgent）と Linux（`systemd --user`）の常駐サービス導入・状態確認・再起動・削除・メモリ保護設定（`MemoryHigh`/`MemoryMax`/`GOMEMLIMIT`）と、設定・権限・ジャーナル・CLI 導入状況・クライアント/サーバー版差分の診断に対応します。
+
+```sh
+hive service install --remote-listen 127.0.0.1:8788
+hive service status
+hive service protect --mem-high-mb 2048 --mem-max-mb 4096
+hive service restart
+hive service uninstall
+hive doctor [--json]
+```
+
 ## 保存先と注意点
 
 - 既定の保存先は `~/.hive` です。変更する場合は `HIVE_HOME` に専用ディレクトリの絶対パスを設定します。サーバーとクライアントは同じ保存先を使ってください。別の保存先や hive の外で動く CLI には更新時のロックが及びません。

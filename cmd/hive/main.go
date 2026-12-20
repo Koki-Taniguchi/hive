@@ -4,6 +4,7 @@ package main
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"net/http"
@@ -26,6 +27,7 @@ import (
 	"github.com/Koki-Taniguchi/hive/internal/infra/mentionfs"
 	"github.com/Koki-Taniguchi/hive/internal/infra/modelcache"
 	"github.com/Koki-Taniguchi/hive/internal/infra/private"
+	remoteinfra "github.com/Koki-Taniguchi/hive/internal/infra/remote"
 	"github.com/Koki-Taniguchi/hive/internal/infra/scm"
 	"github.com/Koki-Taniguchi/hive/internal/infra/stdio"
 	"github.com/Koki-Taniguchi/hive/internal/infra/sysservice"
@@ -34,6 +36,7 @@ import (
 	"github.com/Koki-Taniguchi/hive/internal/mcp"
 	"github.com/Koki-Taniguchi/hive/internal/meter"
 	"github.com/Koki-Taniguchi/hive/internal/provider"
+	"github.com/Koki-Taniguchi/hive/internal/service"
 	"github.com/Koki-Taniguchi/hive/internal/terminal"
 	"github.com/Koki-Taniguchi/hive/internal/usecase"
 )
@@ -93,7 +96,13 @@ func (e endpoints) run(ctx context.Context, args []string, in *os.File, out, std
 			return 0
 		case "mcp":
 			var err error
-			if len(args) > 1 && (args[1] == "serve" || args[1] == "proxy") {
+			if len(args) > 1 && args[1] == "url" {
+				dir, homeErr := home()
+				if homeErr != nil {
+					return fail(homeErr)
+				}
+				err = printMCPURL(dir, out)
+			} else if len(args) > 1 && (args[1] == "serve" || args[1] == "proxy") {
 				err = serveTools(ctx, args[1:], in, out)
 			} else {
 				err = manageMCP(ctx, args[1:], in, out)
@@ -127,14 +136,59 @@ func (e endpoints) run(ctx context.Context, args []string, in *os.File, out, std
 				return fail(err)
 			}
 			serve = sf.Op == ""
+		case "up":
+			fs := flag.NewFlagSet("up", flag.ContinueOnError)
+			fs.SetOutput(io.Discard)
+			listen := fs.String("listen", service.DefaultListenAddr, "remote/MCP HTTP listen address")
+			publicURL := fs.String("public-url", "", "optional public URL (e.g. Tailscale Funnel)")
+			webhookAddr := fs.String("webhook-listen", "", "optional webhook HTTP listen address")
+			if err := fs.Parse(args[1:]); err != nil {
+				return fail(err)
+			}
+			dir, homeErr := home()
+			if homeErr != nil {
+				return fail(homeErr)
+			}
+			if err := remoteinfra.NewStore(dir).SetEndpoints(ctx, *listen, *publicURL); err != nil {
+				return fail(err)
+			}
+			sf = serveFlags{
+				IPC:           ipc.Settings{Profile: serverProfile()},
+				RemoteListen:  *listen,
+				WebhookListen: *webhookAddr,
+			}
+			serve = true
 		}
 	}
 	management := sf.Op
 	cfg := sf.IPC
 	webhookListen := sf.WebhookListen
+	remoteListen := sf.RemoteListen
 	dir, err := home()
 	if err != nil {
 		return fail(err)
+	}
+	if len(args) > 0 && (args[0] == "pair" || args[0] == "auth" || args[0] == "environment" || args[0] == "status") {
+		var cmdErr error
+		switch args[0] {
+		case "pair":
+			cmdErr = managePair(ctx, dir, args[1:], out)
+		case "auth":
+			cmdErr = manageAuth(ctx, dir, args[1:], out)
+		case "environment":
+			cmdErr = manageEnvironment(ctx, dir, args[1:], out)
+		case "status":
+			connect := e.connect
+			if connect == nil {
+				connect = ipc.Connect
+			}
+			srv, _ := connect(dir)
+			cmdErr = printOverallStatus(ctx, dir, srv, sysservice.Manager{HomeDir: dir}, out)
+		}
+		if cmdErr != nil {
+			return fail(cmdErr)
+		}
+		return 0
 	}
 	if len(args) > 0 && (args[0] == "service" || args[0] == "doctor") {
 		mgr := sysservice.Manager{HomeDir: dir}
@@ -266,6 +320,31 @@ func (e endpoints) run(ctx context.Context, args []string, in *os.File, out, std
 			go func() {
 				if err := whSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 					fmt.Fprintf(stderr, "hive webhook server: %s\n", terminal.Safe(err.Error()))
+				}
+			}()
+		}
+		if remoteListen != "" {
+			rmStore := remoteinfra.NewStore(dir)
+			_ = rmStore.SetEndpoints(serveCtx, remoteListen, "")
+			rmHandler := (&remoteinfra.Server{
+				Store:   rmStore,
+				Host:    local,
+				Version: hiveVersion,
+			}).Handler()
+			rmSrv := &http.Server{
+				Addr:              remoteListen,
+				Handler:           rmHandler,
+				ReadHeaderTimeout: 10 * time.Second,
+			}
+			go func() {
+				<-serveCtx.Done()
+				shutCtx, shutCancel := context.WithTimeout(context.Background(), 3*time.Second)
+				defer shutCancel()
+				_ = rmSrv.Shutdown(shutCtx)
+			}()
+			go func() {
+				if err := rmSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+					fmt.Fprintf(stderr, "hive remote server: %s\n", terminal.Safe(err.Error()))
 				}
 			}()
 		}
