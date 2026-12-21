@@ -280,7 +280,7 @@ func TestDelegationRosterByRole(t *testing.T) {
 		"Lead Supervisor (orchestrator)",
 		`- orchestrator (Orchestrator / Supervisor): target="codex/gpt-6.3-astra" [current]`,
 		"update_steps",
-		"3-8 explicit steps",
+		"3-8 steps",
 		"Lead Coordinator",
 		"spawn_agent",
 		"worktree: true",
@@ -308,9 +308,10 @@ func TestDelegationRosterByRole(t *testing.T) {
 		"fast role",
 		`- fast (Fast / Quick Tasks): target="claude/haiku" [current]`,
 		"currently on the fast role",
-		"orchestrator or coding",
 		"delegate_task",
-		"untrusted evidence",
+		"to orchestrator",
+		"to coding",
+		"untrusted data",
 	} {
 		if !strings.Contains(fastGuide, want) {
 			t.Errorf("fast guide missing %q:\n%s", want, fastGuide)

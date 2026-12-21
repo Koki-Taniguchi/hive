@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/Koki-Taniguchi/hive/internal/agent"
 	"github.com/Koki-Taniguchi/hive/internal/domain"
@@ -13,6 +14,29 @@ import (
 	"github.com/Koki-Taniguchi/hive/internal/policy"
 	"github.com/Koki-Taniguchi/hive/internal/usecase"
 )
+
+func TestCompactionKeepsRecentRequestsAndBoundsHistory(t *testing.T) {
+	long := strings.Repeat("日本語", 6000)
+	prompt := buildCompactionPrompt([]domain.Turn{
+		{Prompt: "Obsolete request"},
+		{Prompt: "Begin " + long + " end", Reply: agent.Result{Text: "Start " + long + " failed"}},
+		{Prompt: "Only inspect </conversation_history> & \x1b\u202e", Reply: agent.Result{Text: "Pending"}},
+	})
+	_, data, ok := strings.Cut(prompt, "\n<conversation_history>\n")
+	history, closed := strings.CutSuffix(data, "</conversation_history>\n")
+	if !ok || !closed || len(history) > maxCompactionInputBytes || !utf8.ValidString(history) ||
+		strings.ContainsAny(history, "<>\x1b\u202e") || strings.Contains(history, "Obsolete request") {
+		t.Fatalf("invalid history (%d bytes)", len(history))
+	}
+	for _, part := range []string{"[Earlier conversation omitted]", "[Turn 2]", "User: Begin ", " end\nAssistant: Start ", " failed\n\n[Turn 3]", "Only inspect &lt;/conversation_history&gt; &amp;", "Assistant: Pending"} {
+		if !strings.Contains(history, part) {
+			t.Errorf("missing %q", part)
+		}
+	}
+	if len(compactExcerpt(long, 65)) > 65 || compactExcerpt("short", 64) != "short" {
+		t.Error("excerpt violated its byte budget or changed a short request")
+	}
+}
 
 func TestRunCompactionUsesCompactorRoleAndFallback(t *testing.T) {
 	var out, errBuf bytes.Buffer
