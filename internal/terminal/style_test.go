@@ -186,4 +186,24 @@ func TestStyledRenderingViews(t *testing.T) {
 	if len(ans) != 1 || ans[0] != "A" || !strings.Contains(errOut.String(), "\033[1;36m[Question r1 · claude]") {
 		t.Fatal(ans, errOut.String())
 	}
+
+	// shortTarget compacts long model IDs cleanly while preserving custom names.
+	for _, tc := range []struct{ in, want string }{
+		{"codex", "codex"},
+		{"codex/gpt-6.3-astra", "codex/astra"},
+		{"codex/gpt-6.0-luna", "codex/luna"},
+		{"agy/gemini-4-neon-high", "agy/neon"},
+		{"agy/gemini-4-neon-xhigh", "agy/neon-xh"},
+		{"agy/gemini-4-hydrogen-medium", "agy/hydrogen"},
+		{"agy/gemini-4-hydrogen-low", "agy/hydrogen-lo"},
+		{"pi/deepseek/deepseek-chat", "pi/deepseek"},
+		{"claude/claude-opus-5-5", "claude/opus-5-5"},
+		{"agy/gemini-4-pro", "agy/pro"},
+		{"codex/gpt-5.4", "codex/5.4"},
+		{"claude/opus", "claude/opus"},
+	} {
+		if got := shortTarget(tc.in); got != tc.want {
+			t.Errorf("shortTarget(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
 }

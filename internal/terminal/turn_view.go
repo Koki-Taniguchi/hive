@@ -95,7 +95,7 @@ func (c Client) turnSummary(t domain.Turn, replayed bool) {
 		who.Model = t.Reply.Usage.Model
 	}
 	var line strings.Builder
-	line.WriteString(st.tone(string(t.Status))("●") + " " + st.provider(target(who)))
+	line.WriteString(st.tone(string(t.Status))("●") + " " + st.provider(shortTarget(target(who))))
 	for _, note := range notes {
 		line.WriteString(st.dim(" · ") + note)
 	}

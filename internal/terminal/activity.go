@@ -115,7 +115,7 @@ func (c Client) toolTree(w io.Writer, e activity.Event, kind, state string, last
 	}
 	var by string
 	if e.Agent != "" {
-		by = st.dim(" · " + field(e.Agent))
+		by = st.dim(" · " + field(shortTarget(e.Agent)))
 	}
 	var rows []string
 	if c.Verbose && e.Output != "" {
@@ -168,7 +168,7 @@ func (c Client) nestedToolTree(w io.Writer, e activity.Event, kind, state string
 	sameParent := last != nil && (*last == e.Parent || *last/1000 == e.Parent)
 	prefix := "  " + st.dim("├─") + " "
 	if !sameParent && e.Agent != "" {
-		head = st.provider(field(e.Agent)) + st.dim(" · ") + head
+		head = st.provider(field(shortTarget(e.Agent))) + st.dim(" · ") + head
 	}
 	if v.State == activity.Running {
 		fmt.Fprintf(w, "%s%s %s\n", prefix, st.cyan("●"), head)

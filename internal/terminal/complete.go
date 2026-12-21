@@ -69,16 +69,22 @@ func (c Client) complete(d dialogue, prefix string) lineinput.Completion {
 		return lineinput.Completion{Start: 0, Candidates: matches}
 	}
 
-	// Complete first argument of a slash command.
-	if strings.HasPrefix(prefix, "/") && !strings.Contains(prefix, "\n") {
-		if cmd, rest, ok := strings.Cut(prefix, " "); ok {
-			trimmed := strings.TrimLeft(rest, " \t")
-			if !strings.ContainsAny(trimmed, " \t") {
-				start := len([]rune(prefix)) - len([]rune(trimmed))
-				return lineinput.Completion{
-					Start:      start,
-					Candidates: matchCandidates(c.argCandidates(d.provider, cmd), trimmed),
-				}
+	// Complete arguments and options of a slash command (single or multi-arg).
+	if cmd, prior, current, start, ok := slashOptionContext(prefix); ok {
+		if len(prior) == 0 {
+			if matches := matchCandidates(c.argCandidates(d.provider, cmd), current); len(matches) > 0 {
+				return lineinput.Completion{Start: start, Candidates: matches}
+			}
+		}
+		if _, opts := c.slashOptionsFor(d, cmd, prior, current, nil); len(opts) > 0 {
+			pool := make([]string, len(opts))
+			for i, o := range opts {
+				pool[i] = o.value
+			}
+			slices.Sort(pool)
+			return lineinput.Completion{
+				Start:      start,
+				Candidates: matchCandidates(pool, current),
 			}
 		}
 	}

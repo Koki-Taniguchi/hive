@@ -75,6 +75,69 @@ func TestTerminalPopupSlashMentionAndAt(t *testing.T) {
 	if got := filterWorkspaceFiles(files(""), "", 2); len(got) != 2 {
 		t.Fatalf("expected 2, got %v", got)
 	}
+
+	// Slash command option popups (1st arg, multi-arg, flag values, and workspace file flags).
+	p = c.popup(dialogue{dir: "/repo", provider: "codex"}, "/team ", files)
+	if len(p.Items) != 4 || p.Title != "/team options" {
+		t.Fatalf("/team options = %+v", p)
+	}
+	p = c.popup(dialogue{dir: "/repo", provider: "codex"}, "/team use ", files)
+	if len(p.Items) < 6 || !p.Items[0].Submit {
+		t.Fatalf("/team use = %+v", p)
+	}
+	p = c.popup(dialogue{dir: "/repo", provider: "codex"}, "/team set ", files)
+	if len(p.Items) < 6 || p.Items[0].Submit {
+		t.Fatalf("/team set = %+v", p)
+	}
+	p = c.popup(dialogue{dir: "/repo", provider: "codex"}, "/team set coding ", files)
+	if len(p.Items) < 5 {
+		t.Fatalf("/team set coding = %+v", p)
+	}
+	p = c.popup(dialogue{dir: "/repo", provider: "codex"}, "/team set coding claude/opus ", files)
+	if len(p.Items) != 5 || p.Items[0].Label != "low" {
+		t.Fatalf("/team set effort = %+v", p)
+	}
+	p = c.popup(dialogue{dir: "/repo", provider: "codex"}, "/compact auto ", files)
+	if len(p.Items) != 2 {
+		t.Fatalf("/compact auto = %+v", p)
+	}
+	p = c.popup(dialogue{dir: "/repo", provider: "codex"}, "/memory import ", files)
+	if len(p.Items) != 4 {
+		t.Fatalf("/memory import = %+v", p)
+	}
+	p = c.popup(dialogue{dir: "/repo", provider: "codex"}, "/permissions ", files)
+	if len(p.Items) == 0 {
+		t.Fatalf("/permissions options empty")
+	}
+	p = c.popup(dialogue{dir: "/repo", provider: "codex"}, "/diff --source ", files)
+	if len(p.Items) != 4 || p.Items[0].Label != "working" {
+		t.Fatalf("/diff --source = %+v", p)
+	}
+	p = c.popup(dialogue{dir: "/repo", provider: "codex"}, "/diff --path main", files)
+	if len(p.Items) != 1 || p.Items[0].Label != "cmd/hive/main.go" {
+		t.Fatalf("/diff --path = %+v", p)
+	}
+	p = c.popup(dialogue{dir: "/repo", provider: "codex"}, "/diff --source working --", files)
+	if len(p.Items) != len(diffFlagDocs) {
+		t.Fatalf("/diff repeated flags = %+v", p)
+	}
+	p = c.popup(dialogue{dir: "/repo", provider: "codex"}, "/usage --provider ", files)
+	if len(p.Items) != 4 {
+		t.Fatalf("/usage --provider = %+v", p)
+	}
+	p = c.popup(dialogue{dir: "/repo", provider: "codex"}, "/usage --all --", files)
+	if len(p.Items) == 0 {
+		t.Fatalf("/usage repeated flags empty")
+	}
+	// Substring fallback on options (e.g. "astra" inside "codex/gpt-6.3-astra").
+	p = c.popup(dialogue{dir: "/repo", provider: "codex"}, "/model astra", files)
+	if len(p.Items) != 1 || p.Items[0].Label != "codex/gpt-6.3-astra" {
+		t.Fatalf("/model astra = %+v", p)
+	}
+	// Unknown command or non-option context returns empty popup.
+	if p := c.popup(dialogue{dir: "/repo"}, "/unknown foo", files); len(p.Items) != 0 {
+		t.Fatalf("unknown cmd option popup = %+v", p)
+	}
 }
 
 func TestREPLPopupCachesWorkspaceFileList(t *testing.T) {

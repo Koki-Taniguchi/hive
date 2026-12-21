@@ -132,7 +132,7 @@ func (c Client) composerFooter(d dialogue, info statusSummary, orch orchestrator
 		if d.model != "" {
 			prov += "/" + d.model
 		}
-		line1 = append(line1, st.provider(field(prov)))
+		line1 = append(line1, st.provider(field(shortTarget(prov))))
 	}
 	if d.effort != "" {
 		line1 = append(line1, st.dim("effort:"+string(d.effort)))

@@ -46,6 +46,19 @@ func TestSlashAndMentionCompletion(t *testing.T) {
 	if !slices.Equal(got.Candidates, []string{"pause"}) {
 		t.Fatalf("got %+v", got)
 	}
+	// Multi-argument option completion via Tab.
+	got = c.complete(d, "/team set c")
+	if !slices.Equal(got.Candidates, []string{"coding", "compactor"}) {
+		t.Fatalf("/team set c = %+v", got)
+	}
+	got = c.complete(d, "/diff --source w")
+	if !slices.Equal(got.Candidates, []string{"working"}) {
+		t.Fatalf("/diff --source w = %+v", got)
+	}
+	got = c.complete(d, "/compact auto o")
+	if !slices.Equal(got.Candidates, []string{"off", "on"}) {
+		t.Fatalf("/compact auto o = %+v", got)
+	}
 	// @delegation mention completion with multibyte prefix.
 	got = c.complete(d, "テストを @cl")
 	if got.Start != len([]rune("テストを ")) || !slices.Equal(got.Candidates, []string{"@claude "}) {

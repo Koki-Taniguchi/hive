@@ -105,7 +105,11 @@ func (c Client) routeOrchestrated(ctx context.Context, d *dialogue, orch *orches
 	orch.lastRole = roleID
 
 	st := c.style()
-	summary := fmt.Sprintf("→ %s  %s (%s)", st.provider(chosen.String()), st.cyan(roleID), reason)
+	chosenLabel := shortTarget(chosen.Target())
+	if chosen.Effort != "" {
+		chosenLabel += " (" + string(chosen.Effort) + ")"
+	}
+	summary := fmt.Sprintf("→ %s  %s (%s)", st.provider(chosenLabel), st.cyan(roleID), reason)
 	if note != "" {
 		summary += " · " + st.yellow(note)
 	}
