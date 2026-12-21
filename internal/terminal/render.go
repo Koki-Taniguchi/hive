@@ -3,8 +3,11 @@ package terminal
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 
@@ -15,6 +18,21 @@ import (
 	"github.com/Koki-Taniguchi/hive/internal/policy"
 	"github.com/Koki-Taniguchi/hive/internal/usecase"
 )
+
+var errTurnInterrupted = errors.New("interrupted")
+
+func drainInterrupts(ch <-chan struct{}) {
+	if ch == nil {
+		return
+	}
+	for {
+		select {
+		case <-ch:
+		default:
+			return
+		}
+	}
+}
 
 // Safe avoids terminal control sequences, including a split OSC or CSI.
 func Safe(s string) string {
@@ -53,6 +71,11 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 	if titleLabel == "" {
 		titleLabel = q.Submit.Thread
 	}
+	var runMu sync.Mutex
+	runThread, runKey := q.Thread, q.Key
+	if q.Op == host.Send {
+		runThread, runKey = q.Submit.ThreadID(), q.Submit.Key
+	}
 	if !machine {
 		st := c.style()
 		md = newMarkdownStream(c.Out, st, c.width())
@@ -90,6 +113,9 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 			}
 		}
 		h.Started = func(thread, key string) {
+			runMu.Lock()
+			runThread, runKey = thread, key
+			runMu.Unlock()
 			spin.pause()
 			// A styled terminal shows the spinner instead; IDs stay in /status.
 			if !st.on {
@@ -191,13 +217,74 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 			}
 		}
 	}
-	r, err := c.API.Call(ctx, q, h)
+	callCtx := ctx
+	var interrupted atomic.Bool
+	if c.Interrupts != nil && !machine && (q.Op == host.Send && !q.Detach || q.Op == host.Follow) {
+		drainInterrupts(c.Interrupts)
+		var cancelCall context.CancelFunc
+		callCtx, cancelCall = context.WithCancel(ctx)
+		callDone := make(chan struct{})
+		watchDone := make(chan struct{})
+		go func() {
+			defer close(watchDone)
+			select {
+			case <-callDone:
+				return
+			case <-ctx.Done():
+				return
+			case <-c.Interrupts:
+				interrupted.Store(true)
+				spin.pause()
+				fmt.Fprintln(c.Err, c.style().dim("Stopping…"))
+				if q.Op == host.Follow {
+					cancelCall()
+					return
+				}
+				runMu.Lock()
+				th, key := runThread, runKey
+				runMu.Unlock()
+				if th != "" && key != "" && c.API != nil {
+					stopCtx, stopCancel := context.WithTimeout(ctx, 3*time.Second)
+					_, stopErr := c.API.Call(stopCtx, host.Request{Op: host.Stop, Thread: th, Key: key}, host.Events{})
+					stopCancel()
+					if stopErr != nil {
+						cancelCall()
+						return
+					}
+				} else {
+					cancelCall()
+					return
+				}
+				grace := time.NewTimer(1500 * time.Millisecond)
+				defer grace.Stop()
+				select {
+				case <-callDone:
+				case <-ctx.Done():
+				case <-c.Interrupts:
+					cancelCall()
+				case <-grace.C:
+					cancelCall()
+				}
+			}
+		}()
+		defer func() {
+			close(callDone)
+			<-watchDone
+			cancelCall()
+			drainInterrupts(c.Interrupts)
+		}()
+	}
+	r, err := c.API.Call(callCtx, q, h)
 	spin.stop()
 	if streamed.Len() != 0 {
 		md.Flush()
 	}
 	if err != nil {
 		if !machine && (q.Op == host.Send && !q.Detach || q.Op == host.Follow) {
+			if interrupted.Load() && errors.Is(err, context.Canceled) && ctx.Err() == nil {
+				setWindowTitle(c.Err, c.ANSI, "idle", titleLabel)
+				return r, errTurnInterrupted
+			}
 			setWindowTitle(c.Err, c.ANSI, "error", titleLabel)
 		}
 		return r, err

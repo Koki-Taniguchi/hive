@@ -34,6 +34,7 @@ type Editor struct {
 	Complete    func(prefix string) Completion
 	Popup       func(prefix string) Popup
 	OnBackTab   func() (prompt string)
+	OnCtrlC     func(empty bool) (quit bool)
 	Echo        func(text string) string
 	Placeholder string
 	Footer      func(width int) string
@@ -257,7 +258,21 @@ func (e *Editor) EditWithInitial(ctx context.Context, prompt, initial string) (s
 		case KeyCtrlC:
 			st.hints = nil
 			st.popup = Popup{}
-			if len(st.buf) == 0 {
+			empty := len(st.buf) == 0
+			if e.OnCtrlC != nil {
+				if e.OnCtrlC(empty) {
+					st.clear(e.Out)
+					return "", io.EOF
+				}
+				st.buf = nil
+				st.cursor = 0
+				st.clear(e.Out)
+				if !empty {
+					fmt.Fprint(e.Out, "^C\r\n")
+				}
+				return "", nil
+			}
+			if empty {
 				st.clear(e.Out)
 				fmt.Fprint(e.Out, "Type /exit or press Ctrl+D to quit\r\n")
 				return "", nil

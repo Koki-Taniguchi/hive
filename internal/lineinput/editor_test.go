@@ -265,11 +265,22 @@ func TestEditorCtrlCCtrlDAndLongWrap(t *testing.T) {
 	if err != nil || got != "" || !strings.Contains(out.String(), "^C") {
 		t.Fatalf("got (%q, %v, %q)", got, err, out.String())
 	}
-	// Ctrl+C on empty line shows exit hint.
+	// Ctrl+C on empty line shows exit hint when OnCtrlC is unset.
 	ed2, out2, _ := newTestEditor("\x03")
 	got2, err := ed2.Edit(context.Background(), "> ")
 	if err != nil || got2 != "" || !strings.Contains(out2.String(), "/exit") {
 		t.Fatalf("got (%q, %v, %q)", got2, err, out2.String())
+	}
+	// OnCtrlC returning true exits with io.EOF; returning false clears input.
+	edQuit, _, _ := newTestEditor("\x03")
+	edQuit.OnCtrlC = func(empty bool) bool { return empty }
+	if _, err := edQuit.Edit(context.Background(), "> "); !errors.Is(err, io.EOF) {
+		t.Fatalf("expected EOF when OnCtrlC returns true, got %v", err)
+	}
+	edClear, outClear, _ := newTestEditor("draft\x03")
+	edClear.OnCtrlC = func(empty bool) bool { return empty }
+	if got, err := edClear.Edit(context.Background(), "> "); err != nil || got != "" || !strings.Contains(outClear.String(), "^C") {
+		t.Fatalf("expected clear on non-empty Ctrl+C, got (%q, %v, %q)", got, err, outClear.String())
 	}
 	// Ctrl+D on empty line returns EOF.
 	ed3, _, _ := newTestEditor("\x04")

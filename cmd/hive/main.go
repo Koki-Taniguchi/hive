@@ -13,6 +13,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -48,9 +49,32 @@ func main() {
 }
 
 func execute(args []string, in *os.File, out, stderr io.Writer) int {
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM)
 	defer cancel()
-	return endpoints{}.run(ctx, args, in, out, stderr)
+	sigCh := make(chan os.Signal, 2)
+	signal.Notify(sigCh, os.Interrupt)
+	defer signal.Stop(sigCh)
+	interrupts := make(chan struct{}, 1)
+	var replMode atomic.Bool
+	go func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-sigCh:
+				if replMode.Load() {
+					select {
+					case interrupts <- struct{}{}:
+					default:
+					}
+				} else {
+					cancel()
+					return
+				}
+			}
+		}
+	}()
+	return endpoints{interrupts: interrupts, onREPL: replMode.Store}.run(ctx, args, in, out, stderr)
 }
 func home() (string, error) {
 	if path := os.Getenv("HIVE_HOME"); path != "" {
@@ -78,8 +102,10 @@ func terminalFile(f *os.File) bool {
 // The client and server share the same command path when tests substitute
 // an in-process endpoint for a bound Unix socket.
 type endpoints struct {
-	connect func(string) (host.Executor, error)
-	serve   func(context.Context, string, tx.Locker, host.Executor) error
+	connect    func(string) (host.Executor, error)
+	serve      func(context.Context, string, tx.Locker, host.Executor) error
+	interrupts <-chan struct{}
+	onREPL     func(bool)
 }
 
 func (e endpoints) run(ctx context.Context, args []string, in *os.File, out, stderr io.Writer) int {
@@ -432,6 +458,8 @@ func (e endpoints) run(ctx context.Context, args []string, in *os.File, out, std
 			return fmt.Errorf("unknown management command %q", kind)
 		}
 	}
+	ui.Interrupts = e.interrupts
+	ui.OnREPL = e.onREPL
 	ui.DefaultOrch = true
 	ui.Connect = func(ctx context.Context, persistent bool) (host.Executor, error) {
 		if e.connect != nil {

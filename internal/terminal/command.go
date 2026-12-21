@@ -133,6 +133,8 @@ type Client struct {
 	ListFiles    func(dir string) []string
 	SaveRole     func(ctx context.Context, roleID string, spec *domain.MemberSpec) error
 	Manage       func(ctx context.Context, kind string, args []string, threadID string, exec host.Executor, out io.Writer) error
+	Interrupts   <-chan struct{}
+	OnREPL       func(active bool)
 	DefaultOrch  bool
 	ANSI         bool
 	NoColor      bool

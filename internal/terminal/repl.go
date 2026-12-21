@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"sync/atomic"
+	"time"
 
 	"github.com/Koki-Taniguchi/hive/internal/agent"
 	"github.com/Koki-Taniguchi/hive/internal/domain"
@@ -57,6 +59,10 @@ Start with // to send a literal leading /
 `
 
 func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
+	if c.OnREPL != nil {
+		c.OnREPL(true)
+		defer c.OnREPL(false)
+	}
 	st := c.style()
 	events := host.Events{
 		Input: func(ctx context.Context, q agent.Question) []string { return c.ask(ctx, in, q) },
@@ -82,6 +88,20 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 	fmt.Fprint(c.Out, st.banner(initial.dir, d.choice(), c.width()))
 	var info statusSummary
 	info.observeThread(initial.selected)
+	stopActive := func() bool {
+		if info.activeRun == "" || d.id == "" || c.API == nil {
+			return false
+		}
+		stopCtx, stopCancel := context.WithTimeout(ctx, 3*time.Second)
+		_, err := c.API.Call(stopCtx, host.Request{Op: host.Stop, Thread: d.id, Key: info.activeRun}, host.Events{})
+		stopCancel()
+		info.activeRun = ""
+		info.canSteer = false
+		if err == nil {
+			fmt.Fprintln(c.Err, st.dim("Stopped active run."))
+		}
+		return true
+	}
 	var drafts draftBox
 	var nextInitial string
 	var ed *lineinput.Editor
@@ -113,6 +133,12 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 				c.cycleMode(&d)
 				return c.composerPrompt(d, info)
 			},
+			OnCtrlC: func(empty bool) bool {
+				if stopActive() {
+					return false
+				}
+				return empty
+			},
 		}
 		if st.on {
 			ed.Echo = st.userTurn
@@ -123,15 +149,19 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 	}
 	if initial.prompt != "" {
 		v, err := c.call(ctx, initial.request(), false, &events)
-		if err != nil {
+		if errors.Is(err, errTurnInterrupted) {
+			fmt.Fprintln(c.Err, st.dim("Stopped."))
+			info.activeRun = ""
+		} else if err != nil {
 			return err
-		}
-		d.applied(host.Send, v)
-		if v.Outcome != nil {
-			info.observeTurn(v.Outcome.Turn)
-		}
-		if ed != nil {
-			ed.AddHistory(initial.prompt)
+		} else {
+			d.applied(host.Send, v)
+			if v.Outcome != nil {
+				info.observeTurn(v.Outcome.Turn)
+			}
+			if ed != nil {
+				ed.AddHistory(initial.prompt)
+			}
 		}
 	}
 	for ctx.Err() == nil {
@@ -152,7 +182,34 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 			nextInitial = ""
 		} else {
 			fmt.Fprint(c.Out, st.prompt(d.label(), d.choice()))
-			line, err = in.ReadLine(ctx)
+			if c.Interrupts != nil {
+				readCtx, cancelRead := context.WithCancel(ctx)
+				readDone := make(chan struct{})
+				watchDone := make(chan struct{})
+				var interruptedIdle atomic.Bool
+				go func() {
+					defer close(watchDone)
+					select {
+					case <-readDone:
+					case <-ctx.Done():
+					case <-c.Interrupts:
+						interruptedIdle.Store(true)
+						cancelRead()
+					}
+				}()
+				line, err = in.ReadLine(readCtx)
+				close(readDone)
+				<-watchDone
+				cancelRead()
+				if interruptedIdle.Load() {
+					if stopActive() {
+						continue
+					}
+					return nil
+				}
+			} else {
+				line, err = in.ReadLine(ctx)
+			}
 		}
 		if errors.Is(err, io.EOF) {
 			return nil
@@ -426,6 +483,11 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 			}
 			if routed && q.Op == host.Send {
 				r, err := c.sendWithFallback(ctx, &d, &orch, routedRole, q, submissionOptions{key: newID(), directFork: cmd == "/fork", budget: initial.budget, mcp: initial.mcp, configured: c.Settings != nil}, &events)
+				if errors.Is(err, errTurnInterrupted) {
+					fmt.Fprintln(c.Err, st.dim("Stopped."))
+					info.activeRun = ""
+					continue
+				}
 				if err != nil {
 					fmt.Fprintln(c.Err, st.errorLine(err.Error()))
 					continue
@@ -451,6 +513,11 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 			}
 		}
 		r, err := c.call(ctx, q, false, &events)
+		if errors.Is(err, errTurnInterrupted) {
+			fmt.Fprintln(c.Err, st.dim("Stopped."))
+			info.activeRun = ""
+			continue
+		}
 		if err != nil {
 			fmt.Fprintln(c.Err, st.errorLine(err.Error()))
 			continue
