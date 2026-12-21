@@ -74,6 +74,9 @@ func (c Client) progressAt(w io.Writer, e activity.Event, last *int) {
 	if e.Tool != "" {
 		kind = field(toolLabel(e.Tool))
 	}
+	if e.Subject != "" {
+		e.Input = e.Subject
+	}
 	if st.on {
 		c.toolTree(w, e, kind, state, last)
 		return
@@ -83,7 +86,7 @@ func (c Client) progressAt(w io.Writer, e activity.Event, last *int) {
 		if v.ExitCode != nil {
 			fmt.Fprintf(w, "  exit=%d", *v.ExitCode)
 		}
-		if c.Verbose && e.Input != "" {
+		if (c.Verbose || e.Subject != "") && e.Input != "" {
 			fmt.Fprintf(w, "  %s", st.dim(field(e.Input)))
 		}
 		fmt.Fprintln(w)
@@ -106,8 +109,9 @@ func (c Client) progressAt(w io.Writer, e activity.Event, last *int) {
 func (c Client) toolHeading(e activity.Event, kind, prefix, result, by string) string {
 	st := c.style()
 	remaining := c.width() - lineinput.VisibleWidth(prefix) - lineinput.VisibleWidth(kind) - lineinput.VisibleWidth(result)
-	showInput := (c.Verbose || c.Interactive || e.Item.Kind == activity.Delegate) &&
-		e.Input != "" && !strings.EqualFold(strings.TrimSpace(e.Input), kind)
+	showInput := (c.Verbose || c.Interactive || e.Subject != "" || e.Item.Kind == activity.Delegate) &&
+		e.Input != "" && !strings.EqualFold(strings.TrimSpace(e.Input), kind) &&
+		!(e.Item.Kind == activity.MCP && strings.HasSuffix(e.Tool, "__"+e.Input))
 	// Reserve space for at least one wide rune, an ellipsis and parentheses.
 	if cost := lineinput.VisibleWidth(by); cost <= remaining && (!showInput || remaining-cost >= 5) {
 		remaining -= cost
@@ -259,12 +263,53 @@ func (c Client) pastActivity(w io.Writer, log activity.Log, show bool) {
 	if show && mode == "failures" {
 		fmt.Fprintf(w, "  %d tool calls\n", len(log.Items))
 	}
-	for _, v := range log.Items {
-		c.progress(w, activity.Event{Item: v})
+	for i := 0; i < len(log.Items); {
+		v := log.Items[i]
+		h := log.Headings[v.Number]
+		if !c.Verbose && mode == "all" && h == (activity.Heading{}) {
+			if n := c.legacyActivity(w, log.Items[i:], log.Headings); n > 0 {
+				i += n
+				continue
+			}
+		}
+		e := activity.Event{Item: v, Tool: h.Tool, Subject: h.Subject}
+		if len(log.Items) > 1 && h == (activity.Heading{}) && c.style().on && v.State != activity.Completed && kindNames[v.Kind] != "" {
+			e.Tool = fmt.Sprintf("#%d %s", v.Number, kindNames[v.Kind])
+		}
+		c.progress(w, e)
+		i++
 	}
 	if log.Limited && mode != "none" && mode != "final" {
 		fmt.Fprintln(w, "  showing first 256 tool calls")
 	}
+}
+
+// Older turns have no safe titles. Collapse only consecutive anonymous
+// successes, retaining the order and exit codes of failures between them.
+func (c Client) legacyActivity(w io.Writer, items []activity.Item, headings map[int]activity.Heading) int {
+	counts := make(map[activity.Kind]int)
+	var order []activity.Kind
+	n := 0
+	for _, v := range items {
+		if v.State != activity.Completed || headings[v.Number] != (activity.Heading{}) || kindNames[v.Kind] == "" || v.ExitCode != nil && *v.ExitCode != 0 {
+			break
+		}
+		if counts[v.Kind] == 0 {
+			order = append(order, v.Kind)
+		}
+		counts[v.Kind]++
+		n++
+	}
+	if n < 2 {
+		return 0
+	}
+	var labels []string
+	for _, k := range order {
+		labels = append(labels, fmt.Sprintf("%s ×%d", kindNames[k], counts[k]))
+	}
+	st := c.style()
+	fmt.Fprintf(w, "%s %s  %s\n", st.dim(fmt.Sprintf("#%d–%d", items[0].Number, items[n-1].Number)), strings.Join(labels, " · "), st.state("done"))
+	return n
 }
 
 func extractErrorSummary(raw string) string {

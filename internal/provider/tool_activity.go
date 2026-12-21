@@ -36,7 +36,7 @@ func startTool(trace *activity.Trace, id, name string, raw json.RawMessage) {
 	}
 	k := namedTool(name)
 	var detail string
-	if trace.Details {
+	if trace.Details || k == activity.Command || k == activity.Read || k == activity.Edit {
 		var args struct {
 			Command, Path, Pattern, Query string
 			FilePath                      string `json:"file_path"`

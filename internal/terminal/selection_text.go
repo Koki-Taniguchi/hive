@@ -3,92 +3,211 @@ package terminal
 import (
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/Koki-Taniguchi/hive/internal/lineinput"
 )
 
-// selectionRow is one terminal row. Soft wraps must not become newlines on
-// the clipboard. Column offsets count cells, not bytes or Unicode code points.
+// Offsets are bytes in plain text. The clipboard never sees style sequences,
+// and reflow never counts a color change as a cell.
 type selectionRow struct {
-	text string
-	soft bool
+	text  string
+	soft  bool
+	spans []selectionStyle
+}
+
+type selectionStyle struct {
+	start, end int
+	sgr        string
 }
 
 type screenPoint struct{ x, y int }
 
-// Both the transcript and the input frame contain styling and window titles.
-// Only printable text may be replayed by the selection view or copied.
-func plainSelection(s string) string {
-	const (
-		text = iota
-		esc
-		csi
-		osc
-		oscEsc
-	)
-	state := text
+// Keep only printable text and numeric SGR. Never replay a title, link target,
+// clipboard request or cursor command. Escape sequences may span writes.
+type selectionFilter struct {
+	state  byte
+	params [48]byte
+	n      int
+	tail   string
+}
+
+func (f *selectionFilter) clean(s string, colors bool) string {
+	if f.tail != "" {
+		s, f.tail = f.tail+s, ""
+	}
 	var b strings.Builder
-	for _, r := range s {
-		switch state {
-		case text:
-			switch {
-			case r == '\033':
-				state = esc
-			case r == '\n' || r == '\t' || !unicode.IsControl(r) && !unicode.Is(unicode.Bidi_Control, r):
+	b.Grow(len(s))
+	for len(s) > 0 {
+		c := s[0]
+		switch f.state {
+		case 0:
+			if c >= ' ' && c < 0x7f {
+				b.WriteByte(c)
+				s = s[1:]
+				continue
+			}
+			if c == '\033' {
+				f.state = 'e'
+				break
+			}
+			if !utf8.FullRuneInString(s) {
+				f.tail = strings.Clone(s)
+				return b.String()
+			}
+			r, n := utf8.DecodeRuneInString(s)
+			if r == '\n' || r == '\t' || !unicode.IsControl(r) && !unicode.Is(unicode.Bidi_Control, r) {
 				b.WriteRune(r)
 			}
-		case esc:
-			switch r {
+			s = s[n:]
+			continue
+		case 'e':
+			switch c {
 			case '[':
-				state = csi
-			case ']':
-				state = osc
+				f.state, f.n = '[', 0
+			case ']', 'P', '^', '_', 'X':
+				f.state = ']'
 			default:
-				state = text
+				f.state = 0
 			}
-		case csi:
-			if r >= 0x40 && r <= 0x7e {
-				state = text
+		case '[':
+			switch {
+			case c >= 0x40 && c <= 0x7e:
+				if colors && c == 'm' && f.n <= len(f.params) {
+					b.WriteString("\033[")
+					b.Write(f.params[:f.n])
+					b.WriteByte('m')
+				}
+				f.state = 0
+			case f.n < len(f.params) && (c >= '0' && c <= '9' || c == ';' || c == ':'):
+				f.params[f.n] = c
+				f.n++
+			default:
+				f.n = len(f.params) + 1
 			}
-		case osc:
-			if r == '\a' {
-				state = text
-			} else if r == '\033' {
-				state = oscEsc
+		case ']':
+			if c == '\a' {
+				f.state = 0
+			} else if c == '\033' {
+				f.state = '\\'
 			}
-		case oscEsc:
-			if r == '\\' {
-				state = text
+		case '\\':
+			if c == '\\' {
+				f.state = 0
 			} else {
-				state = osc
+				f.state = ']'
 			}
 		}
+		s = s[1:]
 	}
 	return b.String()
 }
 
-func wrapSelection(dst []selectionRow, line string, width int) []selectionRow {
-	row := selectionRow{}
+func plainSelection(s string) string {
+	var f selectionFilter
+	return f.clean(s, false)
+}
+
+// Each hard line in the scrollback has its own starting style. Soft wraps
+// inherit the active style even when the preceding row is off screen.
+func layoutSelection(dst *[]selectionRow, line string, width int) (rows int, sgr string) {
+	var row selectionRow
 	var b strings.Builder
-	col := 0
-	for _, r := range line {
-		w := lineinput.RuneWidth(r)
+	col, start := 0, 0
+	span := func() {
+		if sgr != "" && start < b.Len() {
+			row.spans = append(row.spans, selectionStyle{start, b.Len(), sgr})
+		}
+		start = b.Len()
+	}
+	flush := func(soft bool) {
+		if dst != nil {
+			span()
+			row.text, row.soft = b.String(), soft
+			*dst = append(*dst, row)
+			b.Reset()
+			row = selectionRow{}
+		}
+		start, col = 0, 0
+		rows++
+	}
+	for len(line) > 0 {
+		if line[0] == '\033' {
+			// Only filtered SGR sequences reach the layout.
+			n := strings.IndexByte(line, 'm') + 1
+			if n == 0 {
+				break
+			}
+			span()
+			code := line[:n]
+			if code == ansiReset || code == "\033[m" {
+				sgr = ""
+			} else if len(sgr)+n <= 128 {
+				sgr += code
+			}
+			line = line[n:]
+			continue
+		}
+		r, n := utf8.DecodeRuneInString(line)
+		line = line[n:]
 		if r == '\t' {
 			spaces := min(8-col%8, max(0, width-1-col))
-			b.WriteString(strings.Repeat(" ", spaces))
+			if dst != nil {
+				b.WriteString(strings.Repeat(" ", spaces))
+			}
 			col += spaces
 			continue
 		}
+		w := lineinput.RuneWidth(r)
 		if col > 0 && w > 0 && col+w > width {
-			row.text, row.soft = b.String(), true
-			dst = append(dst, row)
-			b.Reset()
-			col = 0
+			flush(true)
 		}
-		b.WriteRune(r)
+		if dst != nil {
+			b.WriteRune(r)
+		}
 		col += w
 	}
-	return append(dst, selectionRow{text: b.String()})
+	flush(false)
+	return rows, sgr
+}
+
+func wrapSelection(dst []selectionRow, line string, width int) []selectionRow {
+	layoutSelection(&dst, line, width)
+	return dst
+}
+
+// Paint each run independently. An inline reset must not end a selection,
+// nor should the selection's reverse video bleed into the rest of a row.
+func (r selectionRow) paint(b *strings.Builder, lo, hi int) {
+	pos := 0
+	write := func(end int, style string) {
+		if pos >= end {
+			return
+		}
+		b.WriteString(style)
+		left, right := max(pos, lo), min(end, hi)
+		if left < right {
+			b.WriteString(r.text[pos:left])
+			b.WriteString("\033[7m")
+			b.WriteString(r.text[left:right])
+			b.WriteString(ansiReset)
+			pos = right
+			if pos == end {
+				return
+			}
+			b.WriteString(style)
+		}
+		b.WriteString(r.text[pos:end])
+		if style != "" {
+			b.WriteString(ansiReset)
+		}
+		pos = end
+	}
+	for _, span := range r.spans {
+		write(span.start, "")
+		write(span.end, span.sgr)
+	}
+	write(len(r.text), "")
 }
 
 // cellSpan expands endpoints inside a wide glyph to the complete glyph and

@@ -3,6 +3,7 @@
 package activity
 
 import (
+	"maps"
 	"slices"
 	"unicode/utf8"
 )
@@ -45,11 +46,13 @@ func (v Item) Clone() Item {
 }
 
 type Log struct {
-	Items   []Item `json:"items,omitempty"`
-	Limited bool   `json:"limited,omitempty"`
+	Items    []Item          `json:"items,omitempty"`
+	Limited  bool            `json:"limited,omitempty"`
+	Headings map[int]Heading `json:"headings,omitempty"`
 }
 
 func (l Log) Clone() Log {
+	l.Headings = maps.Clone(l.Headings)
 	l.Items = slices.Clone(l.Items)
 	for i := range l.Items {
 		l.Items[i] = l.Items[i].Clone()
@@ -61,6 +64,7 @@ func (l Log) Clone() Log {
 type Event struct {
 	Item      Item   `json:"item"`
 	Tool      string `json:"tool,omitempty"`
+	Subject   string `json:"subject,omitempty"`
 	Parent    int    `json:"parent,omitempty"`
 	Agent     string `json:"agent,omitempty"`
 	Input     string `json:"input,omitempty"`
@@ -131,7 +135,18 @@ func (t *Trace) Start(id string, k Kind, input string) {
 func (t *Trace) StartNamed(id string, k Kind, tool, input string) {
 	if i, created := t.locate(id, k); created {
 		t.names[i] = clipToolName(tool)
+		t.remember(i, input)
 		t.emit(i, input, "", false)
+	}
+}
+
+func (t *Trace) remember(i int, input string) {
+	item := t.log.Items[i]
+	if h := historyHeading(item.Kind, t.names[i], input); h != (Heading{}) {
+		if t.log.Headings == nil {
+			t.log.Headings = make(map[int]Heading)
+		}
+		t.log.Headings[item.Number] = h
 	}
 }
 
@@ -157,6 +172,9 @@ func (t *Trace) EndNamed(id string, k Kind, tool string, state State, code *int,
 	}
 	if created || t.names[i] == "" && tool != "" {
 		t.names[i] = clipToolName(tool)
+	}
+	if _, ok := t.log.Headings[v.Number]; !ok {
+		t.remember(i, input)
 	}
 	v.State = state
 	if v.Kind == Command && code != nil {
@@ -206,6 +224,11 @@ func (t *Trace) emit(i int, input, output string, delta bool) {
 	if t.Details {
 		var a, b bool
 		e.Input, a = t.clip(input)
+		if a && len(e.Input) < len(t.log.Headings[e.Item.Number].Subject) {
+			// A noisy early command can exhaust the raw detail allowance.
+			// Keep the same bounded label that replay will display.
+			e.Subject = t.log.Headings[e.Item.Number].Subject
+		}
 		e.Output, b = t.clip(output)
 		e.Truncated = a || b
 	}

@@ -10,8 +10,9 @@ import (
 // with the editor so returning to idle retains the cursor and pasted blocks.
 // The caller serializes input and redraws with the turn's output.
 type Pending struct {
-	editor Editor
-	st     *editState
+	editor  Editor
+	st      *editState
+	cleared bool
 }
 
 func (e *Editor) BeginPending(prompt, placeholder string) *Pending {
@@ -38,6 +39,7 @@ func (p *Pending) Recall(message string) bool {
 	}
 	saved := *st
 	saved.cursorRow, saved.width = 0, 0
+	saved.frame = editFrame{}
 	st.swapDraft(editState{savedDraft: &saved, histIdx: len(p.editor.history)})
 	st.setText(message)
 	return true
@@ -49,6 +51,7 @@ func (st *editState) swapDraft(next editState) {
 	next.prompt, next.placeholder = st.prompt, st.placeholder
 	next.ansi, next.chrome = st.ansi, st.chrome
 	next.width, next.cursorRow, next.footer = st.width, st.cursorRow, st.footer
+	next.frame = st.frame
 	*st = next
 }
 
@@ -83,12 +86,16 @@ func (p *Pending) Reflow(width int) {
 func (p *Pending) Draw(w io.Writer, width int, footer string) {
 	p.Reflow(width)
 	p.st.footer = footer
-	p.st.render(w)
+	p.st.renderFrame(w, p.cleared)
+	p.cleared = false
 }
 
 func (p *Pending) Clear(w io.Writer, width int) {
 	p.Reflow(width)
 	p.st.clear(w)
+	// The transcript only appends complete lines between Clear and Draw.
+	// Everything below them has already been erased in this frame.
+	p.cleared = true
 	p.st.width = 0
 }
 

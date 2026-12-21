@@ -8,6 +8,7 @@ import (
 
 type codexItem struct {
 	ID, Type, Text, Status, Phase                string
+	Server                                       string
 	Changes                                      json.RawMessage
 	Command, AggregatedOutput, Tool, Query, Path string
 	ExitCode                                     *int
@@ -68,7 +69,12 @@ func (v codexItem) toolName() string {
 		return "WebSearch"
 	case "imageView":
 		return "ImageView"
-	case "mcpToolCall", "dynamicToolCall", "collabAgentToolCall", "collabToolCall":
+	case "mcpToolCall":
+		if v.Server == "hive" && v.Tool != "" {
+			return "mcp__hive__" + v.Tool
+		}
+		return v.Tool
+	case "dynamicToolCall", "collabAgentToolCall", "collabToolCall":
 		return v.Tool
 	}
 	return ""

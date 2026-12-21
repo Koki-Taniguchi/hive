@@ -10,6 +10,13 @@ import (
 	"github.com/Koki-Taniguchi/hive/internal/lineinput"
 )
 
+// Terminals supporting synchronized output display the replacement as
+// one frame. Others ignore this private mode and still receive normal VT.
+const (
+	syncStart = "\033[?2026h"
+	syncEnd   = "\033[?2026l"
+)
+
 // The composer owns the transient rows below the transcript for one foreground
 // turn. Its input buffer belongs to the editor and outlives this view.
 type busyComposer struct {
@@ -162,8 +169,12 @@ func (b *busyComposer) poll(ready func() bool, resize bool, q *busyQueue) {
 	}
 	if redraw {
 		if len(b.lines) > 0 {
+			io.WriteString(b.out, syncStart)
 			b.form.Clear(b.out, b.width())
 			b.flush()
+			b.draw()
+			io.WriteString(b.out, syncEnd)
+			return
 		}
 		b.draw()
 	}

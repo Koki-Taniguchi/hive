@@ -70,7 +70,10 @@ func TestCodexLiveCommand(t *testing.T) {
 			t.Fatal(out)
 		}
 		a, _ := json.Marshal(out.Activity)
-		for _, value := range []string{"pwd", "directory", "hidden", "memory_read", "native-id", "error", "patch"} {
+		if out.Activity.Headings[1].Subject != "pwd" || out.Activity.Headings[3].Tool != "memory_read" {
+			t.Fatal(out.Activity.Headings)
+		}
+		for _, value := range []string{"directory", "hidden", "native-id", "error", "patch"} {
 			if strings.Contains(string(a), value) {
 				t.Fatal(string(a))
 			}

@@ -114,7 +114,7 @@ func TestCopyCells(t *testing.T) {
 	if got := selectedText(rows, 5, screenPoint{0, 0}, screenPoint{0, 0}); got != "" {
 		t.Fatal(got)
 	}
-	if got := wrappedOutputRows("12345678", 3); got != 3 {
+	if got, _ := layoutSelection(nil, "12345678", 3); got != 3 {
 		t.Fatal(got)
 	}
 }

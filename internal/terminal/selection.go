@@ -25,8 +25,9 @@ type selectionScreen struct {
 	width, height              func() int
 	raw                        func() (func(), error)
 	copyText                   func(string)
+	filter                     selectionFilter
 	history                    []string
-	partial, frame             string
+	partial, frame, carry      string
 	size, cols, rows, frameTop int
 	query, awaiting            bool
 	queryCursor                int
@@ -35,8 +36,13 @@ type selectionScreen struct {
 	first, live       int
 	anchor, end       screenPoint
 	dragging, overlay bool
+	painted           []paintedSelection
 	held              []selectionWrite
 	heldBytes         int
+}
+
+type paintedSelection struct {
+	index, lo, hi int
 }
 
 type selectionWriter struct {
@@ -97,15 +103,17 @@ func (w *selectionWriter) Write(p []byte) (int, error) {
 	text := string(p)
 	if strings.Contains(text, "\033[2J") {
 		s.history, s.partial, s.size, s.frameTop = nil, "", 0, 0
+		s.filter, s.carry = selectionFilter{}, ""
 	}
-	plain := plainSelection(text)
-	if plain != "" {
-		if plain == "\n" && s.frame != "" {
+	filtered := s.filter.clean(text, true)
+	if filtered != "" {
+		if filtered == "\n" && s.frame != "" {
 			// The plain editor commits the last visible input with CRLF.
-			s.partial += plainSelection(s.frame)
+			var f selectionFilter
+			s.partial += f.clean(s.frame, true)
 		}
 		s.frame = ""
-		s.record(plain)
+		s.record(filtered)
 	}
 	return w.emit(text)
 }
@@ -118,7 +126,13 @@ func (s *selectionScreen) record(text string) {
 			break
 		}
 		text = rest
-		s.frameTop = min(s.rows-1, s.frameTop+wrappedOutputRows(line, s.cols))
+		line = s.carry + line
+		rows, carry := 1, ""
+		if len(line) > s.cols || strings.ContainsAny(line, "\033\t") {
+			rows, carry = layoutSelection(nil, line, s.cols)
+		}
+		s.frameTop = min(s.rows-1, s.frameTop+rows)
+		s.carry = strings.Clone(carry)
 		if len(line) > maxSelectionBytes {
 			s.history, s.size = nil, 0
 			continue
@@ -135,13 +149,6 @@ func (s *selectionScreen) record(text string) {
 	if len(s.partial) > maxSelectionBytes {
 		s.partial = ""
 	}
-}
-
-func wrappedOutputRows(line string, cols int) int {
-	if len(line) < cols && !strings.ContainsRune(line, '\t') {
-		return 1
-	}
-	return len(wrapSelection(nil, line, cols))
 }
 
 // WriteFrame receives the editor's visible text separately from cursor moves.
@@ -164,7 +171,9 @@ func (w *selectionWriter) WriteFrame(output, visible string, cursor, frameRows i
 			s.query, s.awaiting, s.queryCursor = false, true, cursor
 		}
 	}
-	_, _ = w.emit(output)
+	if output != "" {
+		_, _ = w.emit(output)
+	}
 }
 
 func (s *selectionScreen) snapshot() {
@@ -176,8 +185,10 @@ func (s *selectionScreen) snapshot() {
 	}
 	s.live = len(s.view) - s.frameTop
 	s.first = s.live
-	for line := range strings.SplitSeq(plainSelection(s.frame), "\n") {
-		s.view = wrapSelection(s.view, line, s.cols)
+	var f selectionFilter
+	carry := s.carry
+	for line := range strings.SplitSeq(f.clean(s.frame, true), "\n") {
+		_, carry = layoutSelection(&s.view, carry+line, s.cols)
 	}
 }
 
@@ -186,6 +197,7 @@ func (s *selectionScreen) closeView() {
 		io.WriteString(s.out, "\033[0m\033[?1049l\033[?25h")
 	}
 	s.view = nil
+	s.painted = nil
 	s.dragging, s.overlay = false, false
 	for _, v := range s.held {
 		io.WriteString(v.w.dst, v.text)
@@ -261,25 +273,42 @@ func (s *selectionScreen) handle(k lineinput.Key) bool {
 
 func (s *selectionScreen) paint() {
 	var b strings.Builder
+	b.WriteString(syncStart)
 	if !s.overlay {
 		b.WriteString("\033[?1049h\033[?25l")
 		s.overlay = true
 	}
-	b.WriteString("\033[H\033[2J")
+	// The snapshot is immutable. During a drag only the highlighted
+	// portions of the affected rows need to be redrawn.
+	changed := false
 	for y := max(0, s.first); y < min(len(s.view), s.first+s.rows); y++ {
 		row := s.view[y]
-		fmt.Fprintf(&b, "\033[%d;1H", y-s.first+1)
 		lo, hi := 0, 0
 		if s.dragging {
 			lo, hi = selectionSpan(row, y, s.cols, s.anchor, s.end)
 		}
-		b.WriteString(row.text[:lo])
-		if hi > lo {
-			b.WriteString("\033[7m")
-			b.WriteString(row.text[lo:hi])
-			b.WriteString("\033[0m")
+		i := y - s.first
+		key := paintedSelection{y + 1, lo, hi}
+		if i < len(s.painted) && s.painted[i] == key {
+			continue
 		}
-		b.WriteString(row.text[hi:])
+		for len(s.painted) <= i {
+			s.painted = append(s.painted, paintedSelection{})
+		}
+		s.painted[i] = key
+		if !changed {
+			b.WriteString(ansiReset)
+			changed = true
+		}
+		fmt.Fprintf(&b, "\033[%d;1H", i+1)
+		row.paint(&b, lo, hi)
+		if lineinput.VisibleWidth(row.text) < s.cols {
+			b.WriteString("\033[K")
+		}
 	}
+	if !changed {
+		return
+	}
+	b.WriteString(syncEnd)
 	io.WriteString(s.out, b.String())
 }

@@ -223,6 +223,9 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 				if e.Item.State == activity.Failed && e.Output == "" {
 					e.Output = toolErrors[e.Item.Number]
 				}
+				if e.Subject != "" {
+					e.Input = e.Subject
+				}
 				if e.Input != "" {
 					toolInputs[e.Item.Number] = e.Input
 				} else {

@@ -98,6 +98,7 @@ func (e *Editor) EditWithInitial(ctx context.Context, prompt, initial string) (s
 		st = &editState{}
 	}
 	st.prompt, st.placeholder = prompt, e.Placeholder
+	st.frame = editFrame{}
 	st.ansi, st.chrome = e.ANSI, e.Chrome
 	st.width, st.histIdx = TerminalWidth(e.Width), len(e.history)
 	st.footer = e.footerText(st.width)
@@ -138,6 +139,7 @@ func (e *Editor) EditWithInitial(ctx context.Context, prompt, initial string) (s
 				fmt.Fprint(e.Out, "\033[2J\033[H")
 			}
 			st.cursorRow = 0
+			st.frame = editFrame{}
 			st.render(e.Out)
 		case editSubmit:
 			e.pending = st.savedDraft
@@ -513,6 +515,7 @@ type editState struct {
 	histSearch     bool
 	histQuery      []rune
 	cursorRow      int
+	frame          editFrame
 }
 
 func (s *editState) byteLen() int {
@@ -601,6 +604,7 @@ func (s *editState) clear(w io.Writer) {
 	}
 	b.WriteString("\033[J")
 	s.cursorRow = 0
+	s.frame = editFrame{}
 	if v, ok := w.(frameWriter); ok {
 		v.WriteFrame(b.String(), "", 0, 0)
 		return
@@ -685,13 +689,19 @@ func (s *editState) continuation() string {
 // render redraws the composer frame, multiline buffer, optional hints/footer,
 // and positions the terminal cursor accurately across wrapped lines.
 func (s *editState) render(w io.Writer) {
+	s.renderFrame(w, false)
+}
+
+func (s *editState) renderFrame(w io.Writer, cleared bool) {
 	var b strings.Builder
 	// Return to the first line of the previous render and clear below.
 	b.WriteByte('\r')
 	if s.cursorRow > 0 {
 		fmt.Fprintf(&b, "\033[%dA", s.cursorRow)
 	}
-	b.WriteString("\033[J")
+	if !cleared {
+		b.WriteString("\033[J")
+	}
 
 	start := b.Len()
 	if s.chrome {
@@ -768,12 +778,22 @@ func (s *editState) render(w io.Writer) {
 	if curCol > 0 {
 		fmt.Fprintf(&b, "\033[%dC", curCol)
 	}
+	output, visible := b.String(), b.String()[start:end]
+	if s.ansi && s.chrome {
+		next := editFrame{visible: visible, width: s.width, rows: endRow + 1, cursorRow: curRow, cursorCol: curCol}
+		output = next.patch(s.frame, output)
+		s.frame = next
+	} else {
+		s.frame = editFrame{}
+	}
 	s.cursorRow = curRow
 	if v, ok := w.(frameWriter); ok {
-		v.WriteFrame(b.String(), b.String()[start:end], curRow, endRow+1)
+		v.WriteFrame(output, visible, curRow, endRow+1)
 		return
 	}
-	fmt.Fprint(w, b.String())
+	if output != "" {
+		io.WriteString(w, output)
+	}
 }
 
 func truncateWidth(s string, maxWidth int) string {

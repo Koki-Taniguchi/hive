@@ -294,7 +294,11 @@ func (s *spinner) pause() {
 	}
 	s.mu.Lock()
 	s.paused = true
-	s.clearLocked()
+	// The composer owns the status row. Keep its height stable while
+	// inserting streamed text above it.
+	if _, inline := s.w.(*busyOutput); !inline {
+		s.clearLocked()
+	}
 	s.mu.Unlock()
 }
 
