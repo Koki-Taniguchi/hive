@@ -197,7 +197,7 @@ func (e endpoints) run(ctx context.Context, args []string, in *os.File, out, std
 				return fail(err)
 			}
 			sf = serveFlags{
-				IPC:           ipc.Settings{Profile: serverProfile()},
+				IPC:           ipc.Settings{Profile: serverProfile(), Build: serverBuild()},
 				RemoteListen:  *listen,
 				WebhookListen: *webhookAddr,
 			}
@@ -513,7 +513,7 @@ func (e endpoints) run(ctx context.Context, args []string, in *os.File, out, std
 			return e.connect(dir)
 		}
 		if os.Getenv("HIVE_NO_SERVER") != "1" {
-			b := bootstrap{dir: dir, locks: db, connect: ipc.Connect, start: background}
+			b := bootstrap{dir: dir, locks: db, connect: ipc.Connect, start: background, build: serverBuild()}
 			if persistent {
 				peer, err := b.open(ctx)
 				if !errors.Is(err, errNoSocket) {
@@ -540,7 +540,7 @@ func (e endpoints) run(ctx context.Context, args []string, in *os.File, out, std
 
 func localService(db *journal.DB, dir, exe string) *usecase.Service {
 	registry := provider.New(stdio.Process{PrivateDir: dir}, os.Environ())
-	registry.Tools = mcpdir.Binder{Home: dir, Executable: exe}
+	registry.Tools = mcpdir.Binder{Home: dir, Executable: exe, Resolve: resolveExecutable}
 	return &usecase.Service{
 		ModelCache:    modelcache.Cache{Dir: filepath.Join(dir, "models")},
 		Installed:     func(name string) bool { _, e := exec.LookPath(name); return e == nil },

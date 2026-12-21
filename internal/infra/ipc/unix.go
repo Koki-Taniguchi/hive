@@ -24,6 +24,7 @@ const (
 type Settings struct {
 	Idle    time.Duration
 	Profile string
+	Build   string
 }
 
 type Server struct {

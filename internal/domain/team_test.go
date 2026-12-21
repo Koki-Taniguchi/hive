@@ -148,4 +148,52 @@ func TestClassifyRoleAndDelegationRoster(t *testing.T) {
 	if !strings.Contains(guide, "[current]") || !strings.Contains(guide, "delegate_task") {
 		t.Fatalf("unexpected guide:\n%s", guide)
 	}
+
+	// Explicit model/role requests and ongoing thread continuations.
+	roles := DefaultTeam()
+	for _, tc := range []struct {
+		prompt     string
+		prevRole   string
+		continuing bool
+		want       string
+	}{
+		{"Astraに任せて", "fast", true, "orchestrator"},
+		{"オーケストレーターにお願い", "", false, "orchestrator"},
+		{"Neonで書いて", "orchestrator", true, "coding"},
+		{"Opusに任せて", "", false, "coding"},
+		{"Haikuでいいよ", "orchestrator", true, "fast"},
+		{"Codexに任せて", "fast", true, "orchestrator"},
+		{"Claudeに任せて", "fast", true, "coding"},
+		{"Agyに任せて", "fast", true, "coding"},
+		{"Piに任せて", "fast", true, "search"},
+		{"catastropheについて", "", false, "fast"},
+		{"すすめて", "orchestrator", true, "orchestrator"},
+		{"すすめて", "fast", true, "orchestrator"},
+		{"すすめて", "", true, "orchestrator"},
+		{"すすめて", "", false, "orchestrator"},
+		{"1", "fast", true, "orchestrator"},
+		{"2でお願い", "fast", true, "orchestrator"},
+		{"ありがとう", "fast", true, "fast"},
+		{"これはとても長い振り返りの会話で、特に新しいアクション語は含まないが四十文字を超える通常のフォローアップメッセージです", "fast", true, "orchestrator"},
+		{"テストも通して", "coding", true, "coding"},
+		{"", "", false, "fast"},
+	} {
+		got, reason := ClassifyRoleInContext(roles, tc.prompt, false, tc.prevRole, tc.continuing)
+		if got != tc.want || reason == "" {
+			t.Errorf("ClassifyRoleInContext(%q, prev=%q, cont=%v) = (%q, %q), want %q", tc.prompt, tc.prevRole, tc.continuing, got, reason, tc.want)
+		}
+	}
+	// Custom roles without matching primary model/provider fall back cleanly.
+	minimal := []RoleSpec{{ID: "compactor", Primary: MemberSpec{Provider: "codex", Model: "gpt-6.3-astra"}}}
+	if got, _ := ClassifyRoleInContext(minimal, "Astraに任せて", false, "", false); got != "orchestrator" {
+		t.Fatalf("fallback model role = %q, want orchestrator", got)
+	}
+	if got, _ := ClassifyRoleInContext(minimal, "Codexに任せて", false, "", false); got != "orchestrator" {
+		t.Fatalf("fallback provider role = %q, want orchestrator", got)
+	}
+	// Long non-delegation prompt mentioning a model name inside another word does not hijack routing.
+	longPrompt := "これは長い相談でcatastropheについて話しているが、全体的な構成と今後の進め方と運用方針を落ち着いて検討したいと思っています"
+	if got, _ := ClassifyRoleInContext(roles, longPrompt, false, "", false); got != "orchestrator" {
+		t.Fatalf("long prompt = %q, want orchestrator", got)
+	}
 }

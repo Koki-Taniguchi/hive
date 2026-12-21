@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"time"
 
 	"github.com/Koki-Taniguchi/hive/internal/host"
@@ -27,7 +29,7 @@ func parseServer(args []string) (ipc.Settings, host.Op, error) {
 }
 
 func parseServeFlags(args []string) (serveFlags, error) {
-	sf := serveFlags{IPC: ipc.Settings{Profile: serverProfile()}}
+	sf := serveFlags{IPC: ipc.Settings{Profile: serverProfile(), Build: serverBuild()}}
 	const usage = "usage: hive serve [--idle-timeout 30m] [--webhook-listen 127.0.0.1:8787] [--remote-listen 127.0.0.1:8788] | status | stop"
 	switch {
 	case len(args) == 0:
@@ -80,6 +82,40 @@ func serverProfile() string {
 	return hex.EncodeToString(sum.Sum(nil))
 }
 
+// serverBuild fingerprints the running hive binary so clients can detect and
+// transparently recycle an idle daemon after an upgrade (e.g. brew upgrade)
+// whose cached executable path or code version is stale.
+func serverBuild() string {
+	sum := sha256.New()
+	fmt.Fprintf(sum, "version=%s\x00", hiveVersion)
+	if exe, err := os.Executable(); err == nil {
+		if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+			exe = resolved
+		}
+		fmt.Fprintf(sum, "exe=%s\x00", exe)
+		if info, err := os.Stat(exe); err == nil {
+			fmt.Fprintf(sum, "size=%d\x00mtime=%d\x00", info.Size(), info.ModTime().UnixNano())
+		}
+	}
+	return hex.EncodeToString(sum.Sum(nil))
+}
+
+// resolveExecutable ensures MCP child commands never receive a deleted binary
+// path (e.g. after Homebrew replaces the Cellar directory while a turn runs).
+func resolveExecutable(current string) string {
+	if current != "" {
+		if info, err := os.Stat(current); err == nil && !info.IsDir() {
+			return current
+		}
+	}
+	if path, err := exec.LookPath("hive"); err == nil {
+		if abs, err := filepath.Abs(path); err == nil {
+			return abs
+		}
+	}
+	return current
+}
+
 func serverCommand(ctx context.Context, server host.Executor, op host.Op) (*host.ServerInfo, error) {
 	probe, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
@@ -93,15 +129,20 @@ func serverCommand(ctx context.Context, server host.Executor, op host.Op) (*host
 	return r.Server, nil
 }
 
-func sameProfile(ctx context.Context, server host.Executor) error {
+func inspectProfile(ctx context.Context, server host.Executor) (*host.ServerInfo, error) {
 	v, err := serverCommand(ctx, server, host.ServerStatus)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if v.Profile != serverProfile() {
-		return errors.New("サーバーと CLI の設定先が異なります。HIVE_HOME を分けるか、作業終了後に hive serve stop で停止してください")
+		return nil, errors.New("サーバーと CLI の設定先が異なります。HIVE_HOME を分けるか、作業終了後に hive serve stop で停止してください")
 	}
-	return nil
+	return v, nil
+}
+
+func sameProfile(ctx context.Context, server host.Executor) error {
+	_, err := inspectProfile(ctx, server)
+	return err
 }
 
 func controlServer(ctx context.Context, server host.Executor, op host.Op, out io.Writer) error {
@@ -123,6 +164,8 @@ func controlServer(ctx context.Context, server host.Executor, op host.Op, out io
 	}
 	if v.Profile != serverProfile() {
 		fmt.Fprintln(out, "この端末とは CLI の設定先が異なります")
+	} else if v.Build != "" && v.Build != serverBuild() {
+		fmt.Fprintln(out, "サーバーのバイナリがこの CLI と異なります（hive serve stop で再起動できます）")
 	}
 	return nil
 }

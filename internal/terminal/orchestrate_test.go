@@ -425,3 +425,31 @@ func TestDefaultOrchRemainsOnWithSettingsDefaultAndInitialPrompt(t *testing.T) {
 		t.Fatalf("expected explicit --provider to disable default orch, got:\n%s", withoutSGR(out.String()))
 	}
 }
+
+func TestOrchestratedContinuationStaysOnRoleAndHonorsExplicitModelRequest(t *testing.T) {
+	var out, errOut bytes.Buffer
+	c := Client{Out: &out, Err: &errOut}
+	orch := newOrchestratorState(domain.DefaultTeam(), true)
+	d := dialogue{dir: "/repo"}
+
+	// Turn 1: long orchestration prompt -> orchestrator (codex/gpt-6.3-astra).
+	role, _, _ := c.routeOrchestrated(context.Background(), &d, &orch, "brew install できるようにして欲しい。Koki-Taniguchi配下にはhomebrew-tap repoある")
+	if role.ID != "orchestrator" || d.provider != "codex" || d.model != "gpt-6.3-astra" {
+		t.Fatalf("turn 1 = (%s, %s/%s)", role.ID, d.provider, d.model)
+	}
+	// Mark thread active.
+	d.id = "thread-1"
+
+	// Turn 2: short continuation "すすめて" must NOT downgrade to fast (haiku).
+	role, _, _ = c.routeOrchestrated(context.Background(), &d, &orch, "すすめて")
+	if role.ID != "orchestrator" || d.provider != "codex" || d.model != "gpt-6.3-astra" {
+		t.Fatalf("turn 2 continuation downgraded to (%s, %s/%s)", role.ID, d.provider, d.model)
+	}
+
+	// Even if previous role was fast, "Astraに任せて" immediately switches to orchestrator.
+	orch.lastRole = "fast"
+	role, _, _ = c.routeOrchestrated(context.Background(), &d, &orch, "Astraに任せて")
+	if role.ID != "orchestrator" || d.provider != "codex" || d.model != "gpt-6.3-astra" {
+		t.Fatalf("explicit Astra request routed to (%s, %s/%s)", role.ID, d.provider, d.model)
+	}
+}

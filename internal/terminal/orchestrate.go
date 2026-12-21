@@ -89,7 +89,7 @@ func (c Client) routeOrchestrated(ctx context.Context, d *dialogue, orch *orches
 	if !orch.enabled || len(orch.roles) == 0 {
 		return domain.RoleSpec{}, "", ""
 	}
-	roleID, reason := domain.ClassifyRole(prompt, d.access.plan)
+	roleID, reason := domain.ClassifyRoleInContext(orch.roles, prompt, d.access.plan, orch.lastRole, d.id != "")
 	role, ok := domain.RoleByID(orch.roles, roleID)
 	if !ok {
 		role = orch.roles[0]

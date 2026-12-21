@@ -16,13 +16,20 @@ import (
 	"github.com/Koki-Taniguchi/hive/internal/infra/private"
 )
 
-type Binder struct{ Home, Executable string }
+type Binder struct {
+	Home, Executable string
+	Resolve          func(string) string
+}
 
 func (b Binder) Bind(ctx context.Context, r agent.Request, binary string, env []string) (*agent.ToolSet, func(), error) {
 	if err := ctx.Err(); err != nil {
 		return nil, nil, err
 	}
-	if !filepath.IsAbs(b.Home) || !filepath.IsAbs(b.Executable) || r.Key == "" || r.Grant.Run != r.Key || r.Grant.Secret == "" {
+	exe := b.Executable
+	if b.Resolve != nil {
+		exe = b.Resolve(exe)
+	}
+	if !filepath.IsAbs(b.Home) || !filepath.IsAbs(exe) || r.Key == "" || r.Grant.Run != r.Key || r.Grant.Secret == "" {
 		return nil, nil, errors.New("invalid tool binding")
 	}
 	dir, err := os.MkdirTemp(b.Home, "mcp-run-")
@@ -35,7 +42,7 @@ func (b Binder) Bind(ctx context.Context, r agent.Request, binary string, env []
 		return nil, nil, err
 	}
 	release := func() { _ = private.ReleaseRun(dir, lease) }
-	server := agent.ToolCommand{Command: b.Executable, Args: []string{"mcp", "serve", "--session", dir}}
+	server := agent.ToolCommand{Command: exe, Args: []string{"mcp", "serve", "--session", dir}}
 	set := &agent.ToolSet{Servers: map[string]agent.ToolCommand{"hive": server}}
 	if r.Upstreams != nil && len(r.Upstreams.Servers) > 0 {
 		stop, err := startStreams(ctx, dir, r.Upstreams.Servers)
@@ -46,7 +53,7 @@ func (b Binder) Bind(ctx context.Context, r agent.Request, binary string, env []
 		clean := release
 		release = func() { stop(); clean() }
 		for name := range r.Upstreams.Servers {
-			set.Servers[name] = agent.ToolCommand{Command: b.Executable, Args: []string{"mcp", "proxy", "--session", dir, "--server", name}}
+			set.Servers[name] = agent.ToolCommand{Command: exe, Args: []string{"mcp", "proxy", "--session", dir, "--server", name}}
 		}
 	}
 	data, _ := json.Marshal(r.Grant)

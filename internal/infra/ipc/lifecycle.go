@@ -50,7 +50,7 @@ func (l *lifecycle) leave() {
 func (l *lifecycle) info() host.ServerInfo {
 	state := host.ServerInfo{
 		PID: os.Getpid(), IdleSeconds: int64(l.cfg.Idle / time.Second),
-		Profile: l.cfg.Profile, Calls: l.calls,
+		Profile: l.cfg.Profile, Build: l.cfg.Build, Calls: l.calls,
 	}
 	if l.activity != nil {
 		state.Running, state.Workers = l.activity()

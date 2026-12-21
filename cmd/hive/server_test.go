@@ -75,6 +75,33 @@ func TestServerOptionsAndConfiguration(t *testing.T) {
 			t.Fatal(out.String())
 		}
 	}
+
+	// Build mismatch warning and executable fallback resolution.
+	if b := serverBuild(); len(b) != 64 {
+		t.Fatalf("serverBuild = %q", b)
+	}
+	stalePeer := adminHost(func(context.Context, host.Request) (host.Response, error) {
+		return host.Response{Server: &host.ServerInfo{PID: 99, Profile: serverProfile(), Build: "old-build"}}, nil
+	})
+	out.Reset()
+	if err = controlServer(t.Context(), stalePeer, host.ServerStatus, &out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "バイナリ") {
+		t.Fatalf("expected binary mismatch notice, got %q", out.String())
+	}
+	binDir := t.TempDir()
+	fakeHive := binDir + "/hive"
+	if err := os.WriteFile(fakeHive, []byte("#!/bin/sh\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if got := resolveExecutable(fakeHive); got != fakeHive {
+		t.Fatalf("existing executable = %q, want %q", got, fakeHive)
+	}
+	t.Setenv("PATH", binDir)
+	if got := resolveExecutable(binDir + "/deleted-hive"); got != fakeHive {
+		t.Fatalf("fallback executable = %q, want %q", got, fakeHive)
+	}
 }
 
 func TestServerCommandFailsClosed(t *testing.T) {

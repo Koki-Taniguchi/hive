@@ -205,10 +205,21 @@ func (s Settings) Team(project string) []RoleSpec {
 // ClassifyRole selects the most suitable specialist role from the user prompt
 // and planning flag so lightweight searches do not burn frontier coding quotas.
 func ClassifyRole(prompt string, plan bool) (roleID, reason string) {
+	return ClassifyRoleInContext(DefaultTeam(), prompt, plan, "", false)
+}
+
+// ClassifyRoleInContext selects the most suitable specialist role taking into
+// account explicit model/role requests and whether the prompt continues an
+// active thread.
+func ClassifyRoleInContext(roles []RoleSpec, prompt string, plan bool, prevRole string, continuing bool) (roleID, reason string) {
 	if plan {
 		return "orchestrator", "plan mode"
 	}
-	lower := strings.ToLower(prompt)
+	trimmed := strings.TrimSpace(prompt)
+	lower := strings.ToLower(trimmed)
+	if id, reason, ok := matchRequestedRole(roles, trimmed, lower); ok {
+		return id, reason
+	}
 	reviewHints := []string{"review", "レビュー", "監査", "audit", "バグ", "不具合", "見落とし", "セキュリティ", "チェックして", "検証して", "prを確認"}
 	for _, kw := range reviewHints {
 		if strings.Contains(lower, kw) {
@@ -221,22 +232,180 @@ func ClassifyRole(prompt string, plan bool) (roleID, reason string) {
 			return "writer", "writing & docs"
 		}
 	}
-	codingHints := []string{"実装", "修正", "リファクタ", "refactor", "テストを書", "テスト追加", "コード", "追加して", "作って", "直して", "fix ", "implement", "build ", "feature", "バグ修正", "関数", "ファイル変更"}
+	codingHints := []string{"実装", "修正", "リファクタ", "refactor", "テストを書", "テスト追加", "コード", "追加して", "作って", "直して", "fix ", "implement", "build ", "feature", "バグ修正", "関数", "ファイル変更", "コミット", "commit", "プッシュ", "リリース", "release", "デプロイ", "deploy"}
 	for _, kw := range codingHints {
 		if strings.Contains(lower, kw) {
 			return "coding", "coding"
 		}
 	}
-	searchHints := []string{"ニュース", "検索", "調べて", "調査", "最新", "search", "web", "ドキュメント", "公式", "天気", "相場", "価格", "比較して", "とは", "教えて"}
+	searchHints := []string{"ニュース", "検索", "調べて", "調査", "最新", "search", "web", "公式", "天気", "相場", "価格", "比較して", "とは", "教えて"}
 	for _, kw := range searchHints {
 		if strings.Contains(lower, kw) {
 			return "search", "research & web"
 		}
 	}
-	if len([]rune(strings.TrimSpace(prompt))) <= 40 {
+	if continuing {
+		if prevRole != "" && prevRole != "fast" {
+			return prevRole, "continuing " + prevRole
+		}
+		if prevRole == "" || isActionContinuation(trimmed, lower) {
+			return "orchestrator", "continuing task"
+		}
+		if len([]rune(trimmed)) <= 40 {
+			return "fast", "quick task"
+		}
+		return "orchestrator", "orchestration"
+	}
+	if isActionContinuation(trimmed, lower) {
+		return "orchestrator", "orchestration"
+	}
+	if len([]rune(trimmed)) <= 40 {
 		return "fast", "quick task"
 	}
 	return "orchestrator", "orchestration"
+}
+
+func containsWord(lower, token string) bool {
+	for start := 0; start < len(lower); {
+		idx := strings.Index(lower[start:], token)
+		if idx < 0 {
+			return false
+		}
+		pos := start + idx
+		end := pos + len(token)
+		leftOK := pos == 0 || !isASCIIWord(lower[pos-1])
+		rightOK := end == len(lower) || !isASCIIWord(lower[end])
+		if leftOK && rightOK {
+			return true
+		}
+		start = pos + len(token)
+	}
+	return false
+}
+
+func isASCIIWord(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '_'
+}
+
+func hasDelegationCue(lower string) bool {
+	cues := []string{
+		"任せて", "まかせて", "お願い", "おねがい", "でやって", "で進めて", "ですすめて",
+		"で書いて", "使って", "にして", "に切替", "に切り替", "に頼", "に振",
+		"delegate", "hand off", "handoff", "switch to", "use ", "ask ", "let ",
+	}
+	for _, c := range cues {
+		if strings.Contains(lower, c) {
+			return true
+		}
+	}
+	return false
+}
+
+func findRoleByModel(roles []RoleSpec, needle, fallbackRole string) string {
+	for _, r := range roles {
+		if r.ID == "compactor" {
+			continue
+		}
+		if strings.Contains(strings.ToLower(r.Primary.Model), needle) {
+			return r.ID
+		}
+	}
+	return fallbackRole
+}
+
+func findRoleByProvider(roles []RoleSpec, provider, fallbackRole string) string {
+	for _, r := range roles {
+		if r.ID == "compactor" || r.ID == "fast" {
+			continue
+		}
+		if policy.CanonicalProvider(r.Primary.Provider) == provider {
+			return r.ID
+		}
+	}
+	return fallbackRole
+}
+
+func matchRequestedRole(roles []RoleSpec, trimmed, lower string) (string, string, bool) {
+	shortOrCue := hasDelegationCue(lower) || len([]rune(trimmed)) <= 40
+	if !shortOrCue {
+		return "", "", false
+	}
+	modelAliases := []struct {
+		token    string
+		needle   string
+		fallback string
+	}{
+		{"オーケストレーター", "astra", "orchestrator"},
+		{"orchestrator", "astra", "orchestrator"},
+		{"gpt-6.3-astra", "astra", "orchestrator"},
+		{"astra", "astra", "orchestrator"},
+		{"gemini-4-neon", "neon", "coding"},
+		{"neon", "neon", "coding"},
+		{"opus", "opus", "coding"},
+		{"gemini-4-hydrogen", "hydrogen", "writer"},
+		{"hydrogen", "hydrogen", "writer"},
+		{"haiku", "haiku", "fast"},
+		{"gpt-6.0-luna", "luna", "search"},
+		{"luna", "luna", "search"},
+	}
+	for _, alias := range modelAliases {
+		if containsWord(lower, alias.token) {
+			return findRoleByModel(roles, alias.needle, alias.fallback), "requested " + alias.token, true
+		}
+	}
+	if !hasDelegationCue(lower) {
+		return "", "", false
+	}
+	providerAliases := []struct {
+		token    string
+		provider string
+		fallback string
+	}{
+		{"codex", "codex", "orchestrator"},
+		{"claude", "claude", "coding"},
+		{"agy", "agy", "coding"},
+		{"antigravity", "agy", "coding"},
+		{"pi", "pi", "search"},
+	}
+	for _, alias := range providerAliases {
+		if containsWord(lower, alias.token) {
+			return findRoleByProvider(roles, alias.provider, alias.fallback), "requested " + alias.token, true
+		}
+	}
+	return "", "", false
+}
+
+func isActionContinuation(trimmed, lower string) bool {
+	if trimmed == "" {
+		return false
+	}
+	// Single-digit / single-letter option selections (e.g. "1", "2", "3", "a", "b", "1で", "2番").
+	exact := []string{
+		"1", "2", "3", "4", "5", "a", "b", "c", "y", "yes", "ok", "okay", "go",
+		"lgtm", "proceed", "continue", "do it", "go ahead", "ship it", "sounds good",
+		"はい", "うん", "よし", "了解", "りょうかい", "いいよ", "それで", "そのまま", "両方", "全部",
+	}
+	if slices.Contains(exact, lower) {
+		return true
+	}
+	prefixes := []string{"1で", "2で", "3で", "1番", "2番", "3番", "aで", "bで", "cで"}
+	for _, p := range prefixes {
+		if strings.HasPrefix(lower, p) {
+			return true
+		}
+	}
+	verbs := []string{
+		"すすめて", "進めて", "続けて", "つづけて", "やって", "お願い", "おねがい",
+		"任せて", "まかせて", "お任せ", "おまかせ", "実行して", "試して", "ためして",
+		"確認して", "直して", "消して", "反映して", "適用して", "更新して",
+		"proceed", "continue", "go ahead", "run it", "apply", "push",
+	}
+	for _, v := range verbs {
+		if strings.Contains(lower, v) {
+			return true
+		}
+	}
+	return false
 }
 
 // RoleByID looks up a role from a resolved roster.

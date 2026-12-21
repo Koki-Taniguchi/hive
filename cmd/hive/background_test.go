@@ -174,6 +174,98 @@ func TestStartupFailureNeverFallsBack(t *testing.T) {
 	}
 }
 
+func TestBootstrapRecyclesIdleStaleBuildAndKeepsBusyDaemon(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	db, dir := bootstrapDB(t)
+
+	// Simulate an existing idle daemon with an outdated build hash holding @server.
+	oldUnlock, ok, err := db.TryThreadLock(ctx, "@server")
+	if err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	var stopped, started atomic.Int32
+	currentBuild := "new-build-hash"
+	var newUnlock func()
+	oldPeer := adminHost(func(_ context.Context, q host.Request) (host.Response, error) {
+		switch q.Op {
+		case host.ServerStatus:
+			return host.Response{Server: &host.ServerInfo{PID: 10, Profile: serverProfile(), Build: "old-build-hash"}}, nil
+		case host.Shutdown:
+			stopped.Add(1)
+			go func() {
+				time.Sleep(10 * time.Millisecond)
+				oldUnlock()
+			}()
+			return host.Response{Server: &host.ServerInfo{PID: 10}}, nil
+		}
+		return host.Response{}, errors.New("unexpected")
+	})
+	newPeer := adminHost(func(_ context.Context, q host.Request) (host.Response, error) {
+		if q.Op == host.ServerStatus {
+			return host.Response{Server: &host.ServerInfo{PID: 20, Profile: serverProfile(), Build: currentBuild}}, nil
+		}
+		return host.Response{}, nil
+	})
+	b := bootstrap{
+		dir:   dir,
+		locks: db,
+		build: currentBuild,
+		connect: func(string) (host.Executor, error) {
+			if started.Load() > 0 {
+				return newPeer, nil
+			}
+			return oldPeer, nil
+		},
+		start: func(string) (<-chan error, error) {
+			started.Add(1)
+			u, ok, err := db.TryThreadLock(ctx, "@server")
+			if err != nil || !ok {
+				return nil, errors.New("could not acquire @server")
+			}
+			newUnlock = u
+			return make(chan error), nil
+		},
+	}
+	peer, err := b.ready(ctx)
+	if err != nil || stopped.Load() != 1 || started.Load() != 1 {
+		t.Fatalf("recycle failed: err=%v stopped=%d started=%d", err, stopped.Load(), started.Load())
+	}
+	if newUnlock != nil {
+		newUnlock()
+	}
+	if info, err := serverCommand(ctx, peer, host.ServerStatus); err != nil || info.PID != 20 {
+		t.Fatalf("expected new daemon PID 20, got (%+v, %v)", info, err)
+	}
+
+	// If the stale daemon is busy (Shutdown rejected), reuse it safely without killing active work.
+	busyUnlock, ok, err := db.TryThreadLock(ctx, "@server")
+	if err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	defer busyUnlock()
+	busyStarts := 0
+	busyPeer := adminHost(func(_ context.Context, q host.Request) (host.Response, error) {
+		switch q.Op {
+		case host.ServerStatus:
+			return host.Response{Server: &host.ServerInfo{PID: 30, Profile: serverProfile(), Build: "old-build-hash", Running: 1}}, nil
+		case host.Shutdown:
+			return host.Response{}, errors.New("busy")
+		}
+		return host.Response{}, nil
+	})
+	bBusy := bootstrap{
+		dir:     dir,
+		locks:   db,
+		build:   currentBuild,
+		connect: func(string) (host.Executor, error) { return busyPeer, nil },
+		start:   func(string) (<-chan error, error) { busyStarts++; return make(chan error), nil },
+	}
+	if peer, err := bBusy.ready(ctx); err != nil || busyStarts != 0 || peer == nil {
+		t.Fatalf("busy stale daemon should be reused safely: err=%v starts=%d", err, busyStarts)
+	}
+}
+
 func TestInvalidEndpointNeverStartsDetachedChild(t *testing.T) {
 	db, dir := bootstrapDB(t)
 	calls := 0

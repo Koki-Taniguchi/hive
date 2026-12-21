@@ -56,6 +56,7 @@ type bootstrap struct {
 	locks   tx.Locker
 	connect func(string) (host.Executor, error)
 	start   func(string) (<-chan error, error)
+	build   string
 }
 
 const startupRetry = 25 * time.Millisecond
@@ -104,13 +105,25 @@ func (b bootstrap) acquire(ctx context.Context) (host.Executor, error) {
 			return nil, err
 		}
 	}
+	restarted := false
 	for {
 		server, err := b.connect(b.dir)
 		if err == nil && server != nil {
-			err = sameProfile(ctx, server)
-			if err == nil {
+			info, checkErr := inspectProfile(ctx, server)
+			if checkErr == nil {
+				if b.build != "" && info.Build != b.build && !restarted {
+					restarted = true
+					if _, stopErr := serverCommand(ctx, server, host.Shutdown); stopErr == nil {
+						exited, err = b.waitAndStart(ctx)
+						if err != nil {
+							return nil, err
+						}
+						continue
+					}
+				}
 				return server, nil
 			}
+			err = checkErr
 		}
 		if fatalEndpointError(err) {
 			return nil, err
@@ -123,6 +136,24 @@ func (b bootstrap) acquire(ctx context.Context) (host.Executor, error) {
 				return nil, errNoSocket
 			}
 			return nil, fmt.Errorf("サーバーを起動できませんでした (%v)。hive serve で詳細を確認できます。直接実行は HIVE_NO_SERVER=1 hive を使ってください", cause)
+		case <-time.After(startupRetry):
+		}
+	}
+}
+
+func (b bootstrap) waitAndStart(ctx context.Context) (<-chan error, error) {
+	for {
+		release, ok, err := b.locks.TryThreadLock(ctx, "@server")
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			release()
+			return b.start(b.dir)
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
 		case <-time.After(startupRetry):
 		}
 	}

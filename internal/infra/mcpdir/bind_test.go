@@ -91,6 +91,18 @@ func TestInvalidConfiguration(t *testing.T) {
 	if _, _, err := b.Bind(t.Context(), r, "pi", nil); err == nil {
 		t.Fatal("invalid home")
 	}
+
+	// Custom resolver overrides stale executable paths cleanly.
+	b2, r2 := binding(t)
+	b2.Resolve = func(string) string { return "/opt/homebrew/bin/hive" }
+	set2, close2, err := b2.Bind(t.Context(), r2, "codex", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer close2()
+	if set2.Servers["hive"].Command != "/opt/homebrew/bin/hive" {
+		t.Fatalf("resolved command = %q", set2.Servers["hive"].Command)
+	}
 }
 
 func TestRejectUntrustedGrantFiles(t *testing.T) {
