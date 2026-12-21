@@ -41,6 +41,10 @@ const commands = `/resume [id|title]   Resume a conversation (--all for other pr
 /rename <title>      Rename current conversation
 /exit                Quit hive
 /help all            Show all commands
+
+While running, Enter queues a message and ↑ recalls the last one.
+Enter requeues an edit. Esc discards it. Ctrl+C stops and sends the queue.
+Drag to copy in supported terminals (HIVE_COPY_ON_SELECT=0 disables it).
 `
 
 const moreCommands = `/new [provider]    New conversation       /threads [state]  List threads
@@ -69,6 +73,7 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 	if c.Err != nil {
 		c.Err = &lockedWriter{w: c.Err}
 	}
+	selection := c.trackSelection()
 	if c.OnREPL != nil {
 		c.OnREPL(true)
 		defer c.OnREPL(false)
@@ -212,17 +217,60 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 		if st.on {
 			ed.Echo = st.userTurn
 		}
+		if selection != nil {
+			ed.Raw = selection.enable
+			ed.OnEvent = selection.handle
+		}
 		for _, p := range resumedPrompts {
 			ed.AddHistory(p)
 		}
 	}
+	var admitted atomic.Value
+	beginTurn := func() (Client, host.Events, func() []string) {
+		admitted.Store("")
+		turn := c.withComposer(ed)
+		base := events
+		base.Started = func(thread, key string) {
+			admitted.Store(thread)
+			events.Started(thread, key)
+		}
+		ev, stop := turn.startBusyQueue(ctx, in, base, turn.announceQueued)
+		return turn, ev, stop
+	}
+	finishTurn := func(op host.Op, stop func() []string, err error) bool {
+		if stop == nil {
+			return false
+		}
+		queued = append(queued, stop()...)
+		if errors.Is(err, errTurnInterrupted) {
+			if thread := admitted.Load().(string); op == host.Send && thread != "" {
+				d.admitted(thread)
+			}
+			info.activeRun, info.canSteer = "", false
+			if len(queued) > 0 {
+				fmt.Fprintln(c.Err, st.cyan(fmt.Sprintf("↻ Stopped current turn — sending %d queued message(s)...", len(queued))))
+			} else {
+				fmt.Fprintln(c.Err, st.dim("Stopped."))
+			}
+			return true
+		}
+		if len(queued) > 0 {
+			if err != nil {
+				nextInitial = strings.Join(queued, "\n")
+				queued = nil
+			} else {
+				fmt.Fprintln(c.Err, st.cyan(fmt.Sprintf("↳ Sending %d queued message(s)...", len(queued))))
+			}
+		}
+		return false
+	}
 	if initial.prompt != "" {
 		pg.recordUserPrompt(initial.prompt)
-		turnEvents, stopQueue := c.startBusyQueue(ctx, in, events, c.announceQueued)
+		turn, turnEvents, stopQueue := beginTurn()
 		var v host.Response
 		var err error
 		if orch.enabled {
-			routedRole, orchTargets, orchGuide := c.routeOrchestrated(ctx, &d, &orch, initial.prompt)
+			routedRole, orchTargets, orchGuide := turn.routeOrchestrated(ctx, &d, &orch, initial.prompt)
 			q := initial.request()
 			if orchTargets != "" && q.Op == host.Send {
 				q.Submit.Delegate = true
@@ -231,24 +279,15 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 				q.Submit.TeamGuide = orchGuide
 			}
 			if routedRole.ID != "" && q.Op == host.Send {
-				v, err = c.sendWithFallback(ctx, &d, &orch, routedRole, q, submissionOptions{key: newID(), budget: initial.budget, mcp: initial.mcp, configured: c.Settings != nil}, &turnEvents)
+				v, err = turn.sendWithFallback(ctx, &d, &orch, routedRole, q, submissionOptions{key: newID(), budget: initial.budget, mcp: initial.mcp, configured: c.Settings != nil}, &turnEvents)
 			} else {
-				v, err = c.call(ctx, q, false, &turnEvents)
+				v, err = turn.call(ctx, q, false, &turnEvents)
 			}
 		} else {
-			v, err = c.call(ctx, initial.request(), false, &turnEvents)
+			v, err = turn.call(ctx, initial.request(), false, &turnEvents)
 		}
-		queued = append(queued, stopQueue()...)
-		if errors.Is(err, errTurnInterrupted) {
-			info.activeRun = ""
-			if len(queued) > 0 {
-				fmt.Fprintln(c.Err, st.cyan(fmt.Sprintf("↻ Stopped current turn — sending %d queued message(s)...", len(queued))))
-			} else {
-				fmt.Fprintln(c.Err, st.dim("Stopped."))
-			}
-		} else if err != nil {
-			return err
-		} else {
+		interrupted := finishTurn(host.Send, stopQueue, err)
+		if err == nil {
 			d.applied(host.Send, v)
 			if v.Outcome != nil {
 				info.observeTurn(v.Outcome.Turn)
@@ -257,9 +296,11 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 			if ed != nil {
 				ed.AddHistory(initial.prompt)
 			}
-			if len(queued) > 0 {
-				fmt.Fprintln(c.Err, st.cyan(fmt.Sprintf("↳ Sending %d queued message(s)...", len(queued))))
+		} else if !interrupted {
+			if turn.composer() == nil || ctx.Err() != nil {
+				return err
 			}
+			fmt.Fprintln(c.Err, st.errorLine(err.Error()))
 		}
 	}
 	for ctx.Err() == nil {
@@ -664,33 +705,19 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 				q.Submit.TeamGuide = orchGuide
 			}
 			if routed && q.Op == host.Send {
-				turnEvents, stopQueue := c.startBusyQueue(ctx, in, events, c.announceQueued)
-				r, err := c.sendWithFallback(ctx, &d, &orch, routedRole, q, submissionOptions{key: newID(), directFork: cmd == "/fork", budget: initial.budget, mcp: initial.mcp, configured: c.Settings != nil}, &turnEvents)
-				queued = append(queued, stopQueue()...)
-				if errors.Is(err, errTurnInterrupted) {
-					info.activeRun = ""
-					if len(queued) > 0 {
-						fmt.Fprintln(c.Err, st.cyan(fmt.Sprintf("↻ Stopped current turn — sending %d queued message(s)...", len(queued))))
-					} else {
-						fmt.Fprintln(c.Err, st.dim("Stopped."))
-					}
+				turn, turnEvents, stopQueue := beginTurn()
+				r, err := turn.sendWithFallback(ctx, &d, &orch, routedRole, q, submissionOptions{key: newID(), directFork: cmd == "/fork", budget: initial.budget, mcp: initial.mcp, configured: c.Settings != nil}, &turnEvents)
+				if finishTurn(q.Op, stopQueue, err) {
 					continue
 				}
 				if err != nil {
 					fmt.Fprintln(c.Err, st.errorLine(err.Error()))
-					if len(queued) > 0 {
-						nextInitial = strings.Join(queued, "\n")
-						queued = nil
-					}
 					continue
 				}
 				d.applied(q.Op, r)
 				if r.Outcome != nil {
 					info.observeTurn(r.Outcome.Turn)
 					c.maybeAutoCompact(ctx, d, &orch, &autoCompact, r.Outcome.Turn)
-				}
-				if len(queued) > 0 {
-					fmt.Fprintln(c.Err, st.cyan(fmt.Sprintf("↳ Sending %d queued message(s)...", len(queued))))
 				}
 				continue
 			}
@@ -708,34 +735,18 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 				continue
 			}
 		}
-		turnEvents := events
+		turn, turnEvents := c, events
 		var stopQueue func() []string
 		if q.Op == host.Send && !q.Detach || q.Op == host.Follow {
-			turnEvents, stopQueue = c.startBusyQueue(ctx, in, events, c.announceQueued)
+			turn, turnEvents, stopQueue = beginTurn()
 		}
-		r, err := c.call(ctx, q, false, &turnEvents)
-		if stopQueue != nil {
-			queued = append(queued, stopQueue()...)
-		}
-		if errors.Is(err, errTurnInterrupted) {
-			info.activeRun = ""
-			if len(queued) > 0 {
-				fmt.Fprintln(c.Err, st.cyan(fmt.Sprintf("↻ Stopped current turn — sending %d queued message(s)...", len(queued))))
-			} else {
-				fmt.Fprintln(c.Err, st.dim("Stopped."))
-			}
+		r, err := turn.call(ctx, q, false, &turnEvents)
+		if finishTurn(q.Op, stopQueue, err) {
 			continue
 		}
 		if err != nil {
 			fmt.Fprintln(c.Err, st.errorLine(err.Error()))
-			if len(queued) > 0 {
-				nextInitial = strings.Join(queued, "\n")
-				queued = nil
-			}
 			continue
-		}
-		if len(queued) > 0 {
-			fmt.Fprintln(c.Err, st.cyan(fmt.Sprintf("↳ Sending %d queued message(s)...", len(queued))))
 		}
 		d.applied(q.Op, r)
 		if r.Accepted != nil {

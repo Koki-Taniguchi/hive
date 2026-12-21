@@ -3,6 +3,7 @@
 package tty
 
 import (
+	"encoding/base64"
 	"fmt"
 	"io"
 	"os"
@@ -54,10 +55,24 @@ func (t *Terminal) Raw() (func(), error) {
 
 // Width returns the current terminal width in columns, falling back to 80.
 func (t *Terminal) Width() int {
-	if cols, ok := winWidth(t.fd); ok && cols > 0 {
+	if cols, _ := winSize(t.fd); cols > 0 {
 		return cols
 	}
 	return defaultWidth
+}
+
+func (t *Terminal) Height() int {
+	_, rows := winSize(t.fd)
+	return rows
+}
+
+// CopySelection only writes to the local terminal's clipboard. Base64 keeps
+// selected text out of the control sequence grammar, including over SSH.
+func (t *Terminal) CopySelection(text string) {
+	if t.out == nil || text == "" || len(text) > 100_000 {
+		return
+	}
+	fmt.Fprintf(t.out, "\033]52;c;%s\007", base64.StdEncoding.EncodeToString([]byte(text)))
 }
 
 // HasInput reports whether at least one byte is immediately readable from the

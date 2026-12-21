@@ -126,6 +126,15 @@ func (d *dialogue) observeWorkspace(v *usecase.ThreadStatus) {
 	}
 }
 
+// Creation choices and attachments are consumed even when the user stops
+// a newly admitted turn before its final response reaches the client.
+func (d *dialogue) admitted(thread string) {
+	d.id = thread
+	d.files = mention.Batch{}
+	d.fork, d.reuse, d.worktree, d.base = false, "", false, ""
+	d.access.next = ""
+}
+
 func (d *dialogue) applied(op host.Op, r host.Response) {
 	switch op {
 	case host.AutoMemory:
@@ -135,19 +144,18 @@ func (d *dialogue) applied(op host.Op, r host.Response) {
 	case host.Rewind:
 		d.resetPermission()
 	case host.Send:
-		d.files = mention.Batch{}
-		d.fork, d.reuse, d.worktree, d.base = false, "", false, ""
 		if r.Accepted != nil {
-			d.id = r.Accepted.Thread
+			d.admitted(r.Accepted.Thread)
 			d.resetPermission()
 			return
 		}
 		t := r.Outcome.Turn
+		d.admitted(t.At.Thread)
 		d.access = permissionChoice{saved: t.NextPermission(), plan: t.Plan, auto: d.access.auto, dangerous: d.access.dangerous}
 		if t.At.Project != "" {
 			d.dir, d.scratch = t.At.Project, false
 		}
-		d.id, d.provider, d.model = t.At.Thread, t.At.Target.Provider, t.At.Target.Model
+		d.provider, d.model = t.At.Target.Provider, t.At.Target.Model
 	}
 }
 

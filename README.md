@@ -18,7 +18,7 @@ Different coding CLIs and models shine at different tasks — frontier reasoning
 
 - **Role-Based Orchestration (ON by default)** — Automatically routes each turn and delegates subtasks across specialist roles (`orchestrator`, `coding`, `review`, `writer`, `search`, `fast`, `compactor`) with per-role reasoning effort and automatic quota/availability fallback.
 - **Unified Sessions & Context Compaction** — Switch CLIs mid-thread seamlessly, resume any thread with `hive --resume <id>` (printed on exit), and compact long threads with the configurable `compactor` role (aligned with `orchestrator` by default).
-- **Live Input Queue & Fast Interrupts** — Type and queue follow-up messages while an agent is streaming. Press `Ctrl+C` to stop the active turn and immediately replay queued messages (or exit when idle).
+- **Live input** — Keep typing during a response. Press `Enter` to queue a follow-up, `↑` to edit the latest one, or `Ctrl+C` to stop and send the queue. Unsubmitted text stays in the input box.
 - **Shared Project Memory & 4-CLI Fact-Checked Import** — Per-folder auto-memory is enabled by default (opt out per folder with `/memory auto off`). Import existing memories, sessions, and repo docs (`CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `.pi/*.md`) from all 4 CLIs with 2-layer fact-checking (local workspace path/Makefile/symbol verification + LLM code verification).
 - **Git Worktrees, Checkpoints & Rewind** — Run isolated branches per thread, compare multiple models side-by-side in separate worktrees, inspect colorized diffs, and rewind turns or files safely.
 - **MCP Gateway, Automation & Remote Access** — Centrally manage upstream MCP servers, expose an external MCP HTTP/SSE endpoint, schedule recurring tasks, monitor PRs, trigger HMAC-verified webhooks, run durable multi-step workflows, enforce fail-closed managed policies, and run as a background OS service (`launchd` / `systemd`).
@@ -141,7 +141,9 @@ Inspect or customize the specialist roster with `/team`:
 | `/schedule` · `/pr` · `/webhook` | Manage scheduled tasks, PR watchers, and HMAC webhooks |
 | `/help [all]` · `/exit` | Show commands or exit |
 
-> **Tip:** While an agent is working, you can keep typing messages and pressing Enter to queue them. Press `Ctrl+C` to stop the current turn and immediately send all queued messages.
+While a turn runs, `Enter` queues a message. `↑` removes the most recent queued message for editing. Press `Enter` to put it back or `Esc` to discard it. Either action restores the draft you were writing. On completion, Hive sends the queue in order as one follow-up. `Ctrl+C` stops the turn and sends only confirmed messages immediately. With an empty queue it just stops the turn.
+
+Drag across Hive text to copy it on release in terminals supporting OSC 52. Scroll the wheel to inspect previous output and press `Esc` to return to live output. Set `HIVE_COPY_ON_SELECT=0` to use the terminal's native mouse selection and scrolling. Hive leaves terminal preferences unchanged.
 
 ---
 

@@ -28,6 +28,7 @@ func (l *lockedWriter) Write(p []byte) (int, error) {
 const busyPollInterval = 25 * time.Millisecond
 
 type busyQueue struct {
+	panel  *busyComposer
 	mu     sync.Mutex
 	readMu sync.Mutex
 	paused atomic.Bool
@@ -37,9 +38,15 @@ type busyQueue struct {
 func (b *busyQueue) pause() {
 	b.paused.Store(true)
 	b.readMu.Lock()
+	if b.panel != nil {
+		b.panel.suspend()
+	}
 }
 
 func (b *busyQueue) resume() {
+	if b.panel != nil {
+		b.panel.resume()
+	}
 	b.paused.Store(false)
 	b.readMu.Unlock()
 }
@@ -49,6 +56,27 @@ func (b *busyQueue) push(line string) int {
 	defer b.mu.Unlock()
 	b.items = append(b.items, line)
 	return len(b.items)
+}
+
+func (b *busyQueue) recall() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	n := len(b.items)
+	if n == 0 || !b.panel.form.Recall(b.items[n-1]) {
+		return false
+	}
+	b.items[n-1] = ""
+	b.items = b.items[:n-1]
+	return true
+}
+
+func (b *busyQueue) latest() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if len(b.items) == 0 {
+		return ""
+	}
+	return truncateCells(field(b.items[len(b.items)-1]), 80)
 }
 
 func (b *busyQueue) drain() []string {
@@ -74,7 +102,7 @@ func (c Client) startBusyQueue(ctx context.Context, in lineReader, base host.Eve
 	if c.HasInput == nil || in == nil {
 		return base, func() []string { return nil }
 	}
-	bq := &busyQueue{}
+	bq := &busyQueue{panel: c.composer()}
 	wrapped := base
 	if base.Confirm != nil {
 		origConfirm := base.Confirm
@@ -99,6 +127,7 @@ func (c Client) startBusyQueue(ctx context.Context, in lineReader, base host.Eve
 		defer close(done)
 		tick := time.NewTicker(busyPollInterval)
 		defer tick.Stop()
+		resize := c.Resize
 		for {
 			select {
 			case <-pollCtx.Done():
@@ -109,6 +138,20 @@ func (c Client) startBusyQueue(ctx context.Context, in lineReader, base host.Eve
 				}
 				bq.readMu.Lock()
 				if bq.paused.Load() || pollCtx.Err() != nil {
+					bq.readMu.Unlock()
+					continue
+				}
+				if bq.panel != nil {
+					resized := false
+					select {
+					case _, ok := <-resize:
+						resized = ok
+						if !ok {
+							resize = nil
+						}
+					default:
+					}
+					bq.panel.poll(c.HasInput, resized, bq)
 					bq.readMu.Unlock()
 					continue
 				}
@@ -137,6 +180,9 @@ func (c Client) startBusyQueue(ctx context.Context, in lineReader, base host.Eve
 	stop := func() []string {
 		cancel()
 		<-done
+		if bq.panel != nil {
+			bq.panel.suspend()
+		}
 		return bq.drain()
 	}
 	return wrapped, stop

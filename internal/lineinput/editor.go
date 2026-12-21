@@ -36,6 +36,7 @@ type Editor struct {
 	Popup       func(prefix string) Popup
 	OnBackTab   func() (prompt string)
 	OnCtrlC     func(empty bool) (quit bool)
+	OnEvent     func(Key) bool
 	Echo        func(text string) string
 	Placeholder string
 	Footer      func(width int) string
@@ -43,6 +44,7 @@ type Editor struct {
 	ANSI        bool
 
 	history []string
+	pending *editState
 }
 
 // AddHistory records a non-empty prompt into the navigation ring.
@@ -90,22 +92,27 @@ func (e *Editor) EditWithInitial(ctx context.Context, prompt, initial string) (s
 	defer restore()
 
 	dec := e.KeyDecoder()
-	width := TerminalWidth(e.Width)
-	st := editState{
-		prompt:      prompt,
-		width:       width,
-		histIdx:     len(e.history),
-		ansi:        e.ANSI,
-		chrome:      e.Chrome,
-		placeholder: e.Placeholder,
-		footer:      e.footerText(width),
+	st := e.pending
+	e.pending = nil
+	if st == nil {
+		st = &editState{}
 	}
+	st.prompt, st.placeholder = prompt, e.Placeholder
+	st.ansi, st.chrome = e.ANSI, e.Chrome
+	st.width, st.histIdx = TerminalWidth(e.Width), len(e.history)
+	st.footer = e.footerText(st.width)
 	if initial != "" {
+		// A failed send may return a queued message for editing while
+		// the user already has an unfinished draft.
+		if len(st.buf) > 0 {
+			initial += "\n" + st.expandPastes()
+			st.pastes = nil
+		}
 		st.setText(initial)
 	}
 	dec.Resize = e.Resize
 	dec.OnResize = func() {
-		if e.syncWidth(&st) {
+		if e.syncWidth(st) {
 			st.render(e.Out)
 		}
 	}
@@ -117,293 +124,312 @@ func (e *Editor) EditWithInitial(ctx context.Context, prompt, initial string) (s
 			fmt.Fprint(e.Out, "\r\n")
 			return "", err
 		}
-		if st.pasting {
-			switch k.Kind {
-			case KeyPasteEnd:
-				st.pasting = false
-				e.syncWidth(&st)
-				st.commitPaste()
-				st.popupDismissed = false
-				e.refreshPopup(&st)
-				st.render(e.Out)
-			case KeyEnter, KeyAltEnter:
-				st.pasteBuf = append(st.pasteBuf, '\n')
-			case KeyTab:
-				st.pasteBuf = append(st.pasteBuf, '\t')
-			case KeyRune:
-				st.pasteBuf = append(st.pasteBuf, k.Rune)
-			}
+		if !st.pasting && e.OnEvent != nil && e.OnEvent(k) {
 			continue
 		}
-		e.syncWidth(&st)
-
-		// Clear completion hint on the next keystroke unless Tab is pressed again.
-		if k.Kind != KeyTab && len(st.hints) > 0 {
-			st.hints = nil
+		if !st.pasting || k.Kind == KeyPasteEnd {
+			e.syncWidth(st)
 		}
-
-		if st.histSearch {
-			switch k.Kind {
-			case KeyEscape, KeyCtrlC:
-				st.histSearch = false
-				st.histQuery = nil
-				st.popup = Popup{}
-				st.render(e.Out)
-			case KeyEnter, KeyTab:
-				st.acceptPopup(false)
-				e.refreshPopup(&st)
-				st.render(e.Out)
-			case KeyUp, KeyCtrlP, KeyCtrlR:
-				if len(st.popup.Items) > 0 {
-					st.popupIdx = (st.popupIdx + 1) % len(st.popup.Items)
-					st.render(e.Out)
-				}
-			case KeyDown, KeyCtrlN:
-				if len(st.popup.Items) > 0 {
-					st.popupIdx = (st.popupIdx - 1 + len(st.popup.Items)) % len(st.popup.Items)
-					st.render(e.Out)
-				}
-			case KeyBackspace:
-				if len(st.histQuery) > 0 {
-					st.histQuery = st.histQuery[:len(st.histQuery)-1]
-					e.refreshPopup(&st)
-					st.render(e.Out)
-				}
-			case KeyCtrlU:
-				st.histQuery = nil
-				e.refreshPopup(&st)
-				st.render(e.Out)
-			case KeyRune:
-				st.histQuery = append(st.histQuery, k.Rune)
-				e.refreshPopup(&st)
-				st.render(e.Out)
-			}
-			continue
-		}
-
-		switch k.Kind {
-		case KeyPasteStart:
-			st.pasting = true
-		case KeyEscape:
-			if len(st.popup.Items) > 0 {
-				st.popupDismissed = true
-				st.popup = Popup{}
-				st.popupIdx = 0
-				st.render(e.Out)
-			}
-		case KeyCtrlR:
-			st.histSearch = true
-			st.histQuery = nil
-			st.popupIdx = 0
-			e.refreshPopup(&st)
+		switch e.applyKey(st, k) {
+		case editRedraw:
 			st.render(e.Out)
-		case KeyEnter:
-			if len(st.popup.Items) > 0 {
-				submitNow := st.acceptPopup(true)
-				if !submitNow {
-					e.refreshPopup(&st)
-					st.render(e.Out)
-					continue
-				}
-			}
-			if st.endsWithBackslash() {
-				st.buf = append(st.buf[:st.cursor-1], st.buf[st.cursor:]...)
-				st.cursor--
-				st.insertRune('\n')
-				st.popupDismissed = false
-				e.refreshPopup(&st)
-				st.render(e.Out)
-				continue
-			}
-			st.hints = nil
-			st.popup = Popup{}
-			if e.Echo != nil && len(st.buf) > 0 {
-				st.clear(e.Out)
-				fmt.Fprint(e.Out, strings.ReplaceAll(e.Echo(string(st.buf)), "\n", "\r\n"))
-				return st.expandPastes(), nil
-			}
-			st.chrome = false
-			st.footer = ""
-			st.placeholder = ""
-			st.render(e.Out)
-			fmt.Fprint(e.Out, "\r\n")
-			return st.expandPastes(), nil
-		case KeyAltEnter:
-			st.insertRune('\n')
-			st.popupDismissed = false
-			e.refreshPopup(&st)
-			st.render(e.Out)
-		case KeyRune:
-			st.insertRune(k.Rune)
-			st.popupDismissed = false
-			e.refreshPopup(&st)
-			st.render(e.Out)
-		case KeyBackspace:
-			if st.cursor > 0 {
-				st.buf = append(st.buf[:st.cursor-1], st.buf[st.cursor:]...)
-				st.cursor--
-				st.popupDismissed = false
-				e.refreshPopup(&st)
-				st.render(e.Out)
-			}
-		case KeyDelete:
-			if st.cursor < len(st.buf) {
-				st.buf = append(st.buf[:st.cursor], st.buf[st.cursor+1:]...)
-				st.popupDismissed = false
-				e.refreshPopup(&st)
-				st.render(e.Out)
-			}
-		case KeyCtrlD:
-			if len(st.buf) == 0 {
-				st.clear(e.Out)
-				return "", io.EOF
-			}
-			if st.cursor < len(st.buf) {
-				st.buf = append(st.buf[:st.cursor], st.buf[st.cursor+1:]...)
-				st.popupDismissed = false
-				e.refreshPopup(&st)
-				st.render(e.Out)
-			}
-		case KeyCtrlC:
-			st.hints = nil
-			st.popup = Popup{}
-			empty := len(st.buf) == 0
-			if e.OnCtrlC != nil {
-				if e.OnCtrlC(empty) {
-					st.clear(e.Out)
-					return "", io.EOF
-				}
-				st.buf = nil
-				st.cursor = 0
-				st.clear(e.Out)
-				if !empty {
-					fmt.Fprint(e.Out, "^C\r\n")
-				}
-				return "", nil
-			}
-			if empty {
-				st.clear(e.Out)
-				fmt.Fprint(e.Out, "Type /exit or press Ctrl+D to quit\r\n")
-				return "", nil
-			}
-			st.buf = nil
-			st.cursor = 0
-			st.clear(e.Out)
-			fmt.Fprint(e.Out, "^C\r\n")
-			return "", nil
-		case KeyLeft, KeyCtrlB:
-			if st.cursor > 0 {
-				st.cursor--
-				e.refreshPopup(&st)
-				st.render(e.Out)
-			}
-		case KeyRight, KeyCtrlF:
-			if st.cursor < len(st.buf) {
-				st.cursor++
-				e.refreshPopup(&st)
-				st.render(e.Out)
-			}
-		case KeyHome, KeyCtrlA:
-			st.cursor = st.lineStart()
-			e.refreshPopup(&st)
-			st.render(e.Out)
-		case KeyEnd, KeyCtrlE:
-			st.cursor = st.lineEnd()
-			e.refreshPopup(&st)
-			st.render(e.Out)
-		case KeyWordLeft:
-			st.cursor = st.prevWord()
-			e.refreshPopup(&st)
-			st.render(e.Out)
-		case KeyWordRight:
-			st.cursor = st.nextWord()
-			e.refreshPopup(&st)
-			st.render(e.Out)
-		case KeyCtrlW:
-			target := st.prevWord()
-			if target < st.cursor {
-				st.buf = append(st.buf[:target], st.buf[st.cursor:]...)
-				st.cursor = target
-				st.popupDismissed = false
-				e.refreshPopup(&st)
-				st.render(e.Out)
-			}
-		case KeyCtrlU:
-			start := st.lineStart()
-			if start < st.cursor {
-				st.buf = append(st.buf[:start], st.buf[st.cursor:]...)
-				st.cursor = start
-				st.popupDismissed = false
-				e.refreshPopup(&st)
-				st.render(e.Out)
-			}
-		case KeyCtrlK:
-			end := st.lineEnd()
-			if st.cursor < end {
-				st.buf = append(st.buf[:st.cursor], st.buf[end:]...)
-				st.popupDismissed = false
-				e.refreshPopup(&st)
-				st.render(e.Out)
-			}
-		case KeyCtrlL:
+		case editClear:
 			if e.ANSI {
 				fmt.Fprint(e.Out, "\033[2J\033[H")
 			}
 			st.cursorRow = 0
 			st.render(e.Out)
-		case KeyUp, KeyCtrlP:
-			if len(st.popup.Items) > 0 {
-				st.popupIdx = (st.popupIdx - 1 + len(st.popup.Items)) % len(st.popup.Items)
+		case editSubmit:
+			e.pending = st.savedDraft
+			st.hints = nil
+			st.popup = Popup{}
+			if e.Echo != nil && len(st.buf) > 0 {
+				st.clear(e.Out)
+				fmt.Fprint(e.Out, strings.ReplaceAll(e.Echo(string(st.buf)), "\n", "\r\n"))
+			} else {
+				st.chrome = false
+				st.footer = ""
+				st.placeholder = ""
 				st.render(e.Out)
-				continue
+				fmt.Fprint(e.Out, "\r\n")
 			}
-			if len(e.history) > 0 && st.histIdx > 0 {
-				if st.histIdx == len(e.history) {
-					st.draft = string(st.buf)
-				}
-				st.histIdx--
-				st.setText(e.history[st.histIdx])
-				st.popupDismissed = true
-				st.popup = Popup{}
-				st.render(e.Out)
+			return st.expandPastes(), nil
+		case editEOF:
+			st.clear(e.Out)
+			return "", io.EOF
+		case editInterrupt:
+			e.pending = st.savedDraft
+			empty := len(st.buf) == 0
+			st.clear(e.Out)
+			if e.pending == nil && e.OnCtrlC != nil && e.OnCtrlC(empty) {
+				return "", io.EOF
+			}
+			if !empty {
+				fmt.Fprint(e.Out, "^C\r\n")
+			} else if e.OnCtrlC == nil {
+				fmt.Fprint(e.Out, "Type /exit or press Ctrl+D to quit\r\n")
+			}
+			return "", nil
+		}
+	}
+}
+
+type editAction int
+
+const (
+	editNone editAction = iota
+	editRedraw
+	editClear
+	editSubmit
+	editEOF
+	editInterrupt
+)
+
+// applyKey updates only the editing state. Idle and busy views own their
+// rendering, submission and interrupt behavior.
+func (e *Editor) applyKey(st *editState, k Key) editAction {
+	if st.pasting {
+		switch k.Kind {
+		case KeyPasteEnd:
+			st.pasting = false
+			st.commitPaste()
+			st.popupDismissed = false
+			e.refreshPopup(st)
+			return editRedraw
+		case KeyEnter, KeyAltEnter:
+			st.pasteBuf = append(st.pasteBuf, '\n')
+		case KeyTab:
+			st.pasteBuf = append(st.pasteBuf, '\t')
+		case KeyRune:
+			st.pasteBuf = append(st.pasteBuf, k.Rune)
+		}
+		return editNone
+	}
+
+	// Clear completion hint on the next keystroke unless Tab is pressed again.
+	if k.Kind != KeyTab && len(st.hints) > 0 {
+		st.hints = nil
+	}
+
+	if st.histSearch {
+		switch k.Kind {
+		case KeyEscape, KeyCtrlC:
+			st.histSearch = false
+			st.histQuery = nil
+			st.popup = Popup{}
+			return editRedraw
+		case KeyEnter, KeyTab:
+			st.acceptPopup(false)
+			e.refreshPopup(st)
+			return editRedraw
+		case KeyUp, KeyCtrlP, KeyCtrlR:
+			if len(st.popup.Items) > 0 {
+				st.popupIdx = (st.popupIdx + 1) % len(st.popup.Items)
+				return editRedraw
 			}
 		case KeyDown, KeyCtrlN:
 			if len(st.popup.Items) > 0 {
-				st.popupIdx = (st.popupIdx + 1) % len(st.popup.Items)
-				st.render(e.Out)
-				continue
+				st.popupIdx = (st.popupIdx - 1 + len(st.popup.Items)) % len(st.popup.Items)
+				return editRedraw
 			}
-			if st.histIdx < len(e.history) {
-				st.histIdx++
-				if st.histIdx == len(e.history) {
-					st.setText(st.draft)
-				} else {
-					st.setText(e.history[st.histIdx])
-				}
-				st.popupDismissed = true
-				st.popup = Popup{}
-				st.render(e.Out)
+		case KeyBackspace:
+			if len(st.histQuery) > 0 {
+				st.histQuery = st.histQuery[:len(st.histQuery)-1]
+				e.refreshPopup(st)
+				return editRedraw
 			}
-		case KeyTab:
-			if len(st.popup.Items) > 0 {
-				st.acceptPopup(false)
-				e.refreshPopup(&st)
-				st.render(e.Out)
-				continue
-			}
-			e.applyCompletion(&st)
-			st.render(e.Out)
-		case KeyBackTab:
-			if e.OnBackTab != nil {
-				if nextPrompt := e.OnBackTab(); nextPrompt != "" {
-					st.prompt = nextPrompt
-				}
-				st.footer = e.footerText(st.width)
-				e.refreshPopup(&st)
-				st.render(e.Out)
+		case KeyCtrlU:
+			st.histQuery = nil
+			e.refreshPopup(st)
+			return editRedraw
+		case KeyRune:
+			st.histQuery = append(st.histQuery, k.Rune)
+			e.refreshPopup(st)
+			return editRedraw
+		}
+		return editNone
+	}
+
+	switch k.Kind {
+	case KeyPasteStart:
+		st.pasting = true
+	case KeyEscape:
+		if len(st.popup.Items) > 0 {
+			st.popupDismissed = true
+			st.popup = Popup{}
+			st.popupIdx = 0
+			return editRedraw
+		}
+		if st.savedDraft != nil {
+			st.swapDraft(*st.savedDraft)
+			return editRedraw
+		}
+	case KeyCtrlR:
+		st.histSearch = true
+		st.histQuery = nil
+		st.popupIdx = 0
+		e.refreshPopup(st)
+		return editRedraw
+	case KeyEnter:
+		if len(st.popup.Items) > 0 {
+			submitNow := st.acceptPopup(true)
+			if !submitNow {
+				e.refreshPopup(st)
+				return editRedraw
 			}
 		}
+		if st.endsWithBackslash() {
+			st.buf = append(st.buf[:st.cursor-1], st.buf[st.cursor:]...)
+			st.cursor--
+			st.insertRune('\n')
+			st.popupDismissed = false
+			e.refreshPopup(st)
+			return editRedraw
+		}
+		return editSubmit
+	case KeyAltEnter:
+		st.insertRune('\n')
+		st.popupDismissed = false
+		e.refreshPopup(st)
+		return editRedraw
+	case KeyRune:
+		st.insertRune(k.Rune)
+		st.popupDismissed = false
+		e.refreshPopup(st)
+		return editRedraw
+	case KeyBackspace:
+		if st.cursor > 0 {
+			st.buf = append(st.buf[:st.cursor-1], st.buf[st.cursor:]...)
+			st.cursor--
+			st.popupDismissed = false
+			e.refreshPopup(st)
+			return editRedraw
+		}
+	case KeyDelete:
+		if st.cursor < len(st.buf) {
+			st.buf = append(st.buf[:st.cursor], st.buf[st.cursor+1:]...)
+			st.popupDismissed = false
+			e.refreshPopup(st)
+			return editRedraw
+		}
+	case KeyCtrlD:
+		if len(st.buf) == 0 {
+			return editEOF
+		}
+		if st.cursor < len(st.buf) {
+			st.buf = append(st.buf[:st.cursor], st.buf[st.cursor+1:]...)
+			st.popupDismissed = false
+			e.refreshPopup(st)
+			return editRedraw
+		}
+	case KeyCtrlC:
+		return editInterrupt
+	case KeyLeft, KeyCtrlB:
+		if st.cursor > 0 {
+			st.cursor--
+			e.refreshPopup(st)
+			return editRedraw
+		}
+	case KeyRight, KeyCtrlF:
+		if st.cursor < len(st.buf) {
+			st.cursor++
+			e.refreshPopup(st)
+			return editRedraw
+		}
+	case KeyHome, KeyCtrlA:
+		st.cursor = st.lineStart()
+		e.refreshPopup(st)
+		return editRedraw
+	case KeyEnd, KeyCtrlE:
+		st.cursor = st.lineEnd()
+		e.refreshPopup(st)
+		return editRedraw
+	case KeyWordLeft:
+		st.cursor = st.prevWord()
+		e.refreshPopup(st)
+		return editRedraw
+	case KeyWordRight:
+		st.cursor = st.nextWord()
+		e.refreshPopup(st)
+		return editRedraw
+	case KeyCtrlW:
+		target := st.prevWord()
+		if target < st.cursor {
+			st.buf = append(st.buf[:target], st.buf[st.cursor:]...)
+			st.cursor = target
+			st.popupDismissed = false
+			e.refreshPopup(st)
+			return editRedraw
+		}
+	case KeyCtrlU:
+		start := st.lineStart()
+		if start < st.cursor {
+			st.buf = append(st.buf[:start], st.buf[st.cursor:]...)
+			st.cursor = start
+			st.popupDismissed = false
+			e.refreshPopup(st)
+			return editRedraw
+		}
+	case KeyCtrlK:
+		end := st.lineEnd()
+		if st.cursor < end {
+			st.buf = append(st.buf[:st.cursor], st.buf[end:]...)
+			st.popupDismissed = false
+			e.refreshPopup(st)
+			return editRedraw
+		}
+	case KeyCtrlL:
+		return editClear
+	case KeyUp, KeyCtrlP:
+		if len(st.popup.Items) > 0 {
+			st.popupIdx = (st.popupIdx - 1 + len(st.popup.Items)) % len(st.popup.Items)
+			return editRedraw
+		}
+		if len(e.history) > 0 && st.histIdx > 0 {
+			if st.histIdx == len(e.history) {
+				st.draft = string(st.buf)
+			}
+			st.histIdx--
+			st.setText(e.history[st.histIdx])
+			st.popupDismissed = true
+			st.popup = Popup{}
+			return editRedraw
+		}
+	case KeyDown, KeyCtrlN:
+		if len(st.popup.Items) > 0 {
+			st.popupIdx = (st.popupIdx + 1) % len(st.popup.Items)
+			return editRedraw
+		}
+		if st.histIdx < len(e.history) {
+			st.histIdx++
+			if st.histIdx == len(e.history) {
+				st.setText(st.draft)
+			} else {
+				st.setText(e.history[st.histIdx])
+			}
+			st.popupDismissed = true
+			st.popup = Popup{}
+			return editRedraw
+		}
+	case KeyTab:
+		if len(st.popup.Items) > 0 {
+			st.acceptPopup(false)
+			e.refreshPopup(st)
+			return editRedraw
+		}
+		e.applyCompletion(st)
+		return editRedraw
+	case KeyBackTab:
+		if e.OnBackTab != nil {
+			if nextPrompt := e.OnBackTab(); nextPrompt != "" {
+				st.prompt = nextPrompt
+			}
+			st.footer = e.footerText(st.width)
+			e.refreshPopup(st)
+			return editRedraw
+		}
 	}
+	return editNone
 }
 
 func (e *Editor) footerText(width int) string {
@@ -464,6 +490,7 @@ func longestCommonPrefix(items []string) string {
 }
 
 type editState struct {
+	savedDraft     *editState
 	prompt         string
 	promptWidth    int
 	width          int
@@ -574,7 +601,17 @@ func (s *editState) clear(w io.Writer) {
 	}
 	b.WriteString("\033[J")
 	s.cursorRow = 0
+	if v, ok := w.(frameWriter); ok {
+		v.WriteFrame(b.String(), "", 0, 0)
+		return
+	}
 	fmt.Fprint(w, b.String())
+}
+
+// A screen that supports mouse selection needs the displayed rows separately
+// from the instructions used to clear the previous frame and move the cursor.
+type frameWriter interface {
+	WriteFrame(output, visible string, cursorRow, rows int)
 }
 
 func (s *editState) writeRule(b *strings.Builder) {
@@ -656,6 +693,7 @@ func (s *editState) render(w io.Writer) {
 	}
 	b.WriteString("\033[J")
 
+	start := b.Len()
 	if s.chrome {
 		s.writeRule(&b)
 		b.WriteString("\r\n")
@@ -722,6 +760,7 @@ func (s *editState) render(w io.Writer) {
 	}
 
 	// Move cursor back to (curRow, curCol).
+	end := b.Len()
 	if up := endRow - curRow; up > 0 {
 		fmt.Fprintf(&b, "\033[%dA", up)
 	}
@@ -730,6 +769,10 @@ func (s *editState) render(w io.Writer) {
 		fmt.Fprintf(&b, "\033[%dC", curCol)
 	}
 	s.cursorRow = curRow
+	if v, ok := w.(frameWriter); ok {
+		v.WriteFrame(b.String(), b.String()[start:end], curRow, endRow+1)
+		return
+	}
 	fmt.Fprint(w, b.String())
 }
 

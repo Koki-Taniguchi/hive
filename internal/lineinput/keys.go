@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"io"
+	"strconv"
 	"strings"
 )
 
@@ -43,17 +44,23 @@ const (
 	KeyCtrlW
 	KeyPasteStart
 	KeyPasteEnd
+	KeyMouse
+	KeyPosition
 )
 
 // Key represents a single decoded key event from raw terminal input.
 type Key struct {
 	Kind KeyKind
 	Rune rune
+	// Mouse and cursor reports use zero-based terminal cell coordinates.
+	X, Y, Button int
+	Release      bool
 }
 
 // KeyDecoder reads UTF-8 runes and ANSI/VT escape sequences from a bufio.Reader.
 type KeyDecoder struct {
-	r *bufio.Reader
+	r             *bufio.Reader
+	escapePending bool
 	// A resize interrupts the wait, never the pending read. The callback
 	// runs on the caller's goroutine and must not consume input.
 	Resize   <-chan struct{}
@@ -245,6 +252,38 @@ func parseCSI(seq string) Key {
 	case "201~":
 		return Key{Kind: KeyPasteEnd}
 	default:
-		return Key{Kind: KeyNone}
+		return terminalReport(seq)
 	}
+}
+
+func terminalReport(seq string) Key {
+	if len(seq) < 4 {
+		return Key{}
+	}
+	end, params := seq[len(seq)-1], seq[:len(seq)-1]
+	k := Key{Kind: KeyPosition}
+	if end == 'M' || end == 'm' {
+		if !strings.HasPrefix(params, "<") {
+			return Key{}
+		}
+		button, rest, ok := strings.Cut(params[1:], ";")
+		n, err := strconv.ParseUint(button, 10, 8)
+		if !ok || err != nil {
+			return Key{}
+		}
+		k.Kind, k.Button, k.Release, params = KeyMouse, int(n), end == 'm', rest
+	} else if end != 'R' {
+		return Key{}
+	}
+	first, second, _ := strings.Cut(params, ";")
+	a, err1 := strconv.ParseUint(first, 10, 16)
+	b, err2 := strconv.ParseUint(second, 10, 16)
+	if err1 != nil || err2 != nil || a == 0 || b == 0 {
+		return Key{}
+	}
+	k.X, k.Y = int(a)-1, int(b)-1
+	if k.Kind == KeyPosition {
+		k.X, k.Y = k.Y, k.X
+	}
+	return k
 }

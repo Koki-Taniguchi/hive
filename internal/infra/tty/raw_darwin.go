@@ -51,12 +51,12 @@ func makeRaw(state syscall.Termios) syscall.Termios {
 	return raw
 }
 
-func winWidth(fd uintptr) (int, bool) {
+func winSize(fd uintptr) (cols, rows int) {
 	var ws winsize
 	if errno := ioctl(fd, syscall.TIOCGWINSZ, unsafe.Pointer(&ws)); errno != 0 {
-		return 0, false
+		return 0, 0
 	}
-	return int(ws.Col), true
+	return int(ws.Col), int(ws.Row)
 }
 
 func hasInput(fd uintptr) bool {

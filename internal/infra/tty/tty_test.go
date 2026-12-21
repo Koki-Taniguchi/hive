@@ -3,6 +3,7 @@ package tty
 import (
 	"bytes"
 	"os"
+	"strings"
 	"syscall"
 	"testing"
 	"unsafe"
@@ -38,6 +39,17 @@ func TestRawNonTerminalAndWidthFallback(t *testing.T) {
 	}
 }
 
+func TestSelectionClipboardWritesOnlyEncodedText(t *testing.T) {
+	var out bytes.Buffer
+	term := &Terminal{out: &out}
+	term.CopySelection("")
+	term.CopySelection(strings.Repeat("x", 100001))
+	term.CopySelection("abc\033\a")
+	if out.String() != "\033]52;c;YWJjGwc=\007" {
+		t.Fatalf("clipboard escape %q", out.String())
+	}
+}
+
 func TestRawSuccessRestoreAndErrors(t *testing.T) {
 	origIoctl := ioctl
 	t.Cleanup(func() { ioctl = origIoctl })
@@ -61,6 +73,7 @@ func TestRawSuccessRestoreAndErrors(t *testing.T) {
 		case syscall.TIOCGWINSZ:
 			ws := (*winsize)(arg)
 			ws.Col = 120
+			ws.Row = 34
 			return 0
 		default:
 			return syscall.ENOTTY
@@ -71,6 +84,9 @@ func TestRawSuccessRestoreAndErrors(t *testing.T) {
 	term := &Terminal{fd: 99, out: &out}
 	if got := term.Width(); got != 120 {
 		t.Fatalf("got %d want 120", got)
+	}
+	if got := term.Height(); got != 34 {
+		t.Fatal(got)
 	}
 	restore, err := term.Raw()
 	if err != nil {

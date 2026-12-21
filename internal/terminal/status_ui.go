@@ -160,15 +160,25 @@ func (s *spinner) drawLocked() {
 		meta += " · " + field(s.detail)
 	}
 	maxW := s.maxLineWidth()
+	panel, inline := s.w.(*busyOutput)
+	cancelHint := " · ctrl+c to cancel"
+	if inline {
+		cancelHint = ""
+	}
 	if s.thought != "" {
-		base := fmt.Sprintf("%s %s (%s · ctrl+c to cancel)", spinnerFrames[s.frame], verb+"…", meta)
+		base := fmt.Sprintf("%s %s (%s%s)", spinnerFrames[s.frame], verb+"…", meta, cancelHint)
 		avail := maxW - lineinput.VisibleWidth(base) - 3
 		if avail >= 6 {
 			meta += " · " + truncateCells(field(s.thought), avail)
 		}
 	}
-	line := fmt.Sprintf("%s %s %s", glyph, s.shimmer(verb+"…"), s.st.dim("("+meta+" · ctrl+c to cancel)"))
+	line := fmt.Sprintf("%s %s %s", glyph, s.shimmer(verb+"…"), s.st.dim("("+meta+cancelHint+")"))
 	line = truncateANSI(line, maxW)
+	if inline {
+		panel.panel.setStatus(line)
+		s.drawn = true
+		return
+	}
 	fmt.Fprint(s.w, s.erase(maxW+1), line)
 	s.drawnWidth = lineinput.VisibleWidth(line)
 	s.drawn = true
@@ -183,7 +193,11 @@ func (s *spinner) erase(cols int) string {
 
 func (s *spinner) clearLocked() {
 	if s.drawn {
-		fmt.Fprint(s.w, s.erase(s.maxLineWidth()+1))
+		if w, ok := s.w.(*busyOutput); ok {
+			w.panel.setStatus("")
+		} else {
+			fmt.Fprint(s.w, s.erase(s.maxLineWidth()+1))
+		}
 		s.drawn = false
 	}
 }

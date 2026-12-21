@@ -304,7 +304,12 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 	}
 	callCtx := ctx
 	var interrupted atomic.Bool
-	if c.Interrupts != nil && !machine && (q.Op == host.Send && !q.Detach || q.Op == host.Follow) {
+	var pressed <-chan struct{}
+	panel := c.composer()
+	if panel != nil {
+		pressed = panel.interrupt
+	}
+	if (c.Interrupts != nil || pressed != nil) && !machine && (q.Op == host.Send && !q.Detach || q.Op == host.Follow) {
 		drainInterrupts(c.Interrupts)
 		var cancelCall context.CancelFunc
 		callCtx, cancelCall = context.WithCancel(ctx)
@@ -318,38 +323,41 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 			case <-ctx.Done():
 				return
 			case <-c.Interrupts:
-				interrupted.Store(true)
-				spin.pause()
-				fmt.Fprintln(c.Err, c.style().dim("Stopping…"))
-				if q.Op == host.Follow {
+			case <-pressed:
+			}
+			interrupted.Store(true)
+			spin.pause()
+			fmt.Fprintln(c.Err, c.style().dim("Stopping…"))
+			if q.Op == host.Follow && (panel == nil || !panel.hasQueued()) {
+				cancelCall()
+				return
+			}
+			runMu.Lock()
+			th, key := runThread, runKey
+			runMu.Unlock()
+			if th != "" && key != "" && c.API != nil {
+				stopCtx, stopCancel := context.WithTimeout(ctx, 3*time.Second)
+				_, stopErr := c.API.Call(stopCtx, host.Request{Op: host.Stop, Thread: th, Key: key}, host.Events{})
+				stopCancel()
+				if stopErr != nil {
 					cancelCall()
 					return
 				}
-				runMu.Lock()
-				th, key := runThread, runKey
-				runMu.Unlock()
-				if th != "" && key != "" && c.API != nil {
-					stopCtx, stopCancel := context.WithTimeout(ctx, 3*time.Second)
-					_, stopErr := c.API.Call(stopCtx, host.Request{Op: host.Stop, Thread: th, Key: key}, host.Events{})
-					stopCancel()
-					if stopErr != nil {
-						cancelCall()
-						return
-					}
-				} else {
-					cancelCall()
-					return
-				}
-				grace := time.NewTimer(1500 * time.Millisecond)
-				defer grace.Stop()
-				select {
-				case <-callDone:
-				case <-ctx.Done():
-				case <-c.Interrupts:
-					cancelCall()
-				case <-grace.C:
-					cancelCall()
-				}
+			} else {
+				cancelCall()
+				return
+			}
+			grace := time.NewTimer(1500 * time.Millisecond)
+			defer grace.Stop()
+			select {
+			case <-callDone:
+			case <-ctx.Done():
+			case <-c.Interrupts:
+				cancelCall()
+			case <-pressed:
+				cancelCall()
+			case <-grace.C:
+				cancelCall()
 			}
 		}()
 		defer func() {
@@ -369,7 +377,7 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 	}
 	if err != nil {
 		if !machine && (q.Op == host.Send && !q.Detach || q.Op == host.Follow) {
-			if interrupted.Load() && errors.Is(err, context.Canceled) && ctx.Err() == nil {
+			if interrupted.Load() && ctx.Err() == nil {
 				setWindowTitle(c.Err, c.ANSI, "idle", titleLabel)
 				return r, errTurnInterrupted
 			}

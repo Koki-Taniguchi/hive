@@ -1,0 +1,217 @@
+package terminal
+
+import (
+	"bytes"
+	"fmt"
+	"io"
+	"strings"
+	"sync"
+
+	"github.com/Koki-Taniguchi/hive/internal/lineinput"
+)
+
+// The composer owns the transient rows below the transcript for one foreground
+// turn. Its input buffer belongs to the editor and outlives this view.
+type busyComposer struct {
+	mu             sync.Mutex
+	form           *lineinput.Pending
+	keys           *lineinput.KeyDecoder
+	out            io.Writer
+	st             style
+	width          func() int
+	raw            func() (func(), error)
+	restore        func()
+	interrupt      chan struct{}
+	queued         int
+	preview        string
+	status         string
+	lastStatus     string
+	lines          []busyLine
+	stdout, stderr *busyOutput
+}
+
+// withComposer returns a copy. Approval and question callbacks continue to
+// use the original streams while the composer is suspended.
+func (c Client) withComposer(ed *lineinput.Editor) Client {
+	if ed == nil || !c.ANSI || ed.Raw == nil || c.HasInput == nil {
+		return c
+	}
+	restore, err := ed.Raw()
+	if err != nil {
+		return c
+	}
+	b := &busyComposer{
+		form: ed.BeginPending(c.composerPrompt(dialogue{}, statusSummary{activeRun: "busy"}), "Type a follow-up"),
+		keys: ed.KeyDecoder(), out: c.Out, st: c.style(), width: c.width,
+		raw: ed.Raw, restore: restore, interrupt: make(chan struct{}, 1),
+	}
+	b.draw()
+	b.stdout = &busyOutput{panel: b, dst: c.Out}
+	b.stderr = &busyOutput{panel: b, dst: c.Err}
+	c.Out, c.Err = b.stdout, b.stderr
+	return c
+}
+
+func (c Client) composer() *busyComposer {
+	if w, ok := c.Err.(*busyOutput); ok {
+		return w.panel
+	}
+	return nil
+}
+
+func (b *busyComposer) hasQueued() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.queued > 0
+}
+
+func (b *busyComposer) setStatus(line string) {
+	b.mu.Lock()
+	b.status = line
+	b.mu.Unlock()
+}
+
+func (b *busyComposer) draw() {
+	width := b.width()
+	hint := "Enter queue · Ctrl+C stop"
+	if b.queued > 0 {
+		hint = "↑ edit · Ctrl+C stop & send · Enter queue"
+		if lineinput.VisibleWidth(hint) > width {
+			hint = "↑ edit · Ctrl+C send"
+		}
+	}
+	if b.form.Recalling() {
+		hint = "Editing · Enter requeue · Esc discard"
+	}
+	footer := b.st.dim(truncateCells(hint, width))
+	if b.queued > 0 {
+		preview := fmt.Sprintf("↳ %d queued · %s", b.queued, b.preview)
+		footer = b.st.cyan(truncateCells(preview, width)) + "\n" + footer
+	}
+	if b.status != "" {
+		footer = truncateANSI(b.status, width) + "\n" + footer
+	}
+	b.lastStatus = b.status
+	b.form.Draw(b.out, width, footer)
+}
+
+func (b *busyComposer) suspend() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.restore != nil {
+		b.form.Clear(b.out, b.width())
+		b.flush()
+		for _, w := range []*busyOutput{b.stdout, b.stderr} {
+			if len(w.partial) > 0 {
+				fmt.Fprintln(w.dst, string(w.partial))
+				w.partial = nil
+			}
+		}
+		b.restore()
+		b.restore = nil
+	}
+}
+
+func (b *busyComposer) resume() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if restore, err := b.raw(); err == nil {
+		b.restore = restore
+		b.draw()
+	}
+}
+
+// Run only while the polling loop owns stdin. Decode a burst as a batch so
+// Enter immediately followed by Ctrl+C cannot lose the submitted message.
+func (b *busyComposer) poll(ready func() bool, resize bool, q *busyQueue) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.restore == nil {
+		return
+	}
+	redraw := resize || b.status != b.lastStatus || len(b.lines) > 0
+	if resize {
+		b.form.Reflow(b.width())
+	}
+	for range 4096 {
+		k, ok, _ := b.keys.Poll(ready)
+		if !ok {
+			break
+		}
+		if b.form.HandleEvent(k) {
+			continue
+		}
+		redraw = true
+		if k.Kind == lineinput.KeyUp && q.recall() {
+			b.queued--
+			b.preview = q.latest()
+			continue
+		}
+		line, interrupt := b.form.Press(k)
+		if interrupt {
+			select {
+			case b.interrupt <- struct{}{}:
+			default:
+			}
+			break
+		}
+		if text := strings.TrimSpace(line); text != "" {
+			b.queued = q.push(text)
+			b.preview = q.latest()
+		}
+	}
+	if redraw {
+		if len(b.lines) > 0 {
+			b.form.Clear(b.out, b.width())
+			b.flush()
+		}
+		b.draw()
+	}
+}
+
+// busyOutput inserts completed lines above the form without letting the
+// spinner, tool output and keystrokes overwrite one another.
+type busyOutput struct {
+	panel   *busyComposer
+	dst     io.Writer
+	partial []byte
+}
+
+type busyLine struct {
+	dst  *busyOutput
+	text []byte
+}
+
+func (b *busyComposer) flush() {
+	for _, line := range b.lines {
+		_, _ = line.dst.dst.Write(line.text)
+	}
+	clear(b.lines)
+	b.lines = b.lines[:0]
+}
+
+func (w *busyOutput) Write(p []byte) (int, error) {
+	b := w.panel
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.restore == nil || bytes.HasPrefix(p, []byte("\033]0;")) {
+		return w.dst.Write(p)
+	}
+	// NO_COLOR and some summaries arrive as several writes per line.
+	n := len(p)
+	end := bytes.LastIndexByte(p, '\n') + 1
+	if end > 0 {
+		// Coalesce output from the same stream until the next input tick.
+		i := len(b.lines) - 1
+		if i < 0 || b.lines[i].dst != w {
+			b.lines = append(b.lines, busyLine{dst: w})
+			i++
+		}
+		line := &b.lines[i]
+		line.text = append(line.text, w.partial...)
+		line.text = append(line.text, p[:end]...)
+		w.partial = w.partial[:0]
+	}
+	w.partial = append(w.partial, p[end:]...)
+	return n, nil
+}

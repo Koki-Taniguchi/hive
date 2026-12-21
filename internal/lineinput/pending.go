@@ -1,0 +1,153 @@
+package lineinput
+
+import (
+	"context"
+	"io"
+	"unicode/utf8"
+)
+
+// Pending edits a follow-up while a turn owns the foreground. Its state stays
+// with the editor so returning to idle retains the cursor and pasted blocks.
+// The caller serializes input and redraws with the turn's output.
+type Pending struct {
+	editor Editor
+	st     *editState
+}
+
+func (e *Editor) BeginPending(prompt, placeholder string) *Pending {
+	if e.pending == nil {
+		e.pending = &editState{}
+	}
+	st := e.pending
+	st.prompt, st.placeholder = prompt, placeholder
+	st.ansi, st.chrome, st.histIdx = e.ANSI, e.Chrome, len(e.history)
+	// No callbacks into the running turn's mutable settings or workspace.
+	return &Pending{editor: Editor{history: e.history, OnEvent: e.OnEvent}, st: st}
+}
+
+func (p *Pending) HandleEvent(k Key) bool {
+	return !p.st.pasting && p.editor.OnEvent != nil && p.editor.OnEvent(k)
+}
+
+// Recall edits a queued message independently of the user's current draft.
+// The caller removes the message from the queue only if this succeeds.
+func (p *Pending) Recall(message string) bool {
+	st := p.st
+	if st.savedDraft != nil || st.pasting || st.histSearch || len(st.popup.Items) != 0 {
+		return false
+	}
+	saved := *st
+	saved.cursorRow, saved.width = 0, 0
+	st.swapDraft(editState{savedDraft: &saved, histIdx: len(p.editor.history)})
+	st.setText(message)
+	return true
+}
+
+func (p *Pending) Recalling() bool { return p.st.savedDraft != nil }
+
+func (st *editState) swapDraft(next editState) {
+	next.prompt, next.placeholder = st.prompt, st.placeholder
+	next.ansi, next.chrome = st.ansi, st.chrome
+	next.width, next.cursorRow, next.footer = st.width, st.cursorRow, st.footer
+	*st = next
+}
+
+// Press returns a submitted message or an interrupt, never the draft on
+// interrupt. Bracketed paste content cannot trigger either operation.
+func (p *Pending) Press(k Key) (message string, interrupt bool) {
+	st := p.st
+	if k.Kind == KeyCtrlC && !st.pasting {
+		st.histSearch, st.histQuery, st.popup = false, nil, Popup{}
+		return "", true
+	}
+	if p.editor.applyKey(st, k) != editSubmit {
+		return "", false
+	}
+	message = st.expandPastes()
+	if st.savedDraft != nil {
+		st.swapDraft(*st.savedDraft)
+	} else {
+		st.swapDraft(editState{histIdx: len(p.editor.history)})
+	}
+	return message, false
+}
+
+// Reflow measures the previous frame before editing the next one.
+func (p *Pending) Reflow(width int) {
+	if p.st.width > 0 && p.st.width != width {
+		p.st.cursorRow = p.st.cursorRowAtWidth(width)
+	}
+	p.st.width = width
+}
+
+func (p *Pending) Draw(w io.Writer, width int, footer string) {
+	p.Reflow(width)
+	p.st.footer = footer
+	p.st.render(w)
+}
+
+func (p *Pending) Clear(w io.Writer, width int) {
+	p.Reflow(width)
+	p.st.clear(w)
+	p.st.width = 0
+}
+
+// Poll reads at most one complete key without leaving a blocking reader
+// behind when a turn finishes or an approval takes over stdin. Partial
+// UTF-8 and VT sequences stay in the shared buffer for the next poll.
+func (d *KeyDecoder) Poll(ready func() bool) (Key, bool, error) {
+	for {
+		n := d.r.Buffered()
+		if n > 0 {
+			data, _ := d.r.Peek(n)
+			// A lone Escape gets one polling interval for a split VT
+			// sequence. Never swallow the next key when it stands alone.
+			if data[0] == 0x1b && (n == 1 && d.escapePending && !ready() || n > 1 && !escapePrefix(data[1])) {
+				d.escapePending = false
+				_, _ = d.r.Discard(1)
+				return Key{Kind: KeyEscape}, true, nil
+			}
+			if completeKey(data) {
+				d.escapePending = false
+				k, err := d.Next(context.Background())
+				return k, err == nil, err
+			}
+		}
+		if !ready() {
+			d.escapePending = n == 1
+			return Key{}, false, nil
+		}
+		if _, err := d.r.Peek(n + 1); err != nil {
+			return Key{}, false, err
+		}
+	}
+}
+
+func escapePrefix(b byte) bool {
+	switch b {
+	case '[', 'O', 'b', 'B', 'f', 'F', '\r', '\n':
+		return true
+	}
+	return false
+}
+
+func completeKey(b []byte) bool {
+	if b[0] != 0x1b {
+		return utf8.FullRune(b)
+	}
+	if len(b) == 1 {
+		return false
+	}
+	switch b[1] {
+	case 'O':
+		return len(b) >= 3
+	case '[':
+		for _, c := range b[2:] {
+			if c >= 0x40 && c <= 0x7e {
+				return true
+			}
+		}
+		return len(b) >= 34
+	}
+	return true
+}

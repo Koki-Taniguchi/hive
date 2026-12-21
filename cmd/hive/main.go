@@ -470,6 +470,10 @@ func (e endpoints) run(ctx context.Context, args []string, in *os.File, out, std
 		defer stop()
 		ui.Raw = term.Raw
 		ui.Width = term.Width
+		if os.Getenv("HIVE_COPY_ON_SELECT") != "0" && term.Height() > 0 {
+			ui.Height = term.Height
+			ui.CopySelection = term.CopySelection
+		}
 		ui.Resize = resize
 		ui.HasInput = term.HasInput
 	}
