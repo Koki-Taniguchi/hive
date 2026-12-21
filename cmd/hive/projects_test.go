@@ -9,11 +9,11 @@ import (
 
 func TestLocalProjectResolution(t *testing.T) {
 	t.Chdir(t.TempDir())
-	cwd, err := filepath.EvalSymlinks(".")
+	cwd, err := filepath.Abs(".")
 	if err != nil {
 		t.Fatal(err)
 	}
-	cwd, err = filepath.Abs(cwd)
+	cwd, err = filepath.EvalSymlinks(cwd)
 	if err != nil {
 		t.Fatal(err)
 	}

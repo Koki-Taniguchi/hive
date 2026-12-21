@@ -45,6 +45,7 @@ func phaseVerb(k activity.Kind) string {
 		return "Working"
 	}
 }
+
 var stateNames = map[activity.State]string{
 	activity.Running: "running", activity.Completed: "done", activity.Failed: "failed", activity.Declined: "declined",
 	activity.Interrupted: "interrupted", activity.Unknown: "unknown",

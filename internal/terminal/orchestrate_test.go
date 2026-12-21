@@ -207,8 +207,8 @@ func TestOrchestratedRoutingQuotaFallbackAndREPLFlow(t *testing.T) {
 		},
 		In: strings.NewReader(strings.Join([]string{
 			"/orch on",
-			"最新の日本のニュース教えて",            // search -> agy saturated -> falls back to claude/haiku (low)
-			"auth.go を実装してテスト追加",       // coding -> claude/opus (high)
+			"最新の日本のニュース教えて",      // search -> agy saturated -> falls back to claude/haiku (low)
+			"auth.go を実装してテスト追加", // coding -> claude/opus (high)
 			"この差分をレビューしてバグを見つけて", // review -> codex/gpt-6.3-astra (xhigh)
 			"/effort xhigh",
 			"/team",
@@ -322,8 +322,8 @@ func TestDefaultOrchAutoEnableModelPauseAndRuntimeFallback(t *testing.T) {
 			}}}, nil
 		},
 		In: strings.NewReader(strings.Join([]string{
-			"最新のAIニュースを調べて", // search: agy (ErrNotInstalled) -> claude/haiku (RateLimit) -> codex/gpt-6.0-luna (ok)
-			"README.md を日本語で書いて", // writer: claude/opus (ok)
+			"最新のAIニュースを調べて",              // search: agy (ErrNotInstalled) -> claude/haiku (RateLimit) -> codex/gpt-6.0-luna (ok)
+			"README.md を日本語で書いて",         // writer: claude/opus (ok)
 			"/model codex/gpt-6.3-astra", // pauses orch
 			"hello fixed",                // fixed codex
 			"/exit",
