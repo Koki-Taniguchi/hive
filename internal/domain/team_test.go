@@ -149,7 +149,7 @@ func TestClassifyRoleAndDelegationRoster(t *testing.T) {
 		t.Fatalf("unexpected guide:\n%s", guide)
 	}
 
-	// Explicit model/role requests and ongoing thread continuations.
+	// Explicit model/role requests, top-down orchestrator default, and trivial fast chat.
 	roles := DefaultTeam()
 	for _, tc := range []struct {
 		prompt     string
@@ -166,22 +166,29 @@ func TestClassifyRoleAndDelegationRoster(t *testing.T) {
 		{"Claudeに任せて", "fast", true, "coding"},
 		{"Agyに任せて", "fast", true, "coding"},
 		{"Piに任せて", "fast", true, "search"},
-		{"catastropheについて", "", false, "fast"},
+		{"catastropheについて", "", false, "orchestrator"},
+		{"CI落ちてるの見て", "", false, "orchestrator"},
+		{"PR作って", "", false, "coding"},
+		{"いまどう？", "", false, "orchestrator"},
 		{"すすめて", "orchestrator", true, "orchestrator"},
 		{"すすめて", "fast", true, "orchestrator"},
 		{"すすめて", "", true, "orchestrator"},
 		{"すすめて", "", false, "orchestrator"},
 		{"1", "fast", true, "orchestrator"},
 		{"2でお願い", "fast", true, "orchestrator"},
-		{"ありがとう", "fast", true, "fast"},
-		{"これはとても長い振り返りの会話で、特に新しいアクション語は含まないが四十文字を超える通常のフォローアップメッセージです", "fast", true, "orchestrator"},
+		{"こんにちは！", "", false, "fast"},
+		{"ありがとう。", "fast", true, "fast"},
+		{"ありがとう。", "orchestrator", true, "orchestrator"},
 		{"テストも通して", "coding", true, "coding"},
-		{"", "", false, "fast"},
+		{"", "", false, "orchestrator"},
 	} {
 		got, reason := ClassifyRoleInContext(roles, tc.prompt, false, tc.prevRole, tc.continuing)
 		if got != tc.want || reason == "" {
 			t.Errorf("ClassifyRoleInContext(%q, prev=%q, cont=%v) = (%q, %q), want %q", tc.prompt, tc.prevRole, tc.continuing, got, reason, tc.want)
 		}
+	}
+	if _, fastGuide := DelegationRoster(roles, "claude", "haiku"); !strings.Contains(fastGuide, "currently on the fast role") {
+		t.Fatalf("expected fast-role escalation guidance, got:\n%s", fastGuide)
 	}
 	// Custom roles without matching primary model/provider fall back cleanly.
 	minimal := []RoleSpec{{ID: "compactor", Primary: MemberSpec{Provider: "codex", Model: "gpt-6.3-astra"}}}
