@@ -56,18 +56,29 @@ jobs:
             --generate-notes
 
       - name: Update Homebrew Tap Formula
-        if: env.HOMEBREW_TAP_TOKEN != ''
         env:
-          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          HOMEBREW_TAP_DEPLOY_KEY: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
           TAG: ${{ github.ref_name }}
         run: |
+          if [ -z "$HOMEBREW_TAP_DEPLOY_KEY" ]; then
+            echo "HOMEBREW_TAP_DEPLOY_KEY is not set; skipping tap update."
+            exit 0
+          fi
           VERSION="${TAG#v}"
           SHA_DARWIN_ARM64="$(awk '/darwin_arm64\.tar\.gz$/ {print $1}' dist/SHA256SUMS.txt)"
           SHA_DARWIN_AMD64="$(awk '/darwin_amd64\.tar\.gz$/ {print $1}' dist/SHA256SUMS.txt)"
           SHA_LINUX_ARM64="$(awk '/linux_arm64\.tar\.gz$/ {print $1}' dist/SHA256SUMS.txt)"
           SHA_LINUX_AMD64="$(awk '/linux_amd64\.tar\.gz$/ {print $1}' dist/SHA256SUMS.txt)"
 
-          git clone "https://x-access-token:${HOMEBREW_TAP_TOKEN}@github.com/Koki-Taniguchi/homebrew-tap.git" tap-repo
+          ssh_dir="$(mktemp -d)"
+          trap 'rm -rf "$ssh_dir"' EXIT
+          chmod 700 "$ssh_dir"
+          printf '%s\n' "$HOMEBREW_TAP_DEPLOY_KEY" > "$ssh_dir/id_ed25519"
+          chmod 600 "$ssh_dir/id_ed25519"
+          ssh-keyscan -t ed25519 github.com > "$ssh_dir/known_hosts" 2>/dev/null
+          export GIT_SSH_COMMAND="ssh -i $ssh_dir/id_ed25519 -o UserKnownHostsFile=$ssh_dir/known_hosts -o IdentitiesOnly=yes"
+
+          git clone git@github.com:Koki-Taniguchi/homebrew-tap.git tap-repo
           mkdir -p tap-repo/Formula
           cat > tap-repo/Formula/hive.rb <<EOF
           class Hive < Formula
