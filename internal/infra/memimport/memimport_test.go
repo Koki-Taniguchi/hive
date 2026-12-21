@@ -1,0 +1,189 @@
+package memimport
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/Koki-Taniguchi/hive/internal/agent"
+	"github.com/Koki-Taniguchi/hive/internal/domain"
+	"github.com/Koki-Taniguchi/hive/internal/host"
+	"github.com/Koki-Taniguchi/hive/internal/usecase"
+)
+
+type fakeExecutor func(ctx context.Context, req host.Request, ev host.Events) (host.Response, error)
+
+func (f fakeExecutor) Call(ctx context.Context, req host.Request, ev host.Events) (host.Response, error) {
+	return f(ctx, req, ev)
+}
+
+func writeTestFile(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestWorkspaceFSProbe(t *testing.T) {
+	dir := t.TempDir()
+	writeTestFile(t, filepath.Join(dir, "Makefile"), "# comment\n.PHONY: build\nVERSION := 1.0\nbuild coverage-unit:\n\tgo test ./...\n")
+	writeTestFile(t, filepath.Join(dir, "internal", "app", "service.go"), "package app\ntype ServiceManager struct{}\n")
+	writeTestFile(t, filepath.Join(dir, "node_modules", "ignored.js"), "const HiddenSym = 1;\n")
+
+	probe := NewWorkspaceFS(dir)
+	if !probe.PathExists("internal/app/service.go") || !probe.PathExists("./Makefile") {
+		t.Fatal("expected existing workspace paths to return true")
+	}
+	if probe.PathExists("../etc/passwd") || probe.PathExists("internal/missing.go") || probe.PathExists("") {
+		t.Fatal("expected escaping or missing paths to return false")
+	}
+	if !probe.PathExists(filepath.Join(dir, "Makefile")) {
+		t.Fatal("expected absolute path inside workspace to return true")
+	}
+	if probe.PathExists("/etc/passwd") {
+		t.Fatal("expected absolute path outside workspace to return false")
+	}
+	if !probe.HasMakeTarget("build") || !probe.HasMakeTarget("coverage-unit") || probe.HasMakeTarget("VERSION") || probe.HasMakeTarget("missing") {
+		t.Fatal("unexpected Makefile target lookup result")
+	}
+	if !probe.HasSymbol("ServiceManager") || probe.HasSymbol("ServiceManag") || probe.HasSymbol("HiddenSym") {
+		t.Fatal("unexpected symbol lookup result")
+	}
+}
+
+func TestCollectFourCLIsAndRunTwoLayerVerification(t *testing.T) {
+	home := t.TempDir()
+	project := filepath.Join(home, "work", "demo")
+	writeTestFile(t, filepath.Join(project, "Makefile"), "test:\n\tgo test ./...\n")
+	writeTestFile(t, filepath.Join(project, "go.mod"), "module example.com/demo\ngo 1.27.5\n")
+	writeTestFile(t, filepath.Join(project, "internal", "core.go"), "package internal\ntype DemoEngine struct{}\n")
+
+	// 1) Claude memory dir + repo doc.
+	claudeDir := filepath.Join(home, ".claude", "projects", encodeClaudeProject(project), "memory")
+	writeTestFile(t, filepath.Join(claudeDir, "MEMORY.md"), "# Index\n- [Arch](arch.md) — link\n- Run make test before every commit.\n")
+	writeTestFile(t, filepath.Join(claudeDir, "arch.md"), "---\nname: arch\ndescription: Architecture rules\n---\nUse internal/core.go with `DemoEngine` and keep go.mod clean.\n")
+	writeTestFile(t, filepath.Join(claudeDir, "stale.md"), "## Stale\nEdit internal/deleted_old.go for routing.\n")
+	writeTestFile(t, filepath.Join(project, "CLAUDE.md"), "## Conventions\nAlways write unit tests for internal/core.go.\n")
+
+	// 2) Codex memory + AGENTS.md.
+	writeTestFile(t, filepath.Join(home, ".codex", "memories", "demo-notes.md"), "## Demo\nIn "+project+" run make test for validation.\n")
+	writeTestFile(t, filepath.Join(home, ".codex", "memories", "unrelated.md"), "## Other\nUnrelated repo rule for completely different workspace.\n")
+	writeTestFile(t, filepath.Join(project, "AGENTS.md"), "## Codex Rules\nDo not break go.mod stdlib constraint.\n")
+
+	// 3) Antigravity brain transcript + markdown artifact + GEMINI.md.
+	agyBrain := filepath.Join(home, ".gemini", "antigravity-cli", "brain", "conv-1")
+	txLines := strings.Join([]string{
+		`{"step_index":0,"type":"USER_INPUT","content":"<USER_REQUEST>\n今後はコミット前に必ず make test を実行する\n</USER_REQUEST>"}`,
+		`{"step_index":1,"type":"GENERIC","content":"Read ` + filepath.Join(project, "internal", "core.go") + `"}`,
+	}, "\n") + "\n"
+	writeTestFile(t, filepath.Join(agyBrain, ".system_generated", "logs", "transcript.jsonl"), txLines)
+	writeTestFile(t, filepath.Join(agyBrain, "notes.md"), "## Agy Note\nKeep `DemoEngine` inside internal/core.go.\n")
+	writeTestFile(t, filepath.Join(project, "GEMINI.md"), "## Gemini\nCheck Makefile before running builds.\n")
+
+	// 4) Pi repo doc.
+	writeTestFile(t, filepath.Join(project, ".pi", "rules.md"), "## Pi Rule\nKeep internal/core.go free of third-party deps.\n")
+
+	getenv := func(k string) string {
+		if k == "HOME" {
+			return home
+		}
+		return ""
+	}
+
+	cands, stats, err := Collect(context.Background(), project, nil, getenv)
+	if err != nil {
+		t.Fatalf("Collect failed: %v", err)
+	}
+	if stats.FilesRead < 7 || stats.SessionsScanned < 1 {
+		t.Fatalf("unexpected stats: %+v", stats)
+	}
+	for _, src := range []string{"claude", "codex", "agy", "pi"} {
+		found := false
+		for _, c := range cands {
+			if string(c.Source) == src {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("expected candidates from source %q, got stats=%+v", src, stats.PerSource)
+		}
+	}
+	for _, c := range cands {
+		if strings.Contains(c.Text, "Unrelated repo rule") {
+			t.Fatalf("unrelated codex memory leaked into project candidates: %+v", c)
+		}
+	}
+
+	// Test DryRun JSON output.
+	var dryBuf bytes.Buffer
+	memState := domain.Memory{Project: project, Revision: 1, Notes: map[string]string{}}
+	api := fakeExecutor(func(_ context.Context, req host.Request, _ host.Events) (host.Response, error) {
+		switch req.Op {
+		case host.Notes:
+			cp := memState.Clone()
+			return host.Response{Memory: &cp}, nil
+		case host.Send:
+			if !strings.Contains(req.Submit.Text, "<imported_memory") {
+				t.Errorf("LLM prompt missing NFR-08 <imported_memory> wrapper")
+			}
+			reply := `[{"name":"demo-engine","text":"Keep DemoEngine inside internal/core.go","status":"verified","reason":"verified file & type"},{"name":"stale-route","text":"Edit internal/deleted_old.go","status":"stale","reason":"file does not exist"}]`
+			return host.Response{Outcome: &usecase.Outcome{Turn: domain.Turn{Reply: agent.Result{Text: reply}}}}, nil
+		case host.EditNote:
+			if req.Expected != nil && *req.Expected != memState.Revision {
+				return host.Response{}, domain.ErrMemoryChanged
+			}
+			memState.Revision++
+			memState.Notes[req.Name] = *req.Value
+			return host.Response{}, nil
+		}
+		return host.Response{}, nil
+	})
+
+	drySum, err := Run(context.Background(), Options{Project: project, DryRun: true, JSON: true, Getenv: getenv}, api, &dryBuf)
+	if err != nil {
+		t.Fatalf("DryRun failed: %v", err)
+	}
+	if !drySum.DryRun || len(drySum.Saved) != 0 {
+		t.Fatalf("DryRun unexpectedly saved notes: %+v", drySum)
+	}
+	var parsed Summary
+	if err := json.Unmarshal(dryBuf.Bytes(), &parsed); err != nil {
+		t.Fatalf("DryRun JSON invalid: %v\n%s", err, dryBuf.String())
+	}
+
+	// Test Full 2-layer Run (Local + LLM) saving only verified notes.
+	var runBuf bytes.Buffer
+	fullSum, err := Run(context.Background(), Options{Project: project, Getenv: getenv}, api, &runBuf)
+	if err != nil {
+		t.Fatalf("Full Run failed: %v", err)
+	}
+	if !fullSum.UsedLLM || len(fullSum.Saved) != 1 || fullSum.Saved[0] != "demo-engine" || len(fullSum.Dropped) != 1 {
+		t.Fatalf("unexpected full summary: %+v\noutput:\n%s", fullSum, runBuf.String())
+	}
+	if memState.Notes["demo-engine"] != "Keep DemoEngine inside internal/core.go" {
+		t.Fatalf("saved note mismatch: %+v", memState.Notes)
+	}
+
+	// Test --no-llm local-only run.
+	var localBuf bytes.Buffer
+	localSum, err := Run(context.Background(), Options{Project: project, NoLLM: true, Getenv: getenv}, api, &localBuf)
+	if err != nil {
+		t.Fatalf("NoLLM Run failed: %v", err)
+	}
+	if localSum.UsedLLM || len(localSum.Saved) == 0 {
+		t.Fatalf("unexpected local summary: %+v", localSum)
+	}
+
+	// Test invalid provider rejection.
+	if _, _, err := Collect(context.Background(), project, []string{"bogus"}, getenv); err == nil {
+		t.Fatal("expected error for unknown provider")
+	}
+}

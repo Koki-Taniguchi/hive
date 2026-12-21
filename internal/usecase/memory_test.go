@@ -136,3 +136,32 @@ func TestMemoryCompareAndSwapAndUndoAcrossOpen(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestSetAutomaticPersistsExplicitDisable(t *testing.T) {
+	ctx := t.Context()
+	fixture := newStore(t)
+	s := open(t, fixture, nil)
+	if err := s.SetAutomatic(ctx, "/project", false); err != nil {
+		t.Fatal(err)
+	}
+	m, err := s.Notes(ctx, "/project")
+	if err != nil || m.AutoSince != 0 || !m.AutoDisabled || m.Revision != 1 {
+		t.Fatalf("after opt-out on fresh project: got %+v err=%v", m, err)
+	}
+	// Repeat disable is idempotent and does not bump revision.
+	if err := s.SetAutomatic(ctx, "/project", false); err != nil {
+		t.Fatal(err)
+	}
+	m, err = s.Notes(ctx, "/project")
+	if err != nil || m.Revision != 1 || !m.AutoDisabled {
+		t.Fatalf("repeat opt-out bumped revision: %+v err=%v", m, err)
+	}
+	// Re-enabling clears AutoDisabled and enables AutoSince.
+	if err := s.SetAutomatic(ctx, "/project", true); err != nil {
+		t.Fatal(err)
+	}
+	m, err = s.Notes(ctx, "/project")
+	if err != nil || m.AutoSince != 2 || m.AutoDisabled || m.Revision != 2 {
+		t.Fatalf("re-enable failed: %+v err=%v", m, err)
+	}
+}

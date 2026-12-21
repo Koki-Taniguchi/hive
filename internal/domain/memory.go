@@ -36,12 +36,15 @@ type PreviousNote struct {
 type Memory struct {
 	// AutoSince is the revision that granted automatic project updates.
 	// Zero disables the grant, including for already running agents.
-	AutoSince uint64            `json:"auto_since,omitempty"`
-	Project   string            `json:"project"`
-	Revision  uint64            `json:"revision"`
-	Notes     map[string]string `json:"notes,omitempty"`
-	Authors   map[string]Author `json:"authors,omitempty"`
-	Previous  PreviousNote      `json:"previous,omitzero"`
+	AutoSince uint64 `json:"auto_since,omitempty"`
+	// AutoDisabled records an explicit per-project opt-out so default-on
+	// auto-memory does not silently re-enable it on the next session.
+	AutoDisabled bool              `json:"auto_disabled,omitempty"`
+	Project      string            `json:"project"`
+	Revision     uint64            `json:"revision"`
+	Notes        map[string]string `json:"notes,omitempty"`
+	Authors      map[string]Author `json:"authors,omitempty"`
+	Previous     PreviousNote      `json:"previous,omitzero"`
 }
 
 func (m Memory) Clone() Memory {
@@ -52,7 +55,7 @@ func (m Memory) Clone() Memory {
 
 // Select never exposes deleted values or metadata from other search hits.
 func (m Memory) Select(name, query string) (Memory, error) {
-	result := Memory{Project: m.Project, AutoSince: m.AutoSince, Revision: m.Revision, Notes: map[string]string{}, Authors: map[string]Author{}}
+	result := Memory{Project: m.Project, AutoSince: m.AutoSince, AutoDisabled: m.AutoDisabled, Revision: m.Revision, Notes: map[string]string{}, Authors: map[string]Author{}}
 	query = strings.ToLower(query)
 	include := func(key, body string) {
 		// An empty query matches every key without inspecting the body.

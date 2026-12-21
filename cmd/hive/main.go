@@ -265,6 +265,39 @@ func (e endpoints) run(ctx context.Context, args []string, in *os.File, out, std
 		}
 		return 0
 	}
+	if len(args) > 1 && args[0] == "memory" && args[1] == "import" {
+		subArgs := args[2:]
+		if len(subArgs) == 1 && (subArgs[0] == "--help" || subArgs[0] == "-h" || subArgs[0] == "help") {
+			if err := manageMemoryImport(ctx, subArgs, nil, out); err != nil {
+				return fail(err)
+			}
+			return 0
+		}
+		var execHost host.Executor
+		connect := e.connect
+		if connect == nil {
+			connect = ipc.Connect
+		}
+		if srv, connErr := connect(dir); connErr == nil && srv != nil {
+			execHost = srv
+		} else {
+			db, dbErr := journal.Open(dir)
+			if dbErr != nil {
+				return fail(dbErr)
+			}
+			defer db.Close()
+			exe, _ := os.Executable()
+			service := localService(db, dir, exe)
+			if recErr := service.Recover(ctx); recErr != nil {
+				return fail(recErr)
+			}
+			execHost = host.New(host.Bind(service))
+		}
+		if err := manageMemoryImport(ctx, subArgs, execHost, out); err != nil {
+			return fail(err)
+		}
+		return 0
+	}
 	if len(args) > 0 && (args[0] == "schedule" || args[0] == "pr" || args[0] == "webhook" || args[0] == "workflow") {
 		var execHost host.Executor
 		needsHost := len(args) > 1 && (args[1] == "run" || args[1] == "check" || args[1] == "test" || args[1] == "serve" || args[1] == "watch" || args[1] == "approve" || args[1] == "resume")
@@ -454,6 +487,8 @@ func (e endpoints) run(ctx context.Context, args []string, in *os.File, out, std
 			return managePRs(ctx, dir, subArgs, exec, scm.GitHub{}, w)
 		case "webhook":
 			return manageWebhooks(ctx, dir, subArgs, exec, w)
+		case "memory-import":
+			return manageMemoryImport(ctx, subArgs, exec, w)
 		default:
 			return fmt.Errorf("unknown management command %q", kind)
 		}
@@ -461,6 +496,7 @@ func (e endpoints) run(ctx context.Context, args []string, in *os.File, out, std
 	ui.Interrupts = e.interrupts
 	ui.OnREPL = e.onREPL
 	ui.DefaultOrch = true
+	ui.DefaultAutoMemory = true
 	ui.Connect = func(ctx context.Context, persistent bool) (host.Executor, error) {
 		if e.connect != nil {
 			return e.connect(dir)

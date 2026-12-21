@@ -436,17 +436,36 @@ hive thread send --memory --global-memory review-1 '修正の優先順位をま�
 - 複数の端末から編集するときは、`memory list` の `rev` を `hive memory set --if-revision 3 review-style '変更後の本文'` のように指定します。版が進んでいたら上書きせず終了します。
 - 対話画面でも `/memory search キーワード`、`/memory set 名前 本文`、`/global-memory undo` などが使えます。
 
-### エージェントにメモを更新させる
+### エージェントにメモを更新させる（デフォルト ON）
 
-毎回 `memory set` で書き込む手間を省きたい場合は、信頼できるプロジェクトで自動更新を有効にします。設定は再起動後も有効です。
+プロジェクト単位の自動メモリは初回起動時から **デフォルトで有効** です。無効にしたいフォルダでは `hive memory auto off` または対話中の `/memory auto off` を実行してください（無効化したフォルダは以降の起動でも自動的にオンになりません）。
 
 ```sh
-hive memory auto on
-hive thread start --provider codex --request-id api '今後のAPIの互換性方針を整理して'
 hive memory list
-hive thread start --provider claude '共有したAPI方針を踏まえてテスト方針を考えて'
-hive memory auto off
+hive memory auto off   # このフォルダだけ自動更新を停止
+hive memory auto on    # 再開
 ```
+
+### 各 CLI のメモリ・セッションをフォルダ単位で取り込み＆裏どりする
+
+Claude Code / Codex / Antigravity (`agy`) / Pi のプロジェクト別メモリファイル・セッション履歴・指示ファイル（`CLAUDE.md` / `AGENTS.md` / `GEMINI.md` / `.pi/*.md`）を現在のフォルダ単位で収集し、**2 層の裏どり（ローカル実ファイル・Makefile・シンボル照合 ＋ LLM によるコード突合）** を行ってから、検証済みの事実だけを hive のプロジェクトメモリへ保存できます。
+
+```sh
+# まずはドライランで候補とローカル裏どり結果を確認（保存なし）
+hive memory import --dry-run
+
+# 全 4 CLI から収集し、ローカル + LLM 裏どり後に検証済みメモだけ保存
+hive memory import
+
+# 特定の CLI だけを対象にする / LLM を呼ばずローカル照合のみで保存する
+hive memory import --provider claude,codex --no-llm
+
+# 対話セッション内からも実行可能
+/memory import --dry-run
+/memory import
+```
+
+取り込んだメモは通常のプロジェクトメモと同様に `/memory list` で確認でき、不要な変更は `/memory undo` で取り消せます。
 
 hive は選んだエージェントに、次回にも必要な決定事項や確認済みの事実を見つけたら `memory_write` で更新するよう伝えます。CLI 側の承認設定や MCP 接続状況によって書き込めない場合があります。
 

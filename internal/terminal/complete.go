@@ -31,7 +31,7 @@ var subcommandCandidates = map[string][]string{
 	"/effort":        {"default", "high", "low", "max", "medium", "xhigh"},
 	"/global-memory": {"list", "off", "on", "remove", "search", "set", "show", "undo"},
 	"/help":          {"all"},
-	"/memory":        {"auto", "list", "off", "on", "remove", "search", "set", "show", "undo"},
+	"/memory":        {"auto", "import", "list", "off", "on", "remove", "search", "set", "show", "undo"},
 	"/mention":       {"--clear", "--remove", "--show"},
 	"/model":         {"--refresh", "agy", "claude", "codex", "pi"},
 	"/orch":          {"off", "on"},

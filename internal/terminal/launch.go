@@ -307,3 +307,16 @@ func (c *Client) start(ctx context.Context, args []string) (host.Request, bool, 
 	}
 	return host.Request{}, false, c.repl(ctx, l, in)
 }
+
+func (c Client) ensureDefaultAutoMemory(ctx context.Context, project string) {
+	if !c.DefaultAutoMemory || c.API == nil || project == "" || !domain.ValidProject(project) {
+		return
+	}
+	res, err := c.API.Call(ctx, host.Request{Op: host.Notes, Project: project}, host.Events{})
+	if err != nil || res.Memory == nil {
+		return
+	}
+	if res.Memory.AutoSince == 0 && !res.Memory.AutoDisabled {
+		_, _ = c.API.Call(ctx, host.Request{Op: host.AutoMemory, Project: project, Enable: true}, host.Events{})
+	}
+}

@@ -43,8 +43,9 @@ const moreCommands = `/new [provider]    New conversation       /threads [state]
 /history           Full thread history    /context          Active context
 /search <query>    Search conversations   /git              Git status
 /retitle  /pin  /unpin  /settle  /snooze 30m|reset  /archive  /restore  /undo-state
-/memory on|off|list|undo                  /memory auto on|off
+/memory on|off|list|undo|import           /memory auto on|off
 /memory show <name> | search <q> | set <name> <text> | remove <name>
+/memory import [--provider all|claude|codex|agy|pi] [--dry-run] [--no-llm]
 /global-memory on|off|list                Share or list global notes
 /bg <text>         Send in background     /follow           Follow active run
 /stop [id]         Stop active run        /steer [id] <msg> Steer active run
@@ -79,6 +80,9 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 		resumedPrompts = prompts
 	}
 	d := newDialogue(initial)
+	if !d.scratch && !d.skip {
+		c.ensureDefaultAutoMemory(ctx, d.dir)
+	}
 	orchOn := initial.orch || (c.DefaultOrch && !initial.noOrch && !initial.explicitTarget)
 	orch := newOrchestratorState(domain.DefaultTeam(), orchOn)
 	if orchOn {
@@ -300,6 +304,9 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 				continue
 			}
 			d.resume(t, initial.skip)
+			if !d.scratch && !d.skip {
+				c.ensureDefaultAutoMemory(ctx, d.dir)
+			}
 			info = statusSummary{}
 			info.observeThread(t)
 			if ed != nil {
@@ -454,6 +461,29 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 			if d.scratch && cmd == "/memory" {
 				fmt.Fprintln(c.Err, "Project memory is unavailable until the scratch workspace is assigned (send a turn first)")
 				continue
+			}
+			if cmd == "/memory" {
+				if sub, rest := split(arg); sub == "import" {
+					if c.Manage == nil {
+						fmt.Fprintln(c.Err, "/memory import is unavailable in this session")
+						continue
+					}
+					parsedArgs := splitCommandArgs(rest)
+					hasProject := false
+					for _, a := range parsedArgs {
+						if a == "--project" || strings.HasPrefix(a, "--project=") {
+							hasProject = true
+							break
+						}
+					}
+					if !hasProject && d.dir != "" {
+						parsedArgs = append([]string{"--project", d.dir}, parsedArgs...)
+					}
+					if err := c.Manage(ctx, "memory-import", parsedArgs, d.id, c.API, c.Out); err != nil {
+						fmt.Fprintln(c.Err, Safe(err.Error()))
+					}
+					continue
+				}
 			}
 			q, err = noteCommand(scope, arg)
 			if err != nil {

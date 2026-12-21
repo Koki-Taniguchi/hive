@@ -55,11 +55,15 @@ func (s *Service) SetAutomatic(ctx context.Context, project string, on bool) err
 		if err != nil {
 			return err
 		}
-		if (m.AutoSince != 0) == on {
+		if on && m.AutoSince != 0 && !m.AutoDisabled {
+			return nil
+		}
+		if !on && m.AutoSince == 0 && m.AutoDisabled {
 			return nil
 		}
 		m.Revision++
 		m.AutoSince = 0
+		m.AutoDisabled = !on
 		if on {
 			m.AutoSince = m.Revision
 		}

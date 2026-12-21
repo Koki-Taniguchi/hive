@@ -96,7 +96,9 @@ hive usage --refresh [--provider <name> | --all]  Refresh quota without starting
 hive usage --since 24h|7d|30d|90d [--model <name>] [id]  Usage report over period
 hive memory list | show <name> | search <query>
 hive memory set <name> <text> | remove <name> | undo
-hive memory auto on|off                    Toggle automatic project memory updates
+hive memory auto on|off                    Toggle automatic project memory updates (default on)
+hive memory import [--provider all|claude|codex|agy|pi] [--dry-run] [--no-llm]
+                                           Import & fact-check folder memories from CLIs
   --global selects global memory; --if-revision <n> guards against concurrent edits
 
 Workspace options (start):
@@ -128,27 +130,28 @@ type Projects interface {
 }
 
 type Client struct {
-	Projects     Projects
-	Files        mention.Reader
-	ListFiles    func(dir string) []string
-	SaveRole     func(ctx context.Context, roleID string, spec *domain.MemberSpec) error
-	Manage       func(ctx context.Context, kind string, args []string, threadID string, exec host.Executor, out io.Writer) error
-	Interrupts   <-chan struct{}
-	OnREPL       func(active bool)
-	DefaultOrch  bool
-	ANSI         bool
-	NoColor      bool
-	Raw          func() (func(), error)
-	Width        func() int
-	Capabilities func(string) agent.Capabilities
-	Activity     string
-	Verbose      bool
-	Settings     func() (domain.Settings, error)
-	Connect      func(context.Context, bool) (host.Executor, error)
-	API          host.Executor
-	In           io.Reader
-	Out, Err     io.Writer
-	Interactive  bool
+	Projects          Projects
+	Files             mention.Reader
+	ListFiles         func(dir string) []string
+	SaveRole          func(ctx context.Context, roleID string, spec *domain.MemberSpec) error
+	Manage            func(ctx context.Context, kind string, args []string, threadID string, exec host.Executor, out io.Writer) error
+	Interrupts        <-chan struct{}
+	OnREPL            func(active bool)
+	DefaultOrch       bool
+	DefaultAutoMemory bool
+	ANSI              bool
+	NoColor           bool
+	Raw               func() (func(), error)
+	Width             func() int
+	Capabilities      func(string) agent.Capabilities
+	Activity          string
+	Verbose           bool
+	Settings          func() (domain.Settings, error)
+	Connect           func(context.Context, bool) (host.Executor, error)
+	API               host.Executor
+	In                io.Reader
+	Out, Err          io.Writer
+	Interactive       bool
 }
 
 // Resolve only after parsing. A bad --detach option or a prompt containing
