@@ -116,6 +116,9 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 			runMu.Lock()
 			runThread, runKey = thread, key
 			runMu.Unlock()
+			if interactive != nil && interactive.Started != nil {
+				interactive.Started(thread, key)
+			}
 			spin.pause()
 			// A styled terminal shows the spinner instead; IDs stay in /status.
 			if !st.on {

@@ -68,7 +68,13 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 		defer c.OnREPL(false)
 	}
 	st := c.style()
+	var startedThread atomic.Value
 	events := host.Events{
+		Started: func(thread, _ string) {
+			if thread != "" {
+				startedThread.Store(thread)
+			}
+		},
 		Input: func(ctx context.Context, q agent.Question) []string { return c.ask(ctx, in, q) },
 		Confirm: func(ctx context.Context, a agent.Approval) agent.Decision {
 			return c.review(ctx, in, a)
@@ -83,6 +89,17 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 		resumedPrompts = prompts
 	}
 	d := newDialogue(initial)
+	defer func() {
+		id := d.id
+		if id == "" {
+			if v, ok := startedThread.Load().(string); ok {
+				id = v
+			}
+		}
+		if id != "" && c.Out != nil {
+			fmt.Fprintf(c.Out, "\n%s\n%s\n", st.dim("Resume this session with:"), st.cyan("hive --resume "+field(id)))
+		}
+	}()
 	if !d.scratch && !d.skip {
 		c.ensureDefaultAutoMemory(ctx, d.dir)
 	}
@@ -288,6 +305,7 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 				continue
 			}
 			d.clear(initial.skip)
+			startedThread.Store("")
 			info = statusSummary{}
 			clearScreen(c.Out, c.ANSI)
 			continue
@@ -297,6 +315,7 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 				cfg = c.settings(true)
 			}
 			d.start(cmd, arg, initial.skip, cfg)
+			startedThread.Store("")
 			info = statusSummary{}
 			continue
 		case "/threads":

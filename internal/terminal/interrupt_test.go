@@ -126,6 +126,9 @@ func TestCtrlCStopsRunningLLMThenExitsWhenIdle(t *testing.T) {
 	if !strings.Contains(errBuf.String(), "Stopping") {
 		t.Fatalf("expected Stopping notice, got %q", errBuf.String())
 	}
+	if !strings.Contains(out.String(), "Resume this session with:\nhive --resume ") {
+		t.Fatalf("expected resume hint on exit, got %q", out.String())
+	}
 }
 
 func TestRawModeCtrlCStopsBackgroundRunThenExits(t *testing.T) {
