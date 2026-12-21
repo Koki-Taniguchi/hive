@@ -6,6 +6,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Koki-Taniguchi/hive/internal/agent"
+	"github.com/Koki-Taniguchi/hive/internal/policy"
 )
 
 type acpOption struct{ OptionID, Kind string }
@@ -41,6 +42,10 @@ func oneShotOptions(options []acpOption) permissionOptions {
 // An empty result is an ACP cancellation. No prompt is shown outside the
 // active turn, even for a well-formed request with valid one-shot choices.
 func agyPermission(raw json.RawMessage, prompting bool, session, run string, h agent.Hooks) string {
+	return agyPermissionWithMode(raw, prompting, session, run, policy.Default, h)
+}
+
+func agyPermissionWithMode(raw json.RawMessage, prompting bool, session, run string, mode policy.Permission, h agent.Hooks) string {
 	var req struct {
 		SessionID string
 		ToolCall  struct {
@@ -54,8 +59,10 @@ func agyPermission(raw json.RawMessage, prompting bool, session, run string, h a
 	}
 	opt := oneShotOptions(req.Options)
 	input := string(req.ToolCall.RawInput)
-	if opt.allow != "" && strings.TrimSpace(req.ToolCall.Title) != "" && input != "" && input != "null" && h.Ask(run, "agy "+req.ToolCall.Title, input) {
-		return opt.allow
+	if opt.allow != "" && strings.TrimSpace(req.ToolCall.Title) != "" && input != "" && input != "null" {
+		if mode == policy.Auto || h.Ask(run, "agy "+req.ToolCall.Title, input) {
+			return opt.allow
+		}
 	}
 	return opt.reject
 }

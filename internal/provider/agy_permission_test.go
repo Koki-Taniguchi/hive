@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/Koki-Taniguchi/hive/internal/agent"
+	"github.com/Koki-Taniguchi/hive/internal/policy"
 )
 
 func TestACPOptionIdentity(t *testing.T) {
@@ -90,6 +91,9 @@ func TestACPNoGrantOptionNeverPrompts(t *testing.T) {
 	body := strings.Replace(acpPermissionRequest, "allow_once", "allow_always", 1)
 	if got := agyPermission(json.RawMessage(body), true, "s", "run", neverApprove(t)); got != "N" {
 		t.Fatal(got)
+	}
+	if got := agyPermissionWithMode(json.RawMessage(acpPermissionRequest), true, "s", "run", policy.Auto, neverApprove(t)); got != "Y" {
+		t.Fatalf("Auto mode should auto-allow valid ACP tool call without prompting, got %q", got)
 	}
 }
 

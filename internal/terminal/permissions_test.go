@@ -69,7 +69,7 @@ func TestNativePermissionsAtLaunchAndInThread(t *testing.T) {
 	if code != 0 || !strings.Contains(out, "claude acceptEdits") || !strings.Contains(out, "bypassPermissions (once)") || !strings.Contains(logs, "skip command/edit prompts") || !strings.Contains(logs, "cannot apply") || !strings.Contains(logs, "not supported") {
 		t.Fatal(code, out, logs)
 	}
-	want := []policy.Permission{policy.Bypass, "", policy.Default, policy.WorkspaceWrite, policy.Default, policy.Auto, policy.Auto}
+	want := []policy.Permission{policy.Bypass, "", policy.Auto, policy.WorkspaceWrite, policy.Default, policy.Auto, policy.Auto}
 	if len(requests) != len(want) || requests[0].ExpectedPermission != policy.AcceptEdits || !requests[len(want)-1].WorkspaceOnly {
 		t.Fatal(requests)
 	}

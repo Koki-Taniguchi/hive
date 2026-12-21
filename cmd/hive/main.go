@@ -507,6 +507,7 @@ func (e endpoints) run(ctx context.Context, args []string, in *os.File, out, std
 	ui.DefaultOrch = true
 	ui.DefaultAutoMemory = true
 	ui.DefaultAutoCompact = true
+	ui.DefaultAutoPermission = true
 	ui.Connect = func(ctx context.Context, persistent bool) (host.Executor, error) {
 		if e.connect != nil {
 			return e.connect(dir)

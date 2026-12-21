@@ -25,7 +25,9 @@ func Permissions(provider string) []Permission {
 		return []Permission{Default, WorkspaceWrite, Auto, Bypass}
 	case "claude":
 		return []Permission{Default, AcceptEdits, Auto, Bypass}
-	case "agy", "pi":
+	case "agy":
+		return []Permission{Default, Auto, Bypass}
+	case "pi":
 		return []Permission{Default, Bypass}
 	}
 	return []Permission{Default}

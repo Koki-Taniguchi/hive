@@ -110,17 +110,18 @@ func (c Client) chooseOverlay(ctx context.Context, w io.Writer, in lineReader, t
 	}
 }
 
-func (c Client) reviewOverlay(ctx context.Context, in lineReader, a agent.Approval) (agent.Decision, bool) {
+func (c Client) reviewOverlay(ctx context.Context, in lineReader, a agent.Approval) (agent.Decision, bool, bool) {
 	choices := []overlayChoice{
 		{key: 'y', label: "[y] Allow once", desc: "Run this action once"},
 		{key: 'n', label: "[n] Deny", desc: "Decline and return"},
+		{key: 'a', label: "[a] Always allow (session)", desc: "Auto-allow this tool for this session"},
 	}
 	if a.Feedback {
 		choices = append(choices, overlayChoice{key: 'r', label: "[r] Deny with feedback", desc: "Send guidance to the agent"})
 	}
 	idx, handled := c.chooseOverlay(ctx, c.Err, in, "Approve action", choices)
 	if !handled {
-		return agent.Decision{}, false
+		return agent.Decision{}, false, false
 	}
 	st := c.style()
 	// On a styled terminal the decision hangs under the approval card.
@@ -131,19 +132,22 @@ func (c Client) reviewOverlay(ctx context.Context, in lineReader, a agent.Approv
 	switch idx {
 	case 0:
 		fmt.Fprintln(c.Err, hang+st.green("✓ Allowed"))
-		return agent.Decision{Allow: true}, true
+		return agent.Decision{Allow: true}, false, true
 	case 2:
+		fmt.Fprintln(c.Err, hang+st.green("✓ Allowed (always for this session)"))
+		return agent.Decision{Allow: true}, true, true
+	case 3:
 		fmt.Fprint(c.Err, hang+st.yellow("Feedback > "))
 		reason, err := in.ReadLine(ctx)
 		if err != nil || ctx.Err() != nil || strings.TrimSpace(reason) == "" {
 			fmt.Fprintln(c.Err, hang+st.red("✗ Denied"))
-			return agent.Decision{}, true
+			return agent.Decision{}, false, true
 		}
 		fmt.Fprintln(c.Err, hang+st.yellow("✗ Denied with feedback"))
-		return a.Check(agent.Decision{Message: reason}), true
+		return a.Check(agent.Decision{Message: reason}), false, true
 	default:
 		fmt.Fprintln(c.Err, hang+st.red("✗ Denied"))
-		return agent.Decision{}, true
+		return agent.Decision{}, false, true
 	}
 }
 

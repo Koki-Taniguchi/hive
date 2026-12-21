@@ -18,7 +18,7 @@ func TestProviderFeaturesDoNotRequireLoginOrLaunch(t *testing.T) {
 		t.Fatal(got, err)
 	}
 	for i, r := range got {
-		if r.Name != []string{"codex", "claude", "agy", "pi"}[i] || r.Installed != (i == 0) || r.Installed != (r.Path != "") || r.Capabilities.Plan != (i < 2) || len(r.Permissions) != []int{4, 4, 2, 2}[i] {
+		if r.Name != []string{"codex", "claude", "agy", "pi"}[i] || r.Installed != (i == 0) || r.Installed != (r.Path != "") || r.Capabilities.Plan != (i < 2) || len(r.Permissions) != []int{4, 4, 3, 2}[i] {
 			t.Fatal(r)
 		}
 	}

@@ -16,6 +16,7 @@ import (
 type permissionChoice struct {
 	saved, next policy.Permission
 	plan        bool
+	auto        bool
 	dangerous   bool
 }
 
@@ -29,6 +30,9 @@ func (p permissionChoice) current() policy.Permission {
 	}
 	if p.next != "" {
 		return p.next
+	}
+	if p.auto {
+		return policy.Auto
 	}
 	if p.saved == policy.Bypass {
 		return policy.Default
@@ -59,6 +63,12 @@ func (p *permissionChoice) apply(c *usecase.Submit) {
 	}
 	if p.dangerous {
 		c.Permission = policy.Bypass
+		return
+	}
+	if p.auto && p.next == "" {
+		if c.Provider == "" || policy.Auto.Validate(c.Provider) == nil {
+			c.Permission = policy.Auto
+		}
 		return
 	}
 	c.Permission = p.next
@@ -101,6 +111,7 @@ func (c Client) permissions(provider string, p *permissionChoice, arg string) {
 	}
 	p.plan = false
 	p.dangerous = false
+	p.auto = chosen == policy.Auto
 	p.next = chosen
 	if chosen == policy.Bypass {
 		fmt.Fprintln(c.Err, "Next turn will skip command/edit prompts. Run /permissions default to cancel.")
@@ -168,6 +179,7 @@ func (c Client) enableAuto(provider string, p *permissionChoice, arg string) {
 	}
 	p.plan = false
 	p.dangerous = false
+	p.auto = true
 	p.next = policy.Auto
 	fmt.Fprintln(c.Out, st.green("Auto mode enabled ("+field(provider)+"). Use /permissions default to revert."))
 }
@@ -177,12 +189,14 @@ func (c Client) toggleDangerous(provider string, p *permissionChoice, arg string
 	switch arg {
 	case "off":
 		p.dangerous = false
+		p.auto = false
 		p.next = policy.Default
 		fmt.Fprintln(c.Out, st.green("DANGEROUS mode disabled (back to default)."))
 		return
 	case "", "on":
 		if arg == "" && p.dangerous {
 			p.dangerous = false
+			p.auto = false
 			p.next = policy.Default
 			fmt.Fprintln(c.Out, st.green("DANGEROUS mode disabled (back to default)."))
 			return
@@ -196,6 +210,7 @@ func (c Client) toggleDangerous(provider string, p *permissionChoice, arg string
 		return
 	}
 	p.plan = false
+	p.auto = false
 	p.dangerous = true
 	p.next = policy.Bypass
 	fmt.Fprintln(c.Err, st.boldRed("⚠ DANGEROUS mode enabled ("+field(provider)+"): skipping all prompts for this session. Use /dangerous off or /permissions default to disable."))

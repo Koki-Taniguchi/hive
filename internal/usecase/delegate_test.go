@@ -307,7 +307,7 @@ func TestAutoDelegatePermissionCapEffortAndParallelFanOut(t *testing.T) {
 	if seenEfforts["parallel-a"] != policy.EffortHigh || seenEfforts["parallel-b"] != policy.EffortLow {
 		t.Fatalf("efforts = %+v", seenEfforts)
 	}
-	if seenPerms["parallel-a"] != policy.Auto || seenPerms["parallel-b"] != "" {
+	if seenPerms["parallel-a"] != policy.Auto || seenPerms["parallel-b"] != policy.Auto {
 		t.Fatalf("SUB-05 permission cap failed: %+v", seenPerms)
 	}
 	var nested int

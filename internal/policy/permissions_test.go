@@ -13,7 +13,7 @@ import (
 func TestSupportedNativePermissionModes(t *testing.T) {
 	for name, want := range map[string][]Permission{
 		"codex": {Default, WorkspaceWrite, Auto, Bypass}, "claude": {Default, AcceptEdits, Auto, Bypass},
-		"agy": {Default, Bypass}, "pi": {Default, Bypass}, "antigravity": {Default, Bypass}, "other": {Default},
+		"agy": {Default, Auto, Bypass}, "pi": {Default, Bypass}, "antigravity": {Default, Auto, Bypass}, "other": {Default},
 	} {
 		if !slices.Equal(Permissions(name), want) {
 			t.Fatal(name, Permissions(name))

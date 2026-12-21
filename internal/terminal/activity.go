@@ -144,6 +144,11 @@ func (c Client) toolTree(w io.Writer, e activity.Event, kind, state string, last
 	if v.ExitCode != nil && *v.ExitCode != 0 {
 		result += st.dim(fmt.Sprintf(" · exit %d", *v.ExitCode))
 	}
+	if v.State == activity.Failed && !c.Verbose && e.Output != "" {
+		if msg := extractErrorSummary(e.Output); msg != "" {
+			result += st.dim(" — ") + st.red(msg)
+		}
+	}
 	if open {
 		fmt.Fprintf(w, "  %s %s\n", st.dim("⎿"), result)
 	} else {
@@ -176,6 +181,11 @@ func (c Client) nestedToolTree(w io.Writer, e activity.Event, kind, state string
 	if v.ExitCode != nil && *v.ExitCode != 0 {
 		result += st.dim(fmt.Sprintf(" · exit %d", *v.ExitCode))
 	}
+	if v.State == activity.Failed && !c.Verbose && e.Output != "" {
+		if msg := extractErrorSummary(e.Output); msg != "" {
+			result += st.dim(" — ") + st.red(msg)
+		}
+	}
 	if last != nil && *last == v.Number {
 		fmt.Fprintf(w, "  %s  %s %s\n", st.dim("│"), st.dim("⎿"), result)
 	} else {
@@ -200,4 +210,20 @@ func (c Client) pastActivity(w io.Writer, log activity.Log, show bool) {
 	if log.Limited && mode != "none" && mode != "final" {
 		fmt.Fprintln(w, "  showing first 256 tool calls")
 	}
+}
+
+func extractErrorSummary(raw string) string {
+	for line := range strings.SplitSeq(raw, "\n") {
+		s := strings.TrimSpace(line)
+		if s == "" {
+			continue
+		}
+		lower := strings.ToLower(s)
+		for _, kw := range []string{"permission denied", "operation not permitted", "read-only", "command not found", "no such file", "fatal:", "error:", "cannot "} {
+			if strings.Contains(lower, kw) {
+				return truncateCells(field(s), 96)
+			}
+		}
+	}
+	return ""
 }

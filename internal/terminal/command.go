@@ -131,30 +131,31 @@ type Projects interface {
 }
 
 type Client struct {
-	Projects           Projects
-	Files              mention.Reader
-	ListFiles          func(dir string) []string
-	SaveRole           func(ctx context.Context, roleID string, spec *domain.MemberSpec) error
-	Manage             func(ctx context.Context, kind string, args []string, threadID string, exec host.Executor, out io.Writer) error
-	Interrupts         <-chan struct{}
-	OnREPL             func(active bool)
-	DefaultOrch        bool
-	DefaultAutoMemory  bool
-	DefaultAutoCompact bool
-	ANSI               bool
-	NoColor            bool
-	Raw                func() (func(), error)
-	Width              func() int
-	HasInput           func() bool
-	Capabilities       func(string) agent.Capabilities
-	Activity           string
-	Verbose            bool
-	Settings           func() (domain.Settings, error)
-	Connect            func(context.Context, bool) (host.Executor, error)
-	API                host.Executor
-	In                 io.Reader
-	Out, Err           io.Writer
-	Interactive        bool
+	Projects              Projects
+	Files                 mention.Reader
+	ListFiles             func(dir string) []string
+	SaveRole              func(ctx context.Context, roleID string, spec *domain.MemberSpec) error
+	Manage                func(ctx context.Context, kind string, args []string, threadID string, exec host.Executor, out io.Writer) error
+	Interrupts            <-chan struct{}
+	OnREPL                func(active bool)
+	DefaultOrch           bool
+	DefaultAutoMemory     bool
+	DefaultAutoCompact    bool
+	DefaultAutoPermission bool
+	ANSI                  bool
+	NoColor               bool
+	Raw                   func() (func(), error)
+	Width                 func() int
+	HasInput              func() bool
+	Capabilities          func(string) agent.Capabilities
+	Activity              string
+	Verbose               bool
+	Settings              func() (domain.Settings, error)
+	Connect               func(context.Context, bool) (host.Executor, error)
+	API                   host.Executor
+	In                    io.Reader
+	Out, Err              io.Writer
+	Interactive           bool
 }
 
 // Resolve only after parsing. A bad --detach option or a prompt containing

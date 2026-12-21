@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -70,6 +71,8 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 	}
 	st := c.style()
 	var startedThread atomic.Value
+	var allowMu sync.Mutex
+	sessionAllows := map[string]bool{}
 	events := host.Events{
 		Started: func(thread, _ string) {
 			if thread != "" {
@@ -78,7 +81,22 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 		},
 		Input: func(ctx context.Context, q agent.Question) []string { return c.ask(ctx, in, q) },
 		Confirm: func(ctx context.Context, a agent.Approval) agent.Decision {
-			return c.review(ctx, in, a)
+			allowMu.Lock()
+			allowed := a.Action != "" && sessionAllows[a.Action]
+			allowMu.Unlock()
+			if allowed {
+				if st.on {
+					fmt.Fprintf(c.Err, "  %s %s\n", st.dim("✓"), st.dim("Auto-allowed "+field(a.Action)+" (session)"))
+				}
+				return agent.Decision{Allow: true}
+			}
+			dec, always := c.reviewWithSession(ctx, in, a)
+			if always && dec.Allow && a.Action != "" {
+				allowMu.Lock()
+				sessionAllows[a.Action] = true
+				allowMu.Unlock()
+			}
+			return dec
 		}}
 	var resumedPrompts []string
 	if initial.resume {
@@ -90,6 +108,9 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 		resumedPrompts = prompts
 	}
 	d := newDialogue(initial)
+	if c.DefaultAutoPermission && !initial.dangerous && !initial.planning() && initial.permission == "" && d.access.saved == "" {
+		d.access.auto = true
+	}
 	defer func() {
 		id := d.id
 		if id == "" {

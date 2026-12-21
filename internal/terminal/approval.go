@@ -15,8 +15,13 @@ import (
 // An approval consumes exactly one line. End of input or a cancelled
 // interaction must never release a command, even if a partial answer exists.
 func (c Client) review(ctx context.Context, in lineReader, a agent.Approval) agent.Decision {
+	dec, _ := c.reviewWithSession(ctx, in, a)
+	return dec
+}
+
+func (c Client) reviewWithSession(ctx context.Context, in lineReader, a agent.Approval) (agent.Decision, bool) {
 	if ctx.Err() != nil {
-		return agent.Decision{}
+		return agent.Decision{}, false
 	}
 
 	st := c.style()
@@ -32,8 +37,8 @@ func (c Client) review(ctx context.Context, in lineReader, a agent.Approval) age
 			fmt.Fprintf(c.Err, "%q\n", a.Details)
 		}
 	}
-	if dec, ok := c.reviewOverlay(ctx, in, a); ok {
-		return dec
+	if dec, always, ok := c.reviewOverlay(ctx, in, a); ok {
+		return dec, always
 	}
 	if a.Feedback {
 		fmt.Fprintln(c.Err, st.dim(`Enter "no" or blank to deny; any other text is sent as feedback.`))
@@ -41,15 +46,18 @@ func (c Client) review(ctx context.Context, in lineReader, a agent.Approval) age
 	fmt.Fprint(c.Err, st.boldYellow(`Type "yes" to allow once > `))
 	line, err := in.ReadLine(ctx)
 	if err != nil || ctx.Err() != nil {
-		return agent.Decision{}
+		return agent.Decision{}, false
 	}
 	if line == "yes" {
-		return agent.Decision{Allow: true}
+		return agent.Decision{Allow: true}, false
+	}
+	if line == "always" {
+		return agent.Decision{Allow: true}, true
 	}
 	if !a.Feedback || line == "no" {
-		return agent.Decision{}
+		return agent.Decision{}, false
 	}
-	return a.Check(agent.Decision{Message: line})
+	return a.Check(agent.Decision{Message: line}), false
 }
 
 // approvalCard names the tool and its main argument on one line and lists

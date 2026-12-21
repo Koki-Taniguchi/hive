@@ -139,6 +139,7 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 			runningTools := map[int]activity.Kind{}
 			// End events carry no input, so remember it from the start.
 			toolInputs := map[int]string{}
+			toolErrors := map[int]string{}
 			// Top-level calls come from the turn's own target; delegated
 			// calls already name their child agent.
 			runner := q.Submit.Provider
@@ -146,8 +147,16 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 				runner += "/" + q.Submit.Model
 			}
 			h.Activity = func(e activity.Event) {
+				if e.Output != "" {
+					if summary := extractErrorSummary(e.Output); summary != "" {
+						toolErrors[e.Item.Number] = summary
+					}
+				}
 				if e.Delta && !c.Verbose {
 					return
+				}
+				if e.Item.State == activity.Failed && e.Output == "" {
+					e.Output = toolErrors[e.Item.Number]
 				}
 				if e.Input != "" {
 					toolInputs[e.Item.Number] = e.Input
@@ -182,6 +191,7 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 				} else {
 					delete(runningTools, e.Item.Number)
 					delete(toolInputs, e.Item.Number)
+					delete(toolErrors, e.Item.Number)
 				}
 				switch {
 				case activeAgents == 1:

@@ -84,10 +84,12 @@ func (c Client) cycleMode(d *dialogue) {
 	switch {
 	case p.plan:
 		p.plan = false
+		p.auto = false
 		p.dangerous = false
 		p.next = policy.Default
 	case p.dangerous:
 		p.dangerous = false
+		p.auto = false
 		if canPlan {
 			p.plan = true
 			p.next = ""
@@ -96,14 +98,17 @@ func (c Client) cycleMode(d *dialogue) {
 		}
 	case p.current() == policy.Auto:
 		p.plan = false
+		p.auto = false
 		p.dangerous = true
 		p.next = policy.Bypass
 	default:
 		p.plan = false
 		if canAuto {
 			p.dangerous = false
+			p.auto = true
 			p.next = policy.Auto
 		} else {
+			p.auto = false
 			p.dangerous = true
 			p.next = policy.Bypass
 		}

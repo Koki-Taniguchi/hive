@@ -44,7 +44,7 @@ func agyRun(w Wire, r agent.Request, h agent.Hooks, out *answer) error {
 		if p.Method != "session/request_permission" {
 			return nil, false
 		}
-		choice := agyPermission(p.Params, prompting, out.Session, r.Key, h)
+		choice := agyPermissionWithMode(p.Params, prompting, out.Session, r.Key, r.Permission, h)
 		if choice == "" {
 			return object{"outcome": object{"outcome": "cancelled"}}, true
 		}

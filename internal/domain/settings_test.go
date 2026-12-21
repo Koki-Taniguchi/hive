@@ -62,7 +62,7 @@ func TestSettingsProviderBoundaries(t *testing.T) {
 		{Provider: "unknown"}, {HistoryBudget: history.MinBytes - 1}, {HistoryBudget: history.MaxBytes + 1},
 		{Providers: map[string]ProviderPreferences{"antigravity": {}}},
 		{Providers: map[string]ProviderPreferences{"codex": {Permission: policy.Bypass}}},
-		{Providers: map[string]ProviderPreferences{"agy": {Permission: policy.Auto}}},
+		{Providers: map[string]ProviderPreferences{"pi": {Permission: policy.Auto}}},
 		{Providers: map[string]ProviderPreferences{"claude": {Permission: policy.WorkspaceWrite}}},
 	} {
 		if (Settings{Defaults: v}).Validate() == nil || (Settings{Projects: map[string]Preferences{"/p": v}}).Validate() == nil {

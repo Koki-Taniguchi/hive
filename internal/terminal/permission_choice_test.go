@@ -37,7 +37,7 @@ func TestPermissionMenuListsOnlyProviderModesAndNeverGrantsThem(t *testing.T) {
 		"codex":  "default | workspace-write | auto | bypassPermissions",
 		"claude": "default | acceptEdits | auto | bypassPermissions",
 		"pi":     "default | bypassPermissions",
-		"agy":    "default | bypassPermissions",
+		"agy":    "default | auto | bypassPermissions",
 	} {
 		for _, plan := range []bool{false, true} {
 			p := permissionChoice{saved: policy.Auto, next: policy.Default, plan: plan}
