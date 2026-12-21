@@ -22,8 +22,8 @@ import (
 const commands = `/resume [id|title]   Resume a conversation (--all for other projects)
 /clear               Clear screen and start a fresh session
 /compact [auto|--boundary] Compact context (auto on|off [50-99], default 80%)
-/model [model]       Select CLI and model (--refresh to update)
-/effort [level]      Set reasoning effort (default|low|medium|high|xhigh|max)
+/model [cli/model]   Search all models or update with /model --refresh [cli]
+/effort [level]      Select a supported level (default clears the override)
 /orch [on|off|mode]  Toggle orchestration (mode supervisor|direct)
 /steps               Show current task step progress checklist
 /persistent [on|off] Persistent Guardian shadow reviewer (status|rule)
@@ -266,6 +266,9 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 		return false
 	}
 	if initial.prompt != "" {
+		if c.API != nil {
+			c.catalog = catalogsForLine(ctx, c.API, d)
+		}
 		pg.recordUserPrompt(initial.prompt)
 		turn, turnEvents, stopQueue := beginTurn()
 		var v host.Response
@@ -305,6 +308,9 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 		}
 	}
 	for ctx.Err() == nil {
+		if c.API != nil {
+			c.catalog = catalogsForLine(ctx, c.API, d)
+		}
 		if ed != nil && d.id != "" && (info.activeRun != "" || info.waiting > 0) {
 			if stRes, err := c.checkedStatus(ctx, d.id); err == nil {
 				info.observeStatus(stRes)
@@ -468,10 +474,18 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 			c.toggleDangerous(d.provider, &d.access, arg)
 			continue
 		case "/model":
-			if err := c.chooseModel(ctx, &d, arg, in); err != nil {
+			next := d
+			if orch.enabled {
+				next.effort = next.effortOverride
+			}
+			selected, err := c.chooseModel(ctx, &next, arg, in)
+			if err != nil {
 				return err
 			}
-			if orch.enabled && arg != "--refresh" {
+			if selected {
+				d = next
+			}
+			if orch.enabled && selected {
 				orch.enabled = false
 				fmt.Fprintln(c.Err, st.dim("Pinned model; orchestration paused (/orch on to resume)"))
 			}

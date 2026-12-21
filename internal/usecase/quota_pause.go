@@ -162,8 +162,12 @@ func (s *Service) checkChildQuota(ctx context.Context, r tx.ReadOnlyTx, origin d
 		if x.Pause.Kind == "" {
 			v.AccountAt, v.LimitsAt = x.At, x.At
 			v.Allowed, v.Usage.Limits = x.Value.Allowed, x.Value.Windows
-		} else if !x.Pause.Inferred || x.Pause.Model == target.Model {
-			pauses = append(pauses, x)
+		} else {
+			paused, _ := domain.ModelEffort(x.Provider, x.Pause.Model, "")
+			model, _ := domain.ModelEffort(target.Provider, target.Model, "")
+			if !x.Pause.Inferred || paused == model {
+				pauses = append(pauses, x)
+			}
 		}
 	}
 	now := s.Now()

@@ -83,6 +83,9 @@ func TestSupervisorQuotaReports(t *testing.T) {
 				if blocked, err := submit(target, "a new task"); err != nil || blocked.Status != "failed" || blocked.Limit != kind || hits != 2 {
 					t.Fatal("limited child launched", blocked, err, hits)
 				}
+				if blocked, err := submit("agy/gemini-4-neon", "new base ID"); err != nil || blocked.Status != "failed" || blocked.Limit != kind || hits != 2 {
+					t.Fatal("new ID bypassed an existing pause", blocked, err, hits)
+				}
 				job, err := (*req.Delegate)(ctx, agent.ToolInput{Op: "spawn", Target: target, Task: "parallel"})
 				if err != nil {
 					t.Fatal(err)
@@ -98,7 +101,7 @@ func TestSupervisorQuotaReports(t *testing.T) {
 			})
 			s.Now = now
 			in := first("parent")
-			in.Delegate, in.AutoDelegate, in.DelegateTargets = true, true, target+",agy/gemini-4-hydrogen-medium"
+			in.Delegate, in.AutoDelegate, in.DelegateTargets = true, true, target+",agy/gemini-4-neon,agy/gemini-4-hydrogen-medium"
 			send(t, s, in)
 			if _, err := tools.CallTool(ctx, grant, "report_quota", report); !errors.Is(err, usecase.ErrToolDenied) {
 				t.Fatal("stale grant", err)

@@ -17,6 +17,7 @@ type dialogue struct {
 	files               mention.Batch
 	provider, model     string
 	effort              policy.Effort
+	effortOverride      policy.Effort // explicit user choice across automatic role changes
 	access              permissionChoice
 	busy                string
 	share, global, skip bool
@@ -28,7 +29,7 @@ type dialogue struct {
 
 func newDialogue(l launch) dialogue {
 	t := l.selected
-	d := dialogue{files: l.files, id: t.ID, dir: l.dir, provider: t.Target.Provider, model: t.Target.Model, effort: l.effort, busy: "reject", skip: l.skip, fork: l.fork}
+	d := dialogue{files: l.files, id: t.ID, dir: l.dir, provider: t.Target.Provider, model: t.Target.Model, effort: l.effort, effortOverride: l.effort, busy: "reject", skip: l.skip, fork: l.fork}
 	if d.provider == "" {
 		d.provider = "codex"
 	}
@@ -38,6 +39,7 @@ func newDialogue(l launch) dialogue {
 	if l.model != "" {
 		d.model = l.model
 	}
+	d.model, d.effort = domain.ModelEffort(d.provider, d.model, d.effort)
 	d.access = permissionChoice{saved: l.initialPermission, next: l.permission, plan: l.planning(), auto: l.permission == policy.Auto, dangerous: l.dangerous}
 	if !l.fork && d.provider == t.Target.Provider {
 		d.access.saved = t.Permission
@@ -92,7 +94,7 @@ func (d *dialogue) clear(skip bool) {
 	if d.id != "" {
 		reuse = d.id
 	}
-	*d = dialogue{dir: d.dir, provider: d.provider, model: d.model, effort: d.effort, busy: d.busy, skip: skip,
+	*d = dialogue{dir: d.dir, provider: d.provider, model: d.model, effort: d.effort, effortOverride: d.effortOverride, busy: d.busy, skip: skip,
 		reuse: reuse, scratch: d.scratch, access: permissionChoice{next: policy.Default}}
 }
 
@@ -106,6 +108,7 @@ func (d *dialogue) start(cmd, arg string, skip bool, cfg domain.Settings) {
 	if !d.scratch {
 		v := cfg.Choose(d.dir, d.provider)
 		d.provider, d.model, d.access.saved = v.Provider, v.Model, v.Permission
+		d.model, d.effort = domain.ModelEffort(d.provider, d.model, "")
 	}
 }
 
@@ -115,6 +118,7 @@ func (d *dialogue) resume(t domain.Thread, skip bool) {
 	}
 	*d = dialogue{id: t.ID, dir: t.Project, provider: t.Target.Provider, model: t.Target.Model,
 		access: permissionChoice{saved: t.Permission, plan: t.Plan}, busy: d.busy, skip: skip}
+	d.model, d.effort = domain.ModelEffort(d.provider, d.model, "")
 }
 
 func (d *dialogue) observeWorkspace(v *usecase.ThreadStatus) {
@@ -155,7 +159,8 @@ func (d *dialogue) applied(op host.Op, r host.Response) {
 		if t.At.Project != "" {
 			d.dir, d.scratch = t.At.Project, false
 		}
-		d.provider, d.model = t.At.Target.Provider, t.At.Target.Model
+		d.provider = t.At.Target.Provider
+		d.model, d.effort = domain.ModelEffort(d.provider, t.At.Target.Model, d.effort)
 	}
 }
 

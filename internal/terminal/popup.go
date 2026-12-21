@@ -2,11 +2,13 @@ package terminal
 
 import (
 	"path"
+	"slices"
 	"strings"
 	"unicode"
 
 	"github.com/Koki-Taniguchi/hive/internal/domain"
 	"github.com/Koki-Taniguchi/hive/internal/lineinput"
+	"github.com/Koki-Taniguchi/hive/internal/models"
 	"github.com/Koki-Taniguchi/hive/internal/policy"
 )
 
@@ -24,7 +26,7 @@ type optionDoc struct {
 
 var popupCommands = []commandDoc{
 	{"/model", "Select CLI and model", true},
-	{"/effort", "Set reasoning effort (low/medium/high/xhigh/max)", true},
+	{"/effort", "Set reasoning effort for the selected model", true},
 	{"/orch", "Toggle orchestration (on/off/mode supervisor|direct)", true},
 	{"/steps", "Show current task step progress checklist", true},
 	{"/persistent", "Persistent Guardian shadow reviewer (on/off/status/rule)", true},
@@ -78,26 +80,58 @@ var popupCommands = []commandDoc{
 	{"/exit", "Quit hive", true},
 }
 
-var modelOptionDocs = []optionDoc{
-	{"codex/gpt-6.3-astra", "Codex Astra 6.3 (orchestrator/review)", false},
-	{"agy/gemini-4-neon-high", "Antigravity Neon 4 High (coding)", false},
-	{"agy/gemini-4-neon-xhigh", "Antigravity Neon 4 XHigh", false},
-	{"agy/gemini-4-hydrogen-medium", "Antigravity Hydrogen 4 Medium (writer)", false},
-	{"agy/gemini-4-hydrogen-low", "Antigravity Hydrogen 4 Low (search)", false},
-	{"claude/opus", "Claude Opus", false},
-	{"claude/sonnet", "Claude Sonnet", false},
-	{"claude/haiku", "Claude Haiku (fast)", false},
-	{"codex/gpt-6.0-luna", "Codex Luna 6", false},
-	{"pi/deepseek/deepseek-chat", "Pi DeepSeek", false},
+func (c Client) modelOptions(submit bool) []optionDoc {
+	var out []optionDoc
+	for _, p := range modelProviders {
+		for _, o := range c.modelCatalog(p).Options {
+			if o.ID == models.Default || (!submit && strings.ContainsAny(o.ID, " \t")) {
+				continue
+			}
+			out = append(out, optionDoc{p + "/" + o.ID, field(o.Label), submit})
+		}
+	}
+	return out
+}
+
+func (c Client) supportedLevels(provider, model string) []string {
+	if model != "" && model != models.Default {
+		for _, o := range c.modelCatalog(provider).Options {
+			if o.ID == model {
+				return o.Efforts
+			}
+		}
+	}
+	return nil
+}
+
+func (c Client) supportsEffort(provider, model string, e policy.Effort) bool {
+	if e.ValidateFor(provider) != nil {
+		return false
+	}
+	levels := c.supportedLevels(provider, model)
+	return levels == nil || slices.Contains(levels, string(e))
+}
+
+func (c Client) effortOptions(provider, model string) []optionDoc {
+	levels := c.supportedLevels(provider, model)
+	out := []optionDoc{{"default", "Provider default", true}}
+	for _, o := range effortOptionDocs {
+		if (levels == nil && slices.Contains(policy.Efforts(), policy.Effort(o.value))) ||
+			(slices.Contains(levels, o.value) && policy.Effort(o.value).ValidateFor(provider) == nil) {
+			out = append(out, o)
+		}
+	}
+	return out
 }
 
 var effortOptionDocs = []optionDoc{
-	{"default", "Provider default", true},
 	{"low", "Fast, low cost", true},
 	{"medium", "Balanced default", true},
 	{"high", "Deep reasoning (coding)", true},
-	{"xhigh", "Maximum rigor (design & review)", true},
-	{"max", "Max effort where supported", true},
+	{"xhigh", "Extra high reasoning", true},
+	{"max", "Max reasoning", true},
+	{"ultra", "Ultra reasoning", true},
+	{"persistent", "Persistent reasoning", true},
 }
 
 var diffFlagDocs = []optionDoc{
@@ -133,7 +167,6 @@ var commandOptions = map[string][]optionDoc{
 		{"pop", "Restore most recent draft", true},
 		{"drop", "Delete a draft", false},
 	},
-	"/effort": effortOptionDocs,
 	"/global-memory": {
 		{"list", "List global memory notes", true},
 		{"on", "Enable global memory injection", true},
@@ -164,13 +197,13 @@ var commandOptions = map[string][]optionDoc{
 		{"--remove", "Remove an attachment by index", false},
 		{"--clear", "Clear all attachments", true},
 	},
-	"/model": append([]optionDoc{
+	"/model": {
 		{"--refresh", "Refresh provider model catalog", true},
 		{"codex", "Switch provider to Codex", true},
 		{"claude", "Switch provider to Claude Code", true},
 		{"agy", "Switch provider to Antigravity", true},
 		{"pi", "Switch provider to Pi", true},
-	}, submitOptions(modelOptionDocs)...),
+	},
 	"/orch": {
 		{"on", "Enable orchestration & delegation", true},
 		{"off", "Disable orchestration (pin target)", true},
@@ -266,15 +299,6 @@ var commandOptions = map[string][]optionDoc{
 	},
 }
 
-func submitOptions(in []optionDoc) []optionDoc {
-	out := make([]optionDoc, len(in))
-	for i, o := range in {
-		o.submit = true
-		out[i] = o
-	}
-	return out
-}
-
 type mentionDoc struct {
 	name string
 	desc string
@@ -286,6 +310,7 @@ var popupDelegates = []mentionDoc{
 	{"@agy", "Delegate to Antigravity"},
 	{"@pi", "Delegate to Pi"},
 	{"@opus", "Delegate to Claude Opus"},
+	{"@fable", "Delegate to Claude Fable"},
 	{"@sonnet", "Delegate to Claude Sonnet"},
 	{"@haiku", "Delegate to Claude Haiku"},
 }
@@ -429,6 +454,12 @@ func slashOptionContext(prefix string) (cmd string, prior []string, current stri
 func (c Client) slashOptionsFor(d dialogue, cmd string, prior []string, current string, cachedFiles func(string) []string) (title string, opts []optionDoc) {
 	switch len(prior) {
 	case 0:
+		if cmd == "/model" {
+			return cmd + " options", append(slices.Clone(commandOptions[cmd]), c.modelOptions(true)...)
+		}
+		if cmd == "/effort" {
+			return cmd + " options", c.effortOptions(d.provider, d.model)
+		}
 		if cmd == "/permissions" {
 			modes := policy.Permissions(d.provider)
 			out := make([]optionDoc, 0, len(modes))
@@ -443,6 +474,14 @@ func (c Client) slashOptionsFor(d dialogue, cmd string, prior []string, current 
 		return "", nil
 	case 1:
 		switch cmd {
+		case "/model":
+			if prior[0] == "--refresh" {
+				var opts []optionDoc
+				for _, p := range modelProviders {
+					opts = append(opts, optionDoc{p, "Refresh " + p + " model catalog", true})
+				}
+				return "/model --refresh", opts
+			}
 		case "/orch":
 			if prior[0] == "mode" {
 				return "/orch mode", []optionDoc{
@@ -475,11 +514,13 @@ func (c Client) slashOptionsFor(d dialogue, cmd string, prior []string, current 
 		}
 	case 2:
 		if cmd == "/team" && prior[0] == "set" {
-			return "/team set " + prior[1] + " <provider/model>", modelOptionDocs
+			return "/team set " + prior[1] + " <provider/model>", c.modelOptions(false)
 		}
 	case 3:
 		if cmd == "/team" && prior[0] == "set" {
-			return "/team set effort", effortOptionDocs[1:]
+			p, m := modelTarget("", prior[2])
+			m, _ = domain.ModelEffort(p, m, "")
+			return "/team set effort", c.effortOptions(p, m)[1:]
 		}
 	}
 
@@ -537,6 +578,31 @@ func teamRoleOptions(submit bool) []optionDoc {
 	return out
 }
 
+func modelArgument(cmd string, prior []string) bool {
+	return cmd == "/model" && len(prior) == 0 || cmd == "/team" && len(prior) == 2 && prior[0] == "set"
+}
+
+func filterOptions(opts []optionDoc, current string, labels bool) []optionDoc {
+	if current == "" {
+		return opts
+	}
+	q := strings.ToLower(current)
+	var matches []optionDoc
+	for _, o := range opts {
+		if strings.HasPrefix(strings.ToLower(o.value), q) {
+			matches = append(matches, o)
+		}
+	}
+	if len(matches) == 0 {
+		for _, o := range opts {
+			if strings.Contains(strings.ToLower(o.value), q) || (labels && strings.Contains(o.value, "/") && strings.Contains(strings.ToLower(o.desc), q)) {
+				matches = append(matches, o)
+			}
+		}
+	}
+	return matches
+}
+
 func (c Client) slashOptionPopup(d dialogue, prefix string, cachedFiles func(string) []string) lineinput.Popup {
 	cmd, prior, current, start, ok := slashOptionContext(prefix)
 	if !ok {
@@ -546,31 +612,13 @@ func (c Client) slashOptionPopup(d dialogue, prefix string, cachedFiles func(str
 	if len(opts) == 0 {
 		return lineinput.Popup{}
 	}
-	q := strings.ToLower(current)
 	var items []lineinput.PopupItem
-	add := func(o optionDoc) {
+	for _, o := range filterOptions(opts, current, modelArgument(cmd, prior)) {
 		ins := o.value
 		if !o.submit {
 			ins += " "
 		}
-		items = append(items, lineinput.PopupItem{
-			Label:       o.value,
-			Description: o.desc,
-			Insert:      ins,
-			Submit:      o.submit,
-		})
-	}
-	for _, o := range opts {
-		if q == "" || strings.HasPrefix(strings.ToLower(o.value), q) {
-			add(o)
-		}
-	}
-	if len(items) == 0 && q != "" {
-		for _, o := range opts {
-			if strings.Contains(strings.ToLower(o.value), q) {
-				add(o)
-			}
-		}
+		items = append(items, lineinput.PopupItem{Label: o.value, Description: o.desc, Insert: ins, Submit: o.submit})
 	}
 	if len(items) == 1 && strings.EqualFold(items[0].Label, current) {
 		return lineinput.Popup{}

@@ -1,11 +1,14 @@
 package terminal
 
 import (
+	"context"
 	"fmt"
 	"io"
+	"strings"
 
 	"github.com/Koki-Taniguchi/hive/internal/host"
 	"github.com/Koki-Taniguchi/hive/internal/models"
+	"github.com/Koki-Taniguchi/hive/internal/usecase"
 )
 
 func modelRequest(projects Projects, args []string) (q host.Request, machine bool, err error) {
@@ -45,12 +48,12 @@ func matchesModels(provider string, v *models.Catalog) bool {
 	if v == nil || !knownProvider(v.Provider) || provider != "" && provider != v.Provider {
 		return false
 	}
-	if len(v.Options) == 0 || v.Options[0].ID != models.Default {
+	if len(v.Options) == 0 || len(v.Options) > models.MaxCatalogOptions || v.Options[0].ID != models.Default {
 		return false
 	}
 	seen := make(map[string]bool)
 	for _, o := range v.Options {
-		if !models.ValidID(o.ID) || seen[o.ID] {
+		if !o.Valid() || seen[o.ID] {
 			return false
 		}
 		seen[o.ID] = true
@@ -76,6 +79,59 @@ func modelHeader(w io.Writer, v models.Catalog) {
 func renderModels(w io.Writer, v models.Catalog) {
 	modelHeader(w, v)
 	for _, o := range v.Options {
-		fmt.Fprintf(w, "  %s  %s\n", field(o.ID), field(o.Label))
+		fmt.Fprintf(w, "  %s  %s\n", field(o.ID), modelDescription(o))
 	}
+}
+
+func modelDescription(o models.Option) string {
+	desc := field(o.Label)
+	if len(o.Efforts) > 0 {
+		desc += "  ·  " + strings.Join(o.Efforts, " / ")
+	}
+	return desc
+}
+
+func loadCatalog(ctx context.Context, api host.Executor, d dialogue, provider string, refresh bool) (models.Catalog, error) {
+	project := d.dir
+	if d.scratch {
+		project = ""
+	}
+	q := host.Request{Op: host.Models, Provider: provider, Project: project, Refresh: refresh}
+	r, err := api.Call(ctx, q, host.Events{})
+	if err != nil {
+		return models.Catalog{}, err
+	}
+	if !matchesModels(provider, r.Models) {
+		return models.Catalog{}, usecase.ErrChanged
+	}
+	return *r.Models, nil
+}
+
+type catalogReader func(provider string, refresh bool) (models.Catalog, error)
+
+// Share one local read per provider across the popup, completion, and picker.
+// The next command sees project changes and refreshes from other clients.
+func catalogsForLine(ctx context.Context, api host.Executor, d dialogue) catalogReader {
+	type entry struct {
+		v   models.Catalog
+		err error
+	}
+	cache := make(map[string]entry)
+	return func(p string, refresh bool) (models.Catalog, error) {
+		if item, ok := cache[p]; ok && !refresh {
+			return item.v, item.err
+		}
+		v, err := loadCatalog(ctx, api, d, p, refresh)
+		cache[p] = entry{v, err}
+		return v, err
+	}
+}
+
+func (c Client) modelCatalog(provider string) models.Catalog {
+	if c.catalog != nil {
+		if v, err := c.catalog(provider, false); err == nil {
+			return v
+		}
+	}
+	return models.Build(provider, models.Snapshot{}, nil)
 }

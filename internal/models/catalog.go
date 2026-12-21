@@ -11,13 +11,18 @@ import (
 )
 
 const (
-	Default    = "Default"
-	MaxOptions = 1024
+	Default           = "Default"
+	MaxOptions        = 1024
+	MaxLabels         = 64
+	MaxCatalogOptions = 1 + MaxOptions + 2*MaxLabels // default, CLI, profile, project
 )
 
 type Option struct {
 	ID    string `json:"id"`
 	Label string `json:"label"`
+	// nil means the provider did not report its levels. An explicit empty
+	// list means the model has no adjustable reasoning effort.
+	Efforts []string `json:"efforts,omitzero"`
 }
 
 // Scope excludes project and model choices. A refresh uses only the
@@ -54,16 +59,24 @@ func ValidID(id string) bool {
 	return validField(id) && !strings.HasPrefix(id, "-")
 }
 
-func validOption(o Option) bool {
-	return o.ID != Default && ValidID(o.ID) && validField(o.Label)
+func (o Option) Valid() bool {
+	if !ValidID(o.ID) || !validField(o.Label) || len(o.Efforts) > 32 {
+		return false
+	}
+	for i, v := range o.Efforts {
+		if v == "" || len(v) > 32 || strings.Trim(v, "abcdefghijklmnopqrstuvwxyz0123456789_-") != "" || slices.Contains(o.Efforts[:i], v) {
+			return false
+		}
+	}
+	return true
 }
 
 func ValidLabels(overrides map[string]string) bool {
-	if len(overrides) > 64 {
+	if len(overrides) > MaxLabels {
 		return false
 	}
 	for id, label := range overrides {
-		if !validOption(Option{id, label}) {
+		if id == Default || !(Option{ID: id, Label: label}).Valid() {
 			return false
 		}
 	}
@@ -78,7 +91,7 @@ func (s Snapshot) Valid() bool {
 	}
 	seen := make(map[string]bool)
 	for _, o := range s.Options {
-		if !validOption(o) || seen[o.ID] {
+		if o.ID == Default || !o.Valid() || seen[o.ID] {
 			return false
 		}
 		seen[o.ID] = true
@@ -91,19 +104,18 @@ func (s Snapshot) Valid() bool {
 func bundled(provider string) []Option {
 	switch provider {
 	case "codex":
-		return []Option{{"gpt-6.3-astra", "GPT-6.3-Astra"}, {"gpt-6.0-luna", "GPT-6.0-Luna"}, {"gpt-6.2-sol", "GPT-6.2-Sol"}, {"gpt-6.2-astra", "GPT-6.2-Astra"}}
+		return []Option{{ID: "gpt-6.3-astra", Label: "GPT-6.3-Astra"}, {ID: "gpt-6.0-luna", Label: "GPT-6.0-Luna"}, {ID: "gpt-6.2-sol", Label: "GPT-6.2-Sol"}, {ID: "gpt-6.2-astra", Label: "GPT-6.2-Astra"}}
 	case "claude":
-		return []Option{{"opus", "Opus"}, {"fable", "Fable"}, {"sonnet", "Sonnet"}, {"haiku", "Haiku"}}
+		return []Option{{ID: "opus", Label: "Opus"}, {ID: "fable", Label: "Fable"}, {ID: "sonnet", Label: "Sonnet"}, {ID: "haiku", Label: "Haiku"}}
 	case "agy":
 		return []Option{
-			{"gemini-4-neon-high", "Gemini 4 Neon (High)"},
-			{"gemini-4-neon-xhigh", "Gemini 4 Neon (XHigh)"},
-			{"gemini-4-hydrogen-medium", "Gemini 4 Hydrogen (Medium)"},
-			{"gemini-4-hydrogen-low", "Gemini 4 Hydrogen (Low)"},
-			{"gemini-4-carbon-high", "Gemini 4 Carbon (High)"},
+			{ID: "gemini-4-neon", Label: "Gemini 4 Neon", Efforts: []string{"low", "medium", "high", "xhigh"}},
+			{ID: "gemini-4-carbon", Label: "Gemini 4 Carbon", Efforts: []string{"low", "medium", "high"}},
+			{ID: "gemini-4-hydrogen", Label: "Gemini 4 Hydrogen", Efforts: []string{"low", "medium", "high", "xhigh"}},
+			{ID: "gemini-helium", Label: "Gemini Helium", Efforts: []string{"low", "medium", "high", "xhigh"}},
 		}
 	case "pi":
-		return []Option{{"deepseek/deepseek-chat", "DeepSeek (Self-host)"}, {"anthropic/claude-sonnet-4-6", "Claude Sonnet 4.6"}, {"openai/gpt-5.4", "GPT-5.4"}}
+		return []Option{{ID: "deepseek/deepseek-chat", Label: "DeepSeek (Self-host)"}, {ID: "anthropic/claude-sonnet-4-6", Label: "Claude Sonnet 4.6"}, {ID: "openai/gpt-5.4", Label: "GPT-5.4"}}
 	}
 	return nil
 }
@@ -118,17 +130,21 @@ func Build(provider string, s Snapshot, labels map[string]string) Catalog {
 		out.Source = "bundled"
 		s.Options = bundled(provider)
 	}
-	out.Options = []Option{{Default, "Provider default"}}
+	out.Options = []Option{{ID: Default, Label: "Provider default"}}
 	extra := maps.Clone(labels)
+	if provider == "agy" {
+		s.Options = agyFamilies(s.Options, extra)
+	}
 	for _, o := range s.Options {
 		if label, ok := extra[o.ID]; ok {
 			o.Label = label
 			delete(extra, o.ID)
 		}
+		o.Efforts = slices.Clone(o.Efforts)
 		out.Options = append(out.Options, o)
 	}
 	for _, id := range slices.Sorted(maps.Keys(extra)) {
-		out.Options = append(out.Options, Option{id, extra[id]})
+		out.Options = append(out.Options, Option{ID: id, Label: extra[id]})
 	}
 	return out
 }

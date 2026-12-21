@@ -75,6 +75,8 @@ hive
 By default, **role-based orchestration** (`✦ orch`) and **per-project auto-memory** are enabled. Pin a specific CLI/model anytime with `--provider`, `-m`, or `/model`:
 
 ```sh
+hive --provider agy -m gemini-4-carbon --effort low
+hive --provider claude -m fable --effort high
 hive --provider claude -m opus      # Pin Claude Opus (pauses auto-orchestration)
 hive --no-orch                      # Start without orchestration
 hive -c                             # Continue the most recent thread in this folder
@@ -82,6 +84,8 @@ hive --resume <thread-id>           # Resume a specific thread directly
 hive --auto                         # Start in Auto permission mode
 hive --dangerous                    # Skip all approval prompts for this session
 ```
+
+Open `/model` and search for `carbon` or `fable` across providers. Choose a reasoning level separately with `/effort`. The picker, command completion, and `/team set` use the same catalog. Run `/model --refresh agy` or `/model --refresh claude` to update one provider.
 
 When you exit a session (`Ctrl+C` while idle or `/exit`), hive prints the resume command:
 
@@ -100,10 +104,10 @@ Inspect or customize the specialist roster with `/team`:
 | --- | --- | --- | --- |
 | `orchestrator` | `codex/gpt-6.3-astra` | `xhigh` | Planning, decomposition, delegation, synthesis |
 | `compactor` | *(inherits `orchestrator`)* | `xhigh` | LLM context compaction summary for `/compact` |
-| `coding` | `agy/gemini-4-neon-high` | `high` | Feature implementation, refactoring, debugging, tests |
+| `coding` | `agy/gemini-4-neon` | `high` | Feature implementation, refactoring, debugging, tests |
 | `review` | `codex/gpt-6.3-astra` | `xhigh` | Diff review, bug hunting, security & architecture audit |
-| `writer` | `agy/gemini-4-hydrogen-medium` | `medium` | Docs, READMEs, reports, structured prose |
-| `search` | `agy/gemini-4-hydrogen-low` | `low` | Web search, doc lookup, lightweight research |
+| `writer` | `agy/gemini-4-hydrogen` | `medium` | Docs, READMEs, reports, structured prose |
+| `search` | `agy/gemini-4-hydrogen` | `low` | Web search, doc lookup, lightweight research |
 | `fast` | `claude/haiku` | `low` | Quick questions and low-latency tasks |
 
 ```text
@@ -115,7 +119,7 @@ Inspect or customize the specialist roster with `/team`:
 /compact --boundary                        # Deterministic boundary-only compaction
 /compact auto on|off [50-99]               # Toggle auto-compaction (ON by default at 80%)
 /orch on | off                             # Toggle automatic routing & delegation
-/effort default|low|medium|high|xhigh|max  # Override reasoning effort
+/effort                                    # Choose a supported reasoning level
 ```
 
 ---
@@ -125,7 +129,7 @@ Inspect or customize the specialist roster with `/team`:
 | Command | Description |
 | --- | --- |
 | `/resume [id\|title]` | Pick or resume a thread (`--all` includes other projects) |
-| `/model [cli/model]` | Switch CLI/model (`/model --refresh` updates cached catalogs) |
+| `/model [cli/model]` | Search across CLIs and select a model (`/model --refresh agy` updates Antigravity) |
 | `/orch` · `/team` · `/effort` | Manage role routing, specialist roster, and reasoning effort |
 | `/compact [--boundary]` | Compact prior turns into a continuation summary |
 | `/clear` · `/new` · `/worktree` | Start a fresh session or isolated git worktree branch |

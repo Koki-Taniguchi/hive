@@ -148,7 +148,7 @@ func (a adapter) Run(ctx context.Context, r agent.Request, h agent.Hooks) (agent
 	if r.Ephemeral && r.ResumeID != "" {
 		return agent.Result{}, errors.New("cannot attach a saved session to a temporary turn")
 	}
-	if err := r.Effort.Validate(); err != nil {
+	if err := r.Effort.ValidateFor(a.binary); err != nil {
 		return agent.Result{}, err
 	}
 	for _, arg := range []string{r.ResumeID, r.Model} {

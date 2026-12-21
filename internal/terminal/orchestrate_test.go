@@ -121,15 +121,15 @@ func TestEffortAndOrchFlagsAndCommands(t *testing.T) {
 	if r, _ := domain.RoleByID(orch.roles, "coding"); r.Primary.Provider != "agy" || r.Primary.Effort != policy.EffortXHigh {
 		t.Fatalf("team set failed: %+v", r)
 	}
-	if len(savedRoles) != 1 || !strings.Contains(savedRoles[0], "coding=agy/gemini-4-neon-xhigh") {
+	if len(savedRoles) != 1 || !strings.Contains(savedRoles[0], "coding=agy/gemini-4-neon") {
 		t.Fatalf("savedRoles = %v", savedRoles)
 	}
 	c.handleTeam(ctx, &orch, &d, "use coding")
-	if d.provider != "agy" || d.model != "gemini-4-neon-xhigh" || d.effort != policy.EffortXHigh {
+	if orch.enabled || d.provider != "agy" || d.model != "gemini-4-neon" || d.effort != policy.EffortXHigh {
 		t.Fatalf("team use failed: %+v", d)
 	}
 	c.handleTeam(ctx, &orch, &d, "reset")
-	if r, _ := domain.RoleByID(orch.roles, "coding"); r.Primary.Provider != "agy" || r.Primary.Model != "gemini-4-neon-high" || r.Primary.Effort != policy.EffortHigh {
+	if r, _ := domain.RoleByID(orch.roles, "coding"); r.Primary.Provider != "agy" || r.Primary.Model != "gemini-4-neon" || r.Primary.Effort != policy.EffortHigh {
 		t.Fatalf("team reset failed: %+v", r)
 	}
 	if len(savedRoles) != 2 || savedRoles[1] != "reset:" {
@@ -153,6 +153,7 @@ func TestEffortAndOrchFlagsAndCommands(t *testing.T) {
 	}
 
 	// Footer shows orch badge and effort.
+	c.handleOrch(&orch, &d, "on")
 	orch.lastRole = "coding"
 	d.effort = policy.EffortHigh
 	footer := c.composerFooter(d, statusSummary{}, orch, 0, 140)
@@ -336,7 +337,7 @@ func TestDefaultOrchAutoEnableModelPauseAndRuntimeFallback(t *testing.T) {
 	if err := c.repl(context.Background(), launch{dir: "/repo"}, in); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"agy/gemini-4-hydrogen-low", "claude/haiku", "codex/gpt-6.0-luna", "agy/gemini-4-hydrogen-medium", "claude/opus", "codex/gpt-6.3-astra"}
+	want := []string{"agy/gemini-4-hydrogen", "claude/haiku", "codex/gpt-6.0-luna", "agy/gemini-4-hydrogen", "claude/opus", "codex/gpt-6.3-astra"}
 	if strings.Join(seen, ",") != strings.Join(want, ",") {
 		t.Fatalf("seen=%v want=%v err=%s", seen, want, errOut.String())
 	}

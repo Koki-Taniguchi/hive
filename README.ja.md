@@ -75,6 +75,8 @@ hive
 初期状態で **ロール別オーケストレーション（`✦ orch`）** と **プロジェクト自動メモリ** が有効です。特定の CLI / モデルに固定したい場合は `--provider`・`-m`・`/model` を指定します。
 
 ```sh
+hive --provider agy -m gemini-4-carbon --effort low
+hive --provider claude -m fable --effort high
 hive --provider claude -m opus      # Claude Opus に固定して起動
 hive --no-orch                      # オーケストレーション無効で起動
 hive -c                             # このフォルダの直近スレッドを再開
@@ -82,6 +84,8 @@ hive --resume <thread-id>           # スレッド ID を指定して復帰
 hive --auto                         # Auto 権限モードで起動
 hive --dangerous                    # すべての承認プロンプトをスキップして起動
 ```
+
+`/model` を開いて `carbon` や `fable` を検索し、`/effort` で推論レベルを選べます。入力補完と `/team set` にも同じ候補が表示されます。一覧の更新には `/model --refresh agy` または `/model --refresh claude` を使います。
 
 セッション終了時（待機中の `Ctrl+C` または `/exit`）には、再開コマンドが表示されます。
 
@@ -100,10 +104,10 @@ hive --resume <thread-id>
 | --- | --- | --- | --- |
 | `orchestrator` | `codex/gpt-6.3-astra` | `xhigh` | 計画立案・タスク分解・専門モデルへの委任・最終統合 |
 | `compactor` | *（`orchestrator` を自動継承）* | `xhigh` | `/compact` 時のコンテキスト要約生成 |
-| `coding` | `agy/gemini-4-neon-high` | `high` | 機能実装・リファクタリング・デバッグ・テスト作成 |
+| `coding` | `agy/gemini-4-neon` | `high` | 機能実装・リファクタリング・デバッグ・テスト作成 |
 | `review` | `codex/gpt-6.3-astra` | `xhigh` | 差分レビュー・バグ検出・セキュリティ／設計監査 |
-| `writer` | `agy/gemini-4-hydrogen-medium` | `medium` | README・設計書・報告書・日本語／英語ドキュメント |
-| `search` | `agy/gemini-4-hydrogen-low` | `low` | Web 検索・公式ドキュメント調査・軽量リサーチ |
+| `writer` | `agy/gemini-4-hydrogen` | `medium` | README・設計書・報告書・日本語／英語ドキュメント |
+| `search` | `agy/gemini-4-hydrogen` | `low` | Web 検索・公式ドキュメント調査・軽量リサーチ |
 | `fast` | `claude/haiku` | `low` | 短い質問・簡単な変換・低レイテンシ処理 |
 
 ```text
@@ -115,7 +119,7 @@ hive --resume <thread-id>
 /compact --boundary                        # LLM を使わない境界圧縮のみ実行
 /compact auto on|off [50-99]               # 自動圧縮の ON/OFF・しきい値設定（既定 ON・80%）
 /orch on | off                             # 自動ルーティング＆委任の ON/OFF
-/effort default|low|medium|high|xhigh|max  # 推論 effort の切り替え
+/effort                                    # 対応する推論レベルから選択
 ```
 
 ---
@@ -125,7 +129,7 @@ hive --resume <thread-id>
 | コマンド | 内容 |
 | --- | --- |
 | `/resume [id\|title]` | 会話を選んで再開（`--all` で他プロジェクトも対象） |
-| `/model [cli/model]` | CLI / モデルを切替（`/model --refresh` で一覧更新） |
+| `/model [cli/model]` | 全 CLI のモデルを検索・選択（`/model --refresh agy` で agy の一覧を更新） |
 | `/orch` · `/team` · `/effort` | オーケストレーション・ロール構成・推論 effort の管理 |
 | `/compact [--boundary]` | 会話履歴を要約して引き継ぎ枠を圧縮 |
 | `/clear` · `/new` · `/worktree` | 新しい会話や専用 Git worktree ブランチを開始 |

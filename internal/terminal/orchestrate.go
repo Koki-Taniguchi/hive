@@ -65,7 +65,7 @@ func (b quotaBlocks) pickMember(role domain.RoleSpec, cfg domain.Settings, dir s
 
 // Select the same available models for both the prompt and the tool schema.
 // Never mutate the configured team, including its shared fallback slices.
-func (b quotaBlocks) roster(roles []domain.RoleSpec, d *dialogue, cfg domain.Settings) (string, string) {
+func (b quotaBlocks) roster(roles []domain.RoleSpec, d *dialogue, cfg domain.Settings, roleID string) (string, string) {
 	var available []domain.RoleSpec
 	for _, role := range roles {
 		var members []domain.MemberSpec
@@ -82,7 +82,7 @@ func (b quotaBlocks) roster(roles []domain.RoleSpec, d *dialogue, cfg domain.Set
 	if len(available) == 0 {
 		return "", ""
 	}
-	return domain.DelegationRoster(available, d.provider, d.model)
+	return domain.DelegationRoster(available, domain.MemberSpec{Provider: d.provider, Model: d.model, Effort: d.effort}, roleID)
 }
 
 func (c Client) saturatedProviders(ctx context.Context) quotaBlocks {
@@ -105,13 +105,27 @@ func (c Client) saturatedProviders(ctx context.Context) quotaBlocks {
 				continue
 			}
 			if pause.Inferred {
-				out[p+"/"+pause.Model] = true
+				model, _ := domain.ModelEffort(p, pause.Model, "")
+				out[p+"/"+model] = true
 			} else {
 				out[p] = true
 			}
 		}
 	}
 	return out
+}
+
+// Keep explicit /effort and --effort separate from the last routed role.
+// An unsupported override must not make an otherwise available fallback fail.
+func (c Client) routedMember(m domain.MemberSpec, override policy.Effort) domain.MemberSpec {
+	if override != "" {
+		if c.supportsEffort(policy.CanonicalProvider(m.Provider), m.Model, override) {
+			m.Effort = override
+		} else {
+			fmt.Fprintf(c.Err, "Effort %s unavailable for %s. Using role effort %s.\n", override, field(m.Target()), m.Effort.Name())
+		}
+	}
+	return m
 }
 
 // routeOrchestrated selects the best specialist role/model/effort for a turn
@@ -129,6 +143,7 @@ func (c Client) routeOrchestrated(ctx context.Context, d *dialogue, orch *orches
 	orch.blocked = c.saturatedProviders(ctx)
 	cfg := c.settings(false)
 	chosen, note := orch.blocked.pickMember(role, cfg, d.dir)
+	chosen = c.routedMember(chosen, d.effortOverride)
 	d.provider = policy.CanonicalProvider(chosen.Provider)
 	d.model = chosen.Model
 	d.effort = chosen.Effort
@@ -151,7 +166,7 @@ func (c Client) routeOrchestrated(ctx context.Context, d *dialogue, orch *orches
 	if d.access.plan {
 		return role, "", ""
 	}
-	targets, guide = orch.blocked.roster(orch.roles, d, cfg)
+	targets, guide = orch.blocked.roster(orch.roles, d, cfg, role.ID)
 	return role, targets, guide
 }
 
@@ -202,12 +217,13 @@ func (c Client) sendWithFallback(ctx context.Context, d *dialogue, orch *orchest
 			continue
 		}
 		prev := d.provider
+		m = c.routedMember(m, d.effortOverride)
 		d.provider, d.model, d.effort = p, m.Model, m.Effort
 		if d.access.plan && !c.supportsPlan(d.provider) {
 			d.access.plan = false
 		}
 		if base.Submit.Delegate && !d.access.plan {
-			base.Submit.DelegateTargets, base.Submit.TeamGuide = orch.blocked.roster(orch.roles, d, cfg)
+			base.Submit.DelegateTargets, base.Submit.TeamGuide = orch.blocked.roster(orch.roles, d, cfg, role.ID)
 		}
 		fmt.Fprintln(c.Err, st.yellow(fmt.Sprintf("↻ %s unavailable/limited, falling back to %s", field(prev), m.String())))
 		opts.key = newID()
@@ -232,29 +248,25 @@ func parseMemberSpec(spec string, effortArg string) (domain.MemberSpec, error) {
 		m = ""
 	}
 	eff := policy.Effort(effortArg)
-	if err := eff.Validate(); err != nil {
+	if err := eff.ValidateFor(p); err != nil {
 		return domain.MemberSpec{}, err
 	}
+	m, eff = domain.ModelEffort(p, m, eff)
 	return domain.MemberSpec{Provider: p, Model: m, Effort: eff}, nil
 }
 
 func (c Client) handleEffort(d *dialogue, arg string, ctx context.Context, in lineReader) {
 	st := c.style()
 	if arg == "" {
-		choices := []overlayChoice{{label: "default", desc: "Provider default"}}
-		for _, e := range policy.Efforts() {
-			desc := map[policy.Effort]string{
-				policy.EffortLow:    "Fast, low cost (search & quick tasks)",
-				policy.EffortMedium: "Balanced default",
-				policy.EffortHigh:   "Deep reasoning (coding)",
-				policy.EffortXHigh:  "Maximum rigor (design & review)",
-				policy.EffortMax:    "Max effort (max where supported, xhigh on Codex/Agy)",
-			}[e]
-			choices = append(choices, overlayChoice{label: string(e), desc: desc})
+		var choices []overlayChoice
+		var names []string
+		for _, o := range c.effortOptions(d.provider, d.model) {
+			choices = append(choices, overlayChoice{label: o.value, desc: o.desc})
+			names = append(names, o.value)
 		}
 		idx, handled := c.chooseOverlay(ctx, c.Out, in, fmt.Sprintf("Select reasoning effort (current: %s)", d.effort.Name()), choices)
 		if !handled {
-			fmt.Fprintf(c.Out, "Current effort  %s\n/effort default | low | medium | high | xhigh | max\n", field(d.effort.Name()))
+			fmt.Fprintf(c.Out, "Current effort  %s\n/effort %s\n", field(d.effort.Name()), strings.Join(names, " | "))
 			return
 		}
 		if idx < 0 {
@@ -263,8 +275,8 @@ func (c Client) handleEffort(d *dialogue, arg string, ctx context.Context, in li
 		arg = choices[idx].label
 	}
 	if arg == "default" {
-		d.effort = policy.EffortNone
-		fmt.Fprintln(c.Out, st.green("Reset effort to provider default"))
+		d.effort, d.effortOverride = policy.EffortNone, policy.EffortNone
+		fmt.Fprintln(c.Out, st.green("Cleared effort override"))
 		return
 	}
 	eff := policy.Effort(arg)
@@ -272,7 +284,11 @@ func (c Client) handleEffort(d *dialogue, arg string, ctx context.Context, in li
 		fmt.Fprintln(c.Err, st.red(Safe(err.Error())))
 		return
 	}
-	d.effort = eff
+	if !c.supportsEffort(d.provider, d.model, eff) {
+		fmt.Fprintf(c.Err, "Effort %s unavailable for %s. Check /model --refresh %s.\n", eff, field(d.provider+"/"+d.model), field(d.provider))
+		return
+	}
+	d.effort, d.effortOverride = eff, eff
 	fmt.Fprintln(c.Out, st.green("Set effort to "+string(eff)))
 }
 
@@ -352,7 +368,7 @@ func (c Client) handleTeam(ctx context.Context, orch *orchestratorState, d *dial
 	case "set":
 		fields := strings.Fields(rest)
 		if len(fields) < 2 || len(fields) > 3 {
-			fmt.Fprintln(c.Err, "/team set <role> <provider[/model]> [low|medium|high|xhigh|max]")
+			fmt.Fprintln(c.Err, "/team set <role> <provider[/model]> [effort]")
 			return
 		}
 		eff := ""
@@ -362,6 +378,10 @@ func (c Client) handleTeam(ctx context.Context, orch *orchestratorState, d *dial
 		spec, err := parseMemberSpec(fields[1], eff)
 		if err != nil {
 			fmt.Fprintln(c.Err, st.red(Safe(err.Error())))
+			return
+		}
+		if spec.Effort != "" && !c.supportsEffort(spec.Provider, spec.Model, spec.Effort) {
+			fmt.Fprintf(c.Err, "Effort %s unavailable for %s. Check /model --refresh %s.\n", spec.Effort, field(spec.Target()), spec.Provider)
 			return
 		}
 		prevOrch, hadOrch := domain.RoleByID(orch.roles, "orchestrator")
@@ -389,9 +409,17 @@ func (c Client) handleTeam(ctx context.Context, orch *orchestratorState, d *dial
 			fmt.Fprintf(c.Err, "Unknown role %q. Run /team to list roles\n", field(rest))
 			return
 		}
-		d.provider = policy.CanonicalProvider(role.Primary.Provider)
-		d.model = role.Primary.Model
-		d.effort = role.Primary.Effort
+		next := *d
+		next.effort, next.effortOverride = "", ""
+		if ok, _ := c.chooseModel(ctx, &next, role.Primary.Target(), nil); !ok {
+			return
+		}
+		next.effort = role.Primary.Effort
+		*d = next
+		if orch.enabled {
+			orch.enabled = false
+			fmt.Fprintln(c.Err, st.dim("Pinned model; orchestration paused (/orch on to resume)"))
+		}
 		orch.lastRole = role.ID
 		fmt.Fprintf(c.Out, "Switched target to %s (%s)\n", st.provider(role.Primary.String()), role.ID)
 	case "reset":

@@ -72,12 +72,12 @@ func TestClearOutputAndModelSelection(t *testing.T) {
 	c := Client{Out: io.Discard, Err: io.Discard, API: api}
 	for _, tt := range []struct{ in, agent, model string }{{"1", "codex", "Default"}, {"2", "claude", "Default"}, {"3", "agy", "Default"}, {"4", "pi", "Default"}, {"", "pi", "abc"}, {"claude/opus", "claude", "opus"}, {"anthropic/model", "pi", "anthropic/model"}} {
 		d := dialogue{provider: "pi", model: "abc"}
-		err := c.chooseModel(t.Context(), &d, "", lineinput.New(strings.NewReader(tt.in+"\n"), io.Discard))
+		_, err := c.chooseModel(t.Context(), &d, "", lineinput.New(strings.NewReader(tt.in+"\n"), io.Discard))
 		if err != nil || d.provider != tt.agent || d.model != tt.model {
 			t.Fatal(tt, d, err)
 		}
 	}
-	if err := c.chooseModel(t.Context(), &dialogue{provider: "pi", model: "m"}, "", lineinput.New(iotest.ErrReader(io.ErrClosedPipe), io.Discard)); !errors.Is(err, io.ErrClosedPipe) {
+	if _, err := c.chooseModel(t.Context(), &dialogue{provider: "pi", model: "m"}, "", lineinput.New(iotest.ErrReader(io.ErrClosedPipe), io.Discard)); !errors.Is(err, io.ErrClosedPipe) {
 		t.Fatal(err)
 	}
 	if code, _, err := client(t, api, "/model\n"+strings.Repeat("x", 500000), true); code != 1 || !strings.Contains(err, "too large") {

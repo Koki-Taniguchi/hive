@@ -26,11 +26,11 @@ func TestDefaultTeamAndOverrides(t *testing.T) {
 		t.Fatalf("compactor default should match orchestrator: comp=%+v orch=%+v", comp, orch)
 	}
 	coding, ok := RoleByID(team, "coding")
-	if !ok || coding.Primary.Provider != "agy" || coding.Primary.Model != "gemini-4-neon-high" || coding.Primary.Effort != policy.EffortHigh {
+	if !ok || coding.Primary.Provider != "agy" || coding.Primary.Model != "gemini-4-neon" || coding.Primary.Effort != policy.EffortHigh {
 		t.Fatalf("coding = %+v", coding)
 	}
 	writer, ok := RoleByID(team, "writer")
-	if !ok || writer.Primary.Provider != "agy" || writer.Primary.Model != "gemini-4-hydrogen-medium" || writer.Primary.Effort != policy.EffortMedium {
+	if !ok || writer.Primary.Provider != "agy" || writer.Primary.Model != "gemini-4-hydrogen" || writer.Primary.Effort != policy.EffortMedium {
 		t.Fatalf("writer = %+v", writer)
 	}
 	search, ok := RoleByID(team, "search")
@@ -113,8 +113,25 @@ func TestDefaultTeamAndOverrides(t *testing.T) {
 	}
 	orchOverride.Defaults.Team.Roles["compactor"] = RoleSpec{Primary: MemberSpec{Provider: "agy", Model: "gemini-4-hydrogen-low", Effort: policy.EffortLow}}
 	cExplicit, _ := RoleByID(orchOverride.Team(""), "compactor")
-	if cExplicit.Primary.Provider != "agy" || cExplicit.Primary.Model != "gemini-4-hydrogen-low" {
+	if cExplicit.Primary.Provider != "agy" || cExplicit.Primary.Model != "gemini-4-hydrogen" {
 		t.Fatalf("explicit compactor override ignored: %+v", cExplicit)
+	}
+}
+
+func TestTeamReadsOldModelsWithoutMutatingSettings(t *testing.T) {
+	primary := MemberSpec{Provider: "agy", Model: "gemini-4-carbon-high"}
+	backup := MemberSpec{Provider: "agy", Model: "gemini-4-neon-medium", Effort: policy.EffortLow}
+	var s Settings
+	s.Defaults.Team.Roles = map[string]RoleSpec{
+		"coding": {Primary: primary, Fallback: []MemberSpec{backup}},
+	}
+	got, ok := RoleByID(s.Team(""), "coding")
+	if !ok || got.Primary.Model != "gemini-4-carbon" || got.Primary.Effort != policy.EffortHigh ||
+		len(got.Fallback) != 1 || got.Fallback[0].Model != "gemini-4-neon" || got.Fallback[0].Effort != policy.EffortLow {
+		t.Fatal(got)
+	}
+	if raw := s.Defaults.Team.Roles["coding"]; raw.Primary != primary || raw.Fallback[0] != backup {
+		t.Fatal("changed saved settings", raw)
 	}
 }
 
@@ -270,8 +287,8 @@ func TestDelegationRosterByRole(t *testing.T) {
 	roles := DefaultTeam()
 
 	// 1. Lead Supervisor (orchestrator) instructions.
-	targets, orchGuide := DelegationRoster(roles, "codex", "gpt-6.3-astra")
-	for _, want := range []string{"codex/gpt-6.3-astra", "claude/opus", "agy/gemini-4-hydrogen-low", "pi/deepseek/deepseek-chat"} {
+	targets, orchGuide := DelegationRoster(roles, MemberSpec{Provider: "codex", Model: "gpt-6.3-astra"}, "")
+	for _, want := range []string{"codex/gpt-6.3-astra", "claude/opus", "agy/gemini-4-hydrogen", "pi/deepseek/deepseek-chat"} {
 		if !strings.Contains(targets, want) {
 			t.Errorf("targets missing %q: %s", want, targets)
 		}
@@ -303,7 +320,7 @@ func TestDelegationRosterByRole(t *testing.T) {
 	}
 
 	// 2. Fast role escalation instructions.
-	_, fastGuide := DelegationRoster(roles, "claude", "haiku")
+	_, fastGuide := DelegationRoster(roles, MemberSpec{Provider: "claude", Model: "haiku"}, "")
 	for _, want := range []string{
 		"fast role",
 		`- fast (Fast / Quick Tasks): target="claude/haiku" [current]`,
@@ -328,7 +345,7 @@ func TestDelegationRosterByRole(t *testing.T) {
 		{"agy", "gemini-4-hydrogen-medium", "writer"},
 		{"agy", "gemini-4-hydrogen-low", "search"},
 	} {
-		_, guide := DelegationRoster(roles, tc.provider, tc.model)
+		_, guide := DelegationRoster(roles, MemberSpec{Provider: tc.provider, Model: tc.model}, "")
 		for _, want := range []string{
 			"as the " + tc.roleID + " specialist",
 			"[current]",
@@ -353,19 +370,19 @@ func TestDelegationRosterByRole(t *testing.T) {
 		{ID: "search", Label: "Search", Primary: MemberSpec{Provider: "agy", Model: "gemini-4-hydrogen-low"}, Fallback: []MemberSpec{{Provider: "pi", Model: "deepseek/deepseek-chat"}}},
 	}
 	// Primary match prefers orchestrator even when review comes first.
-	if _, g := DelegationRoster(reordered, "codex", "gpt-6.3-astra"); !strings.Contains(g, "Lead Supervisor (orchestrator)") {
+	if _, g := DelegationRoster(reordered, MemberSpec{Provider: "codex", Model: "gpt-6.3-astra"}, ""); !strings.Contains(g, "Lead Supervisor (orchestrator)") {
 		t.Fatalf("expected orchestrator preference on primary match:\n%s", g)
 	}
 	// Fallback match prefers orchestrator even when review comes first.
-	if _, g := DelegationRoster(reordered, "claude", "opus"); !strings.Contains(g, "Lead Supervisor (orchestrator)") {
+	if _, g := DelegationRoster(reordered, MemberSpec{Provider: "claude", Model: "opus"}, ""); !strings.Contains(g, "Lead Supervisor (orchestrator)") {
 		t.Fatalf("expected orchestrator preference on fallback match:\n%s", g)
 	}
 	// Fallback match to a specialist role.
-	if _, g := DelegationRoster(reordered, "pi", "deepseek/deepseek-chat"); !strings.Contains(g, "as the search specialist") {
+	if _, g := DelegationRoster(reordered, MemberSpec{Provider: "pi", Model: "deepseek/deepseek-chat"}, ""); !strings.Contains(g, "as the search specialist") {
 		t.Fatalf("expected search specialist on fallback match:\n%s", g)
 	}
 	// Unknown model not in any role emits generic orchestration header and specialist rules.
-	if _, g := DelegationRoster(roles, "pi", "custom-model"); !strings.Contains(g, "You are operating in hive orchestration mode.") || !strings.Contains(g, "update_steps") {
+	if _, g := DelegationRoster(roles, MemberSpec{Provider: "pi", Model: "custom-model"}, ""); !strings.Contains(g, "You are operating in hive orchestration mode.") || !strings.Contains(g, "update_steps") {
 		t.Fatalf("unexpected generic guide:\n%s", g)
 	}
 }

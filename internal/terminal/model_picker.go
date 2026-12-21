@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/Koki-Taniguchi/hive/internal/host"
+	"github.com/Koki-Taniguchi/hive/internal/domain"
 	"github.com/Koki-Taniguchi/hive/internal/models"
 	"github.com/Koki-Taniguchi/hive/internal/policy"
 	"github.com/Koki-Taniguchi/hive/internal/usecase"
@@ -27,34 +27,49 @@ func modelTarget(current, arg string) (string, string) {
 	return p, m
 }
 
-func (c Client) chooseModel(ctx context.Context, d *dialogue, arg string, in lineReader) error {
+var modelProviders = []string{"codex", "claude", "agy", "pi"}
+
+const modelUsage = "/model [provider/model | model | --refresh [provider]]"
+
+func (c Client) chooseModel(ctx context.Context, d *dialogue, arg string, in lineReader) (bool, error) {
 	p, m := modelTarget(d.provider, arg)
-	if arg == "" || arg == "--refresh" {
-		project := d.dir
-		if d.scratch {
-			project = ""
+	if flag, name := split(arg); arg == "" || flag == "--refresh" {
+		if name == "" {
+			name = d.provider
 		}
-		q := host.Request{Op: host.Models, Provider: d.provider, Project: project, Refresh: arg == "--refresh"}
-		r, err := c.API.Call(ctx, q, host.Events{})
-		if err == nil && !matchesModels(q.Provider, r.Models) {
-			err = usecase.ErrChanged
+		if !knownProvider(name) {
+			fmt.Fprintln(c.Err, modelUsage)
+			return false, nil
 		}
+		if c.catalog == nil {
+			c.catalog = catalogsForLine(ctx, c.API, *d)
+		}
+		if flag == "--refresh" && c.Raw != nil {
+			fmt.Fprintf(c.Out, "Refreshing %s models…\n", name)
+		}
+		v, err := c.catalog(name, flag == "--refresh")
 		if err != nil {
 			fmt.Fprintln(c.Err, "hive:", Safe(err.Error()))
-			return ctx.Err()
+			return false, ctx.Err()
 		}
-		p, m, err = c.pickModel(ctx, *r.Models, d.model, in)
+		active := d.model
+		if name != d.provider {
+			active = ""
+		} else if active == "" {
+			active = models.Default
+		}
+		p, m, err = c.pickModel(ctx, v, active, in)
 		if err != nil || p == "" {
-			return err
+			return false, err
 		}
 	}
 	if !models.ValidID(m) {
-		fmt.Fprintln(c.Err, "/model [provider/model | model | --refresh]")
-		return nil
+		fmt.Fprintln(c.Err, modelUsage)
+		return false, nil
 	}
 	if d.access.plan && !c.supportsPlan(p) {
 		fmt.Fprintln(c.Err, usecase.ErrPlanUnavailable)
-		return nil
+		return false, nil
 	}
 	if p != d.provider && !d.access.plan {
 		if d.access.dangerous {
@@ -65,35 +80,73 @@ func (c Client) chooseModel(ctx context.Context, d *dialogue, arg string, in lin
 			d.access = permissionChoice{next: policy.Default}
 		}
 	}
-	d.provider, d.model = p, m
-	return nil
+	d.provider = p
+	var legacy policy.Effort
+	d.model, legacy = domain.ModelEffort(p, m, "")
+	if legacy != "" {
+		d.effort, d.effortOverride = legacy, legacy
+	} else if d.effort != "" && !c.supportsEffort(p, d.model, d.effort) {
+		fmt.Fprintf(c.Err, "Effort %s unavailable for %s. Using provider default.\n", d.effort, field(p+"/"+m))
+		d.effort, d.effortOverride = "", ""
+	}
+	return true, nil
 }
 
 func (c Client) pickModel(ctx context.Context, v models.Catalog, active string, in lineReader) (string, string, error) {
-	if active == "" {
+	if active == "" && v.Refresh == "" {
 		active = models.Default
 	}
-	providers := [...]string{"codex", "claude", "agy", "pi"}
+	providers := modelProviders
 	providerNames := [...]string{"Codex", "Claude Code", "Antigravity", "Pi"}
+	type target struct{ provider, model string }
+	var targets []target
 	items := make([]pickerItem, 0, len(providers)+len(v.Options))
 	for i, p := range providers {
+		if v.Refresh != "" && p != v.Provider {
+			continue
+		}
 		label := fmt.Sprintf("Switch CLI  %s (%s)", providerNames[i], p)
 		items = append(items, pickerItem{label: label, search: strings.ToLower(p + " " + providerNames[i]), active: p == v.Provider && active == models.Default})
+		targets = append(targets, target{p, models.Default})
 	}
-	for _, o := range v.Options {
-		label := fmt.Sprintf("%s  %s", field(o.ID), field(o.Label))
-		items = append(items, pickerItem{label: label, search: strings.ToLower(v.Provider + " " + o.ID + " " + o.Label), active: o.ID == active})
+	appendModels := func(catalog models.Catalog) {
+		for _, o := range catalog.Options {
+			if o.ID == models.Default {
+				continue
+			}
+			id := catalog.Provider + "/" + o.ID
+			label := field(id) + "  " + modelDescription(o)
+			items = append(items, pickerItem{label: label, search: strings.ToLower(id + " " + o.Label), active: catalog.Provider == v.Provider && o.ID == active})
+			targets = append(targets, target{catalog.Provider, o.ID})
+		}
 	}
-	if idx, handled, err := c.pickInteractive(ctx, in, fmt.Sprintf("Select model (%s / %s)", field(v.Provider), field(active)), items); handled {
+	if c.Raw != nil {
+		appendModels(v)
+		if v.Refresh == "" {
+			for _, p := range providers {
+				if p != v.Provider {
+					appendModels(c.modelCatalog(p))
+				}
+			}
+		} else {
+			modelHeader(c.Out, v)
+		}
+	}
+	title := field(v.Provider)
+	if active != "" {
+		title += " / " + field(active)
+	}
+	if idx, handled, err := c.pickInteractive(ctx, in, "Select model ("+title+")", items); handled {
 		if err != nil || idx < 0 {
 			return "", "", err
 		}
-		if idx < len(providers) {
-			return providers[idx], models.Default, nil
-		}
-		return v.Provider, v.Options[idx-len(providers)].ID, nil
+		sel := targets[idx]
+		return sel.provider, sel.model, nil
 	}
-	fmt.Fprintf(c.Out, "Current  %s  %s\n1  Codex    2  Claude Code    3  Antigravity    4  Pi\n", field(v.Provider), field(active))
+	if active != "" {
+		fmt.Fprintf(c.Out, "Current  %s  %s\n", field(v.Provider), field(active))
+	}
+	fmt.Fprintln(c.Out, "1  Codex    2  Claude Code    3  Antigravity    4  Pi")
 	modelHeader(c.Out, v)
 	const page = 10
 	start := 0
@@ -101,7 +154,7 @@ func (c Client) pickModel(ctx context.Context, v models.Catalog, active string, 
 		end := min(start+page, len(v.Options))
 		for i := start; i < end; i++ {
 			o := v.Options[i]
-			fmt.Fprintf(c.Out, "%2d  %s  %s\n", len(providers)+1+i, field(o.ID), field(o.Label))
+			fmt.Fprintf(c.Out, "%2d  %s  %s\n", len(providers)+1+i, field(o.ID), modelDescription(o))
 		}
 		if len(v.Options) > page {
 			fmt.Fprint(c.Out, "n next / p prev  ")

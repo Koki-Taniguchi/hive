@@ -224,6 +224,7 @@ func (l launch) planning() bool {
 }
 
 func (l launch) request() host.Request {
+	l.model, l.effort = domain.ModelEffort(l.provider, l.model, l.effort)
 	s := usecase.Submit{Files: l.files, Plan: l.planning(), MCP: l.mcp, HistoryBudget: l.budget, Permission: l.permission, Effort: l.effort, Key: newID(), Text: l.prompt, Provider: l.provider, Model: l.model, SkipMemory: l.skip}
 	switch {
 	case l.fork:

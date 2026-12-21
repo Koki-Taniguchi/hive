@@ -12,7 +12,7 @@ import (
 
 // Exercise the examples that agents see against the actual tool parser.
 func TestPromptExamplesMatchToolSchemas(t *testing.T) {
-	targets, guide := domain.DelegationRoster(domain.DefaultTeam(), "codex", "gpt-6.3-astra")
+	targets, guide := domain.DelegationRoster(domain.DefaultTeam(), domain.MemberSpec{Provider: "codex", Model: "gpt-6.3-astra"}, "")
 	tools := available(policy.Tools{Targets: targets, Project: true, Write: true, AutoDelegate: true})
 	target, _, _ := strings.Cut(targets, ",")
 	for _, tc := range []struct{ prompt, name string }{

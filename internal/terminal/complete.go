@@ -19,7 +19,7 @@ var slashCommands = []string{
 }
 
 var delegateMentions = []string{
-	"@agy", "@claude", "@codex", "@haiku", "@opus", "@pi", "@sonnet",
+	"@agy", "@claude", "@codex", "@fable", "@haiku", "@opus", "@pi", "@sonnet",
 }
 
 var subcommandCandidates = map[string][]string{
@@ -29,12 +29,10 @@ var subcommandCandidates = map[string][]string{
 	"/dangerous":     {"off", "on"},
 	"/diff":          {"--ignore-space", "--path", "--revision", "--search", "--source"},
 	"/draft":         {"drop", "list", "pop", "save"},
-	"/effort":        {"default", "high", "low", "max", "medium", "xhigh"},
 	"/global-memory": {"list", "off", "on", "remove", "search", "set", "show", "undo"},
 	"/help":          {"all"},
 	"/memory":        {"auto", "import", "list", "off", "on", "remove", "search", "set", "show", "undo"},
 	"/mention":       {"--clear", "--remove", "--show"},
-	"/model":         {"--refresh", "agy", "claude", "codex", "pi"},
 	"/orch":          {"mode", "off", "on"},
 	"/persistent":    {"off", "on", "rule", "status"},
 	"/pr":            {"check", "comment", "create", "link", "list", "merge", "status", "unlink", "unwatch", "watch"},
@@ -79,6 +77,10 @@ func (c Client) complete(d dialogue, prefix string) lineinput.Completion {
 			}
 		}
 		if _, opts := c.slashOptionsFor(d, cmd, prior, current, nil); len(opts) > 0 {
+			if modelArgument(cmd, prior) {
+				opts = filterOptions(opts, current, true)
+				current = ""
+			}
 			pool := make([]string, len(opts))
 			for i, o := range opts {
 				pool[i] = o.value

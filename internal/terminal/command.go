@@ -32,7 +32,7 @@ hive exec [resume] [options] [prompt]      Non-interactive execution
   --auto                              Start in Auto mode (automatic review)
   --persistent                        Start with Persistent Guardian shadow reviewer
   --dangerous, --dangerously-skip-permissions  Skip all prompts for this session
-  --effort low|medium|high|xhigh|max  Set reasoning effort level
+  --effort <level>                    Set reasoning effort (see providers --models)
   --orch / --no-orch                  Enable/disable role-based auto routing & delegation
   --file <path>[#Lstart-Lend]         Attach file or line range (repeatable)
   --history-budget <bytes>            Handoff history budget (1024-64000)
@@ -133,6 +133,7 @@ type Projects interface {
 }
 
 type Client struct {
+	catalog               catalogReader
 	Projects              Projects
 	Files                 mention.Reader
 	ListFiles             func(dir string) []string

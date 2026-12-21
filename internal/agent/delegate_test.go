@@ -7,6 +7,18 @@ import (
 	"github.com/Koki-Taniguchi/hive/internal/testprop"
 )
 
+func TestDelegateEffortIsProviderSpecific(t *testing.T) {
+	const targets = "codex/latest,claude/fable"
+	req := ToolInput{Task: "check", Target: "codex/latest", Effort: "ultra"}
+	if !req.CanDelegate(targets) {
+		t.Fatal(req)
+	}
+	req.Target = "claude/fable"
+	if req.CanDelegate(targets) {
+		t.Fatal(req)
+	}
+}
+
 func TestDelegationTargets(t *testing.T) {
 	for line, want := range map[string]string{
 		"please @claude, review this @claude":  "claude",

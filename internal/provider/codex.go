@@ -11,7 +11,6 @@ import (
 
 	"github.com/Koki-Taniguchi/hive/internal/agent"
 	"github.com/Koki-Taniguchi/hive/internal/meter"
-	"github.com/Koki-Taniguchi/hive/internal/policy"
 )
 
 func codexArgs(r agent.Request) []string {
@@ -119,20 +118,22 @@ func codexRun(w Wire, req agent.Request, h agent.Hooks, out *answer) error {
 	}
 	start := object{"threadId": id, "input": []object{{"type": "text", "text": req.Prompt}}}
 	if req.Effort != "" {
-		eff := string(req.Effort)
-		if req.Effort == policy.EffortMax {
-			eff = "xhigh"
-		}
-		start["effort"] = eff
+		start["effort"] = string(req.Effort)
 	}
 	if plan != nil {
 		if strings.TrimSpace(thread.Model) == "" {
 			return errors.New("codex did not report a model for plan mode")
 		}
+		// The mode settings can override the top-level turn effort.
+		// Keep the preset only when no level was requested.
+		effort := plan.Effort
+		if req.Effort != "" {
+			effort = new(string(req.Effort))
+		}
 		// A null developer_instructions selects the server's built-in plan
 		// instructions. Use the actual thread model, including the default.
 		start["collaborationMode"] = object{"mode": "plan", "settings": object{
-			"model": thread.Model, "reasoning_effort": plan.Effort, "developer_instructions": nil,
+			"model": thread.Model, "reasoning_effort": effort, "developer_instructions": nil,
 		}}
 	}
 	out.Session = id

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -24,7 +25,7 @@ func modelProbe(t *testing.T, name, raw string, want ...models.Option) *replay {
 	}
 	got, err := c.ReadModels(t.Context())
 	cfg := w.launch
-	if err != nil || !slices.Equal(got, want) || w.calls != 1 || cfg.Dir != "/mine" || cfg.Binary != name || slices.Contains(cfg.Env, "SECRET=hidden") || cfg.SingleDocument != (name == "agy") || cfg.TemporaryAgy {
+	if err != nil || !reflect.DeepEqual(got, want) || w.calls != 1 || cfg.Dir != "/mine" || cfg.Binary != name || slices.Contains(cfg.Env, "SECRET=hidden") || cfg.SingleDocument != (name == "agy") || cfg.TemporaryAgy {
 		t.Fatal(got, err, cfg, w.calls)
 	}
 	return w
@@ -75,6 +76,19 @@ func TestAgyModelColumns(t *testing.T) {
 	if len(w.sent) != 0 || !slices.Equal(w.launch.Args, []string{"models"}) {
 		t.Fatal(w.sent, w.launch)
 	}
+}
+
+func TestProviderEffortMetadata(t *testing.T) {
+	modelProbe(t, "codex", codexReady+`{"id":2,"result":{"data":[{"model":"old","displayName":"Old","supportedReasoningEfforts":null}]}}`,
+		models.Option{ID: "old", Label: "Old"})
+	modelProbe(t, "claude", modelInit+`{"models":[{"value":"old","displayName":"Old","supportedEffortLevels":null}]}}}`,
+		models.Option{ID: "old", Label: "Old"})
+	modelProbe(t, "claude", modelInit+`{"models":[{"value":"fable","displayName":"Fable","supportsEffort":true,"supportedEffortLevels":["low","medium","high","xhigh","max"]},{"value":"fixed","displayName":"Fixed","supportsEffort":false}]}}}`,
+		models.Option{ID: "fable", Label: "Fable", Efforts: []string{"low", "medium", "high", "xhigh", "max"}}, models.Option{ID: "fixed", Label: "Fixed", Efforts: []string{}})
+	modelProbe(t, "codex", codexReady+`{"id":2,"result":{"data":[{"model":"latest","displayName":"Latest","supportedReasoningEfforts":[{"reasoningEffort":"high"},{"reasoningEffort":"ultra"}]},{"model":"simple","displayName":"Simple","supportedReasoningEfforts":[]}]}}`,
+		models.Option{ID: "latest", Label: "Latest", Efforts: []string{"high", "ultra"}}, models.Option{ID: "simple", Label: "Simple", Efforts: []string{}})
+	modelProbe(t, "pi", strings.Replace(piList, `"name":"Local"`, `"name":"Local","reasoning":false`, 1),
+		models.Option{ID: "local/id/sub", Label: "Local", Efforts: []string{}})
 }
 
 func TestInvalidModelProbesNeverReturnAnIncompleteList(t *testing.T) {

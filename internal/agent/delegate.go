@@ -17,7 +17,7 @@ func Targets(prompt string) string {
 		}
 		name := strings.TrimRight(word[1:], ",、。:：")
 		switch name {
-		case "opus", "sonnet", "haiku":
+		case "opus", "fable", "sonnet", "haiku":
 			name = "claude/" + name
 		}
 		provider, model, hasModel := strings.Cut(name, "/")
@@ -50,7 +50,8 @@ func modelName(s string) bool {
 }
 
 func (a ToolInput) CanDelegate(targets string) bool {
-	return a.Target != "" && slices.Contains(strings.Split(targets, ","), a.Target) && strings.TrimSpace(a.Task) != "" && len(a.Task) <= 16*1024 && a.Effort.Validate() == nil
+	provider, _, _ := strings.Cut(a.Target, "/")
+	return a.Target != "" && slices.Contains(strings.Split(targets, ","), a.Target) && strings.TrimSpace(a.Task) != "" && len(a.Task) <= 16*1024 && a.Effort.ValidateFor(provider) == nil
 }
 
 func (a ToolInput) CanWait() bool {

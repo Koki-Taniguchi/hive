@@ -5,30 +5,11 @@ import (
 	"errors"
 	"maps"
 	"slices"
-	"strings"
 
 	"github.com/Koki-Taniguchi/hive/internal/agent"
 	"github.com/Koki-Taniguchi/hive/internal/meter"
 	"github.com/Koki-Taniguchi/hive/internal/policy"
 )
-
-// agyModelWithEffort maps a requested Effort onto Antigravity's model-ID
-// effort suffixes (-low, -medium, -high, -xhigh) when the model supports them.
-func agyModelWithEffort(model string, effort policy.Effort) string {
-	if model == "" || effort == "" {
-		return model
-	}
-	suffix := string(effort)
-	if effort == policy.EffortMax {
-		suffix = "xhigh"
-	}
-	for _, existing := range []string{"-xhigh", "-high", "-medium", "-low"} {
-		if base, ok := strings.CutSuffix(model, existing); ok {
-			return base + "-" + suffix
-		}
-	}
-	return model
-}
 
 func agyArgs(r agent.Request) []string {
 	if r.Permission == policy.Bypass {
@@ -70,6 +51,7 @@ func agyRun(w Wire, r agent.Request, h agent.Hooks, out *answer) error {
 		}
 	}
 	args := object{"cwd": r.Dir, "mcpServers": servers}
+	var session agySession
 	if r.ResumeID != "" {
 		caps := hello.AgentCapabilities.SessionCapabilities
 		var capabilities object
@@ -77,12 +59,11 @@ func agyRun(w Wire, r agent.Request, h agent.Hooks, out *answer) error {
 			return errors.New("agy cannot resume this session; retry with --handoff")
 		}
 		args["sessionId"] = r.ResumeID
-		if err := c.call("session/resume", args, nil); err != nil {
+		if err := c.call("session/resume", args, &session); err != nil {
 			return err
 		}
 		out.Session = r.ResumeID
 	} else {
-		var session struct{ SessionID string }
 		if err := c.call("session/new", args, &session); err != nil {
 			return err
 		}
@@ -91,10 +72,8 @@ func agyRun(w Wire, r agent.Request, h agent.Hooks, out *answer) error {
 		}
 		out.Session = session.SessionID
 	}
-	if model := agyModelWithEffort(r.Model, r.Effort); model != "" {
-		if err := c.call("session/set_model", object{"sessionId": out.Session, "modelId": model}, nil); err != nil {
-			return err
-		}
+	if err := session.configure(&c, out.Session, r.Model, r.Effort); err != nil {
+		return err
 	}
 	c.notify = func(p packet) error {
 		if p.Method != "session/update" {

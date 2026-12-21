@@ -91,7 +91,7 @@ func TestCancelledModelRequestDoesNotWaitForAChoice(t *testing.T) {
 	})}
 	d := dialogue{provider: "codex", model: "before"}
 	before := d
-	if err := c.chooseModel(ctx, &d, "--refresh", nil); !errors.Is(err, context.Canceled) || d != before {
+	if _, err := c.chooseModel(ctx, &d, "--refresh", nil); !errors.Is(err, context.Canceled) || d != before {
 		t.Fatal(err, d)
 	}
 }
@@ -120,7 +120,7 @@ func TestModelChangeOnlyResetsPermissionsOnChangingCLI(t *testing.T) {
 		if tc.plan {
 			d.access = permissionChoice{plan: true}
 		}
-		if err := c.chooseModel(t.Context(), &d, tc.arg, nil); err != nil || d.provider != tc.provider || d.model != tc.model || d.access != tc.access || (log.Len() == 0) != (tc.warning == "") || !strings.Contains(log.String(), tc.warning) {
+		if _, err := c.chooseModel(t.Context(), &d, tc.arg, nil); err != nil || d.provider != tc.provider || d.model != tc.model || d.access != tc.access || (log.Len() == 0) != (tc.warning == "") || !strings.Contains(log.String(), tc.warning) {
 			t.Fatal(tc, d, log.String(), err)
 		}
 	}
@@ -150,7 +150,7 @@ func TestPickerDoesNotReadAStaleProjectOrChangeChoiceOnCancel(t *testing.T) {
 			v := modelMenu(1)
 			return host.Response{Models: &v}, nil
 		})}
-		if err := c.chooseModel(t.Context(), &d, tc.arg, script(t, tc.input)); err != nil || d != before || calls != 1 || strings.Contains(out.String(), "/model [") {
+		if _, err := c.chooseModel(t.Context(), &d, tc.arg, script(t, tc.input)); err != nil || d != before || calls != 1 || strings.Contains(out.String(), "/model [") {
 			t.Fatal(tc, err, d, calls)
 		}
 	}
@@ -168,7 +168,7 @@ func TestPickerRejectsStaleAndFailedResponses(t *testing.T) {
 			v := models.Build("codex", models.Snapshot{}, nil)
 			return host.Response{Models: &v}, nil
 		})}
-		if err := c.chooseModel(t.Context(), &d, "--refresh", nil); err != nil || d != before || log.String() != "hive: "+msg+"\n" {
+		if _, err := c.chooseModel(t.Context(), &d, "--refresh", nil); err != nil || d != before || log.String() != "hive: "+msg+"\n" {
 			t.Fatal(d, err, log.String())
 		}
 	}
@@ -185,7 +185,7 @@ func TestAbortAfterModelAnswerLeavesTheChoiceAlone(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	answer := lineFunc(func(context.Context) (string, error) { cancel(); return "1", nil })
-	if err := c.chooseModel(ctx, &d, "", answer); !errors.Is(err, context.Canceled) || d != before {
+	if _, err := c.chooseModel(ctx, &d, "", answer); !errors.Is(err, context.Canceled) || d != before {
 		t.Fatal(err, d)
 	}
 }

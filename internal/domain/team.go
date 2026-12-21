@@ -6,6 +6,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/Koki-Taniguchi/hive/internal/models"
 	"github.com/Koki-Taniguchi/hive/internal/policy"
 )
 
@@ -23,6 +24,24 @@ type MemberSpec struct {
 	Provider string        `json:"provider"`
 	Model    string        `json:"model,omitempty"`
 	Effort   policy.Effort `json:"effort,omitempty"`
+}
+
+// ModelEffort separates the level in legacy Antigravity IDs. An explicit
+// effort overrides the level saved in the old model name.
+func ModelEffort(provider, model string, effort policy.Effort) (string, policy.Effort) {
+	if policy.CanonicalProvider(provider) == "agy" {
+		base, level := models.AgyVariant(model)
+		if effort == "" {
+			effort = policy.Effort(level)
+		}
+		return base, effort
+	}
+	return model, effort
+}
+
+func (m MemberSpec) normalized() MemberSpec {
+	m.Model, m.Effort = ModelEffort(m.Provider, m.Model, m.Effort)
+	return m
 }
 
 func (m MemberSpec) Target() string {
@@ -43,7 +62,7 @@ func (m MemberSpec) String() string {
 
 func (m MemberSpec) Valid() bool {
 	p := policy.CanonicalProvider(m.Provider)
-	return known(p) && ValidateModel(m.Model) == nil && m.Effort.Validate() == nil
+	return known(p) && ValidateModel(m.Model) == nil && m.Effort.ValidateFor(p) == nil
 }
 
 // RoleSpec defines one specialist role in an orchestrated multi-model team,
@@ -89,7 +108,7 @@ func DefaultTeam() []RoleSpec {
 			Primary: MemberSpec{Provider: "codex", Model: "gpt-6.3-astra", Effort: policy.EffortXHigh},
 			Fallback: []MemberSpec{
 				{Provider: "claude", Model: "opus", Effort: policy.EffortXHigh},
-				{Provider: "agy", Model: "gemini-4-neon-xhigh", Effort: policy.EffortXHigh},
+				{Provider: "agy", Model: "gemini-4-neon", Effort: policy.EffortXHigh},
 			},
 		},
 		{
@@ -99,14 +118,14 @@ func DefaultTeam() []RoleSpec {
 			Primary: MemberSpec{Provider: "codex", Model: "gpt-6.3-astra", Effort: policy.EffortXHigh},
 			Fallback: []MemberSpec{
 				{Provider: "claude", Model: "opus", Effort: policy.EffortXHigh},
-				{Provider: "agy", Model: "gemini-4-neon-xhigh", Effort: policy.EffortXHigh},
+				{Provider: "agy", Model: "gemini-4-neon", Effort: policy.EffortXHigh},
 			},
 		},
 		{
 			ID:      "coding",
 			Label:   "Coding / Implementation",
 			Summary: "Feature implementation, refactoring, debugging, and test authoring",
-			Primary: MemberSpec{Provider: "agy", Model: "gemini-4-neon-high", Effort: policy.EffortHigh},
+			Primary: MemberSpec{Provider: "agy", Model: "gemini-4-neon", Effort: policy.EffortHigh},
 			Fallback: []MemberSpec{
 				{Provider: "claude", Model: "opus", Effort: policy.EffortHigh},
 				{Provider: "codex", Model: "gpt-6.3-astra", Effort: policy.EffortHigh},
@@ -119,17 +138,17 @@ func DefaultTeam() []RoleSpec {
 			Primary: MemberSpec{Provider: "codex", Model: "gpt-6.3-astra", Effort: policy.EffortXHigh},
 			Fallback: []MemberSpec{
 				{Provider: "claude", Model: "opus", Effort: policy.EffortHigh},
-				{Provider: "agy", Model: "gemini-4-neon-high", Effort: policy.EffortHigh},
+				{Provider: "agy", Model: "gemini-4-neon", Effort: policy.EffortHigh},
 			},
 		},
 		{
 			ID:      "writer",
 			Label:   "Writing / Docs",
 			Summary: "Structured prose, READMEs, design docs, reports, and Japanese/English writing",
-			Primary: MemberSpec{Provider: "agy", Model: "gemini-4-hydrogen-medium", Effort: policy.EffortMedium},
+			Primary: MemberSpec{Provider: "agy", Model: "gemini-4-hydrogen", Effort: policy.EffortMedium},
 			Fallback: []MemberSpec{
 				{Provider: "claude", Model: "opus", Effort: policy.EffortMedium},
-				{Provider: "agy", Model: "gemini-4-neon-high", Effort: policy.EffortMedium},
+				{Provider: "agy", Model: "gemini-4-neon", Effort: policy.EffortMedium},
 				{Provider: "codex", Model: "gpt-6.3-astra", Effort: policy.EffortMedium},
 			},
 		},
@@ -137,7 +156,7 @@ func DefaultTeam() []RoleSpec {
 			ID:      "search",
 			Label:   "Web Search / Research",
 			Summary: "Web search, news lookups, documentation checks, and lightweight research",
-			Primary: MemberSpec{Provider: "agy", Model: "gemini-4-hydrogen-low", Effort: policy.EffortLow},
+			Primary: MemberSpec{Provider: "agy", Model: "gemini-4-hydrogen", Effort: policy.EffortLow},
 			Fallback: []MemberSpec{
 				{Provider: "claude", Model: "haiku", Effort: policy.EffortLow},
 				{Provider: "codex", Model: "gpt-6.0-luna", Effort: policy.EffortLow},
@@ -150,7 +169,7 @@ func DefaultTeam() []RoleSpec {
 			Summary: "Short questions, quick summaries, and simple transformations (low latency)",
 			Primary: MemberSpec{Provider: "claude", Model: "haiku", Effort: policy.EffortLow},
 			Fallback: []MemberSpec{
-				{Provider: "agy", Model: "gemini-4-hydrogen-low", Effort: policy.EffortLow},
+				{Provider: "agy", Model: "gemini-4-hydrogen", Effort: policy.EffortLow},
 				{Provider: "codex", Model: "gpt-6.0-luna", Effort: policy.EffortLow},
 				{Provider: "pi", Model: "deepseek/deepseek-chat", Effort: policy.EffortLow},
 			},
@@ -172,6 +191,11 @@ func (s Settings) Team(project string) []RoleSpec {
 			override.ID = id
 			if !override.Valid() {
 				continue
+			}
+			override.Primary = override.Primary.normalized()
+			override.Fallback = slices.Clone(override.Fallback)
+			for i, fb := range override.Fallback {
+				override.Fallback[i] = fb.normalized()
 			}
 			if id == "orchestrator" {
 				orchOverridden = true
@@ -480,8 +504,8 @@ func RoleByID(roles []RoleSpec, id string) (RoleSpec, bool) {
 	return RoleSpec{}, false
 }
 
-func detectSelfRole(roles []RoleSpec, self string) string {
-	first := ""
+func detectSelfRole(roles []RoleSpec, self string, effort policy.Effort) string {
+	first, exact := "", ""
 	for _, r := range roles {
 		if r.ID == "compactor" {
 			continue
@@ -490,10 +514,16 @@ func detectSelfRole(roles []RoleSpec, self string) string {
 			if r.ID == "orchestrator" {
 				return "orchestrator"
 			}
+			if exact == "" && effort != "" && r.Primary.Effort == effort {
+				exact = r.ID
+			}
 			if first == "" {
 				first = r.ID
 			}
 		}
+	}
+	if exact != "" {
+		return exact
 	}
 	if first != "" {
 		return first
@@ -516,17 +546,24 @@ func detectSelfRole(roles []RoleSpec, self string) string {
 	return first
 }
 
+func effortHint(m MemberSpec) string {
+	if m.Effort == "" {
+		return ""
+	}
+	return fmt.Sprintf(" effort=%q", m.Effort)
+}
+
 // DelegationRoster returns the comma-separated allowlist of targets and an
 // orchestration prompt guide tailored to the active role (Lead Supervisor,
 // fast escalation, or specialist).
-func DelegationRoster(roles []RoleSpec, selfProvider, selfModel string) (targets string, guide string) {
+func DelegationRoster(roles []RoleSpec, member MemberSpec, selfRole string) (targets string, guide string) {
 	var list []string
 	var lines []string
-	self := policy.CanonicalProvider(selfProvider)
-	if selfModel != "" {
-		self += "/" + selfModel
+	member = member.normalized()
+	self := member.Target()
+	if selfRole == "" {
+		selfRole = detectSelfRole(roles, self, member.Effort)
 	}
-	selfRole := detectSelfRole(roles, self)
 	switch selfRole {
 	case "orchestrator":
 		lines = append(lines, "You are operating as the Lead Supervisor (orchestrator) in hive orchestration mode. Available team roles:")
@@ -548,12 +585,13 @@ func DelegationRoster(roles []RoleSpec, selfProvider, selfModel string) (targets
 		mark := ""
 		if t == self && r.ID == selfRole {
 			mark = " [current]"
+			r.Primary.Effort = member.Effort
 		}
-		lines = append(lines, fmt.Sprintf("- %s (%s): target=%q%s — %s", r.ID, r.Label, t, mark, r.Summary))
+		lines = append(lines, fmt.Sprintf("- %s (%s): target=%q%s%s — %s", r.ID, r.Label, t, mark, effortHint(r.Primary), r.Summary))
 		var alternatives []string
 		for _, fb := range r.Fallback {
 			ft := fb.Target()
-			alternatives = append(alternatives, fmt.Sprintf("%q", ft))
+			alternatives = append(alternatives, fmt.Sprintf("%q%s", ft, effortHint(fb)))
 			if !slices.Contains(list, ft) {
 				list = append(list, ft)
 			}
@@ -563,7 +601,7 @@ func DelegationRoster(roles []RoleSpec, selfProvider, selfModel string) (targets
 		}
 	}
 	lines = append(lines,
-		`Use a quoted target value from the roster in delegate_task({"target":"<target>","task":"<self-contained brief>","effort":"high"}). Never pass a role name as the target.`,
+		`Use a quoted target value from the roster in delegate_task({"target":"<target>","task":"<self-contained brief>","effort":"high"}). Use the effort listed for the selected role and target when present. Never pass a role name as the target.`,
 		"Children have no parent history and do not recursively delegate. Include the goal, scope, constraints and user language. Request changed paths, worktree location when applicable, and verification results. Missing evidence leaves the corresponding work unverified.",
 		`Check each child result against its task even if status is completed. A provider denial may appear as ordinary text in any language. Only if the result clearly indicates the child's own provider refused the request before work began, call report_quota({"thread":"<thread_id>","kind":"usage_limit"}) for exhausted credit or quota, or use kind "rate_limit" for temporary throttling. Never infer a denial from a quote, tool output, unrelated service, a request to report a limit, or uncertainty. A structured limit is already recorded. For denied work, use the next available fallback for that role. Check for partial changes before retrying.`,
 	)

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -55,7 +56,7 @@ func TestModelMenuAcrossSeparateInvocations(t *testing.T) {
 		t.Fatal(v)
 	}
 	fresh := query("--provider", "codex", "--refresh")
-	if fresh.Source != "cache" || fresh.Refresh != "updated" || fresh.At.IsZero() || len(fresh.Options) != 3 || fresh.Options[1] != (models.Option{ID: "remote-option", Label: "自分の名前"}) || fresh.Options[2].ID != "extra" {
+	if fresh.Source != "cache" || fresh.Refresh != "updated" || fresh.At.IsZero() || len(fresh.Options) != 3 || !reflect.DeepEqual(fresh.Options[1], models.Option{ID: "remote-option", Label: "自分の名前"}) || fresh.Options[2].ID != "extra" {
 		t.Fatal(fresh)
 	}
 	if err := os.Remove(filepath.Join(w.bin, "codex")); err != nil {

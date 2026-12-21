@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -84,7 +85,7 @@ func TestInstalledCLIs(t *testing.T) {
 					t.Fatal("model discovery", err, got.Refresh)
 				}
 				cached, err := service.Models(ctx, work, name, false)
-				if err != nil || !slices.Equal(got.Options, cached.Options) || !got.At.Equal(cached.At) {
+				if err != nil || !reflect.DeepEqual(got.Options, cached.Options) || !got.At.Equal(cached.At) {
 					t.Fatal("model cache", err)
 				}
 				t.Logf("model discovery %s, %d choices including Default", got.Refresh, len(got.Options))

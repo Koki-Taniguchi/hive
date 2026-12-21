@@ -17,8 +17,8 @@ func TestQuotaPauseChangesEntryAndDelegatedRolesTogether(t *testing.T) {
 	var out strings.Builder
 	ctx := t.Context()
 	now := time.Now()
-	primary := "gemini-4-neon-high"
-	pause := domain.QuotaPause{Kind: agent.UsageLimit, Inferred: true, Model: primary, Until: now.Add(time.Minute)}
+	primary := "gemini-4-neon"
+	pause := domain.QuotaPause{Kind: agent.UsageLimit, Inferred: true, Model: primary + "-high", Until: now.Add(time.Minute)}
 	rows := []usecase.Observation{{Target: policy.Target{Provider: "agy"}, Pauses: []domain.QuotaPause{pause}}}
 	calls := 0
 	c := Client{Err: &out, API: fakeAPI(func(_ context.Context, q host.Request, _ host.Events) (host.Response, error) {
@@ -32,11 +32,11 @@ func TestQuotaPauseChangesEntryAndDelegatedRolesTogether(t *testing.T) {
 	orch := newOrchestratorState(domain.DefaultTeam(), true)
 	orch.mode = domain.OrchDirect
 	role, targets, guide := c.routeOrchestrated(ctx, &d, &orch, "auth.go を実装してテスト追加")
-	if calls != 1 || role.ID != "coding" || d.provider != "claude" || d.model != "opus" || strings.Contains(targets, primary) || strings.Contains(guide, primary) || !strings.Contains(targets, "agy/gemini-4-hydrogen-medium") || !strings.Contains(guide, "report_quota") || !strings.Contains(guide, "If unavailable, try") {
+	if calls != 1 || role.ID != "coding" || d.provider != "claude" || d.model != "opus" || strings.Contains(targets, primary) || strings.Contains(guide, primary) || !strings.Contains(targets, "agy/gemini-4-hydrogen") || !strings.Contains(guide, "report_quota") || !strings.Contains(guide, "If unavailable, try") {
 		t.Fatal(calls, d, targets, guide)
 	}
 	renderUsage(&out, rows[0], now)
-	if !strings.Contains(out.String(), "supervisor report, "+primary) {
+	if !strings.Contains(out.String(), "supervisor report, "+pause.Model) {
 		t.Fatal(out.String())
 	}
 	rows[0].Pauses[0].Until = now.Add(-time.Second)

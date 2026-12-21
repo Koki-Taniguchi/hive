@@ -131,7 +131,7 @@ func TestTerminalPopupSlashMentionAndAt(t *testing.T) {
 	}
 	// Substring fallback on options (e.g. "astra" inside "codex/gpt-6.3-astra").
 	p = c.popup(dialogue{dir: "/repo", provider: "codex"}, "/model astra", files)
-	if len(p.Items) != 1 || p.Items[0].Label != "codex/gpt-6.3-astra" {
+	if len(p.Items) != 2 || p.Items[0].Label != "codex/gpt-6.3-astra" || p.Items[1].Label != "codex/gpt-6.2-astra" {
 		t.Fatalf("/model astra = %+v", p)
 	}
 	// Unknown command or non-option context returns empty popup.

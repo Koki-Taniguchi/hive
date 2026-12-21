@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"reflect"
-	"slices"
 	"testing"
 	"time"
 
@@ -74,14 +73,14 @@ func TestModelReadIsOfflineUntilRequested(t *testing.T) {
 	}
 	got, e := s.Models(t.Context(), "/p", "", true)
 	want := []models.Option{{ID: "Default", Label: "Provider default"}, {ID: "sample", Label: "Override"}}
-	if e != nil || calls != 1 || got.Refresh != "updated" || got.Source != "cache" || got.Provider != "pi" || got.At != time.Unix(7, 0).UTC() || !slices.Equal(got.Options, want) {
+	if e != nil || calls != 1 || got.Refresh != "updated" || got.Source != "cache" || got.Provider != "pi" || got.At != time.Unix(7, 0).UTC() || !reflect.DeepEqual(got.Options, want) {
 		t.Fatal(got, e, calls)
 	}
-	if cache.key != scope || cache.loads != 1 || cache.stores != 1 || !slices.Equal(cache.submitted.Options, []models.Option{plain}) {
+	if cache.key != scope || cache.loads != 1 || cache.stores != 1 || !reflect.DeepEqual(cache.submitted.Options, []models.Option{plain}) {
 		t.Fatal(cache)
 	}
 	got, e = s.Models(t.Context(), "/other", "pi", false)
-	if e != nil || calls != 1 || got.Refresh != "" || got.Options[1] != plain || cache.loads != 2 {
+	if e != nil || calls != 1 || got.Refresh != "" || !reflect.DeepEqual(got.Options[1], plain) || cache.loads != 2 {
 		t.Fatal(got, e, calls)
 	}
 }

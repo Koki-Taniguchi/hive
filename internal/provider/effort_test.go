@@ -8,6 +8,16 @@ import (
 	"github.com/Koki-Taniguchi/hive/internal/policy"
 )
 
+func TestCodexPlanUsesSelectedEffort(t *testing.T) {
+	r := request()
+	r.Plan, r.Effort = true, policy.EffortHigh
+	w := script(planStart + planEnd)
+	if _, err := w.run(t, "codex", r, agent.Hooks{}); err != nil {
+		t.Fatal(err)
+	}
+	checkWire(t, w.sent[5:], `{"id":5,"method":"turn/start","params":{"threadId":"n","input":[{"type":"text","text":"offline probe"}],"effort":"high","collaborationMode":{"mode":"plan","settings":{"model":"actual","reasoning_effort":"high","developer_instructions":null}}}}`)
+}
+
 func TestEffortPropagatesAcrossAllProviders(t *testing.T) {
 	// Invalid effort is rejected before launching any CLI.
 	for _, name := range []string{"claude", "codex", "agy", "pi"} {
@@ -20,10 +30,18 @@ func TestEffortPropagatesAcrossAllProviders(t *testing.T) {
 		}
 	}
 
-	// Claude passes --effort <level>.
-	cArgs := claudeArgs(agent.Request{Model: "opus", Effort: policy.EffortXHigh})
-	if i := slices.Index(cArgs, "--effort"); i < 0 || cArgs[i+1] != "xhigh" {
-		t.Fatalf("claudeArgs missing --effort xhigh: %v", cArgs)
+	// Claude receives the model and the effort as separate options.
+	for _, r := range []agent.Request{
+		{Model: "opus", Effort: policy.EffortXHigh},
+		{Model: "fable", Effort: policy.EffortMax},
+		{Model: "fable", Effort: policy.EffortLow},
+	} {
+		args := claudeArgs(r)
+		for option, want := range map[string]string{"--model": r.Model, "--effort": string(r.Effort)} {
+			if i := slices.Index(args, option); i < 0 || i+1 >= len(args) || args[i+1] != want {
+				t.Fatalf("claudeArgs missing %s %s: %v", option, want, args)
+			}
+		}
 	}
 
 	// Pi passes --thinking <level>.
@@ -32,31 +50,15 @@ func TestEffortPropagatesAcrossAllProviders(t *testing.T) {
 		t.Fatalf("piArgs missing --thinking low: %v", pArgs)
 	}
 
-	// Antigravity maps effort suffixes onto model IDs.
-	for _, tc := range []struct {
-		model  string
-		effort policy.Effort
-		want   string
-	}{
-		{"gemini-4-neon-high", policy.EffortXHigh, "gemini-4-neon-xhigh"},
-		{"gemini-4-neon-high", policy.EffortMax, "gemini-4-neon-xhigh"},
-		{"gemini-4-hydrogen-high", policy.EffortLow, "gemini-4-hydrogen-low"},
-		{"gemini-pro-orchestrator-neon", policy.EffortHigh, "gemini-pro-orchestrator-neon"},
-		{"gemini-4-neon-high", "", "gemini-4-neon-high"},
-		{"", policy.EffortHigh, ""},
-	} {
-		if got := agyModelWithEffort(tc.model, tc.effort); got != tc.want {
-			t.Errorf("agyModelWithEffort(%q, %q) = %q, want %q", tc.model, tc.effort, got, tc.want)
-		}
-	}
-
-	// Codex sends effort on turn/start (mapping max -> xhigh).
+	// Codex sends effort on turn/start without changing the selected tier.
 	for _, tc := range []struct {
 		effort policy.Effort
 		want   string
 	}{
 		{policy.EffortHigh, "high"},
-		{policy.EffortMax, "xhigh"},
+		{policy.EffortMax, "max"},
+		{policy.EffortUltra, "ultra"},
+		{policy.EffortPersistent, "persistent"},
 	} {
 		f := script(`{"id":1,"result":{"userAgent":"test"}}
 		{"id":2,"result":{"thread":{"id":"t","ephemeral":true},"sandbox":{"type":"readOnly","networkAccess":false},"approvalPolicy":"on-request","approvalsReviewer":"user"}}

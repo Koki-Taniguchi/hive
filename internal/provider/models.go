@@ -90,8 +90,9 @@ func codexModels(w Wire) ([]models.Option, error) {
 	for {
 		var page struct {
 			Data modelRows[struct {
-				Model, DisplayName string
-				Hidden             bool
+				Model, DisplayName        string
+				Hidden                    bool
+				SupportedReasoningEfforts *modelRows[struct{ ReasoningEffort string }]
 			}]
 			NextCursor string
 		}
@@ -103,7 +104,14 @@ func codexModels(w Wire) ([]models.Option, error) {
 		}
 		for _, m := range page.Data {
 			if !m.Hidden {
-				out = append(out, models.Option{ID: m.Model, Label: m.DisplayName})
+				o := models.Option{ID: m.Model, Label: m.DisplayName}
+				if m.SupportedReasoningEfforts != nil {
+					o.Efforts = make([]string, 0, len(*m.SupportedReasoningEfforts))
+					for _, level := range *m.SupportedReasoningEfforts {
+						o.Efforts = append(o.Efforts, level.ReasoningEffort)
+					}
+				}
+				out = append(out, o)
 			}
 		}
 		if len(out) > models.MaxOptions {
@@ -128,7 +136,11 @@ func claudeModels(w Wire) ([]models.Option, error) {
 		return nil, err
 	}
 	var data struct {
-		Models modelRows[struct{ Value, DisplayName string }]
+		Models modelRows[struct {
+			Value, DisplayName    string
+			SupportsEffort        *bool
+			SupportedEffortLevels *modelRows[string]
+		}]
 	}
 	if decode(m.Response.Payload, &data) != nil || data.Models == nil {
 		return nil, errModelList
@@ -136,7 +148,13 @@ func claudeModels(w Wire) ([]models.Option, error) {
 	var out []models.Option
 	for _, v := range data.Models {
 		if !strings.EqualFold(v.Value, models.Default) {
-			out = append(out, models.Option{ID: v.Value, Label: v.DisplayName})
+			o := models.Option{ID: v.Value, Label: v.DisplayName}
+			if v.SupportsEffort != nil && !*v.SupportsEffort {
+				o.Efforts = []string{}
+			} else if v.SupportedEffortLevels != nil {
+				o.Efforts = *v.SupportedEffortLevels
+			}
+			out = append(out, o)
 		}
 	}
 	return out, nil
@@ -151,7 +169,10 @@ func piModels(w Wire) ([]models.Option, error) {
 		Type, ID, Command string
 		Success           bool
 		Data              struct {
-			Models modelRows[struct{ Provider, ID, Name string }]
+			Models modelRows[struct {
+				Provider, ID, Name string
+				Reasoning          *bool
+			}]
 		}
 	}
 	if err := w.Receive(&m); err != nil {
@@ -165,7 +186,11 @@ func piModels(w Wire) ([]models.Option, error) {
 		if v.Provider == "" || strings.Contains(v.Provider, "/") || v.ID == "" {
 			return nil, errModelList
 		}
-		out = append(out, models.Option{ID: v.Provider + "/" + v.ID, Label: v.Name})
+		o := models.Option{ID: v.Provider + "/" + v.ID, Label: v.Name}
+		if v.Reasoning != nil && !*v.Reasoning {
+			o.Efforts = []string{}
+		}
+		out = append(out, o)
 	}
 	return out, nil
 }

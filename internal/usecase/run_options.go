@@ -46,6 +46,9 @@ func (s *Service) selectRun(thread domain.Thread, c Submit, settings domain.Sett
 	if chosen.Disabled {
 		return runOptions{}, ErrProviderDisabled
 	}
+	if err := c.Effort.ValidateFor(chosen.Provider); err != nil {
+		return runOptions{}, err
+	}
 	requested := c.Permission
 	// A new, directly opened project conversation can inherit private
 	// defaults. A fork, clear, queued run or delegated task never inherits

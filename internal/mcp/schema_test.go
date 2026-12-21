@@ -83,6 +83,17 @@ func TestReadScopesAndDefault(t *testing.T) {
 	}
 }
 
+func TestExtendedEffortsRequireCodexTarget(t *testing.T) {
+	grant := policy.Tools{Enabled: true, Targets: "claude/fable,codex/astra,codex/sol"}
+	tools := byName(t, grant)
+	for _, name := range []string{"delegate_task", "spawn_agent"} {
+		got := tools[name].Properties["effort"]["enum"]
+		if !reflect.DeepEqual(got, []string{"low", "medium", "high", "xhigh", "max", "ultra", "persistent"}) {
+			t.Fatal(name, got)
+		}
+	}
+}
+
 func TestPublishedToolArguments(t *testing.T) {
 	grant := policy.Tools{Enabled: true, Threads: true, Project: true, Write: true, PR: true, Targets: "agy,claude/opus"}
 	tools := byName(t, grant)

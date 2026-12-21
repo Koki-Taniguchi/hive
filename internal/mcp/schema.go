@@ -31,7 +31,18 @@ func available(access policy.Tools) []tool {
 	}
 	if access.Targets != "" {
 		targets := strings.Split(access.Targets, ",")
-		effort := object{"type": "string", "enum": []string{"low", "medium", "high", "xhigh", "max"}}
+		var levels []string
+		for _, e := range policy.Efforts() {
+			levels = append(levels, string(e))
+		}
+		for _, target := range targets {
+			p, _, _ := strings.Cut(target, "/")
+			if p == "codex" {
+				levels = append(levels, string(policy.EffortUltra), string(policy.EffortPersistent))
+				break
+			}
+		}
+		effort := object{"type": "string", "enum": levels}
 		delegateProps := map[string]object{
 			"target":   {"type": "string", "enum": targets},
 			"task":     {"type": "string", "minLength": 1, "maxLength": 16384},

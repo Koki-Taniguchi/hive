@@ -33,7 +33,19 @@ git diff | hive -p            # 標準入力を本文として渡す
 
 ### モデルを選ぶ
 
-対話中は `/model` で一覧を開きます。1〜4 は CLI の切り替え、5 はその CLI の既定、6 以降はモデル候補です。10件ごとに `n` で次へ、`p` で前へ移動し、空欄で取り消します。`/model claude/opus` や `/model pi/接続先/モデルID` のように候補にない ID も直接指定できます。`Default` を選んだときは CLI にモデル名を渡しません。
+対話中に `/model` を開くと、CLI を横断して候補を検索できます。`carbon`、`Gemini 4 Carbon`、`fable` のように入力し、矢印と Enter で選んでください。Esc で取り消しても現在のモデルと自動振り分けの状態は変わりません。入力補完と `/team set` も同じ一覧を使います。
+
+```text
+/model agy/gemini-4-carbon    # Carbon に固定
+/effort low                   # モデルを変えずに推論レベルを変更
+/model claude/fable           # Claude Code の Fable に固定
+/effort                       # 対応レベルの一覧から選択
+/effort default               # 手動指定を解除
+/team set coding agy/gemini-4-carbon medium
+/orch on                      # 自動振り分けを再開
+```
+
+モデルだけを指定すると、そのモデルで使える手動設定を引き継ぎます。非対応と分かっているレベルは解除し、画面に通知します。`/model Default` では CLI にモデル名を渡しません。`/model pi/接続先/モデルID` のように一覧にない ID も指定できます。番号入力の端末では 1〜4 で CLI を切り替え、5 でその CLI の既定、6 以降でその CLI のモデルを選びます。10件ずつ `n` と `p` で移動し、空欄で取り消します。
 
 ```sh
 hive providers --models                           # 今のプロジェクトの既定 CLI
@@ -41,9 +53,9 @@ hive providers --models --provider claude          # オフラインで確認
 hive providers --models --provider codex --refresh --json
 ```
 
-普段は同梱の候補か、同じ CLI とプロファイルで前に取得した一覧を使います。候補は利用契約や現在のログイン状態を保証しません。対話中の `/model --refresh` または上記の `--refresh` で、選択した CLI だけを起動して候補を取得します。モデルに依頼は送りません。CLI 自身が外部に問い合わせることがあります。
+普段は同梱の候補か、同じ CLI とプロファイルで前に取得した一覧を使います。候補は利用契約や現在のログイン状態を保証しません。`/model --refresh` は現在の CLI、`/model --refresh agy` や `/model --refresh claude` は指定した CLI だけを起動して一覧を更新します。更新後の選択画面を Esc で閉じれば、一覧だけが更新されます。モデルに依頼は送りません。CLI 自身が外部に問い合わせることがあります。
 
-更新できない場合も以前の候補を表示します。自動処理では `--json` の `refresh` が `updated` か確認してください。`source` は `bundled`（同梱）か `cache`（取得済み）です。ログイン先を同じディレクトリで変更した場合は、一覧を更新してください。
+更新できない場合も以前の候補を表示します。`--json` の各候補の `efforts` は選択可能な推論レベルを表します。空配列は調整不可、フィールドの省略は情報なしを意味します。自動処理では `--json` の `refresh` が `updated` か確認してください。`source` は `bundled`（同梱）か `cache`（取得済み）です。ログイン先を同じディレクトリで変更した場合は、一覧を更新してください。
 
 ### CLI とモデルの初期設定
 
@@ -199,11 +211,12 @@ Codex がファイル変更を求めると、同じ実行の差分を `│` 付�
 - **Auto / Dangerous モード**: `/auto`（または `--auto`）でプロバイダの自動審査モード、`/dangerous`（または `--dangerous` / `--dangerously-skip-permissions`）でセッション中ずっと確認なしで実行するモードを切り替えられます。`Shift+Tab` でも `default → auto → dangerous → plan` を順に切り替えられます。解除は `/dangerous off` または `/permissions default` です。
 - **Effort（推論の強さ）とロール別オーケストレーション（既定 ON）**:
   - `hive` を `--provider` / `--model` / `--no-orch` なしで起動すると、t3code に倣ったロール別の自動ルーティング＆自律委任が既定で有効になります（`/model` で固定モデルを選んだ場合や `--no-orch` 指定時は固定モードに切り替わります）。
-  - `/effort`（または `--effort low|medium|high|xhigh|max`）で推論レベルを指定できます（Claude は `--effort`、Codex は `turn/start` の `effort`、Pi は `--thinking`、Antigravity はモデル ID の effort サフィックスへ自動変換）。
-  - 既定編成は 6 ロール：`orchestrator`/`review` = `codex/gpt-6.3-astra (xhigh)`、`coding` = `claude/opus (high)`（フォールバック `agy/gemini-4-neon-high`）、`writer`（日本語構成・ドキュメント・報告書）= `claude/opus (medium)`（フォールバック `agy/gemini-4-neon-medium`）、`search` = `agy/gemini-4-hydrogen-low (low)`（フォールバック `claude/haiku` → `codex/gpt-6.0-luna` → `pi/deepseek/deepseek-chat`）、`fast` = `claude/haiku (low)` です。
+  - `/effort` または `--effort` の手動指定がロールの既定値に優先します。自動振り分けで非対応モデルが選ばれた回は、そのロールの設定を使います。Claude Code は `--effort`、Codex は `turn/start` の `effort`、Pi は `--thinking` を使います。Codex で対応するモデルには `ultra` や `persistent` も表示されます。
+  - Antigravity はモデルと推論レベルを別々に指定します。以前の `gemini-4-carbon-high` も `gemini-4-carbon` と `high` として読み込めます。明示した推論レベルが優先されます。
+  - 既定の7ロールは `orchestrator`・`compactor`・`review` が `codex/gpt-6.3-astra`（xhigh）、`coding` が `agy/gemini-4-neon`（high）、`writer` と `search` が `agy/gemini-4-hydrogen`（それぞれ medium と low）、`fast` が `claude/haiku`（low）です。
   - 利用枠が 95% 以上・上限停止中・未導入・無効な CLI は、送信前および実行時に自動でフォールバック先へ切り替わります。
   - オーケストレーション中は MCP ツール `delegate_task` に加え、並列ファンアウト用の `spawn_agent` / `wait_agents`（最大 4 並列、`effort` 指定・`worktree: true` 隔離に対応）が利用でき、子エージェントの権限は親の権限を超えないよう自動キャップされます。実行中は `● 委任(...)` ツリーとスピナーの稼働エージェント数（`2 agents` など）をリアルタイム表示します。
-  - `/team` で編成とフォールバックを確認、`/team set <role> <provider[/model]> [effort]` で変更（`~/.hive/userdata/settings.json` へ自動永続化）、`/team reset` で既定値に復元、`/team use <role>` で手動切替できます。
+  - `/team` で編成とフォールバックを確認、`/team set <role> <provider[/model]> [effort]` で変更（`~/.hive/userdata/settings.json` へ自動永続化）、`/team reset` で既定値に復元、`/team use <role>` でそのロールのモデルと推論レベルに固定します。`/orch on` で自動振り分けに戻ります。
 - **実行中の操作と下書き**: `/bg 本文` でバックグラウンド実行しつつ、`/steer 本文`（実行ID省略可）・`/queue add 本文`・`/follow`（ライブ追従）・`/stop`（実行ID省略可）で制御できます。`/draft save 本文` で本文と `/mention` 添付を退避し、`/draft pop [番号]` で入力欄へ復元できます（最大100件）。
 - **リッチ Markdown ビューと視覚フィードバック**: ストリーミング中も含め、応答の Markdown（見出し・罫線・太字/斜体/取消線・インラインコード・リンク・箇条書き・チェックリスト・引用・罫線テーブル・言語ラベルと構文色分け付きコードブロック）を整形表示します。プロバイダ・状態・差分（`/diff` と承認差分）・利用枠プログレスバーも色分けし、応答待ち中はスピナーと端末タイトル（OSC 0）を更新します。
 
@@ -604,7 +617,7 @@ hive --resume search-2
 @claude に入力チェックのテストを別の worktree で書くよう依頼して。結果をレビューして。
 ```
 
-- `@codex`、`@claude`、`@agy`、`@pi` で CLI を、`@claude/opus` などでモデルも指定できます。`@opus`、`@sonnet`、`@haiku` は Claude Code を選びます。宛先の前後には空白を入れてください。
+- `@codex`、`@claude`、`@agy`、`@pi` で CLI を、`@claude/opus` などでモデルも指定できます。`@opus`、`@fable`、`@sonnet`、`@haiku` は Claude Code を選びます。宛先の前後には空白を入れてください。
 - 親のエージェントが `delegate_task` を呼ぶと、送信先、ID、作業場所、渡す本文が表示されます。内容を確認して `yes` と入力した場合だけ別の CLI を起動します。各 CLI の契約に応じて利用量が発生します。
 - 子の会話は委任された本文から始まります。親の会話ログや hive の共有メモを自動で渡すことはありません。子の CLI も作業先のファイルや自身の設定を参照できるため、送る前に内容を確認してください。
 - 通常は同じ作業ディレクトリを使います。専用 worktree の指定がある場合や、親がチェックポイントを記録している場合は別の worktree で始めます。未コミットの変更は引き継ぎません。
