@@ -19,7 +19,7 @@ import (
 
 const commands = `/resume [id|title]   Resume a conversation (--all for other projects)
 /clear               Clear screen and start a fresh session
-/compact [--boundary] Compact prior conversation turns (via compactor role)
+/compact [auto|--boundary] Compact context (auto on|off [50-99], default 80%)
 /model [model]       Select CLI and model (--refresh to update)
 /effort [level]      Set reasoning effort (default|low|medium|high|xhigh|max)
 /orch [on|off]       Toggle role-based auto routing & delegation
@@ -105,6 +105,7 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 	}
 	orchOn := initial.orch || (c.DefaultOrch && !initial.noOrch && !initial.explicitTarget)
 	orch := newOrchestratorState(domain.DefaultTeam(), orchOn)
+	autoCompact := newAutoCompactState(c.DefaultAutoCompact)
 	if orchOn {
 		orch.roles = c.settings(false).Team(d.dir)
 		orch.loaded = true
@@ -211,6 +212,7 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 			d.applied(host.Send, v)
 			if v.Outcome != nil {
 				info.observeTurn(v.Outcome.Turn)
+				c.maybeAutoCompact(ctx, d, &orch, &autoCompact, v.Outcome.Turn)
 			}
 			if ed != nil {
 				ed.AddHistory(initial.prompt)
@@ -400,7 +402,7 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 			c.handleTeam(ctx, &orch, &d, arg)
 			continue
 		case "/compact":
-			c.runCompaction(ctx, d, &orch, arg)
+			c.handleCompactCommand(ctx, d, &orch, &autoCompact, arg)
 			continue
 		case "/diff", "/git", "/context", "/fork", "/rewind", "/history", "/stop", "/follow":
 			if cmd == "/follow" {
@@ -598,6 +600,7 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 				d.applied(q.Op, r)
 				if r.Outcome != nil {
 					info.observeTurn(r.Outcome.Turn)
+					c.maybeAutoCompact(ctx, d, &orch, &autoCompact, r.Outcome.Turn)
 				}
 				if len(queued) > 0 {
 					fmt.Fprintln(c.Err, st.cyan(fmt.Sprintf("↳ Sending %d queued message(s)...", len(queued))))
@@ -656,6 +659,9 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 		}
 		if r.Outcome != nil {
 			info.observeTurn(r.Outcome.Turn)
+			if q.Op == host.Send && !q.Detach {
+				c.maybeAutoCompact(ctx, d, &orch, &autoCompact, r.Outcome.Turn)
+			}
 		}
 		if r.Status != nil {
 			info.observeStatus(r.Status)

@@ -25,6 +25,7 @@ var delegateMentions = []string{
 var subcommandCandidates = map[string][]string{
 	"/auto":          {"off", "on"},
 	"/busy":          {"queue", "reject", "steer"},
+	"/compact":       {"--boundary", "auto"},
 	"/dangerous":     {"off", "on"},
 	"/diff":          {"--ignore-space", "--path", "--revision", "--search", "--source"},
 	"/draft":         {"drop", "list", "pop", "save"},

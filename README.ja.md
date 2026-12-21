@@ -92,6 +92,7 @@ hive --resume <thread-id>
 /team set compactor claude/haiku low       # 圧縮専用モデルを個別に設定
 /compact                                   # compactor ロールで履歴を要約圧縮
 /compact --boundary                        # LLM を使わない境界圧縮のみ実行
+/compact auto on|off [50-99]               # 自動圧縮の ON/OFF・しきい値設定（既定 ON・80%）
 /orch on | off                             # 自動ルーティング＆委任の ON/OFF
 /effort default|low|medium|high|xhigh|max  # 推論 effort の切り替え
 ```

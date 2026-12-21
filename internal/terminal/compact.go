@@ -3,6 +3,7 @@ package terminal
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -13,9 +14,101 @@ import (
 )
 
 const (
+	DefaultAutoCompactPercent = 80
+	minAutoCompactPercent     = 50
+	maxAutoCompactPercent     = 99
 	maxCompactionInputBytes   = 24_000
 	maxCompactionSummaryBytes = 3_600
 )
+
+type autoCompactState struct {
+	enabled      bool
+	thresholdPct int
+	lastTurnKey  string
+}
+
+func newAutoCompactState(enabled bool) autoCompactState {
+	return autoCompactState{enabled: enabled, thresholdPct: DefaultAutoCompactPercent}
+}
+
+func parseCompactPercent(raw string) (int, bool) {
+	s := strings.TrimSuffix(strings.TrimSpace(raw), "%")
+	n, err := strconv.Atoi(s)
+	if err != nil || n < minAutoCompactPercent || n > maxAutoCompactPercent {
+		return 0, false
+	}
+	return n, true
+}
+
+func (c Client) handleCompactCommand(ctx context.Context, d dialogue, orch *orchestratorState, ac *autoCompactState, arg string) {
+	st := c.style()
+	arg = strings.TrimSpace(arg)
+	if sub, rest := split(arg); sub == "auto" {
+		fields := strings.Fields(rest)
+		switch len(fields) {
+		case 0:
+			state := "OFF"
+			if ac.enabled {
+				state = "ON"
+			}
+			fmt.Fprintf(c.Out, "Auto-compaction: %s (threshold %d%%)\n", state, ac.thresholdPct)
+		case 1:
+			switch strings.ToLower(fields[0]) {
+			case "on":
+				ac.enabled = true
+				fmt.Fprintln(c.Out, st.green(fmt.Sprintf("Auto-compaction enabled (threshold %d%%)", ac.thresholdPct)))
+			case "off":
+				ac.enabled = false
+				fmt.Fprintln(c.Out, st.dim("Auto-compaction disabled"))
+			default:
+				if pct, ok := parseCompactPercent(fields[0]); ok {
+					ac.enabled = true
+					ac.thresholdPct = pct
+					fmt.Fprintln(c.Out, st.green(fmt.Sprintf("Auto-compaction enabled (threshold %d%%)", ac.thresholdPct)))
+					return
+				}
+				fmt.Fprintln(c.Err, "/compact auto [on [50-99] | off | <50-99>]")
+			}
+		case 2:
+			if strings.ToLower(fields[0]) == "on" {
+				if pct, ok := parseCompactPercent(fields[1]); ok {
+					ac.enabled = true
+					ac.thresholdPct = pct
+					fmt.Fprintln(c.Out, st.green(fmt.Sprintf("Auto-compaction enabled (threshold %d%%)", ac.thresholdPct)))
+					return
+				}
+			}
+			fmt.Fprintln(c.Err, "/compact auto [on [50-99] | off | <50-99>]")
+		default:
+			fmt.Fprintln(c.Err, "/compact auto [on [50-99] | off | <50-99>]")
+		}
+		return
+	}
+	c.runCompaction(ctx, d, orch, arg)
+}
+
+// maybeAutoCompact runs automatic context compaction via the compactor role
+// when a completed turn's reported context usage reaches the configured threshold.
+func (c Client) maybeAutoCompact(ctx context.Context, d dialogue, orch *orchestratorState, ac *autoCompactState, turn domain.Turn) {
+	if ac == nil || !ac.enabled || d.id == "" || d.fork || turn.Status != domain.Completed {
+		return
+	}
+	if turn.Key != "" && turn.Key == ac.lastTurnKey {
+		return
+	}
+	u := turn.Reply.Usage
+	if u.Context == nil || u.Capacity == nil || *u.Capacity <= 0 {
+		return
+	}
+	pct := int((*u.Context * 100) / *u.Capacity)
+	if pct < ac.thresholdPct {
+		return
+	}
+	ac.lastTurnKey = turn.Key
+	st := c.style()
+	fmt.Fprintln(c.Err, st.cyan(fmt.Sprintf("✦ Context reached %d%% (%s/%s tokens) — auto-compacting...", pct, number(u.Context), number(u.Capacity))))
+	c.runCompaction(ctx, d, orch, "")
+}
 
 // resolveCompactorRole returns the configured compactor role (which defaults to
 // and inherits from orchestrator unless explicitly overridden).
@@ -49,7 +142,7 @@ func (c Client) runCompaction(ctx context.Context, d dialogue, orch *orchestrato
 	case "--boundary", "--no-llm":
 		boundaryOnly = true
 	default:
-		fmt.Fprintln(c.Err, "/compact [--boundary | --no-llm]")
+		fmt.Fprintln(c.Err, "/compact [--boundary | --no-llm | auto on|off [50-99]]")
 		return
 	}
 	if c.API == nil {

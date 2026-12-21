@@ -92,6 +92,7 @@ Inspect or customize the specialist roster with `/team`:
 /team set compactor claude/haiku low       # Customize compaction model independently
 /compact                                   # Summarize & compact context via compactor
 /compact --boundary                        # Deterministic boundary-only compaction
+/compact auto on|off [50-99]               # Toggle auto-compaction (ON by default at 80%)
 /orch on | off                             # Toggle automatic routing & delegation
 /effort default|low|medium|high|xhigh|max  # Override reasoning effort
 ```

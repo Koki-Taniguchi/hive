@@ -115,3 +115,102 @@ func TestRunCompactionUsesCompactorRoleAndFallback(t *testing.T) {
 		t.Fatalf("compactor did not follow orchestrator set: %+v", comp)
 	}
 }
+
+func TestAutoCompactionThresholdAndToggle(t *testing.T) {
+	var out, errBuf bytes.Buffer
+	var compactCalls int
+	api := fakeAPI(func(_ context.Context, q host.Request, _ host.Events) (host.Response, error) {
+		switch q.Op {
+		case host.Usage:
+			return host.Response{}, nil
+		case host.Context:
+			return host.Response{
+				Timeline: &usecase.Timeline{
+					Thread: domain.Thread{ID: "th-1", Project: testProject},
+					Turns:  []domain.Turn{{Key: "k1", Prompt: "hello", Reply: agent.Result{Text: "world"}}},
+				},
+			}, nil
+		case host.Send:
+			return host.Response{
+				Outcome: &usecase.Outcome{
+					Turn: domain.Turn{At: policy.Anchor{Thread: "tmp-c"}, Reply: agent.Result{Text: "compact summary"}},
+				},
+			}, nil
+		case host.Organize:
+			return host.Response{}, nil
+		case host.Compact:
+			compactCalls++
+			return host.Response{Compacted: 1}, nil
+		}
+		return host.Response{}, nil
+	})
+
+	c := Client{API: api, Out: &out, Err: &errBuf}
+	orch := newOrchestratorState(domain.DefaultTeam(), true)
+	orch.loaded = true
+	ac := newAutoCompactState(true)
+	d := dialogue{id: "th-1", dir: testProject}
+
+	capVal := int64(200_000)
+	lowCtx := int64(150_000)  // 75% < 80%
+	highCtx := int64(160_000) // 80% >= 80%
+
+	// Below threshold -> does not compact.
+	c.maybeAutoCompact(context.Background(), d, &orch, &ac, domain.Turn{
+		Key: "t1", Status: domain.Completed,
+		Reply: agent.Result{Usage: agent.Usage{Context: &lowCtx, Capacity: &capVal}},
+	})
+	if compactCalls != 0 {
+		t.Fatalf("expected 0 compactions below threshold, got %d", compactCalls)
+	}
+
+	// At 80% threshold -> auto-compacts once.
+	turnHigh := domain.Turn{
+		Key: "t2", Status: domain.Completed,
+		Reply: agent.Result{Usage: agent.Usage{Context: &highCtx, Capacity: &capVal}},
+	}
+	c.maybeAutoCompact(context.Background(), d, &orch, &ac, turnHigh)
+	if compactCalls != 1 || !strings.Contains(errBuf.String(), "Context reached 80%") {
+		t.Fatalf("expected 1 auto-compaction at 80%%, calls=%d err=%q", compactCalls, errBuf.String())
+	}
+
+	// Same turn key does not compact again.
+	c.maybeAutoCompact(context.Background(), d, &orch, &ac, turnHigh)
+	if compactCalls != 1 {
+		t.Fatalf("duplicate compaction for same turn key: %d", compactCalls)
+	}
+
+	// Toggle off / on / custom threshold via /compact auto.
+	c.handleCompactCommand(context.Background(), d, &orch, &ac, "auto off")
+	if ac.enabled {
+		t.Fatal("expected auto-compact disabled")
+	}
+	c.maybeAutoCompact(context.Background(), d, &orch, &ac, domain.Turn{
+		Key: "t3", Status: domain.Completed,
+		Reply: agent.Result{Usage: agent.Usage{Context: &highCtx, Capacity: &capVal}},
+	})
+	if compactCalls != 1 {
+		t.Fatalf("compacted while disabled: %d", compactCalls)
+	}
+
+	c.handleCompactCommand(context.Background(), d, &orch, &ac, "auto")
+	c.handleCompactCommand(context.Background(), d, &orch, &ac, "auto on")
+	if !ac.enabled || ac.thresholdPct != DefaultAutoCompactPercent {
+		t.Fatalf("unexpected state after auto on: %+v", ac)
+	}
+	c.handleCompactCommand(context.Background(), d, &orch, &ac, "auto on 90")
+	if !ac.enabled || ac.thresholdPct != 90 {
+		t.Fatalf("unexpected state after auto on 90: %+v", ac)
+	}
+	c.handleCompactCommand(context.Background(), d, &orch, &ac, "auto 85%")
+	if !ac.enabled || ac.thresholdPct != 85 {
+		t.Fatalf("unexpected state after auto 85%%: %+v", ac)
+	}
+	errBuf.Reset()
+	c.handleCompactCommand(context.Background(), d, &orch, &ac, "auto 10")
+	c.handleCompactCommand(context.Background(), d, &orch, &ac, "auto on bad")
+	c.handleCompactCommand(context.Background(), d, &orch, &ac, "auto a b c")
+	if strings.Count(errBuf.String(), "/compact auto") != 3 {
+		t.Fatalf("expected 3 usage errors, got %q", errBuf.String())
+	}
+}
