@@ -284,6 +284,21 @@ func TestMarkdownTableWithLinks(t *testing.T) {
 	if got, want := stripInlineMarkers("**a** [TBS]("+tbs+") `c` [f](file.md) [](https://e.example) [x"), "a TBS (newsdig.tbs.co.jp) c f (file.md) https://e.example [x"; got != want {
 		t.Fatalf("stripInlineMarkers = %q, want %q", got, want)
 	}
+
+	// Table cells with inline `code` and *italic* align every row to the exact same visual width.
+	codeTable := strings.Join([]string{
+		"| Tool | Note |",
+		"| --- | --- |",
+		"| `codex` | *fast* |",
+		"| claude | **ready** |",
+	}, "\n")
+	codeLines := strings.Split((Client{ANSI: true}).renderMarkdown(codeTable), "\n")
+	wantCodeW := lineinput.VisibleWidth(codeLines[0])
+	for _, line := range codeLines {
+		if w := lineinput.VisibleWidth(osc8Seq.ReplaceAllString(line, "")); w != wantCodeW {
+			t.Errorf("code table row misaligned (width %d, want %d): %q", w, wantCodeW, line)
+		}
+	}
 }
 
 func TestMarkdownLinksPlainModeHasNoEscapes(t *testing.T) {

@@ -13,6 +13,7 @@ import (
 	"github.com/Koki-Taniguchi/hive/internal/agent"
 	"github.com/Koki-Taniguchi/hive/internal/domain"
 	"github.com/Koki-Taniguchi/hive/internal/host"
+	"github.com/Koki-Taniguchi/hive/internal/lineinput"
 	"github.com/Koki-Taniguchi/hive/internal/policy"
 	"github.com/Koki-Taniguchi/hive/internal/usecase"
 )
@@ -93,6 +94,21 @@ func TestSpinnerLifecycleAndNilSafety(t *testing.T) {
 	ansi := &spinner{st: style{on: true}}
 	if ansi.shimmer("") != "" {
 		t.Fatalf("empty shimmer = %q", ansi.shimmer(""))
+	}
+
+	// Narrow terminal keeps spinner line strictly within width-1 and preserves valid UTF-8 when trimming long thoughts.
+	var narrow lockedBuffer
+	sp := startSpinnerWithWidth(&narrow, style{on: true}, true, "Thinking", time.Hour, func() int { return 60 })
+	sp.addThought(strings.Repeat("日本語の推論テキストを確認しています。", 60))
+	sp.stop()
+	outStr := narrow.String()
+	if strings.Contains(outStr, "\ufffd") {
+		t.Fatalf("UTF-8 corruption in thought buffer trim: %q", outStr)
+	}
+	for seg := range strings.SplitSeq(outStr, "\r\033[2K") {
+		if w := lineinput.VisibleWidth(seg); w > 59 {
+			t.Fatalf("spinner line exceeded width-1 (59): %d (%q)", w, seg)
+		}
 	}
 }
 

@@ -111,4 +111,20 @@ func TestInteractiveModelPickerAndFallback(t *testing.T) {
 	if err != nil || p != "claude" || m != models.Default {
 		t.Fatalf("fallback got (%q, %q, %v)", p, m, err)
 	}
+
+	// truncateCells strictly honors maxWidth (including ellipsis and wide runes).
+	for _, tc := range []struct {
+		s   string
+		max int
+	}{
+		{"abcdef", 4},
+		{"あいうえお", 5},
+		{"short", 10},
+		{"x", 0},
+	} {
+		got := truncateCells(tc.s, tc.max)
+		if w := lineinput.VisibleWidth(got); w > tc.max {
+			t.Errorf("truncateCells(%q, %d) = %q (width %d > %d)", tc.s, tc.max, got, w, tc.max)
+		}
+	}
 }

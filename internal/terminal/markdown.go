@@ -150,10 +150,21 @@ func (m *markdownStream) flushTable() {
 		colCount = max(colCount, len(cells))
 		parsed = append(parsed, cells)
 	}
+	rendered := make([][]string, len(parsed))
 	widths := make([]int, colCount)
-	for _, row := range parsed {
-		for c, cell := range row {
-			widths[c] = max(widths[c], lineinput.VisibleWidth(stripInlineMarkers(cell)))
+	for rIdx, row := range parsed {
+		rendered[rIdx] = make([]string, colCount)
+		for c := range colCount {
+			cell := ""
+			if c < len(row) {
+				cell = row[c]
+			}
+			formatted := m.formatInline(cell)
+			if rIdx == 0 {
+				formatted = m.st.bold(stripInlineMarkers(cell))
+			}
+			rendered[rIdx][c] = formatted
+			widths[c] = max(widths[c], lineinput.VisibleWidth(osc8Seq.ReplaceAllString(formatted, "")))
 		}
 	}
 
@@ -171,18 +182,10 @@ func (m *markdownStream) flushTable() {
 	}
 
 	drawBorder("┌", "┬", "┐")
-	for rIdx, row := range parsed {
+	for rIdx, row := range rendered {
 		var b strings.Builder
 		b.WriteString(m.st.dim("│"))
-		for c := range colCount {
-			cell := ""
-			if c < len(row) {
-				cell = row[c]
-			}
-			formatted := m.formatInline(cell)
-			if rIdx == 0 {
-				formatted = m.st.bold(stripInlineMarkers(cell))
-			}
+		for c, formatted := range row {
 			pad := max(0, widths[c]-lineinput.VisibleWidth(osc8Seq.ReplaceAllString(formatted, "")))
 			b.WriteByte(' ')
 			b.WriteString(formatted)
@@ -190,7 +193,7 @@ func (m *markdownStream) flushTable() {
 			b.WriteString(m.st.dim("│"))
 		}
 		fmt.Fprintln(m.w, b.String())
-		if rIdx == 0 && len(parsed) > 1 {
+		if rIdx == 0 && len(rendered) > 1 {
 			drawBorder("├", "┼", "┤")
 		}
 	}

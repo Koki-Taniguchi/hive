@@ -122,4 +122,28 @@ func TestQuestionOverlaySelectionFreeformAndConfirm(t *testing.T) {
 	if !slices.Equal(ans, []string{"A案", "B案"}) {
 		t.Fatalf("multi fallback got %v", ans)
 	}
+
+	// 6) Narrow terminal truncates every overlay row strictly below terminal width so redraws never wrap.
+	errOut.Reset()
+	cNarrow := Client{
+		ANSI:  true,
+		Err:   &errOut,
+		Raw:   func() (func(), error) { return func() {}, nil },
+		Width: func() int { return 36 },
+	}
+	idx, ok := cNarrow.chooseOverlay(context.Background(), &errOut, lineinput.New(strings.NewReader("\x1b[B\r"), &errOut), "Very long approval title", []overlayChoice{
+		{label: "[a] Always allow (session)", desc: "Auto-allow this tool for the rest of this session"},
+		{label: "[n] Deny", desc: "Decline and return immediately"},
+	})
+	if !ok || idx != 1 {
+		t.Fatalf("narrow overlay got (%d, %v)", idx, ok)
+	}
+	for row := range strings.SplitSeq(errOut.String(), "\r\n") {
+		if i := strings.LastIndex(row, "\033[J"); i >= 0 {
+			row = row[i+3:]
+		}
+		if w := lineinput.VisibleWidth(row); w > 35 {
+			t.Fatalf("overlay row exceeded width-1 (35): %d (%q)", w, row)
+		}
+	}
 }

@@ -82,7 +82,7 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 		waiting := q.Op == host.Send && !q.Detach || q.Op == host.Follow
 		if waiting {
 			setWindowTitle(c.Err, c.ANSI, "running", titleLabel)
-			spin = startSpinner(c.Err, st, c.ANSI, "", 0)
+			spin = startSpinnerWithWidth(c.Err, st, c.ANSI, "", 0, c.Width)
 			defer spin.stop()
 		}
 		if interactive != nil {

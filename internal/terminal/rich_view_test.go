@@ -45,7 +45,7 @@ func TestToolTreeHangsResultsUnderTheirCall(t *testing.T) {
 		"  │ ok\n  │ FAIL\n" +
 		"  │ output truncated\n" +
 		"  ⎿ failed · exit 2\n" +
-		"● Read(" + strings.Repeat("長", 36) + "…)\n" +
+		"● Read(" + strings.Repeat("長", 35) + "…)\n" +
 		"● Search\n" +
 		"  ⎿ done\n" +
 		"● Read\n  │ late\n" +

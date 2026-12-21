@@ -195,7 +195,7 @@ func (s style) banner(dir, choice string, width int) string {
 	for _, r := range rows {
 		text := r.text
 		if lineinput.VisibleWidth(text) > inner-2 {
-			text = truncateCells(text, inner-3)
+			text = truncateCells(text, inner-2)
 		}
 		pad := strings.Repeat(" ", inner-2-lineinput.VisibleWidth(text))
 		indent := len(text) - len(strings.TrimLeft(text, " "))

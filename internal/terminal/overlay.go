@@ -33,12 +33,30 @@ func (c Client) chooseOverlay(ctx context.Context, w io.Writer, in lineReader, t
 	st := c.style()
 	dec := (&lineinput.Editor{Reader: reader}).KeyDecoder()
 	cursor := 0
-	drawn := 0
+	var drawnWidths []int
+
+	termWidth := func() int {
+		if c.Width != nil {
+			if cols := c.Width(); cols >= 20 {
+				return cols
+			}
+		}
+		return 80
+	}
 
 	clear := func() {
-		if drawn > 0 {
-			fmt.Fprintf(w, "\r\033[%dA\033[J", drawn)
-			drawn = 0
+		wNow := termWidth()
+		if len(drawnWidths) > 0 {
+			totalRows := 0
+			for _, lw := range drawnWidths {
+				totalRows += max(1, (lw+wNow-1)/wNow)
+			}
+			if up := totalRows - 1; up > 0 {
+				fmt.Fprintf(w, "\r\033[%dA\033[J", up)
+			} else {
+				fmt.Fprint(w, "\r\033[J")
+			}
+			drawnWidths = nil
 		} else {
 			fmt.Fprint(w, "\r\033[J")
 		}
@@ -46,37 +64,40 @@ func (c Client) chooseOverlay(ctx context.Context, w io.Writer, in lineReader, t
 
 	render := func() {
 		clear()
+		maxW := max(16, termWidth()-1)
 		var b strings.Builder
-		b.WriteString(st.dim("╭─ "))
-		b.WriteString(st.boldYellow(title))
-		b.WriteString(st.dim("  (↑/↓ select · Enter confirm · Esc cancel)"))
-		lines := 1
+		var widths []int
+		writeRow := func(row string) {
+			trimmed := truncateANSI(row, maxW)
+			if len(widths) > 0 {
+				b.WriteString("\r\n")
+			}
+			b.WriteString(trimmed)
+			widths = append(widths, max(1, lineinput.VisibleWidth(trimmed)))
+		}
+		writeRow(st.dim("╭─ ") + st.boldYellow(title) + st.dim("  (↑/↓ select · Enter confirm · Esc cancel)"))
 		for i, ch := range choices {
-			b.WriteString("\r\n")
-			b.WriteString(st.dim("│ "))
 			prefix := "  "
 			if i == cursor {
 				prefix = "▸ "
 			}
-			text := ch.label
-			if ch.desc != "" {
-				text += "  " + st.dim(ch.desc)
-			}
+			var row string
 			if i == cursor {
-				b.WriteString(st.boldCyan(prefix + ch.label))
+				row = st.dim("│ ") + st.boldCyan(prefix+ch.label)
 				if ch.desc != "" {
-					b.WriteString("  " + st.dim(ch.desc))
+					row += "  " + st.dim(ch.desc)
 				}
 			} else {
-				b.WriteString(prefix + text)
+				row = st.dim("│ ") + prefix + ch.label
+				if ch.desc != "" {
+					row += "  " + st.dim(ch.desc)
+				}
 			}
-			lines++
+			writeRow(row)
 		}
-		b.WriteString("\r\n")
-		b.WriteString(st.dim("╰────────────────────────────────────────"))
-		lines++
+		writeRow(st.dim("╰" + strings.Repeat("─", min(40, max(10, maxW-1)))))
 		fmt.Fprint(w, b.String())
-		drawn = lines - 1
+		drawnWidths = widths
 	}
 
 	render()

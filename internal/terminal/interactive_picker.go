@@ -32,11 +32,13 @@ func (c Client) pickInteractive(ctx context.Context, in lineReader, title string
 	}
 	defer restore()
 
-	width := 80
-	if c.Width != nil {
-		if w := c.Width(); w >= 24 {
-			width = w
+	termWidth := func() int {
+		if c.Width != nil {
+			if w := c.Width(); w >= 24 {
+				return w
+			}
 		}
+		return 80
 	}
 	st := c.style()
 	dec := (&lineinput.Editor{Reader: reader}).KeyDecoder()
@@ -45,12 +47,21 @@ func (c Client) pickInteractive(ctx context.Context, in lineReader, title string
 	matched := filterPickerItems(items, "")
 	cursor := 0
 	offset := 0
-	drawnLines := 0
+	var drawnWidths []int
 
 	clearDrawn := func() {
-		if drawnLines > 0 {
-			fmt.Fprintf(c.Out, "\r\033[%dA\033[J", drawnLines)
-			drawnLines = 0
+		wNow := termWidth()
+		if len(drawnWidths) > 0 {
+			totalRows := 0
+			for _, lw := range drawnWidths {
+				totalRows += max(1, (lw+wNow-1)/wNow)
+			}
+			if up := totalRows - 1; up > 0 {
+				fmt.Fprintf(c.Out, "\r\033[%dA\033[J", up)
+			} else {
+				fmt.Fprint(c.Out, "\r\033[J")
+			}
+			drawnWidths = nil
 		} else {
 			fmt.Fprint(c.Out, "\r\033[J")
 		}
@@ -58,18 +69,24 @@ func (c Client) pickInteractive(ctx context.Context, in lineReader, title string
 
 	render := func() {
 		clearDrawn()
+		width := termWidth()
+		maxW := max(16, width-1)
 		var b strings.Builder
+		var widths []int
+		writeRow := func(row string) {
+			trimmed := truncateANSI(row, maxW)
+			if len(widths) > 0 {
+				b.WriteString("\r\n")
+			}
+			b.WriteString(trimmed)
+			widths = append(widths, max(1, lineinput.VisibleWidth(trimmed)))
+		}
 		header := fmt.Sprintf("%s  %s  %s", st.boldCyan(title), st.dim(fmt.Sprintf("(%d/%d)", len(matched), len(items))), st.dim("↑/↓ select · Enter confirm · Esc cancel"))
-		b.WriteString(header)
-		b.WriteString("\r\n")
-		b.WriteString(st.cyan("Filter › "))
-		b.WriteString(string(query))
-		lines := 2
+		writeRow(header)
+		writeRow(st.cyan("Filter › ") + string(query))
 
 		if len(matched) == 0 {
-			b.WriteString("\r\n")
-			b.WriteString(st.dim("  No matching items"))
-			lines++
+			writeRow(st.dim("  No matching items"))
 		} else {
 			if cursor < offset {
 				offset = cursor
@@ -78,7 +95,7 @@ func (c Client) pickInteractive(ctx context.Context, in lineReader, title string
 				offset = cursor - pickerPageSize + 1
 			}
 			end := min(offset+pickerPageSize, len(matched))
-			maxText := max(16, width-6)
+			maxText := max(16, maxW-4)
 			for i := offset; i < end; i++ {
 				item := items[matched[i]]
 				text := truncateCells(item.label, maxText)
@@ -86,22 +103,18 @@ func (c Client) pickInteractive(ctx context.Context, in lineReader, title string
 				if item.active {
 					mark = "● "
 				}
-				b.WriteString("\r\n")
 				if i == cursor {
-					b.WriteString(st.boldCyan("▸ " + mark + text))
+					writeRow(st.boldCyan("▸ " + mark + text))
 				} else {
-					b.WriteString("  " + st.dim(mark) + text)
+					writeRow("  " + st.dim(mark) + text)
 				}
-				lines++
 			}
 			if len(matched) > pickerPageSize {
-				b.WriteString("\r\n")
-				b.WriteString(st.dim(fmt.Sprintf("  %d–%d of %d", offset+1, end, len(matched))))
-				lines++
+				writeRow(st.dim(fmt.Sprintf("  %d–%d of %d", offset+1, end, len(matched))))
 			}
 		}
 		fmt.Fprint(c.Out, b.String())
-		drawnLines = lines - 1
+		drawnWidths = widths
 	}
 
 	render()
@@ -177,11 +190,18 @@ func filterPickerItems(items []pickerItem, query string) []int {
 }
 
 func truncateCells(s string, maxWidth int) string {
+	if maxWidth <= 0 {
+		return ""
+	}
+	if lineinput.VisibleWidth(s) <= maxWidth {
+		return s
+	}
+	limit := maxWidth - 1
 	var b strings.Builder
 	w := 0
 	for _, r := range s {
 		rw := lineinput.RuneWidth(r)
-		if w+rw > maxWidth {
+		if w+rw > limit {
 			b.WriteRune('…')
 			return b.String()
 		}

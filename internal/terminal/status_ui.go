@@ -7,6 +7,9 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
+
+	"github.com/Koki-Taniguchi/hive/internal/lineinput"
 )
 
 // Claude Code-inspired pulsing star/sparkle frames for thinking/reasoning.
@@ -45,6 +48,7 @@ type spinner struct {
 	mu         sync.Mutex
 	w          io.Writer
 	st         style
+	widthFn    func() int
 	label      string
 	detail     string
 	thought    string
@@ -61,6 +65,10 @@ type spinner struct {
 }
 
 func startSpinner(w io.Writer, st style, enabled bool, label string, interval time.Duration) *spinner {
+	return startSpinnerWithWidth(w, st, enabled, label, interval, nil)
+}
+
+func startSpinnerWithWidth(w io.Writer, st style, enabled bool, label string, interval time.Duration, widthFn func() int) *spinner {
 	if !enabled {
 		return nil
 	}
@@ -70,6 +78,7 @@ func startSpinner(w io.Writer, st style, enabled bool, label string, interval ti
 	s := &spinner{
 		w:       w,
 		st:      st,
+		widthFn: widthFn,
 		label:   label,
 		started: time.Now(),
 		quit:    make(chan struct{}),
@@ -131,6 +140,15 @@ func (s *spinner) shimmer(text string) string {
 	return b.String()
 }
 
+func (s *spinner) maxLineWidth() int {
+	if s.widthFn != nil {
+		if w := s.widthFn(); w >= 20 {
+			return w - 1
+		}
+	}
+	return 79
+}
+
 func (s *spinner) drawLocked() {
 	elapsed := int(time.Since(s.started).Seconds())
 	verb := field(s.label)
@@ -145,10 +163,17 @@ func (s *spinner) drawLocked() {
 	if s.detail != "" {
 		meta += " · " + field(s.detail)
 	}
+	maxW := s.maxLineWidth()
 	if s.thought != "" {
-		meta += " · " + field(s.thought)
+		base := fmt.Sprintf("%s %s (%s · ctrl+c to cancel)", spinnerFrames[s.frame], verb+"…", meta)
+		avail := maxW - lineinput.VisibleWidth(base) - 3
+		if avail >= 6 {
+			meta += " · " + truncateCells(field(s.thought), avail)
+		}
 	}
-	fmt.Fprintf(s.w, "\r\033[2K%s %s %s", glyph, s.shimmer(verb+"…"), s.st.dim("("+meta+" · ctrl+c to cancel)"))
+	line := fmt.Sprintf("%s %s %s", glyph, s.shimmer(verb+"…"), s.st.dim("("+meta+" · ctrl+c to cancel)"))
+	line = truncateANSI(line, maxW)
+	fmt.Fprintf(s.w, "\r\033[2K%s", line)
 	s.drawn = true
 }
 
@@ -204,9 +229,12 @@ func (s *spinner) addThought(delta string) {
 		s.thoughtBuf.WriteString(delta)
 		if s.thoughtBuf.Len() > 1024 {
 			tail := s.thoughtBuf.String()
-			tail = tail[len(tail)-512:]
+			cut := len(tail) - 512
+			for cut < len(tail) && !utf8.RuneStart(tail[cut]) {
+				cut++
+			}
 			s.thoughtBuf.Reset()
-			s.thoughtBuf.WriteString(tail)
+			s.thoughtBuf.WriteString(tail[cut:])
 		}
 		if snippet := latestThoughtSnippet(s.thoughtBuf.String(), 48); snippet != "" {
 			s.label = "Thinking"
