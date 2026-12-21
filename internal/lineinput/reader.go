@@ -27,6 +27,14 @@ func New(r io.Reader, warn io.Writer) *Reader {
 	return &Reader{in: bufio.NewReader(r), warn: warn, busy: make(chan struct{}, 1)}
 }
 
+// Buffered reports the number of unread bytes already buffered in memory.
+func (c *Reader) Buffered() int {
+	if c == nil || c.in == nil {
+		return 0
+	}
+	return c.in.Buffered()
+}
+
 type result struct {
 	text string
 	err  error

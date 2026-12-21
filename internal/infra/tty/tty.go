@@ -59,3 +59,9 @@ func (t *Terminal) Width() int {
 	}
 	return defaultWidth
 }
+
+// HasInput reports whether at least one byte is immediately readable from the
+// terminal input descriptor without blocking.
+func (t *Terminal) HasInput() bool {
+	return hasInput(t.fd)
+}

@@ -17,6 +17,7 @@ type Input struct {
 	Window, Limit int
 	Automatic     bool
 	Compacted     int
+	Summary       string
 }
 
 var ErrBoundary = errors.New("invalid conversation compaction boundary")
@@ -83,11 +84,21 @@ func (in Input) prepare(budget int) (Handoff, error) {
 	base := Snapshot{Omitted: len(prefix)}
 	old := selectWindow(prefix, base, base.encode(), limit).render(prefix, Snapshot{}, limit)
 	type combined struct {
+		Summary string          `json:"summary,omitempty"`
 		Earlier json.RawMessage `json:"earlier"`
 		Current json.RawMessage `json:"current,omitempty"`
 	}
-	group := combined{Earlier: json.RawMessage(old.Context)}
-	remaining := budget - len(old.Context) - len(`{"earlier":,"current":}`)
+	summary := in.Summary
+	if maxSummary := min(2048, budget/3); len(summary) > maxSummary && maxSummary > 0 {
+		summary = summary[:maxSummary]
+	}
+	group := combined{Summary: summary, Earlier: json.RawMessage(old.Context)}
+	extra := 0
+	if summary != "" {
+		encodedSummary, _ := json.Marshal(summary)
+		extra = len(`"summary":,`) + len(encodedSummary)
+	}
+	remaining := budget - len(old.Context) - extra - len(`{"earlier":,"current":}`)
 	now, err := run(remaining)
 	// A tiny budget should not turn a complete recent exchange into an
 	// excerpt just to retain older history. Explicit memories have priority.

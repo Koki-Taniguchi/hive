@@ -40,24 +40,25 @@ type ImportState struct {
 }
 
 type Thread struct {
-	LimitedBy        string            `json:"limited_by,omitempty"`
-	Plan             bool              `json:"plan,omitempty"`
-	CompactedThrough string            `json:"compacted_through,omitempty"`
-	Permission       policy.Permission `json:"permission_mode,omitempty"`
-	Import           ImportState       `json:"import,omitzero"`
-	DelegatedBy      string            `json:"delegated_by,omitempty"`
-	Parent           string            `json:"parent,omitempty"`
-	Prefix           string            `json:"prefix,omitempty"`
-	Workspace        Workspace         `json:"workspace,omitzero"`
-	ID               string            `json:"id"`
-	Title            string            `json:"title,omitempty"`
-	Layout           catalog.Layout    `json:"layout,omitzero"`
-	Project          string            `json:"project"`
-	Target           policy.Target     `json:"target"`
-	Epoch            uint64            `json:"epoch"`
-	Head             uint64            `json:"head"`
-	Active           string            `json:"active,omitempty"`
-	Updated          time.Time         `json:"updated"`
+	LimitedBy         string            `json:"limited_by,omitempty"`
+	Plan              bool              `json:"plan,omitempty"`
+	CompactedThrough  string            `json:"compacted_through,omitempty"`
+	CompactionSummary string            `json:"compaction_summary,omitempty"`
+	Permission        policy.Permission `json:"permission_mode,omitempty"`
+	Import            ImportState       `json:"import,omitzero"`
+	DelegatedBy       string            `json:"delegated_by,omitempty"`
+	Parent            string            `json:"parent,omitempty"`
+	Prefix            string            `json:"prefix,omitempty"`
+	Workspace         Workspace         `json:"workspace,omitzero"`
+	ID                string            `json:"id"`
+	Title             string            `json:"title,omitempty"`
+	Layout            catalog.Layout    `json:"layout,omitzero"`
+	Project           string            `json:"project"`
+	Target            policy.Target     `json:"target"`
+	Epoch             uint64            `json:"epoch"`
+	Head              uint64            `json:"head"`
+	Active            string            `json:"active,omitempty"`
+	Updated           time.Time         `json:"updated"`
 }
 
 func (t Thread) Anchor(target policy.Target, memory uint64) policy.Anchor {

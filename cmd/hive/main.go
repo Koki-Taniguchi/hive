@@ -462,6 +462,7 @@ func (e endpoints) run(ctx context.Context, args []string, in *os.File, out, std
 		term := tty.New(in, out)
 		ui.Raw = term.Raw
 		ui.Width = term.Width
+		ui.HasInput = term.HasInput
 	}
 	ui.Settings = func() (domain.Settings, error) { return readSettings(dir) }
 	ui.SaveRole = func(ctx context.Context, roleID string, spec *domain.MemberSpec) error {

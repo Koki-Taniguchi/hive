@@ -65,7 +65,7 @@ type TeamConfig struct {
 }
 
 // DefaultTeam returns the bundled role roster matching current model strengths:
-//   - orchestrator / review: Codex Astra 6.3 (xhigh)
+//   - orchestrator / review / compactor: Codex Astra 6.3 (xhigh)
 //   - coding:                Claude Opus 5.5 (high) -> fallback Antigravity Neon 4 (high)
 //   - writer:                Claude Opus 5.5 (medium) -> fallback Antigravity Neon 4 (medium) — 日本語構成・ドキュメント・報告生成
 //   - search / research:     Antigravity Hydrogen 4 (low) -> Claude Haiku 5.5 / Codex Luna 6 / Pi DeepSeek
@@ -76,6 +76,16 @@ func DefaultTeam() []RoleSpec {
 			ID:      "orchestrator",
 			Label:   "Orchestrator / Supervisor",
 			Summary: "Planning, task decomposition, specialist delegation, and final synthesis",
+			Primary: MemberSpec{Provider: "codex", Model: "gpt-6.3-astra", Effort: policy.EffortXHigh},
+			Fallback: []MemberSpec{
+				{Provider: "claude", Model: "opus", Effort: policy.EffortXHigh},
+				{Provider: "agy", Model: "gemini-4-neon-xhigh", Effort: policy.EffortXHigh},
+			},
+		},
+		{
+			ID:      "compactor",
+			Label:   "Context Compaction",
+			Summary: "Compacts long conversation history into a structured continuation summary",
 			Primary: MemberSpec{Provider: "codex", Model: "gpt-6.3-astra", Effort: policy.EffortXHigh},
 			Fallback: []MemberSpec{
 				{Provider: "claude", Model: "opus", Effort: policy.EffortXHigh},
@@ -144,11 +154,19 @@ func (s Settings) Team(project string) []RoleSpec {
 	for i, r := range base {
 		byID[r.ID] = i
 	}
+	orchOverridden := false
+	compactorOverridden := false
 	apply := func(cfg TeamConfig) {
 		for id, override := range cfg.Roles {
 			override.ID = id
 			if !override.Valid() {
 				continue
+			}
+			if id == "orchestrator" {
+				orchOverridden = true
+			}
+			if id == "compactor" {
+				compactorOverridden = true
 			}
 			if idx, ok := byID[id]; ok {
 				if override.Label == "" {
@@ -170,6 +188,15 @@ func (s Settings) Team(project string) []RoleSpec {
 	apply(s.Defaults.Team)
 	if local, ok := s.Projects[project]; ok {
 		apply(local.Team)
+	}
+	// Keep compactor aligned with orchestrator unless explicitly overridden.
+	if orchOverridden && !compactorOverridden {
+		if oi, ok := byID["orchestrator"]; ok {
+			if ci, ok := byID["compactor"]; ok {
+				base[ci].Primary = base[oi].Primary
+				base[ci].Fallback = slices.Clone(base[oi].Fallback)
+			}
+		}
 	}
 	return base
 }
@@ -232,6 +259,9 @@ func DelegationRoster(roles []RoleSpec, selfProvider, selfModel string) (targets
 	}
 	lines = append(lines, "You are operating in hive orchestration mode. You can delegate subtasks to specialist models via delegate_task (with optional worktree: true for isolated edits):")
 	for _, r := range roles {
+		if r.ID == "compactor" {
+			continue
+		}
 		t := r.Primary.Target()
 		if !slices.Contains(list, t) {
 			list = append(list, t)

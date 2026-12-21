@@ -143,6 +143,7 @@ type Client struct {
 	NoColor           bool
 	Raw               func() (func(), error)
 	Width             func() int
+	HasInput          func() bool
 	Capabilities      func(string) agent.Capabilities
 	Activity          string
 	Verbose           bool

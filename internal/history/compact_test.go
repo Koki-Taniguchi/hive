@@ -154,3 +154,15 @@ func TestCompactionChargesBothWrappers(t *testing.T) {
 		}
 	}
 }
+
+func TestCompactionIncludesSummaryWithinBudget(t *testing.T) {
+	turns := []Exchange{{User: "first", Assistant: "done"}, {User: "latest"}}
+	in := Input{Turns: turns, Compacted: 1, Limit: 4096, Summary: "Goal: ship hive. Files: a.go."}
+	h, err := in.Prepare()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(h.Context, `"summary":"Goal: ship hive. Files: a.go."`) || len(h.Context) > 4096 {
+		t.Fatalf("unexpected context with summary: %s", h.Context)
+	}
+}

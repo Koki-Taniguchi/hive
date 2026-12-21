@@ -9,8 +9,8 @@ import (
 
 func TestDefaultTeamAndOverrides(t *testing.T) {
 	team := DefaultTeam()
-	if len(team) != 6 {
-		t.Fatalf("expected 6 default roles, got %d", len(team))
+	if len(team) != 7 {
+		t.Fatalf("expected 7 default roles, got %d", len(team))
 	}
 	for _, r := range team {
 		if !r.Valid() {
@@ -20,6 +20,10 @@ func TestDefaultTeamAndOverrides(t *testing.T) {
 	orch, ok := RoleByID(team, "orchestrator")
 	if !ok || orch.Primary.Provider != "codex" || orch.Primary.Model != "gpt-6.3-astra" || orch.Primary.Effort != policy.EffortXHigh {
 		t.Fatalf("orchestrator = %+v", orch)
+	}
+	comp, ok := RoleByID(team, "compactor")
+	if !ok || comp.Primary != orch.Primary {
+		t.Fatalf("compactor default should match orchestrator: comp=%+v orch=%+v", comp, orch)
 	}
 	coding, ok := RoleByID(team, "coding")
 	if !ok || coding.Primary.Provider != "claude" || coding.Primary.Model != "opus" || coding.Primary.Effort != policy.EffortHigh {
@@ -89,6 +93,24 @@ func TestDefaultTeamAndOverrides(t *testing.T) {
 	bad := Settings{Defaults: Preferences{Team: TeamConfig{Roles: map[string]RoleSpec{"bad": {Primary: MemberSpec{Provider: "nope"}}}}}}
 	if _, ok := RoleByID(bad.Team(""), "bad"); ok {
 		t.Fatal("invalid role should be skipped")
+	}
+
+	// Overriding orchestrator inherits into compactor unless compactor is explicitly overridden.
+	orchOverride := Settings{
+		Defaults: Preferences{
+			Team: TeamConfig{Roles: map[string]RoleSpec{
+				"orchestrator": {Primary: MemberSpec{Provider: "claude", Model: "opus", Effort: policy.EffortHigh}},
+			}},
+		},
+	}
+	cInherited, _ := RoleByID(orchOverride.Team(""), "compactor")
+	if cInherited.Primary.Provider != "claude" || cInherited.Primary.Model != "opus" {
+		t.Fatalf("compactor should inherit orchestrator override: %+v", cInherited)
+	}
+	orchOverride.Defaults.Team.Roles["compactor"] = RoleSpec{Primary: MemberSpec{Provider: "agy", Model: "gemini-4-hydrogen-low", Effort: policy.EffortLow}}
+	cExplicit, _ := RoleByID(orchOverride.Team(""), "compactor")
+	if cExplicit.Primary.Provider != "agy" || cExplicit.Primary.Model != "gemini-4-hydrogen-low" {
+		t.Fatalf("explicit compactor override ignored: %+v", cExplicit)
 	}
 }
 

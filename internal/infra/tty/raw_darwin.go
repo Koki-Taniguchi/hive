@@ -22,6 +22,7 @@ var ioctl = func(fd, req uintptr, arg unsafe.Pointer) syscall.Errno {
 const (
 	ioctlGetTermios = syscall.TIOCGETA
 	ioctlSetTermios = syscall.TIOCSETA
+	ioctlFIONREAD   = 0x4004667f // _IOR('f', 127, int) on macOS
 )
 
 func getTermios(fd uintptr) (syscall.Termios, error) {
@@ -56,4 +57,12 @@ func winWidth(fd uintptr) (int, bool) {
 		return 0, false
 	}
 	return int(ws.Col), true
+}
+
+func hasInput(fd uintptr) bool {
+	var n int32
+	if errno := ioctl(fd, ioctlFIONREAD, unsafe.Pointer(&n)); errno != 0 {
+		return false
+	}
+	return n > 0
 }

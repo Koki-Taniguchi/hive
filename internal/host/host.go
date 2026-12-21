@@ -69,6 +69,7 @@ type Request struct {
 	Enable     bool                 `json:"enable,omitempty"`
 	Provider   string               `json:"provider,omitempty"`
 	Model      string               `json:"model,omitempty"`
+	Summary    string               `json:"summary,omitempty"`
 }
 
 // MatchesStart binds the first event and subsequent approval prompts to
@@ -296,6 +297,14 @@ func (l *Local) Call(ctx context.Context, q Request, events Events) (r Response,
 		v, e := l.s.Show(ctx, q.Thread)
 		r.Timeline, err = &v, e
 	case Compact:
+		if q.Summary != "" {
+			if sc, ok := l.s.Threads.(interface {
+				CompactWithSummary(context.Context, string, string) (int, error)
+			}); ok {
+				r.Compacted, err = sc.CompactWithSummary(ctx, q.Thread, q.Summary)
+				break
+			}
+		}
 		r.Compacted, err = l.s.Compact(ctx, q.Thread)
 	case Clear:
 		err = l.s.Clear(ctx, q.Thread)

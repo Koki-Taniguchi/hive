@@ -48,6 +48,7 @@ func (a ancestry) applyFork(dst *domain.Thread, parent domain.Thread, c Submit) 
 	dst.Prefix, dst.Plan = prefix, parent.Plan
 	if i := indexOf(a.turns, parent.CompactedThrough); i >= 0 && i <= last {
 		dst.CompactedThrough = parent.CompactedThrough
+		dst.CompactionSummary = parent.CompactionSummary
 	}
 	if !c.Worktree {
 		dst.Workspace = parent.Workspace
@@ -107,7 +108,7 @@ func (a ancestry) planRewind(t domain.Thread, key string, opts Rewind, home stri
 		}
 		t.Prefix = prefix
 	}
-	t.Permission, t.CompactedThrough, t.LimitedBy = "", "", ""
+	t.Permission, t.CompactedThrough, t.CompactionSummary, t.LimitedBy = "", "", "", ""
 	t.Head = 0
 	t.Epoch++
 	if opts.Files {

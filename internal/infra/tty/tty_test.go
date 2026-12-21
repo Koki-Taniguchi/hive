@@ -27,6 +27,15 @@ func TestRawNonTerminalAndWidthFallback(t *testing.T) {
 	if got := term.Width(); got != defaultWidth {
 		t.Fatalf("got %d want %d", got, defaultWidth)
 	}
+	if term.HasInput() {
+		t.Fatal("expected HasInput=false on empty pipe")
+	}
+	if _, err := w.Write([]byte("hello\n")); err != nil {
+		t.Fatal(err)
+	}
+	if !term.HasInput() {
+		t.Fatal("expected HasInput=true after writing to pipe")
+	}
 }
 
 func TestRawSuccessRestoreAndErrors(t *testing.T) {

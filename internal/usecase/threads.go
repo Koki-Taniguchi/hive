@@ -3,6 +3,7 @@ package usecase
 import (
 	"context"
 	"errors"
+	"strings"
 
 	"github.com/Koki-Taniguchi/hive/internal/agent"
 	"github.com/Koki-Taniguchi/hive/internal/catalog"
@@ -124,14 +125,24 @@ func (s *Service) Clear(ctx context.Context, id string) error {
 		t.Head = 0
 		t.Prefix = ""
 		t.CompactedThrough = ""
+		t.CompactionSummary = ""
 		t.Epoch++
 		return nil
 	})
 }
 
-// Compact records a boundary, never a copy of a message or a generated
-// summary. The history reader must still be able to resolve it on every send.
+// Compact records a boundary without a generated summary.
 func (s *Service) Compact(ctx context.Context, id string) (int, error) {
+	return s.CompactWithSummary(ctx, id, "")
+}
+
+// CompactWithSummary records a compaction boundary and optional LLM-generated
+// continuation summary produced by the configured compactor role.
+func (s *Service) CompactWithSummary(ctx context.Context, id, summary string) (int, error) {
+	summary = strings.TrimSpace(summary)
+	if len(summary) > 4000 {
+		summary = summary[:4000]
+	}
 	var n int
 	err := s.editIdleAt(ctx, id, func(r tx.ReadOnlyTx, t *domain.Thread) error {
 		items, err := s.contextTurns(ctx, r, *t)
@@ -143,6 +154,7 @@ func (s *Service) Compact(ctx context.Context, id string) (int, error) {
 		}
 		n = len(items)
 		t.CompactedThrough = items[n-1].Key
+		t.CompactionSummary = summary
 		return nil
 	})
 	if err != nil {

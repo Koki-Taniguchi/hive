@@ -226,6 +226,7 @@ func (d *dispatch) buildContext(c Submit) error {
 		if in.Compacted == 0 {
 			return domain.ErrStale
 		}
+		in.Summary = d.before.CompactionSummary
 	}
 	handoff, err := in.Prepare()
 	d.outcome.Turn.Compacted = in.Compacted

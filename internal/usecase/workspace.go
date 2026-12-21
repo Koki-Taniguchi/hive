@@ -136,6 +136,7 @@ func (s *Service) Move(ctx context.Context, id, dir string) error {
 		t.Head = 0
 		t.Prefix = ""
 		t.CompactedThrough = ""
+		t.CompactionSummary = ""
 		t.Epoch++
 		return nil
 	})

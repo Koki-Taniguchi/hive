@@ -302,9 +302,15 @@ func (c Client) handleTeam(ctx context.Context, orch *orchestratorState, d *dial
 			fmt.Fprintln(c.Err, st.red(Safe(err.Error())))
 			return
 		}
+		prevOrch, hadOrch := domain.RoleByID(orch.roles, "orchestrator")
 		if !orch.setRole(fields[0], spec) {
 			fmt.Fprintf(c.Err, "Unknown role %q. Run /team to list roles\n", field(fields[0]))
 			return
+		}
+		if fields[0] == "orchestrator" && hadOrch {
+			if comp, ok := domain.RoleByID(orch.roles, "compactor"); ok && comp.Primary == prevOrch.Primary {
+				orch.setRole("compactor", spec)
+			}
 		}
 		saved := ""
 		if c.SaveRole != nil {
