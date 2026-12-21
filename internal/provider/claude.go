@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/Koki-Taniguchi/hive/internal/activity"
 	"github.com/Koki-Taniguchi/hive/internal/agent"
 	"github.com/Koki-Taniguchi/hive/internal/meter"
 )
@@ -86,6 +87,7 @@ func claudeRun(w Wire, r agent.Request, h agent.Hooks, out *answer) error {
 	sent := false
 	var rejected *agent.LimitWindow
 	var assistantError string
+	editDiffs := map[string]string{}
 	for {
 		var m claudeEnvelope
 		if err := w.Receive(&m); err != nil {
@@ -138,7 +140,7 @@ func claudeRun(w Wire, r agent.Request, h agent.Hooks, out *answer) error {
 			}
 		case "user":
 			if sent && m.Parent == "" {
-				claudeResults(&out.trace, m.Message)
+				claudeResultsWithDiffs(&out.trace, m.Message, editDiffs)
 			}
 		case "assistant":
 			if !sent || m.Parent != "" {
@@ -168,6 +170,11 @@ func claudeRun(w Wire, r agent.Request, h agent.Hooks, out *answer) error {
 				}
 				if chunk.Type == "tool_use" {
 					startTool(&out.trace, chunk.ID, chunk.Name, chunk.Input)
+					if out.trace.Details && chunk.ID != "" && namedTool(chunk.Name) == activity.Edit {
+						if diff := editDiffPreview(chunk.Name, chunk.Input); diff != "" {
+							editDiffs[chunk.ID] = diff
+						}
+					}
 				}
 				if chunk.Type == "text" {
 					if err := appendText(out, h, chunk.Text); err != nil {

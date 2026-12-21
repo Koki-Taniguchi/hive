@@ -150,6 +150,7 @@ type Client struct {
 	Capabilities          func(string) agent.Capabilities
 	Activity              string
 	Verbose               bool
+	HideThinking          bool
 	Settings              func() (domain.Settings, error)
 	Connect               func(context.Context, bool) (host.Executor, error)
 	API                   host.Executor

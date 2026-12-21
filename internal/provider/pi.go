@@ -100,6 +100,7 @@ func piRun(w Wire, r agent.Request, h agent.Hooks, out *answer) error {
 	defer control.close()
 	var failed, incomplete, limited bool
 	var start int
+	editDiffs := map[string]string{}
 	for !accepted || !settled {
 		var m piPacket
 		if err := w.Receive(&m); err != nil {
@@ -157,7 +158,7 @@ func piRun(w Wire, r agent.Request, h agent.Hooks, out *answer) error {
 			}
 		case "tool_execution_start", "tool_execution_end":
 			if sent && !settled {
-				m.toolEvent(&out.trace)
+				m.toolEventWithDiffs(&out.trace, editDiffs)
 			}
 		case "extension_ui_request":
 			switch m.Method {

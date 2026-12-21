@@ -56,6 +56,7 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 	var progress bool
 	var needDivider bool
 	var spin *spinner
+	var thoughts *thoughtPrinter
 	var md *markdownStream
 	// The call whose line is the latest output, so its result can hang under it.
 	var last int
@@ -88,6 +89,9 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 		if interactive != nil {
 			if interactive.Confirm != nil {
 				h.Confirm = func(ctx context.Context, a agent.Approval) agent.Decision {
+					if thoughts.flush(spin.pause) {
+						needDivider = true
+					}
 					spin.pause()
 					last = 0
 					setWindowTitle(c.Err, c.ANSI, "approval", titleLabel)
@@ -99,6 +103,9 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 			}
 			if interactive.Input != nil {
 				h.Input = func(ctx context.Context, q agent.Question) []string {
+					if thoughts.flush(spin.pause) {
+						needDivider = true
+					}
 					spin.pause()
 					last = 0
 					setWindowTitle(c.Err, c.ANSI, "input", titleLabel)
@@ -130,8 +137,18 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 			// A styled interactive terminal shows each call's primary argument,
 			// so parallel calls stay distinguishable; raw output stays verbose-only.
 			h.Details = (c.Verbose || c.Interactive && st.on) && q.Op == host.Send && !q.Detach
+			// Top-level calls come from the turn's own target; delegated
+			// calls already name their child agent.
+			runner := q.Submit.Provider
+			if q.Submit.Model != "" {
+				runner += "/" + q.Submit.Model
+			}
+			thoughts = newThoughtPrinter(c.Err, st, runner, c.width, c.Verbose, !c.HideThinking)
 			if st.on {
 				h.Thinking = func(delta string) {
+					if thoughts.write(delta, spin.pause) {
+						needDivider = true
+					}
 					spin.addThought(delta)
 				}
 			}
@@ -140,13 +157,20 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 			// End events carry no input, so remember it from the start.
 			toolInputs := map[int]string{}
 			toolErrors := map[int]string{}
-			// Top-level calls come from the turn's own target; delegated
-			// calls already name their child agent.
-			runner := q.Submit.Provider
-			if q.Submit.Model != "" {
-				runner += "/" + q.Submit.Model
-			}
 			h.Activity = func(e activity.Event) {
+				if e.Parent != 0 && e.Tool == "thinking" && e.Delta {
+					if e.Output != "" {
+						if st.on && !c.HideThinking {
+							spin.pause()
+							agentLabel := shortTarget(field(e.Agent))
+							limit := max(20, c.width()-12-len(agentLabel))
+							fmt.Fprintf(c.Err, "  %s %s %s %s\n", st.dim("├─"), st.dim("💭"), st.provider(agentLabel), st.dim("· "+truncateCells(normalizeThoughtLine(e.Output), limit)))
+							needDivider = true
+							spin.resume("")
+						}
+					}
+					return
+				}
 				if e.Output != "" {
 					if summary := extractErrorSummary(e.Output); summary != "" {
 						toolErrors[e.Item.Number] = summary
@@ -166,6 +190,10 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 				if e.Parent == 0 && e.Agent == "" {
 					e.Agent = runner
 				}
+				if thoughts.flush(spin.pause) {
+					needDivider = true
+				}
+				thoughts.resetBlock()
 				spin.pause()
 				if st.on && streamed.Len() != 0 {
 					md.Flush()
@@ -216,6 +244,9 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 		}
 		if c.activityMode() != "final" {
 			h.Text = func(text string) {
+				if thoughts.flush(spin.pause) {
+					needDivider = true
+				}
 				spin.pause()
 				last = 0
 				if text != "" {
@@ -289,6 +320,9 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 	}
 	r, err := c.API.Call(callCtx, q, h)
 	spin.stop()
+	if thoughts.flush(nil) {
+		needDivider = true
+	}
 	if streamed.Len() != 0 {
 		md.Flush()
 	}

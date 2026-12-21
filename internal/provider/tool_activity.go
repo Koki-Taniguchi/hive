@@ -106,6 +106,10 @@ func resultState(failed bool) activity.State {
 }
 
 func claudeResults(trace *activity.Trace, message json.RawMessage) {
+	claudeResultsWithDiffs(trace, message, nil)
+}
+
+func claudeResultsWithDiffs(trace *activity.Trace, message json.RawMessage, editDiffs map[string]string) {
 	var m struct {
 		Content []struct {
 			Type    string
@@ -120,15 +124,29 @@ func claudeResults(trace *activity.Trace, message json.RawMessage) {
 	}
 	for _, v := range m.Content {
 		if v.Type == "tool_result" {
-			trace.End(v.ID, "", resultState(v.Failed), nil, "", toolOutput(trace, v.ID, v.Content))
+			out := toolOutput(trace, v.ID, v.Content)
+			if out == "" && !v.Failed && editDiffs != nil {
+				out = editDiffs[v.ID]
+			}
+			delete(editDiffs, v.ID)
+			trace.End(v.ID, "", resultState(v.Failed), nil, "", out)
 		}
 	}
 }
 
 func (m piPacket) toolEvent(trace *activity.Trace) {
+	m.toolEventWithDiffs(trace, nil)
+}
+
+func (m piPacket) toolEventWithDiffs(trace *activity.Trace, editDiffs map[string]string) {
 	switch m.Type {
 	case "tool_execution_start":
 		startTool(trace, m.ToolCallID, m.ToolName, m.Args)
+		if trace.Details && editDiffs != nil && m.ToolCallID != "" && namedTool(m.ToolName) == activity.Edit {
+			if diff := editDiffPreview(m.ToolName, m.Args); diff != "" {
+				editDiffs[m.ToolCallID] = diff
+			}
+		}
 	case "tool_execution_end":
 		s := activity.Unknown
 		if m.IsError != nil {
@@ -142,7 +160,12 @@ func (m piPacket) toolEvent(trace *activity.Trace) {
 		if m.ToolName != "" {
 			k = namedTool(m.ToolName)
 		}
-		trace.EndNamed(m.ToolCallID, k, m.ToolName, s, nil, m.ToolName, toolOutput(trace, m.ToolCallID, result.Content))
+		out := toolOutput(trace, m.ToolCallID, result.Content)
+		if out == "" && s == activity.Completed && editDiffs != nil {
+			out = editDiffs[m.ToolCallID]
+		}
+		delete(editDiffs, m.ToolCallID)
+		trace.EndNamed(m.ToolCallID, k, m.ToolName, s, nil, m.ToolName, out)
 	}
 }
 
@@ -176,7 +199,11 @@ func (v acpTool) record(trace *activity.Trace) {
 	case "", "pending", "in_progress":
 		trace.Start(id, k, v.Title)
 	case "completed", "failed":
-		trace.End(id, k, resultState(v.Status == "failed"), nil, v.Title, toolOutput(trace, id, v.Content))
+		out := toolOutput(trace, id, v.Content)
+		if out == "" && v.Status == "completed" && trace.Details {
+			out = acpEditDiff(v.Content)
+		}
+		trace.End(id, k, resultState(v.Status == "failed"), nil, v.Title, out)
 	case "cancelled":
 		trace.End(id, k, activity.Interrupted, nil, v.Title, "")
 	}

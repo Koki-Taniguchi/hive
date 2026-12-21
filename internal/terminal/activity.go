@@ -117,8 +117,23 @@ func (c Client) toolTree(w io.Writer, e activity.Event, kind, state string, last
 	if e.Agent != "" {
 		by = st.dim(" · " + field(shortTarget(e.Agent)))
 	}
+	const maxInlineDiffLines = 16
 	var rows []string
-	if c.Verbose && e.Output != "" {
+	var clippedDiff int
+	if (c.Verbose || c.Interactive && st.on) && v.Kind == activity.Edit && e.Output != "" {
+		all := strings.Split(strings.TrimSuffix(e.Output, "\n"), "\n")
+		limit := len(all)
+		if !c.Verbose && limit > maxInlineDiffLines {
+			clippedDiff = limit - maxInlineDiffLines
+			limit = maxInlineDiffLines
+		}
+		for _, row := range all[:limit] {
+			rows = append(rows, st.diffLine(row))
+		}
+		if clippedDiff > 0 {
+			rows = append(rows, st.dim(fmt.Sprintf("… (+%d lines · /diff for full)", clippedDiff)))
+		}
+	} else if c.Verbose && e.Output != "" {
 		for row := range strings.SplitSeq(strings.TrimSuffix(e.Output, "\n"), "\n") {
 			rows = append(rows, Safe(row))
 		}
@@ -187,12 +202,35 @@ func (c Client) nestedToolTree(w io.Writer, e activity.Event, kind, state string
 		}
 	}
 	if last != nil && *last == v.Number {
+		if (c.Verbose || c.Interactive && st.on) && v.Kind == activity.Edit && e.Output != "" {
+			c.writeNestedDiff(w, st, e.Output)
+		}
 		fmt.Fprintf(w, "  %s  %s %s\n", st.dim("│"), st.dim("⎿"), result)
 	} else {
 		fmt.Fprintf(w, "%s%s %s  %s\n", prefix, st.tone(state)("●"), head, result)
+		if (c.Verbose || c.Interactive && st.on) && v.Kind == activity.Edit && e.Output != "" {
+			c.writeNestedDiff(w, st, e.Output)
+		}
 	}
 	if last != nil {
 		*last = e.Parent
+	}
+}
+
+func (c Client) writeNestedDiff(w io.Writer, st style, raw string) {
+	const maxNestedDiffLines = 12
+	all := strings.Split(strings.TrimSuffix(raw, "\n"), "\n")
+	limit := len(all)
+	clipped := 0
+	if !c.Verbose && limit > maxNestedDiffLines {
+		clipped = limit - maxNestedDiffLines
+		limit = maxNestedDiffLines
+	}
+	for _, row := range all[:limit] {
+		fmt.Fprintf(w, "  %s  %s %s\n", st.dim("│"), st.dim("│"), st.diffLine(row))
+	}
+	if clipped > 0 {
+		fmt.Fprintf(w, "  %s  %s %s\n", st.dim("│"), st.dim("│"), st.dim(fmt.Sprintf("… (+%d lines · /diff for full)", clipped)))
 	}
 }
 

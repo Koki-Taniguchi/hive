@@ -14,7 +14,7 @@ var slashCommands = []string{
 	"/follow", "/fork", "/git", "/global-memory", "/help", "/history", "/memory", "/mention",
 	"/model", "/new", "/orch", "/permissions", "/pin", "/plan", "/pr", "/queue", "/rename",
 	"/restore", "/resume", "/retitle", "/rewind", "/schedule", "/scratch", "/search", "/settle",
-	"/skill", "/skills", "/snooze", "/status", "/steer", "/stop", "/team", "/threads", "/undo-state", "/unpin",
+	"/skill", "/skills", "/snooze", "/status", "/steer", "/stop", "/team", "/thinking", "/threads", "/undo-state", "/unpin",
 	"/usage", "/webhook", "/worktree",
 }
 
@@ -43,6 +43,7 @@ var subcommandCandidates = map[string][]string{
 	"/skills":        {"agents", "check", "list", "show"},
 	"/snooze":        {"30m", "2h", "forever", "reset"},
 	"/team":          {"list", "reset", "set", "use"},
+	"/thinking":      {"off", "on"},
 	"/threads":       {"active", "all", "archived", "pinned", "running", "settled", "snoozed"},
 	"/usage":         {"--all", "--model", "--provider", "--refresh", "--since"},
 	"/webhook":       {"add", "delete", "deliveries", "disable", "enable", "list", "show", "test"},

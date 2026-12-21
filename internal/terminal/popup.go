@@ -27,6 +27,7 @@ var popupCommands = []commandDoc{
 	{"/effort", "Set reasoning effort (low/medium/high/xhigh/max)", true},
 	{"/orch", "Toggle role-based auto routing & delegation", true},
 	{"/team", "View or edit specialist role roster", true},
+	{"/thinking", "Toggle inline agent thinking display (on/off)", true},
 	{"/resume", "Resume a saved conversation", true},
 	{"/status", "Show active run, workspace, and quota", true},
 	{"/usage", "Show token usage and rate limits", true},
@@ -223,6 +224,10 @@ var commandOptions = map[string][]optionDoc{
 		{"set", "Set role model: /team set <role> <provider/model> [effort]", false},
 		{"use", "Switch target to a role's primary model", false},
 		{"reset", "Reset team roster to bundled defaults", true},
+	},
+	"/thinking": {
+		{"on", "Show inline agent thinking blocks", true},
+		{"off", "Hide inline thinking blocks (spinner only)", true},
 	},
 	"/threads": {
 		{"active", "Show active threads", true},

@@ -24,6 +24,7 @@ const commands = `/resume [id|title]   Resume a conversation (--all for other pr
 /model [model]       Select CLI and model (--refresh to update)
 /effort [level]      Set reasoning effort (default|low|medium|high|xhigh|max)
 /orch [on|off]       Toggle role-based auto routing & delegation
+/thinking [on|off]   Toggle live agent reasoning display
 /team [set|use]      View or edit specialist role roster
 /mention path[#L]    Attach file or line range to next prompt
 /permissions         View or change permission mode (/auto · /dangerous)
@@ -419,6 +420,9 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 			continue
 		case "/orch":
 			c.handleOrch(&orch, &d, arg)
+			continue
+		case "/thinking":
+			c.handleThinking(arg)
 			continue
 		case "/team":
 			c.handleTeam(ctx, &orch, &d, arg)

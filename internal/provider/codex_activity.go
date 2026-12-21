@@ -21,7 +21,7 @@ func (v codexItem) detail() (activity.Kind, string) {
 	case "commandExecution":
 		return activity.Command, v.Command
 	case "fileChange":
-		return activity.Edit, ""
+		return activity.Edit, fileChangeSummary(v.Changes)
 	case "mcpToolCall":
 		return activity.MCP, v.Tool
 	case "dynamicToolCall":
@@ -87,6 +87,11 @@ func (s *codexTurn) activityItem(v codexItem, end bool) {
 	var output string
 	if k == activity.Command && !s.outputSent[v.ID] {
 		output = v.AggregatedOutput
+	} else if k == activity.Edit && s.out.trace.Details {
+		output = s.patches.take(v.ID)
+		if output == "" && len(v.Changes) > 0 {
+			output = patchText(s.req.Dir, v.Changes)
+		}
 	}
 	s.out.trace.EndNamed(v.ID, k, tool, v.state(), v.ExitCode, detail, output)
 }

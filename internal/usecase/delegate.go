@@ -6,9 +6,11 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"unicode/utf8"
 
 	"github.com/Koki-Taniguchi/hive/internal/activity"
 	"github.com/Koki-Taniguchi/hive/internal/agent"
@@ -197,8 +199,78 @@ func childHooksFor(h agent.Hooks, approval agent.Approval, parentNum int, target
 			e.Item.Number = parentNum*1000 + e.Item.Number
 			h.Activity(e)
 		}
+		if h.Details {
+			hooks.Thinking = newChildThoughtRelay(parentNum, target, h.Activity)
+		}
 	}
 	return hooks
+}
+
+// newChildThoughtRelay turns a subagent's streaming thinking deltas into
+// compact, deduplicated transient activity events so the parent terminal can
+// show what each delegated agent is currently reasoning about.
+func newChildThoughtRelay(parentNum int, target string, emit func(activity.Event)) func(string) {
+	var mu sync.Mutex
+	var buf strings.Builder
+	var last string
+	return func(delta string) {
+		if delta == "" {
+			return
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		buf.WriteString(delta)
+		if buf.Len() > 1024 {
+			tail := buf.String()
+			cut := len(tail) - 512
+			for cut < len(tail) && !utf8.RuneStart(tail[cut]) {
+				cut++
+			}
+			buf.Reset()
+			buf.WriteString(tail[cut:])
+		}
+		s := buf.String()
+		idx := strings.LastIndexByte(s, '\n')
+		if idx < 0 && len(s) < 120 {
+			return
+		}
+		chunk := s
+		if idx >= 0 {
+			chunk = s[:idx]
+			buf.Reset()
+			buf.WriteString(s[idx+1:])
+		} else {
+			buf.Reset()
+		}
+		line := cleanThoughtLine(chunk)
+		if line == "" || line == last {
+			return
+		}
+		last = line
+		emit(activity.Event{
+			Item:   activity.Item{Number: parentNum*1000 + 999, Kind: activity.Other, State: activity.Running},
+			Tool:   "thinking",
+			Parent: parentNum,
+			Agent:  target,
+			Delta:  true,
+			Output: textPrefix(line, 160),
+		})
+	}
+}
+
+func cleanThoughtLine(raw string) string {
+	lines := strings.Split(raw, "\n")
+	for _, line := range slices.Backward(lines) {
+		s := strings.TrimSpace(line)
+		s = strings.TrimLeft(s, "#>-* ")
+		s = strings.ReplaceAll(s, "**", "")
+		s = strings.ReplaceAll(s, "`", "")
+		s = strings.Join(strings.Fields(s), " ")
+		if s != "" {
+			return s
+		}
+	}
+	return ""
 }
 
 func delegateSummary(a agent.ToolInput) string {
