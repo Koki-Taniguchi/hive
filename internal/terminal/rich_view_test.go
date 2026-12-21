@@ -356,11 +356,11 @@ func TestUserTurnShadesEachLine(t *testing.T) {
 	}
 }
 
-func TestLayoutWidthHasAFloor(t *testing.T) {
+func TestLayoutWidthRespectsNarrowPanes(t *testing.T) {
 	for _, tc := range []struct {
 		width func() int
 		want  int
-	}{{nil, 80}, {func() int { return 39 }, 80}, {func() int { return 40 }, 40}, {func() int { return 132 }, 132}} {
+	}{{nil, 80}, {func() int { return 0 }, 80}, {func() int { return 39 }, 39}, {func() int { return 40 }, 40}, {func() int { return 132 }, 132}} {
 		if got := (Client{Width: tc.width}).width(); got != tc.want {
 			t.Errorf("got %d want %d", got, tc.want)
 		}

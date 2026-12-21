@@ -187,6 +187,7 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 			Out:         c.Out,
 			Raw:         c.Raw,
 			Width:       c.Width,
+			Resize:      c.Resize,
 			ANSI:        c.ANSI,
 			Chrome:      true,
 			Placeholder: "Ask anything (/ commands · @ files/agents · Ctrl+R history)",

@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"io"
 	"strings"
+
+	"github.com/Koki-Taniguchi/hive/internal/lineinput"
 )
 
 const maxInlineThoughtLines = 6
@@ -44,21 +46,12 @@ func (p *thoughtPrinter) write(delta string, beforePrint func()) bool {
 	if p == nil || delta == "" {
 		return false
 	}
-	p.buf.WriteString(delta)
-	s := p.buf.String()
 	var printed bool
-	for {
-		idx := strings.IndexByte(s, '\n')
-		if idx < 0 {
-			break
-		}
-		if p.emitLine(s[:idx], beforePrint) {
+	consumeLines(&p.buf, delta, func(line string) {
+		if p.emitLine(line, beforePrint) {
 			printed = true
 		}
-		s = s[idx+1:]
-	}
-	p.buf.Reset()
-	p.buf.WriteString(s)
+	})
 	return printed
 }
 
@@ -86,13 +79,17 @@ func (p *thoughtPrinter) emitLine(raw string, beforePrint func()) bool {
 		return false
 	}
 	p.lastLine = line
+	width := lineinput.TerminalWidth(p.maxW)
+	body := func(s string) string {
+		return truncateANSI("  "+p.st.dim("│")+" "+p.st.dim(truncateCells(s, width-4)), width)
+	}
 	if !p.verbose && p.shownLines >= maxInlineThoughtLines {
 		if !p.clipped {
 			p.clipped = true
 			if beforePrint != nil {
 				beforePrint()
 			}
-			fmt.Fprintf(p.w, "  %s %s\n", p.st.dim("│"), p.st.dim("… (thinking continues)"))
+			fmt.Fprintln(p.w, body("… (thinking continues)"))
 			return true
 		}
 		return false
@@ -106,15 +103,9 @@ func (p *thoughtPrinter) emitLine(raw string, beforePrint func()) bool {
 		if p.agent != "" {
 			label = p.agent + " · thinking"
 		}
-		fmt.Fprintf(p.w, "%s %s\n", p.st.dim("💭"), p.st.dim(label))
+		fmt.Fprintln(p.w, truncateANSI(p.st.dim("💭")+" "+p.st.dim(label), width))
 	}
-	limit := 72
-	if p.maxW != nil {
-		if w := p.maxW(); w >= 24 {
-			limit = w - 6
-		}
-	}
-	fmt.Fprintf(p.w, "  %s %s\n", p.st.dim("│"), p.st.dim(truncateCells(line, limit)))
+	fmt.Fprintln(p.w, body(line))
 	p.shownLines++
 	return true
 }

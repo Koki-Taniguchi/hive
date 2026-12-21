@@ -122,7 +122,7 @@ func (s *editState) renderPopup(b *strings.Builder) int {
 	}
 	if len(s.popup.Items) == 0 {
 		b.WriteString("\r\n")
-		msg := "  No matching items"
+		msg := truncateWidth("  No matching items", s.width)
 		if s.ansi {
 			b.WriteString("\033[2m" + msg + "\033[0m")
 		} else {
@@ -141,6 +141,8 @@ func (s *editState) renderPopup(b *strings.Builder) int {
 			hasDesc = true
 		}
 	}
+	// Drop the secondary column before it squeezes out the command name.
+	hasDesc = hasDesc && s.width >= 20
 	colW = min(colW, max(12, s.width/2))
 
 	start := 0
@@ -170,7 +172,8 @@ func (s *editState) renderPopup(b *strings.Builder) int {
 				line = prefix + label + strings.Repeat(" ", pad) + desc
 			}
 		} else {
-			label := truncateWidth(item.Label, max(8, s.width-2))
+			prefix = truncateWidth(prefix, s.width)
+			label := truncateWidth(item.Label, s.width-VisibleWidth(prefix))
 			if i == s.popupIdx && s.ansi {
 				line = "\033[1;36m" + prefix + label + "\033[0m"
 			} else {

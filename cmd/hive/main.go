@@ -466,8 +466,11 @@ func (e endpoints) run(ctx context.Context, args []string, in *os.File, out, std
 	ui := terminal.Client{Projects: localProjects{}, Files: mentionfs.Reader{}, ListFiles: mentionfs.ListFiles, ANSI: canClearScreen(out), NoColor: os.Getenv("NO_COLOR") != "", Capabilities: provider.Capabilities, Activity: os.Getenv("HIVE_ACTIVITY"), In: in, Out: out, Err: stderr, Interactive: terminalFile(in)}
 	if ui.Interactive && ui.ANSI {
 		term := tty.New(in, out)
+		resize, stop := tty.WatchResize()
+		defer stop()
 		ui.Raw = term.Raw
 		ui.Width = term.Width
+		ui.Resize = resize
 		ui.HasInput = term.HasInput
 	}
 	ui.Settings = func() (domain.Settings, error) { return readSettings(dir) }

@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"io"
 	"net/url"
-	"regexp"
 	"strings"
 	"unicode"
 
@@ -17,7 +16,7 @@ import (
 type markdownStream struct {
 	w          io.Writer
 	st         style
-	width      int
+	width      func() int
 	buf        strings.Builder
 	inFence    bool
 	fenceLang  string
@@ -25,10 +24,7 @@ type markdownStream struct {
 	endedNL    bool
 }
 
-func newMarkdownStream(w io.Writer, st style, width int) *markdownStream {
-	if width < 40 {
-		width = 80
-	}
+func newMarkdownStream(w io.Writer, st style, width func() int) *markdownStream {
 	return &markdownStream{w: w, st: st, width: width, endedNL: true}
 }
 
@@ -42,19 +38,7 @@ func (m *markdownStream) Write(chunk string) {
 		m.endedNL = strings.HasSuffix(safe, "\n")
 		return
 	}
-	m.buf.WriteString(chunk)
-	s := m.buf.String()
-	for {
-		idx := strings.IndexByte(s, '\n')
-		if idx < 0 {
-			break
-		}
-		line := strings.TrimSuffix(s[:idx], "\r")
-		s = s[idx+1:]
-		m.emitLine(line)
-	}
-	m.buf.Reset()
-	m.buf.WriteString(s)
+	consumeLines(&m.buf, chunk, m.emitLine)
 }
 
 func (m *markdownStream) Flush() {
@@ -81,10 +65,21 @@ func (m *markdownStream) emitLine(raw string) {
 	line := Safe(raw)
 	trimmed := strings.TrimSpace(line)
 
-	// Code fence open/close.
+	// Code fence open/close (also repairs inline single-line fences like "```sh cmd```").
 	if strings.HasPrefix(trimmed, "```") {
 		m.flushTable()
 		if !m.inFence {
+			if lang, body, closed, ok := parseInlineFence(trimmed); ok {
+				m.emitFenceHeader(lang)
+				fmt.Fprintf(m.w, "%s %s\n", m.st.dim("│"), m.highlightCodeLine(body, lang))
+				if closed {
+					m.emitFenceFooter()
+				} else {
+					m.inFence = true
+					m.fenceLang = lang
+				}
+				return
+			}
 			m.inFence = true
 			m.fenceLang = strings.TrimSpace(strings.TrimPrefix(trimmed, "```"))
 			m.emitFenceHeader(m.fenceLang)
@@ -100,6 +95,9 @@ func (m *markdownStream) emitLine(raw string) {
 		return
 	}
 
+	line = repairMarkdownLine(line)
+	trimmed = strings.TrimSpace(line)
+
 	// Buffer contiguous Markdown table rows so we can align columns cleanly.
 	if isTableRow(trimmed) {
 		m.tableLines = append(m.tableLines, trimmed)
@@ -111,137 +109,34 @@ func (m *markdownStream) emitLine(raw string) {
 }
 
 func (m *markdownStream) emitFenceHeader(lang string) {
-	barLen := max(12, min(m.width-4, 56))
-	if lang != "" {
-		label := " " + field(lang) + " "
-		rem := max(4, barLen-lineinput.VisibleWidth(label)-2)
+	cols := lineinput.TerminalWidth(m.width)
+	if lang != "" && cols >= 6 {
+		label := " " + truncateCells(field(lang), cols-5) + " "
+		rem := cols - lineinput.VisibleWidth(label) - 2
 		fmt.Fprintf(m.w, "%s%s%s\n", m.st.dim("╭─"), m.st.boldCyan(label), m.st.dim(strings.Repeat("─", rem)))
 		return
 	}
-	fmt.Fprintln(m.w, m.st.dim("╭"+strings.Repeat("─", barLen)))
+	fmt.Fprintln(m.w, m.st.dim("╭"+strings.Repeat("─", cols-1)))
 }
 
 func (m *markdownStream) emitFenceFooter() {
-	barLen := max(12, min(m.width-4, 56))
-	fmt.Fprintln(m.w, m.st.dim("╰"+strings.Repeat("─", barLen)))
-}
-
-func (m *markdownStream) flushTable() {
-	if len(m.tableLines) == 0 {
-		return
-	}
-	rows := m.tableLines
-	m.tableLines = nil
-
-	if len(rows) < 2 || !isTableSeparator(rows[1]) {
-		for _, r := range rows {
-			fmt.Fprintln(m.w, m.formatInline(r))
-		}
-		return
-	}
-
-	parsed := make([][]string, 0, len(rows)-1)
-	colCount := 0
-	for i, r := range rows {
-		if i == 1 {
-			continue
-		}
-		cells := splitTableCells(r)
-		colCount = max(colCount, len(cells))
-		parsed = append(parsed, cells)
-	}
-	rendered := make([][]string, len(parsed))
-	widths := make([]int, colCount)
-	for rIdx, row := range parsed {
-		rendered[rIdx] = make([]string, colCount)
-		for c := range colCount {
-			cell := ""
-			if c < len(row) {
-				cell = row[c]
-			}
-			formatted := m.formatInline(cell)
-			if rIdx == 0 {
-				formatted = m.st.bold(stripInlineMarkers(cell))
-			}
-			rendered[rIdx][c] = formatted
-			widths[c] = max(widths[c], lineinput.VisibleWidth(osc8Seq.ReplaceAllString(formatted, "")))
-		}
-	}
-
-	drawBorder := func(left, mid, right string) {
-		var b strings.Builder
-		b.WriteString(left)
-		for i, w := range widths {
-			if i > 0 {
-				b.WriteString(mid)
-			}
-			b.WriteString(strings.Repeat("─", w+2))
-		}
-		b.WriteString(right)
-		fmt.Fprintln(m.w, m.st.dim(b.String()))
-	}
-
-	drawBorder("┌", "┬", "┐")
-	for rIdx, row := range rendered {
-		var b strings.Builder
-		b.WriteString(m.st.dim("│"))
-		for c, formatted := range row {
-			pad := max(0, widths[c]-lineinput.VisibleWidth(osc8Seq.ReplaceAllString(formatted, "")))
-			b.WriteByte(' ')
-			b.WriteString(formatted)
-			b.WriteString(strings.Repeat(" ", pad+1))
-			b.WriteString(m.st.dim("│"))
-		}
-		fmt.Fprintln(m.w, b.String())
-		if rIdx == 0 && len(rendered) > 1 {
-			drawBorder("├", "┼", "┤")
-		}
-	}
-	drawBorder("└", "┴", "┘")
-}
-
-func isTableRow(trimmed string) bool {
-	return strings.HasPrefix(trimmed, "|") && strings.HasSuffix(trimmed, "|") && strings.Count(trimmed, "|") >= 2
-}
-
-func isTableSeparator(trimmed string) bool {
-	cells := splitTableCells(trimmed)
-	if len(cells) == 0 {
-		return false
-	}
-	for _, cell := range cells {
-		c := strings.Trim(cell, ": -")
-		if c != "" || !strings.Contains(cell, "-") {
-			return false
-		}
-	}
-	return true
-}
-
-func splitTableCells(row string) []string {
-	inner := strings.TrimSuffix(strings.TrimPrefix(row, "|"), "|")
-	parts := strings.Split(inner, "|")
-	for i := range parts {
-		parts[i] = strings.TrimSpace(parts[i])
-	}
-	return parts
+	fmt.Fprintln(m.w, m.st.dim("╰"+strings.Repeat("─", lineinput.TerminalWidth(m.width)-1)))
 }
 
 func (m *markdownStream) formatBlockLine(line string) string {
 	trimmed := strings.TrimSpace(line)
 	if isHorizontalRule(trimmed) {
-		return m.st.dim(strings.Repeat("─", min(m.width, 60)))
+		return m.st.dim(strings.Repeat("─", lineinput.TerminalWidth(m.width)))
 	}
 	// Headings (# .. ######).
 	if level, title, ok := parseHeading(line); ok {
-		styled := m.formatInline(title)
 		switch level {
 		case 1:
-			return "\n" + m.st.wrap("1;4;36", stripInlineMarkers(title))
+			return "\n" + m.formatInlineStyled(title, "1;4;36")
 		case 2:
-			return "\n" + m.st.boldCyan(stripInlineMarkers(title))
+			return "\n" + m.formatInlineStyled(title, "1;36")
 		default:
-			return m.st.bold(styled)
+			return m.formatInlineStyled(title, "1")
 		}
 	}
 	// Blockquote.
@@ -335,93 +230,185 @@ func parseOrderedList(rest string) (string, string, bool) {
 }
 
 // formatInline renders `code`, **bold**, ~~strike~~, *italic*, [label](url),
-// and bare http(s) URLs. Safe http(s) links become OSC 8 hyperlinks so a long
-// URL stays clickable as a short label instead of wrapping across lines.
+// and bare http(s) URLs. Nested inline formatting such as **[label](url)** or
+// **`code`** is handled recursively so links inside emphasis stay clickable.
 func (m *markdownStream) formatInline(s string) string {
+	return m.formatInlineStyled(s, "")
+}
+
+func combineSGR(base, extra string) string {
+	if base == "" {
+		return extra
+	}
+	if extra == "" {
+		return base
+	}
+	seen := map[string]bool{}
+	var parts []string
+	for _, s := range []string{base, extra} {
+		for tok := range strings.SplitSeq(s, ";") {
+			if tok != "" && !seen[tok] {
+				seen[tok] = true
+				parts = append(parts, tok)
+			}
+		}
+	}
+	return strings.Join(parts, ";")
+}
+
+// emphasisEnd skips literal delimiters inside inline code.
+func emphasisEnd(s, marker string) int {
+	for i := 0; i < len(s); i++ {
+		if s[i] == '`' {
+			if n := strings.IndexByte(s[i+1:], '`'); n >= 0 {
+				i += n + 1
+				continue
+			}
+		}
+		if s[i] == marker[0] && strings.HasPrefix(s[i:], marker) {
+			return i
+		}
+	}
+	return -1
+}
+
+func (m *markdownStream) formatInlineStyled(s, baseSGR string) string {
+	plain := func(text string) string {
+		if baseSGR != "" {
+			return m.st.wrap(baseSGR, text)
+		}
+		return text
+	}
+	if !strings.ContainsAny(s, "`*~[") && !strings.Contains(s, "http") {
+		return plain(s)
+	}
 	var b strings.Builder
+	start := 0
 	for i := 0; i < len(s); {
 		switch s[i] {
 		case '`':
 			if end := strings.IndexByte(s[i+1:], '`'); end >= 0 {
+				b.WriteString(plain(s[start:i]))
 				code := s[i+1 : i+1+end]
-				b.WriteString(m.st.wrap("36", "`"+code+"`"))
+				b.WriteString(m.st.wrap(combineSGR(baseSGR, "36"), "`"+code+"`"))
 				i += end + 2
+				start = i
 				continue
 			}
 		case '*':
 			if strings.HasPrefix(s[i:], "**") {
-				if end := strings.Index(s[i+2:], "**"); end > 0 {
-					b.WriteString(m.st.bold(s[i+2 : i+2+end]))
+				if end := emphasisEnd(s[i+2:], "**"); end > 0 {
+					b.WriteString(plain(s[start:i]))
+					b.WriteString(m.formatInlineStyled(s[i+2:i+2+end], combineSGR(baseSGR, "1")))
 					i += end + 4
+					start = i
 					continue
 				}
-			} else if end := strings.IndexByte(s[i+1:], '*'); end > 0 && s[i+1] != ' ' {
-				b.WriteString(m.st.wrap("3", s[i+1:i+1+end]))
+				// Do not reinterpret the second '*' of a literal glob as italic.
+				i += 2
+				continue
+			} else if end := emphasisEnd(s[i+1:], "*"); end > 0 && s[i+1] != ' ' {
+				b.WriteString(plain(s[start:i]))
+				b.WriteString(m.formatInlineStyled(s[i+1:i+1+end], combineSGR(baseSGR, "3")))
 				i += end + 2
+				start = i
 				continue
 			}
 		case '~':
 			if strings.HasPrefix(s[i:], "~~") {
-				if end := strings.Index(s[i+2:], "~~"); end > 0 {
-					b.WriteString(m.st.wrap("9", s[i+2:i+2+end]))
+				if end := emphasisEnd(s[i+2:], "~~"); end > 0 {
+					b.WriteString(plain(s[start:i]))
+					b.WriteString(m.formatInlineStyled(s[i+2:i+2+end], combineSGR(baseSGR, "9")))
 					i += end + 4
+					start = i
 					continue
 				}
 			}
 		case '[':
 			if label, raw, end, ok := parseLink(s, i); ok {
-				text, hint, target := linkParts(label, raw)
-				b.WriteString(m.hyperlink(target, m.st.wrap("4;36", text)))
+				b.WriteString(plain(s[start:i]))
+				linkSGR := combineSGR(baseSGR, "4;36")
+				if strings.HasPrefix(label, "**") && strings.HasSuffix(label, "**") && len(label) > 4 {
+					linkSGR = combineSGR(combineSGR(baseSGR, "1"), "4;36")
+				}
+				text, hint, target := linkParts(stripInlineMarkers(label), raw)
+				m.writeHyperlink(&b, target, m.st.wrap(linkSGR, text))
 				if hint != "" {
-					b.WriteString(" " + m.hyperlink(target, m.st.dim(hint)))
+					b.WriteByte(' ')
+					m.writeHyperlink(&b, target, m.st.dim(hint))
 				}
 				i = end
+				start = i
 				continue
 			}
 		case 'h':
 			if n := bareURLLen(s[i:]); n > 0 {
+				b.WriteString(plain(s[start:i]))
 				link := s[i : i+n]
-				b.WriteString(m.hyperlink(link, m.st.wrap("4;36", link)))
+				m.writeHyperlink(&b, link, m.st.wrap(combineSGR(baseSGR, "4;36"), link))
 				i += n
+				start = i
 				continue
 			}
 		}
-		b.WriteByte(s[i])
 		i++
 	}
+	if start == 0 {
+		return plain(s)
+	}
+	b.WriteString(plain(s[start:]))
 	return b.String()
 }
 
-// osc8Seq matches the OSC 8 open/close sequences hyperlink emits, which
-// lineinput.VisibleWidth would otherwise count as visible text.
-var osc8Seq = regexp.MustCompile(`\x1b\]8;;[^\x1b]*\x1b\\`)
-
-// hyperlink wraps text in an OSC 8 hyperlink to target. target must come from
+// writeHyperlink wraps text in an OSC 8 hyperlink. The target must come from
 // webURL, which admits printable ASCII only, so it can never end the sequence
 // early or smuggle other escapes.
-func (m *markdownStream) hyperlink(target, text string) string {
+func (m *markdownStream) writeHyperlink(b *strings.Builder, target, text string) {
 	if !m.st.on || target == "" {
-		return text
+		b.WriteString(text)
+		return
 	}
-	return "\x1b]8;;" + target + "\x1b\\" + text + "\x1b]8;;\x1b\\"
+	b.Grow(len(target) + len(text) + 14)
+	b.WriteString("\x1b]8;;")
+	b.WriteString(target)
+	b.WriteString("\x1b\\")
+	b.WriteString(text)
+	b.WriteString("\x1b]8;;\x1b\\")
 }
 
 // parseLink parses [label](url) starting at s[i] == '[' and returns the index
-// just past the closing ')'.
+// just past the closing ')'. Supports nested brackets in label and balanced
+// parentheses inside URLs (such as Wikipedia links).
 func parseLink(s string, i int) (label, raw string, end int, ok bool) {
-	closeBracket := strings.IndexByte(s[i+1:], ']')
+	depth := 0
+	closeBracket := -1
+	for j := i + 1; j < len(s); j++ {
+		switch s[j] {
+		case '[':
+			depth++
+		case ']':
+			if depth == 0 {
+				closeBracket = j
+			} else {
+				depth--
+			}
+		}
+		if closeBracket >= 0 {
+			break
+		}
+	}
 	if closeBracket < 0 {
 		return "", "", 0, false
 	}
-	after := i + 1 + closeBracket + 1
+	after := closeBracket + 1
 	if after >= len(s) || s[after] != '(' {
 		return "", "", 0, false
 	}
-	closeParen := strings.IndexByte(s[after+1:], ')')
+	closeParen := findClosingLinkParen(s, after+1, ")")
 	if closeParen < 0 {
 		return "", "", 0, false
 	}
-	return s[i+1 : i+1+closeBracket], s[after+1 : after+1+closeParen], after + 1 + closeParen + 1, true
+	return s[i+1 : closeBracket], strings.TrimSpace(s[after+1 : closeParen]), closeParen + 1, true
 }
 
 // linkParts decides how [label](raw) reads: the visible text, a dim hint after
@@ -498,6 +485,9 @@ trim:
 // [label](url) to the text formatInline shows for it, so table columns size to
 // the rendered link rather than its raw Markdown.
 func stripInlineMarkers(s string) string {
+	if !strings.ContainsAny(s, "`*~[") {
+		return s
+	}
 	var b strings.Builder
 	for i := 0; i < len(s); {
 		if strings.HasPrefix(s[i:], "**") || strings.HasPrefix(s[i:], "~~") {
@@ -605,14 +595,9 @@ func (c Client) renderMarkdown(text string) string {
 	if !st.on {
 		return Safe(text)
 	}
-	width := 80
-	if c.Width != nil {
-		if w := c.Width(); w >= 40 {
-			width = w
-		}
-	}
 	var out strings.Builder
-	stream := newMarkdownStream(&out, st, width)
+	out.Grow(len(text))
+	stream := newMarkdownStream(&out, st, c.Width)
 	stream.Write(text)
 	stream.Flush()
 	return strings.TrimSuffix(out.String(), "\n")

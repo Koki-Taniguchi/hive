@@ -197,10 +197,19 @@ func (c Client) composerFooter(d dialogue, info statusSummary, orch orchestrator
 		line1 = append(line1, st.dim("busy="+d.busy))
 	}
 
-	topLeft := strings.Join(line1, st.dim(" · "))
+	// Keep whole badges when the pane shrinks. A long branch or path
+	// should not crowd out shorter status indicators to its right.
+	topLeft := line1[0]
+	used := lineinput.VisibleWidth(topLeft)
+	for _, part := range line1[1:] {
+		if cost := 3 + lineinput.VisibleWidth(part); used+cost <= width {
+			topLeft += st.dim(" · ") + part
+			used += cost
+		}
+	}
 	// Idle shortcuts are already the composer placeholder; only a running
 	// turn needs its own hints.
-	row1 := truncateANSI(topLeft, max(16, width))
+	row1 := truncateANSI(topLeft, width)
 	if info.activeRun != "" {
 		topRight := st.dim("/queue add <msg> · /follow · /stop")
 		if info.canSteer {
@@ -209,21 +218,32 @@ func (c Client) composerFooter(d dialogue, info statusSummary, orch orchestrator
 		row1 = joinColumns(topLeft, topRight, width)
 	}
 
-	// Second status line: Claude Code-style mode indicator with Shift+Tab cycle hint.
-	var modeLine string
+	// Prefer a complete mode label to a clipped shortcut.
+	mode, paint := "default mode", st.dim
 	switch {
 	case d.access.dangerous:
-		modeLine = st.boldRed("▸▸ ⚠ DANGEROUS mode on") + " " + st.dim("(shift+tab to cycle)")
+		mode, paint = "⚠ DANGEROUS mode on", st.boldRed
 	case d.access.plan:
-		modeLine = st.boldYellow("▸▸ plan mode on") + " " + st.dim("(shift+tab to cycle)")
+		mode, paint = "plan mode on", st.boldYellow
 	case d.access.current() == policy.Auto:
-		modeLine = st.green("▸▸ auto mode on") + " " + st.dim("(shift+tab to cycle)")
+		mode, paint = "auto mode on", st.green
 	case d.access.display() != "":
-		modeLine = st.yellow("▸▸ "+d.access.display()) + " " + st.dim("(shift+tab to cycle)")
-	default:
-		modeLine = st.dim("▸▸ default mode (shift+tab to cycle)")
+		mode, paint = d.access.display(), st.yellow
 	}
-	row2 := truncateANSI(modeLine, max(16, width))
+	if lineinput.VisibleWidth(mode)+3 <= width {
+		mode = "▸▸ " + mode
+	} else {
+		mode = strings.TrimSuffix(strings.TrimSuffix(mode, " on"), " mode")
+		if d.access.dangerous && width < lineinput.VisibleWidth(mode) {
+			mode = "DANGEROUS"
+		}
+	}
+	row2 := paint(truncateCells(mode, width))
+	for _, hint := range []string{" (shift+tab to cycle)", " (shift+tab)"} {
+		if lineinput.VisibleWidth(mode)+len(hint) <= width {
+			return row1 + "\n" + row2 + st.dim(hint)
+		}
+	}
 	return row1 + "\n" + row2
 }
 
@@ -242,10 +262,16 @@ func joinColumns(left, right string, width int) string {
 	if width >= lw+rw+2 {
 		return left + strings.Repeat(" ", width-lw-rw) + right
 	}
-	return truncateANSI(left, max(16, width))
+	return truncateANSI(left, width)
 }
 
 func truncateANSI(s string, maxWidth int) string {
+	if len(s) <= maxWidth {
+		return s
+	}
+	if maxWidth <= 0 {
+		return ""
+	}
 	var b strings.Builder
 	w := 0
 	inEsc := false

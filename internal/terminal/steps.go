@@ -37,10 +37,11 @@ func renderStepChecklist(w io.Writer, st style, steps []activity.Step, width int
 		return
 	}
 	done, total, _ := activity.StepSummary(steps)
-	limit := max(24, width-6)
+	limit := width - 4
 	header := fmt.Sprintf("Steps (%d/%d)", done, total)
 	if st.on {
-		fmt.Fprintf(w, "%s %s\n", st.cyan("📋"), st.bold(header))
+		header = st.cyan("📋") + " " + st.bold(header)
+		fmt.Fprintln(w, truncateANSI(header, width))
 	} else {
 		fmt.Fprintf(w, "%s\n", header)
 	}
@@ -64,7 +65,7 @@ func renderStepChecklist(w io.Writer, st style, steps []activity.Step, width int
 			glyph = st.dim("○")
 			line = st.dim(title)
 		}
-		fmt.Fprintf(w, "  %s %s\n", glyph, line)
+		fmt.Fprintln(w, truncateANSI("  "+glyph+" "+line, width))
 	}
 }
 

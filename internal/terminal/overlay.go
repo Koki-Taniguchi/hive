@@ -31,51 +31,11 @@ func (c Client) chooseOverlay(ctx context.Context, w io.Writer, in lineReader, t
 	defer restore()
 
 	st := c.style()
-	dec := (&lineinput.Editor{Reader: reader}).KeyDecoder()
 	cursor := 0
-	var drawnWidths []int
 
-	termWidth := func() int {
-		if c.Width != nil {
-			if cols := c.Width(); cols >= 20 {
-				return cols
-			}
-		}
-		return 80
-	}
-
-	clear := func() {
-		wNow := termWidth()
-		if len(drawnWidths) > 0 {
-			totalRows := 0
-			for _, lw := range drawnWidths {
-				totalRows += max(1, (lw+wNow-1)/wNow)
-			}
-			if up := totalRows - 1; up > 0 {
-				fmt.Fprintf(w, "\r\033[%dA\033[J", up)
-			} else {
-				fmt.Fprint(w, "\r\033[J")
-			}
-			drawnWidths = nil
-		} else {
-			fmt.Fprint(w, "\r\033[J")
-		}
-	}
-
-	render := func() {
-		clear()
-		maxW := max(16, termWidth()-1)
-		var b strings.Builder
-		var widths []int
-		writeRow := func(row string) {
-			trimmed := truncateANSI(row, maxW)
-			if len(widths) > 0 {
-				b.WriteString("\r\n")
-			}
-			b.WriteString(trimmed)
-			widths = append(widths, max(1, lineinput.VisibleWidth(trimmed)))
-		}
-		writeRow(st.dim("╭─ ") + st.boldYellow(title) + st.dim("  (↑/↓ select · Enter confirm · Esc cancel)"))
+	menu := c.showMenu(reader, w, func(maxW int) []string {
+		var rows []string
+		rows = append(rows, st.dim("╭─ ")+st.boldYellow(title)+st.dim("  (↑/↓ select · Enter confirm · Esc cancel)"))
 		for i, ch := range choices {
 			prefix := "  "
 			if i == cursor {
@@ -93,37 +53,31 @@ func (c Client) chooseOverlay(ctx context.Context, w io.Writer, in lineReader, t
 					row += "  " + st.dim(ch.desc)
 				}
 			}
-			writeRow(row)
+			rows = append(rows, row)
 		}
-		writeRow(st.dim("╰" + strings.Repeat("─", min(40, max(10, maxW-1)))))
-		fmt.Fprint(w, b.String())
-		drawnWidths = widths
-	}
-
-	render()
+		rows = append(rows, st.dim("╰"+strings.Repeat("─", maxW-1)))
+		return rows
+	})
+	defer menu.clear()
 	for {
-		k, kerr := dec.Next(ctx)
+		k, kerr := menu.Next(ctx)
 		if kerr != nil || ctx.Err() != nil {
-			clear()
 			return -1, true
 		}
 		switch k.Kind {
 		case lineinput.KeyEscape, lineinput.KeyCtrlC, lineinput.KeyCtrlD:
-			clear()
 			return -1, true
 		case lineinput.KeyUp, lineinput.KeyCtrlP:
 			cursor = (cursor - 1 + len(choices)) % len(choices)
-			render()
+			menu.render()
 		case lineinput.KeyDown, lineinput.KeyCtrlN:
 			cursor = (cursor + 1) % len(choices)
-			render()
+			menu.render()
 		case lineinput.KeyEnter:
-			clear()
 			return cursor, true
 		case lineinput.KeyRune:
 			for i, ch := range choices {
 				if ch.key != 0 && (k.Rune == ch.key || k.Rune == ch.key-'a'+'A') {
-					clear()
 					return i, true
 				}
 			}

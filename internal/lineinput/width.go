@@ -1,12 +1,24 @@
 package lineinput
 
-import (
-	"unicode"
-)
+import "unicode"
+
+// TerminalWidth respects narrow splits. Only a missing or failed measurement
+// uses the conventional 80-column fallback.
+func TerminalWidth(measure func() int) int {
+	if measure != nil {
+		if w := measure(); w > 0 {
+			return w
+		}
+	}
+	return 80
+}
 
 // RuneWidth returns the approximate terminal cell width of r (0, 1, or 2)
 // without third-party dependencies.
 func RuneWidth(r rune) int {
+	if r > 0 && r < 0x80 {
+		return 1
+	}
 	if r == 0 || unicode.Is(unicode.Mn, r) || unicode.Is(unicode.Me, r) || unicode.Is(unicode.Cf, r) {
 		return 0
 	}

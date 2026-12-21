@@ -32,61 +32,21 @@ func (c Client) pickInteractive(ctx context.Context, in lineReader, title string
 	}
 	defer restore()
 
-	termWidth := func() int {
-		if c.Width != nil {
-			if w := c.Width(); w >= 24 {
-				return w
-			}
-		}
-		return 80
-	}
 	st := c.style()
-	dec := (&lineinput.Editor{Reader: reader}).KeyDecoder()
 
 	var query []rune
 	matched := filterPickerItems(items, "")
 	cursor := 0
 	offset := 0
-	var drawnWidths []int
 
-	clearDrawn := func() {
-		wNow := termWidth()
-		if len(drawnWidths) > 0 {
-			totalRows := 0
-			for _, lw := range drawnWidths {
-				totalRows += max(1, (lw+wNow-1)/wNow)
-			}
-			if up := totalRows - 1; up > 0 {
-				fmt.Fprintf(c.Out, "\r\033[%dA\033[J", up)
-			} else {
-				fmt.Fprint(c.Out, "\r\033[J")
-			}
-			drawnWidths = nil
-		} else {
-			fmt.Fprint(c.Out, "\r\033[J")
-		}
-	}
-
-	render := func() {
-		clearDrawn()
-		width := termWidth()
-		maxW := max(16, width-1)
-		var b strings.Builder
-		var widths []int
-		writeRow := func(row string) {
-			trimmed := truncateANSI(row, maxW)
-			if len(widths) > 0 {
-				b.WriteString("\r\n")
-			}
-			b.WriteString(trimmed)
-			widths = append(widths, max(1, lineinput.VisibleWidth(trimmed)))
-		}
+	menu := c.showMenu(reader, c.Out, func(maxW int) []string {
+		var rows []string
 		header := fmt.Sprintf("%s  %s  %s", st.boldCyan(title), st.dim(fmt.Sprintf("(%d/%d)", len(matched), len(items))), st.dim("↑/↓ select · Enter confirm · Esc cancel"))
-		writeRow(header)
-		writeRow(st.cyan("Filter › ") + string(query))
+		rows = append(rows, header)
+		rows = append(rows, st.cyan("Filter › ")+string(query))
 
 		if len(matched) == 0 {
-			writeRow(st.dim("  No matching items"))
+			rows = append(rows, st.dim("  No matching items"))
 		} else {
 			if cursor < offset {
 				offset = cursor
@@ -95,7 +55,7 @@ func (c Client) pickInteractive(ctx context.Context, in lineReader, title string
 				offset = cursor - pickerPageSize + 1
 			}
 			end := min(offset+pickerPageSize, len(matched))
-			maxText := max(16, maxW-4)
+			maxText := max(0, maxW-4)
 			for i := offset; i < end; i++ {
 				item := items[matched[i]]
 				text := truncateCells(item.label, maxText)
@@ -104,24 +64,21 @@ func (c Client) pickInteractive(ctx context.Context, in lineReader, title string
 					mark = "● "
 				}
 				if i == cursor {
-					writeRow(st.boldCyan("▸ " + mark + text))
+					rows = append(rows, st.boldCyan("▸ "+mark+text))
 				} else {
-					writeRow("  " + st.dim(mark) + text)
+					rows = append(rows, "  "+st.dim(mark)+text)
 				}
 			}
 			if len(matched) > pickerPageSize {
-				writeRow(st.dim(fmt.Sprintf("  %d–%d of %d", offset+1, end, len(matched))))
+				rows = append(rows, st.dim(fmt.Sprintf("  %d–%d of %d", offset+1, end, len(matched))))
 			}
 		}
-		fmt.Fprint(c.Out, b.String())
-		drawnWidths = widths
-	}
-
-	render()
+		return rows
+	})
+	defer menu.clear()
 	for {
-		k, kerr := dec.Next(ctx)
+		k, kerr := menu.Next(ctx)
 		if kerr != nil {
-			clearDrawn()
 			if errors.Is(kerr, io.EOF) {
 				return -1, true, nil
 			}
@@ -129,44 +86,42 @@ func (c Client) pickInteractive(ctx context.Context, in lineReader, title string
 		}
 		switch k.Kind {
 		case lineinput.KeyEscape, lineinput.KeyCtrlC, lineinput.KeyCtrlD:
-			clearDrawn()
 			return -1, true, nil
 		case lineinput.KeyEnter:
 			if len(matched) == 0 {
 				continue
 			}
 			chosen := matched[cursor]
-			clearDrawn()
 			return chosen, true, nil
 		case lineinput.KeyUp, lineinput.KeyCtrlP:
 			if len(matched) > 0 {
 				cursor = (cursor - 1 + len(matched)) % len(matched)
-				render()
+				menu.render()
 			}
 		case lineinput.KeyDown, lineinput.KeyCtrlN:
 			if len(matched) > 0 {
 				cursor = (cursor + 1) % len(matched)
-				render()
+				menu.render()
 			}
 		case lineinput.KeyBackspace:
 			if len(query) > 0 {
 				query = query[:len(query)-1]
 				matched = filterPickerItems(items, string(query))
 				cursor, offset = 0, 0
-				render()
+				menu.render()
 			}
 		case lineinput.KeyCtrlU:
 			if len(query) > 0 {
 				query = nil
 				matched = filterPickerItems(items, "")
 				cursor, offset = 0, 0
-				render()
+				menu.render()
 			}
 		case lineinput.KeyRune:
 			query = append(query, k.Rune)
 			matched = filterPickerItems(items, string(query))
 			cursor, offset = 0, 0
-			render()
+			menu.render()
 		}
 	}
 }

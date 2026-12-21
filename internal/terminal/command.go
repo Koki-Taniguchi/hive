@@ -148,6 +148,7 @@ type Client struct {
 	NoColor               bool
 	Raw                   func() (func(), error)
 	Width                 func() int
+	Resize                <-chan struct{}
 	HasInput              func() bool
 	Capabilities          func(string) agent.Capabilities
 	Activity              string

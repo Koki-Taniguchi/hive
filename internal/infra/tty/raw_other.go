@@ -19,3 +19,5 @@ func makeRaw(s termiosState) termiosState { return s }
 func winWidth(uintptr) (int, bool) { return 0, false }
 
 func hasInput(uintptr) bool { return false }
+
+func WatchResize() (<-chan struct{}, func()) { return nil, func() {} }

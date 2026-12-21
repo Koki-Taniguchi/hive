@@ -59,6 +59,7 @@ type spinner struct {
 	tick       int
 	paused     bool
 	drawn      bool
+	drawnWidth int
 	stopped    bool
 	quit       chan struct{}
 	done       chan struct{}
@@ -141,12 +142,7 @@ func (s *spinner) shimmer(text string) string {
 }
 
 func (s *spinner) maxLineWidth() int {
-	if s.widthFn != nil {
-		if w := s.widthFn(); w >= 20 {
-			return w - 1
-		}
-	}
-	return 79
+	return lineinput.TerminalWidth(s.widthFn) - 1
 }
 
 func (s *spinner) drawLocked() {
@@ -173,13 +169,21 @@ func (s *spinner) drawLocked() {
 	}
 	line := fmt.Sprintf("%s %s %s", glyph, s.shimmer(verb+"…"), s.st.dim("("+meta+" · ctrl+c to cancel)"))
 	line = truncateANSI(line, maxW)
-	fmt.Fprintf(s.w, "\r\033[2K%s", line)
+	fmt.Fprint(s.w, s.erase(maxW+1), line)
+	s.drawnWidth = lineinput.VisibleWidth(line)
 	s.drawn = true
+}
+
+func (s *spinner) erase(cols int) string {
+	if s.drawn && s.drawnWidth > cols {
+		return fmt.Sprintf("\r\033[%dA\033[J", (s.drawnWidth-1)/cols)
+	}
+	return "\r\033[2K"
 }
 
 func (s *spinner) clearLocked() {
 	if s.drawn {
-		fmt.Fprint(s.w, "\r\033[2K")
+		fmt.Fprint(s.w, s.erase(s.maxLineWidth()+1))
 		s.drawn = false
 	}
 }

@@ -21,14 +21,8 @@ func (c Client) style() style {
 	return style{on: c.ANSI && !c.NoColor}
 }
 
-// width is the layout width, never narrower than 40 cells.
 func (c Client) width() int {
-	if c.Width != nil {
-		if w := c.Width(); w >= 40 {
-			return w
-		}
-	}
-	return 80
+	return lineinput.TerminalWidth(c.Width)
 }
 
 func (s style) wrap(code, text string) string {
@@ -166,6 +160,9 @@ func (s style) banner(dir, choice string, width int) string {
 	if !s.on {
 		return fmt.Sprintf("hive  %s  (/help for commands)\n", d)
 	}
+	if width < 10 {
+		return s.boldCyan(truncateCells("hive", width)) + "\n"
+	}
 	target := func(text string) string {
 		prov, rest, ok := strings.Cut(text, " ")
 		if ok {
@@ -189,7 +186,7 @@ func (s style) banner(dir, choice string, width int) string {
 		inner = max(inner, lineinput.VisibleWidth(r.text))
 	}
 	// Keep a one-cell margin inside each border and a steady minimum frame.
-	inner = min(max(inner+2, 50), max(width, 24)-2)
+	inner = min(max(inner+2, 50), width-2)
 	var b strings.Builder
 	b.WriteString(s.dim("╭"+strings.Repeat("─", inner)+"╮") + "\n")
 	for _, r := range rows {

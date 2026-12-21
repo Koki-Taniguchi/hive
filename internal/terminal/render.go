@@ -37,7 +37,7 @@ func drainInterrupts(ch <-chan struct{}) {
 // Safe avoids terminal control sequences, including a split OSC or CSI.
 func Safe(s string) string {
 	return strings.Map(func(r rune) rune {
-		if r == '\n' || r == '\t' {
+		if r >= ' ' && r < 0x7f || r == '\n' || r == '\t' {
 			return r
 		}
 		if unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r) {
@@ -47,7 +47,27 @@ func Safe(s string) string {
 	}, s)
 }
 func field(s string) string {
-	return strings.NewReplacer("\t", "\\t", "\n", "\\n").Replace(Safe(s))
+	return strings.ReplaceAll(strings.ReplaceAll(Safe(s), "\t", "\\t"), "\n", "\\n")
+}
+
+// consumeLines sends complete lines straight to the renderer. For a partial
+// line, append only the new bytes rather than reparsing the whole prefix on
+// each token. UTF-8 and CRLF can both straddle chunks.
+func consumeLines(buf *strings.Builder, chunk string, emit func(string)) {
+	for {
+		line, rest, ok := strings.Cut(chunk, "\n")
+		if !ok {
+			buf.WriteString(chunk)
+			return
+		}
+		if buf.Len() != 0 {
+			buf.WriteString(line)
+			line = buf.String()
+			buf.Reset()
+		}
+		emit(strings.TrimSuffix(line, "\r"))
+		chunk = rest
+	}
 }
 
 func (c Client) call(ctx context.Context, q host.Request, machine bool, interactive *host.Events) (host.Response, error) {
@@ -65,8 +85,7 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 			return
 		}
 		needDivider = false
-		w := min(48, max(20, c.width()-4))
-		fmt.Fprintf(c.Out, "\n%s\n\n", c.style().dim(strings.Repeat("─", w)))
+		fmt.Fprintf(c.Out, "\n%s\n\n", c.style().dim(strings.Repeat("─", c.width())))
 	}
 	titleLabel := q.Thread
 	if titleLabel == "" {
@@ -79,7 +98,7 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 	}
 	if !machine {
 		st := c.style()
-		md = newMarkdownStream(c.Out, st, c.width())
+		md = newMarkdownStream(c.Out, st, c.Width)
 		waiting := q.Op == host.Send && !q.Detach || q.Op == host.Follow
 		if waiting {
 			setWindowTitle(c.Err, c.ANSI, "running", titleLabel)
@@ -185,8 +204,8 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 						if st.on && !c.HideThinking {
 							spin.pause()
 							agentLabel := shortTarget(field(e.Agent))
-							limit := max(20, c.width()-12-len(agentLabel))
-							fmt.Fprintf(c.Err, "  %s %s %s %s\n", st.dim("├─"), st.dim("💭"), st.provider(agentLabel), st.dim("· "+truncateCells(normalizeThoughtLine(e.Output), limit)))
+							row := fmt.Sprintf("  %s %s %s %s", st.dim("├─"), st.dim("💭"), st.provider(agentLabel), st.dim("· "+normalizeThoughtLine(e.Output)))
+							fmt.Fprintln(c.Err, truncateANSI(row, c.width()))
 							needDivider = true
 							spin.resume("")
 						}

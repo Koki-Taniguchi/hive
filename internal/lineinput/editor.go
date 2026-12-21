@@ -31,6 +31,7 @@ type Editor struct {
 	Out         io.Writer
 	Raw         func() (func(), error)
 	Width       func() int
+	Resize      <-chan struct{}
 	Complete    func(prefix string) Completion
 	Popup       func(prefix string) Popup
 	OnBackTab   func() (prompt string)
@@ -88,19 +89,25 @@ func (e *Editor) EditWithInitial(ctx context.Context, prompt, initial string) (s
 	}
 	defer restore()
 
-	dec := NewKeyDecoder(e.Reader.in)
+	dec := e.KeyDecoder()
+	width := TerminalWidth(e.Width)
 	st := editState{
 		prompt:      prompt,
-		promptWidth: VisibleWidth(prompt),
-		width:       e.termWidth(),
+		width:       width,
 		histIdx:     len(e.history),
 		ansi:        e.ANSI,
 		chrome:      e.Chrome,
 		placeholder: e.Placeholder,
-		footer:      e.footerText(e.termWidth()),
+		footer:      e.footerText(width),
 	}
 	if initial != "" {
 		st.setText(initial)
+	}
+	dec.Resize = e.Resize
+	dec.OnResize = func() {
+		if e.syncWidth(&st) {
+			st.render(e.Out)
+		}
 	}
 	st.render(e.Out)
 
@@ -390,7 +397,6 @@ func (e *Editor) EditWithInitial(ctx context.Context, prompt, initial string) (s
 			if e.OnBackTab != nil {
 				if nextPrompt := e.OnBackTab(); nextPrompt != "" {
 					st.prompt = nextPrompt
-					st.promptWidth = VisibleWidth(nextPrompt)
 				}
 				st.footer = e.footerText(st.width)
 				e.refreshPopup(&st)
@@ -407,26 +413,17 @@ func (e *Editor) footerText(width int) string {
 	return e.Footer(width)
 }
 
-func (e *Editor) termWidth() int {
-	if e.Width != nil {
-		if w := e.Width(); w >= 20 {
-			return w
-		}
-	}
-	return 80
-}
-
-// syncWidth detects terminal/pane resizes between keystrokes, recalculates how
-// many rows above the cursor the previous render now occupies after terminal
-// reflow, and updates width and footer before the next clear/render.
-func (e *Editor) syncWidth(st *editState) {
-	w := e.termWidth()
+// syncWidth handles both resize notifications and the keystroke fallback.
+// Measure reflow of the previous frame before replacing its dimensions.
+func (e *Editor) syncWidth(st *editState) bool {
+	w := TerminalWidth(e.Width)
 	if w == st.width {
-		return
+		return false
 	}
 	st.cursorRow = st.cursorRowAtWidth(w)
 	st.width = w
 	st.footer = e.footerText(w)
+	return true
 }
 
 func (e *Editor) applyCompletion(st *editState) {
@@ -598,47 +595,54 @@ func wrappedRows(visualWidth, termWidth int) int {
 	return max(1, (visualWidth+termWidth-1)/termWidth)
 }
 
-// cursorRowAtWidth estimates the visual row of the cursor in the previously
-// rendered frame after the terminal has been resized from s.width to newWidth.
-func (s *editState) cursorRowAtWidth(newWidth int) int {
-	row := 0
+// inputLayout uses the prompt and rule lengths from the frame being measured.
+// On resize the terminal has reflowed the old frame, before we draw new rules.
+func (s *editState) inputLayout(width int) (cursorRow, cursorCol, endRow int) {
+	row, col := 0, 0
 	if s.chrome {
-		row = wrappedRows(s.width, newWidth)
+		row = wrappedRows(s.width, width)
 	}
-	col := s.promptWidth
-	if col >= newWidth {
-		row += col / newWidth
-		col %= newWidth
+	addPrefix := func(cells int) {
+		rows := wrappedRows(cells, width)
+		row += rows - 1
+		col = cells - (rows-1)*width
 	}
-	contWidth := VisibleWidth(continuationPrompt)
-	pendingWrap := false
-	limit := min(s.cursor, len(s.buf))
-	for _, r := range s.buf[:limit] {
+	addPrefix(s.promptWidth)
+	contWidth := VisibleWidth(s.continuation())
+	for i, r := range s.buf {
+		rw := RuneWidth(r)
+		// An exact right-margin fill wraps only on the next visible
+		// character. A double-width rune may wrap one cell earlier.
+		if r != '\n' && rw > 0 && col > 0 && col+rw > width {
+			row++
+			col = 0
+		}
+		if i == s.cursor {
+			cursorRow, cursorCol = row, min(col, width-1)
+		}
 		if r == '\n' {
 			row++
-			col = contWidth
-			pendingWrap = false
-			continue
-		}
-		rw := RuneWidth(r)
-		if pendingWrap {
-			row++
-			col = 0
-			pendingWrap = false
-		}
-		if col+rw > newWidth {
-			row++
-			col = 0
-		}
-		col += rw
-		if col == newWidth {
-			pendingWrap = true
+			addPrefix(contWidth)
+		} else {
+			col += rw
 		}
 	}
-	if pendingWrap && limit < len(s.buf) && s.buf[limit] != '\n' {
-		row++
+	if s.cursor >= len(s.buf) {
+		cursorRow, cursorCol = row, min(col, width-1)
 	}
+	return cursorRow, cursorCol, row
+}
+
+func (s *editState) cursorRowAtWidth(width int) int {
+	row, _, _ := s.inputLayout(width)
 	return row
+}
+
+func (s *editState) continuation() string {
+	if s.width <= VisibleWidth(continuationPrompt) {
+		return truncateWidth("│ ", s.width-1)
+	}
+	return continuationPrompt
 }
 
 // render redraws the composer frame, multiline buffer, optional hints/footer,
@@ -652,21 +656,18 @@ func (s *editState) render(w io.Writer) {
 	}
 	b.WriteString("\033[J")
 
-	row, col := 0, s.promptWidth
 	if s.chrome {
 		s.writeRule(&b)
 		b.WriteString("\r\n")
-		row = 1
 	}
 
-	// Render prompt + buffer lines, tracking visual row/col of cursor and end.
-	b.WriteString(s.prompt)
-	contWidth := VisibleWidth(continuationPrompt)
-	curRow, curCol := row, s.promptWidth
-	cursorSet := false
-
+	prompt := s.prompt
+	if VisibleWidth(prompt) >= s.width {
+		prompt = truncateWidth("› ", s.width-1)
+	}
+	s.promptWidth = VisibleWidth(prompt)
+	b.WriteString(prompt)
 	if len(s.buf) == 0 && s.placeholder != "" {
-		cursorSet = true
 		ph := truncateWidth(s.placeholder, max(0, s.width-s.promptWidth))
 		if ph != "" {
 			if s.ansi {
@@ -679,44 +680,16 @@ func (s *editState) render(w io.Writer) {
 		}
 	}
 
-	pendingWrap := false
-	for i, r := range s.buf {
-		if i == s.cursor {
-			if pendingWrap && r != '\n' {
-				curRow, curCol, cursorSet = row+1, 0, true
-			} else {
-				curRow, curCol, cursorSet = row, min(col, max(0, s.width-1)), true
-			}
-		}
+	cont := s.continuation()
+	for _, r := range s.buf {
 		if r == '\n' {
 			b.WriteString("\r\n")
-			b.WriteString(continuationPrompt)
-			row++
-			col = contWidth
-			pendingWrap = false
-			continue
-		}
-		rw := RuneWidth(r)
-		if pendingWrap {
-			row++
-			col = 0
-			pendingWrap = false
-		}
-		if col+rw > s.width {
-			row++
-			col = 0
-		}
-		b.WriteRune(r)
-		col += rw
-		if col == s.width {
-			pendingWrap = true
+			b.WriteString(cont)
+		} else {
+			b.WriteRune(r)
 		}
 	}
-	if !cursorSet {
-		curRow, curCol = row, min(col, max(0, s.width-1))
-	}
-
-	endRow := row
+	curRow, curCol, endRow := s.inputLayout(s.width)
 	if s.chrome {
 		b.WriteString("\r\n")
 		s.writeRule(&b)
@@ -729,6 +702,7 @@ func (s *editState) render(w io.Writer) {
 		if len(s.hints) > limit {
 			line += fmt.Sprintf("  …(+%d)", len(s.hints)-limit)
 		}
+		line = truncateWidth(line, s.width)
 		b.WriteString("\r\n")
 		if s.ansi {
 			b.WriteString("\033[2m")
@@ -737,7 +711,7 @@ func (s *editState) render(w io.Writer) {
 		} else {
 			b.WriteString(line)
 		}
-		endRow += wrappedRows(VisibleWidth(line), s.width)
+		endRow++
 	}
 	if s.footer != "" {
 		for line := range strings.SplitSeq(s.footer, "\n") {

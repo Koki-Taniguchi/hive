@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/Koki-Taniguchi/hive/internal/activity"
+	"github.com/Koki-Taniguchi/hive/internal/lineinput"
 )
 
 func (c Client) activityMode() string {
@@ -100,6 +101,29 @@ func (c Client) progressAt(w io.Writer, e activity.Event, last *int) {
 	}
 }
 
+// toolHeading gives the tool name and result priority over optional arguments.
+// Keep the closing parenthesis visible even in narrow splits.
+func (c Client) toolHeading(e activity.Event, kind, prefix, result, by string) string {
+	st := c.style()
+	remaining := c.width() - lineinput.VisibleWidth(prefix) - lineinput.VisibleWidth(kind) - lineinput.VisibleWidth(result)
+	showInput := (c.Verbose || c.Interactive || e.Item.Kind == activity.Delegate) &&
+		e.Input != "" && !strings.EqualFold(strings.TrimSpace(e.Input), kind)
+	// Reserve space for at least one wide rune, an ellipsis and parentheses.
+	if cost := lineinput.VisibleWidth(by); cost <= remaining && (!showInput || remaining-cost >= 5) {
+		remaining -= cost
+	} else {
+		by = ""
+	}
+	head := st.bold(kind)
+	if showInput && remaining > 2 {
+		head += st.dim("(" + truncateCells(field(e.Input), remaining-2) + ")")
+	}
+	if e.Parent != 0 {
+		return prefix + by + head + result
+	}
+	return prefix + head + result + by
+}
+
 // toolTree draws a call as "● Kind(arg) · agent", its output on a "│" gutter
 // and its result as "⎿ state". Nested subagent tool events (e.Parent != 0) are
 // rendered as indented "├─" tree branches under their parent delegation.
@@ -108,10 +132,6 @@ func (c Client) toolTree(w io.Writer, e activity.Event, kind, state string, last
 	if e.Parent != 0 {
 		c.nestedToolTree(w, e, kind, state, last)
 		return
-	}
-	head := st.bold(kind)
-	if (c.Verbose || c.Interactive && st.on || v.Kind == activity.Delegate) && e.Input != "" {
-		head += st.dim("(" + truncateCells(field(e.Input), 72) + ")")
 	}
 	var by string
 	if e.Agent != "" {
@@ -143,7 +163,7 @@ func (c Client) toolTree(w io.Writer, e activity.Event, kind, state string, last
 	}
 	open := last != nil && (*last == v.Number || (v.Kind == activity.Delegate && *last/1000 == v.Number))
 	if !open && (v.State == activity.Running || len(rows) > 0) {
-		fmt.Fprintf(w, "%s %s%s\n", st.cyan("●"), head, by)
+		fmt.Fprintln(w, c.toolHeading(e, kind, st.cyan("●")+" ", "", by))
 		open = true
 	}
 	for _, row := range rows {
@@ -167,7 +187,7 @@ func (c Client) toolTree(w io.Writer, e activity.Event, kind, state string, last
 	if open {
 		fmt.Fprintf(w, "  %s %s\n", st.dim("⎿"), result)
 	} else {
-		fmt.Fprintf(w, "%s %s  %s%s\n", st.tone(state)("●"), head, result, by)
+		fmt.Fprintln(w, c.toolHeading(e, kind, st.tone(state)("●")+" ", "  "+result, by))
 	}
 	if last != nil {
 		*last = 0
@@ -176,17 +196,14 @@ func (c Client) toolTree(w io.Writer, e activity.Event, kind, state string, last
 
 func (c Client) nestedToolTree(w io.Writer, e activity.Event, kind, state string, last *int) {
 	st, v := c.style(), e.Item
-	head := st.bold(kind)
-	if (c.Verbose || c.Interactive && st.on) && e.Input != "" {
-		head += st.dim("(" + truncateCells(field(e.Input), 64) + ")")
-	}
 	sameParent := last != nil && (*last == e.Parent || *last/1000 == e.Parent)
 	prefix := "  " + st.dim("├─") + " "
+	var by string
 	if !sameParent && e.Agent != "" {
-		head = st.provider(field(shortTarget(e.Agent))) + st.dim(" · ") + head
+		by = st.provider(field(shortTarget(e.Agent))) + st.dim(" · ")
 	}
 	if v.State == activity.Running {
-		fmt.Fprintf(w, "%s%s %s\n", prefix, st.cyan("●"), head)
+		fmt.Fprintln(w, c.toolHeading(e, kind, prefix+st.cyan("●")+" ", "", by))
 		if last != nil {
 			*last = v.Number
 		}
@@ -207,7 +224,7 @@ func (c Client) nestedToolTree(w io.Writer, e activity.Event, kind, state string
 		}
 		fmt.Fprintf(w, "  %s  %s %s\n", st.dim("│"), st.dim("⎿"), result)
 	} else {
-		fmt.Fprintf(w, "%s%s %s  %s\n", prefix, st.tone(state)("●"), head, result)
+		fmt.Fprintln(w, c.toolHeading(e, kind, prefix+st.tone(state)("●")+" ", "  "+result, by))
 		if (c.Verbose || c.Interactive && st.on) && v.Kind == activity.Edit && e.Output != "" {
 			c.writeNestedDiff(w, st, e.Output)
 		}

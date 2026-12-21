@@ -54,6 +54,10 @@ type Key struct {
 // KeyDecoder reads UTF-8 runes and ANSI/VT escape sequences from a bufio.Reader.
 type KeyDecoder struct {
 	r *bufio.Reader
+	// A resize interrupts the wait, never the pending read. The callback
+	// runs on the caller's goroutine and must not consume input.
+	Resize   <-chan struct{}
+	OnResize func()
 }
 
 // NewKeyDecoder wraps an existing bufio.Reader so buffered bytes are never lost.
@@ -78,11 +82,19 @@ func (d *KeyDecoder) readRune(ctx context.Context) (rune, error) {
 		r, _, err := d.r.ReadRune()
 		ch <- res{r, err}
 	}()
-	select {
-	case <-ctx.Done():
-		return 0, ctx.Err()
-	case v := <-ch:
-		return v.r, v.err
+	for {
+		select {
+		case <-ctx.Done():
+			return 0, ctx.Err()
+		case _, ok := <-d.Resize:
+			if !ok {
+				d.Resize = nil
+			} else if d.OnResize != nil {
+				d.OnResize()
+			}
+		case v := <-ch:
+			return v.r, v.err
+		}
 	}
 }
 

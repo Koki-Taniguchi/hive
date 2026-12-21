@@ -2,12 +2,41 @@ package terminal
 
 import (
 	"bytes"
+	"io"
 	"regexp"
 	"strings"
 	"testing"
 
 	"github.com/Koki-Taniguchi/hive/internal/lineinput"
 )
+
+func BenchmarkMarkdownResponse(b *testing.B) {
+	c := Client{ANSI: true, Width: func() int { return 91 }}
+	for _, tc := range []struct{ name, doc string }{
+		{"Plain", strings.Repeat("動作を確認しました。The change passed all unit tests.\n", 60)},
+		{"Mixed", strings.Repeat("## 変更内容\n- **Tests** pass in `internal/terminal`.\n- [詳細はこちら](https://example.org/app?lang=ja) で確認できます。\n\n", 24)},
+		{"Table", strings.Repeat("| Name | Status |\n| --- | --- |\n| `codex` | **Ready** |\n| agy | passed |\n\n", 16)},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				c.renderMarkdown(tc.doc)
+			}
+		})
+	}
+}
+
+func BenchmarkMarkdownStreamFragments(b *testing.B) {
+	// An unfinished line should grow linearly across many small deltas.
+	b.ReportAllocs()
+	for b.Loop() {
+		m := newMarkdownStream(io.Discard, style{on: true}, nil)
+		for range 300 {
+			m.Write("ひとつの長い出力。")
+		}
+		m.Flush()
+	}
+}
 
 func TestMarkdownRendererFullElements(t *testing.T) {
 	c := Client{ANSI: true, Width: func() int { return 80 }}
@@ -88,7 +117,7 @@ func TestMarkdownRendererFullElements(t *testing.T) {
 func TestMarkdownStreamChunkedAndEdgeCases(t *testing.T) {
 	// Stream chunk-by-chunk across line boundaries, unclosed fence, and non-table pipes.
 	var out bytes.Buffer
-	ms := newMarkdownStream(&out, style{on: true}, 20) // falls back to 80
+	ms := newMarkdownStream(&out, style{on: true}, func() int { return 20 })
 	ms.Write("")
 	for _, chunk := range []string{
 		"| not | a table |\n",
@@ -109,7 +138,7 @@ func TestMarkdownStreamChunkedAndEdgeCases(t *testing.T) {
 
 	// Non-ANSI stream flushes missing trailing newline cleanly.
 	var plain bytes.Buffer
-	pms := newMarkdownStream(&plain, style{on: false}, 80)
+	pms := newMarkdownStream(&plain, style{on: false}, nil)
 	pms.Write("hello")
 	pms.Flush()
 	if plain.String() != "hello\n" {
@@ -311,7 +340,7 @@ func TestMarkdownLinksPlainModeHasNoEscapes(t *testing.T) {
 	}
 
 	var out bytes.Buffer
-	ms := newMarkdownStream(&out, style{}, 80)
+	ms := newMarkdownStream(&out, style{}, nil)
 	ms.Write(doc)
 	ms.Flush()
 	if out.String() != doc {

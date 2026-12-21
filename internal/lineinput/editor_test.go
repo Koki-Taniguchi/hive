@@ -9,7 +9,20 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 )
+
+func BenchmarkEditorRender(b *testing.B) {
+	s := editState{
+		prompt: "auto › ", width: 91, chrome: true, ansi: true,
+		footer: "✦ orch · ctx 10%\n▸▸ auto mode on",
+	}
+	s.setText(strings.Repeat("resize 日本語 ", 12))
+	b.ReportAllocs()
+	for b.Loop() {
+		s.render(io.Discard)
+	}
+}
 
 func TestRuneWidthAndVisibleWidth(t *testing.T) {
 	if RuneWidth('a') != 1 || RuneWidth('あ') != 2 || RuneWidth('😀') != 2 || RuneWidth('\u0301') != 0 || RuneWidth(0) != 0 {
@@ -439,5 +452,129 @@ func TestEditorResizeReflowAndExactMarginWrap(t *testing.T) {
 	}
 	if wrappedRows(0, 10) != 1 || wrappedRows(10, 0) != 1 {
 		t.Fatal("wrappedRows edge case failed")
+	}
+}
+
+func TestEditorResizeWhileWaitingForInput(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r, w := io.Pipe()
+		defer r.Close()
+		defer w.Close()
+		cols := 100
+		resize := make(chan struct{}, 1)
+		ed, out, restore := newTestEditor("")
+		ed.Reader = New(r, out)
+		ed.Chrome = true
+		ed.Width = func() int { return cols }
+		ed.Resize = resize
+		ed.Footer = func(width int) string { return strings.Repeat("f", width) }
+		ed.Popup = func(string) Popup {
+			return Popup{Title: "Commands", Items: []PopupItem{
+				{Label: "first", Insert: "first", Description: "a long description"},
+				{Label: "second", Insert: "選択", Submit: true, Description: "another description"},
+			}}
+		}
+		done := make(chan result, 1)
+		go func() {
+			text, err := ed.Edit(context.Background(), "running (steer) › ")
+			done <- result{text, err}
+		}()
+		synctest.Wait()
+		io.WriteString(w, "/\x1b[B")
+		synctest.Wait()
+		for _, width := range []int{12, 47, 128} {
+			out.Reset()
+			cols = width
+			resize <- struct{}{}
+			synctest.Wait()
+			frame := out.String()
+			if strings.Count(frame, strings.Repeat("─", width)) != 2 || !strings.Contains(frame, strings.Repeat("f", width)) ||
+				!strings.Contains(frame, "▸ second") || !strings.Contains(frame, "/") {
+				t.Fatalf("idle resize at %d lost the selection or frame: %q", width, frame)
+			}
+			if width == 12 && !strings.HasPrefix(frame, "\r\033[10A\033[J") {
+				t.Fatalf("expected reflow of the rule and previous prompt: %q", frame)
+			}
+			out.Reset()
+			resize <- struct{}{}
+			synctest.Wait()
+			if out.Len() != 0 {
+				t.Fatal("unchanged width repainted")
+			}
+		}
+		close(resize)
+		synctest.Wait()
+		io.WriteString(w, "\r")
+		got := <-done
+		if got.err != nil || got.text != "選択" || *restore != 1 {
+			t.Fatalf("after resize: %+v, restored %d times", got, *restore)
+		}
+	})
+}
+
+func TestResizePreservesMultilinePasteAndCursor(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r, w := io.Pipe()
+		defer r.Close()
+		defer w.Close()
+		ed, out, _ := newTestEditor("")
+		cols := 32
+		events := make(chan struct{}, 1)
+		ed.Reader, ed.Chrome, ed.Resize = New(r, out), true, events
+		ed.Width = func() int { return cols }
+		done := make(chan result, 1)
+		go func() {
+			text, err := ed.EditWithInitial(context.Background(), "› ", "abc\n日本語")
+			done <- result{text, err}
+		}()
+		synctest.Wait()
+		io.WriteString(w, "\x1b[D\x1b[200~貼")
+		synctest.Wait()
+		out.Reset()
+		cols = 8
+		events <- struct{}{}
+		synctest.Wait()
+		if !strings.Contains(out.String(), "日本語") || strings.Contains(out.String(), "貼") {
+			t.Fatalf("resize exposed a partial paste or dropped text: %q", out.String())
+		}
+		io.WriteString(w, "付\x1b[201~\r")
+		if got := <-done; got.err != nil || got.text != "abc\n日本貼付語" {
+			t.Fatalf("pasted at wrong cursor: %+v", got)
+		}
+	})
+}
+
+func TestInputLayoutNarrowAndWideRunes(t *testing.T) {
+	for _, tc := range []struct {
+		buf              string
+		cursor, row, col int
+	}{
+		{"12345漢", 5, 1, 0},
+		{"123456", 6, 0, 7},
+		{"123456\u0301x", 7, 1, 0},
+		{"123456\n字", 7, 1, 4},
+	} {
+		st := editState{promptWidth: 2, width: 8, buf: []rune(tc.buf), cursor: tc.cursor}
+		if r, c, _ := st.inputLayout(8); r != tc.row || c != tc.col {
+			t.Errorf("layout of %q: got (%d,%d), want (%d,%d)", tc.buf, r, c, tc.row, tc.col)
+		}
+	}
+	for width := 1; width <= 24; width++ {
+		st := editState{width: width, prompt: "long prompt › ", histSearch: true, chrome: true}
+		st.setText("a\nb")
+		st.render(io.Discard)
+		if st.promptWidth >= width {
+			t.Errorf("prompt overflows %d cells", width)
+		}
+		for _, items := range [][]PopupItem{nil, {{Label: "long title", Description: "description"}}} {
+			st.popup = Popup{Title: "Menu", Items: items}
+			var b strings.Builder
+			st.renderPopup(&b)
+			for line := range strings.SplitSeq(b.String(), "\r\n") {
+				if VisibleWidth(line) > width {
+					t.Errorf("popup overflows %d cells: %q", width, line)
+				}
+			}
+		}
 	}
 }
