@@ -1,0 +1,106 @@
+name: Mutation Tests
+
+on:
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Mutation test scope"
+        type: choice
+        default: strict
+        options:
+          - strict
+          - all
+      pkg:
+        description: "Optional single package (e.g. ./internal/skills)"
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mutation-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mutate:
+    name: Gomutator (${{ github.event_name == 'pull_request' && 'PR diff' || inputs.mode || 'strict' }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Cache gomutator binary
+        id: cache-tool
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .tools/gomutator
+          key: gomutator-bin-${{ runner.os }}-${{ hashFiles('go.mod', 'Makefile') }}
+
+      - name: Install and verify gomutator
+        run: |
+          if ! make verify-tool 2>/dev/null; then
+            make tools
+            make verify-tool
+          fi
+
+      - name: Cache gomutator results
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .gomutator
+          key: gomutator-cache-${{ runner.os }}-${{ github.sha }}
+          restore-keys: |
+            gomutator-cache-${{ runner.os }}-
+
+      - name: Run PR diff mutation tests
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+          changed="$(git diff --name-only "origin/${BASE_REF}...HEAD" -- 'internal/' | awk -F/ 'NF >= 3 && $2 != "infra" && $2 != "architecture" && $2 != "teststore" && $2 != "testprop" { print "./internal/" $2 }' | sort -u)"
+          if [ -z "$changed" ]; then
+            echo "No mutable core packages changed in this PR." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          echo "### PR Diff Mutation Tests" >> "$GITHUB_STEP_SUMMARY"
+          for pkg in $changed; do
+            echo "::group::Mutating $pkg (since origin/${BASE_REF})"
+            make mutate-unit PKG="$pkg" SINCE="origin/${BASE_REF}" MUTATE_JOBS=4 | tee /tmp/mutate.log
+            echo "::endgroup::"
+            echo "- \`$pkg\`: completed" >> "$GITHUB_STEP_SUMMARY"
+          done
+
+      - name: Run scheduled or manual mutation tests
+        if: github.event_name != 'pull_request'
+        env:
+          MODE: ${{ inputs.mode || 'strict' }}
+          TARGET_PKG: ${{ inputs.pkg }}
+        run: |
+          set -euo pipefail
+          if [ -n "$TARGET_PKG" ]; then
+            echo "### Mutation Test: \`$TARGET_PKG\`" >> "$GITHUB_STEP_SUMMARY"
+            make mutate-unit PKG="$TARGET_PKG" MUTATE_JOBS=4 | tee /tmp/mutate.log
+          elif [ "$MODE" = "all" ]; then
+            echo "### Full Mutation Suite (\`make mutate-all\`)" >> "$GITHUB_STEP_SUMMARY"
+            make mutate-all MUTATE_JOBS=4 | tee /tmp/mutate.log
+          else
+            echo "### Strict Mutation Suite (\`make mutate\`)" >> "$GITHUB_STEP_SUMMARY"
+            make mutate MUTATE_JOBS=4 | tee /tmp/mutate.log
+          fi
+          echo '```text' >> "$GITHUB_STEP_SUMMARY"
+          tail -n 40 /tmp/mutate.log >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
