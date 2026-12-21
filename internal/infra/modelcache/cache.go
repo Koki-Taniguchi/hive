@@ -38,6 +38,28 @@ func (c Cache) Load(k models.Scope) (models.Snapshot, error) {
 	return checked(v, err)
 }
 
+// WithCheck serializes discovery across servers and embedded clients without
+// taking the snapshot lock. A normal picker can always read the last list.
+func (c Cache) WithCheck(ctx context.Context, k models.Scope, run func(*models.Check) error) error {
+	return (private.Store{Dir: c.Dir}).Locked(ctx, name(k)+".check", func(doc private.Document) error {
+		var last models.Check
+		if err := doc.Read(&last); err != nil {
+			if !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, private.ErrInvalid) {
+				return err
+			}
+			last = models.Check{}
+		}
+		before := last
+		if err := run(&last); err != nil {
+			return err
+		}
+		if last == before {
+			return nil
+		}
+		return doc.Write(last)
+	})
+}
+
 // A slow refresh must not overwrite a newer one. Only hold the per-profile
 // file lock for the comparison and atomic replacement.
 func (c Cache) Store(ctx context.Context, k models.Scope, next models.Snapshot) (models.Snapshot, error) {

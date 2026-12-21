@@ -41,6 +41,7 @@ const (
 	AutoMemory   Op = "auto_memory"
 	Usage        Op = "usage"
 	Models       Op = "models"
+	CheckModels  Op = "check_models"
 	Enqueue      Op = "enqueue"
 	Queue        Op = "queue"
 	ChangeQueue  Op = "change_queue"
@@ -319,10 +320,19 @@ func (l *Local) Call(ctx context.Context, q Request, events Events) (r Response,
 		err = l.s.SetAutomatic(ctx, q.Project, q.Enable)
 	case EditNote:
 		err = l.s.ChangeNote(ctx, q.Project, q.Name, q.Value, q.Expected, q.Undo)
-	case Models:
-		v, e := l.s.Models(ctx, q.Project, q.Provider, q.Refresh)
+	case Models, CheckModels:
+		query := l.s.Models
+		if q.Op == CheckModels {
+			query = l.s.CheckModels
+		}
+		v, e := query(ctx, q.Project, q.Provider, q.Refresh)
 		if e != nil {
 			return Response{}, e
+		}
+		if q.Op == CheckModels {
+			// Timer ticks need only the refresh status and snapshot time.
+			// The picker requests the options when it needs them.
+			v.Options = nil
 		}
 		r.Models = &v
 	case Usage:

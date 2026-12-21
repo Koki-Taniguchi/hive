@@ -2,9 +2,51 @@ package lineinput
 
 import (
 	"context"
+	"io"
 	"strings"
 	"testing"
+	"testing/synctest"
 )
+
+func TestPopupRefreshPreservesSelectionAndInput(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r, w := io.Pipe()
+		defer r.Close()
+		defer w.Close()
+		ed, out, _ := newTestEditor("")
+		ed.Reader = New(r, out)
+		updates := make(chan struct{}, 1)
+		ed.PopupChanged = updates
+		choices := []PopupItem{{Label: "alpha", Insert: "alpha", Submit: true}, {Label: "beta", Insert: "beta", Submit: true}}
+		ed.Popup = func(string) Popup { return Popup{Title: "Candidates", Items: choices, Start: 1} }
+		done := make(chan result, 1)
+		go func() {
+			text, err := ed.Edit(t.Context(), "› ")
+			done <- result{text, err}
+		}()
+		synctest.Wait()
+		io.WriteString(w, "/\x1b[B")
+		synctest.Wait()
+		out.Reset()
+		updates <- struct{}{}
+		synctest.Wait()
+		if out.Len() != 0 {
+			t.Fatal("repainted identical candidates", out.String())
+		}
+		choices = append([]PopupItem{{Label: "extra", Insert: "extra"}}, choices...)
+		updates <- struct{}{}
+		synctest.Wait()
+		if !strings.Contains(out.String(), "▸ beta") {
+			t.Fatal(out.String())
+		}
+		close(updates)
+		synctest.Wait()
+		io.WriteString(w, "\r")
+		if got := <-done; got.text != "/beta" || got.err != nil {
+			t.Fatal(got)
+		}
+	})
+}
 
 func TestEditorInlinePopupNavigationAndAccept(t *testing.T) {
 	popup := func(prefix string) Popup {

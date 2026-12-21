@@ -265,10 +265,29 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 		}
 		return false
 	}
-	if initial.prompt != "" {
-		if c.API != nil {
-			c.catalog = catalogsForLine(ctx, c.API, d)
+	var watchProject string
+	defer func() {
+		if c.modelWatch != nil {
+			c.modelWatch.Close()
 		}
+	}()
+	beginLine := func() {
+		if c.API != nil {
+			if c.AutoModels && (c.modelWatch == nil || watchProject != d.modelProject()) {
+				if c.modelWatch != nil {
+					c.modelWatch.Close()
+				}
+				watchProject = d.modelProject()
+				c.modelWatch = host.WatchModels(ctx, c.API, watchProject)
+				if ed != nil {
+					ed.PopupChanged = c.modelWatch.Changed()
+				}
+			}
+			c.catalog = c.catalogsForLine(ctx, d)
+		}
+	}
+	if initial.prompt != "" {
+		beginLine()
 		pg.recordUserPrompt(initial.prompt)
 		turn, turnEvents, stopQueue := beginTurn()
 		var v host.Response
@@ -308,9 +327,7 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 		}
 	}
 	for ctx.Err() == nil {
-		if c.API != nil {
-			c.catalog = catalogsForLine(ctx, c.API, d)
-		}
+		beginLine()
 		if ed != nil && d.id != "" && (info.activeRun != "" || info.waiting > 0) {
 			if stRes, err := c.checkedStatus(ctx, d.id); err == nil {
 				info.observeStatus(stRes)

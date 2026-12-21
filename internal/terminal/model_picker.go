@@ -27,7 +27,7 @@ func modelTarget(current, arg string) (string, string) {
 	return p, m
 }
 
-var modelProviders = []string{"codex", "claude", "agy", "pi"}
+var modelProviders = models.Providers()
 
 const modelUsage = "/model [provider/model | model | --refresh [provider]]"
 
@@ -42,7 +42,10 @@ func (c Client) chooseModel(ctx context.Context, d *dialogue, arg string, in lin
 			return false, nil
 		}
 		if c.catalog == nil {
-			c.catalog = catalogsForLine(ctx, c.API, *d)
+			c.catalog = c.catalogsForLine(ctx, *d)
+		}
+		if arg == "" && c.modelWatch != nil {
+			c.modelWatch.Request("")
 		}
 		if flag == "--refresh" && c.Raw != nil {
 			fmt.Fprintf(c.Out, "Refreshing %s models…\n", name)
@@ -62,6 +65,8 @@ func (c Client) chooseModel(ctx context.Context, d *dialogue, arg string, in lin
 		if err != nil || p == "" {
 			return false, err
 		}
+	} else if c.modelWatch != nil && models.ValidID(m) {
+		c.modelWatch.Request(p)
 	}
 	if !models.ValidID(m) {
 		fmt.Fprintln(c.Err, modelUsage)
@@ -92,22 +97,15 @@ func (c Client) chooseModel(ctx context.Context, d *dialogue, arg string, in lin
 	return true, nil
 }
 
-func (c Client) pickModel(ctx context.Context, v models.Catalog, active string, in lineReader) (string, string, error) {
-	if active == "" && v.Refresh == "" {
-		active = models.Default
-	}
-	providers := modelProviders
-	providerNames := [...]string{"Codex", "Claude Code", "Antigravity", "Pi"}
-	type target struct{ provider, model string }
-	var targets []target
-	items := make([]pickerItem, 0, len(providers)+len(v.Options))
-	for i, p := range providers {
+func (c Client) modelItems(v models.Catalog, active string) []pickerItem {
+	names := [...]string{"Codex", "Claude Code", "Antigravity", "Pi"}
+	items := make([]pickerItem, 0, len(modelProviders)+len(v.Options))
+	for i, p := range modelProviders {
 		if v.Refresh != "" && p != v.Provider {
 			continue
 		}
-		label := fmt.Sprintf("Switch CLI  %s (%s)", providerNames[i], p)
-		items = append(items, pickerItem{label: label, search: strings.ToLower(p + " " + providerNames[i]), active: p == v.Provider && active == models.Default})
-		targets = append(targets, target{p, models.Default})
+		label := fmt.Sprintf("Switch CLI  %s (%s)", names[i], p)
+		items = append(items, pickerItem{key: p, label: label, search: strings.ToLower(p + " " + names[i]), active: p == v.Provider && active == models.Default})
 	}
 	appendModels := func(catalog models.Catalog) {
 		for _, o := range catalog.Options {
@@ -115,33 +113,48 @@ func (c Client) pickModel(ctx context.Context, v models.Catalog, active string, 
 				continue
 			}
 			id := catalog.Provider + "/" + o.ID
-			label := field(id) + "  " + modelDescription(o)
-			items = append(items, pickerItem{label: label, search: strings.ToLower(id + " " + o.Label), active: catalog.Provider == v.Provider && o.ID == active})
-			targets = append(targets, target{catalog.Provider, o.ID})
+			items = append(items, pickerItem{key: id, label: field(id) + "  " + modelDescription(o), search: strings.ToLower(id + " " + o.Label), active: catalog.Provider == v.Provider && o.ID == active})
 		}
 	}
-	if c.Raw != nil {
-		appendModels(v)
-		if v.Refresh == "" {
-			for _, p := range providers {
-				if p != v.Provider {
-					appendModels(c.modelCatalog(p))
-				}
+	appendModels(v)
+	if v.Refresh == "" {
+		for _, p := range modelProviders {
+			if p != v.Provider {
+				appendModels(c.modelCatalog(p))
 			}
-		} else {
+		}
+	}
+	return items
+}
+
+func (c Client) pickModel(ctx context.Context, v models.Catalog, active string, in lineReader) (string, string, error) {
+	if active == "" && v.Refresh == "" {
+		active = models.Default
+	}
+	providers := modelProviders
+	if c.Raw != nil {
+		var updates <-chan struct{}
+		if v.Refresh != "" {
 			modelHeader(c.Out, v)
+		} else if c.modelWatch != nil {
+			updates = c.modelWatch.Changed()
 		}
-	}
-	title := field(v.Provider)
-	if active != "" {
-		title += " / " + field(active)
-	}
-	if idx, handled, err := c.pickInteractive(ctx, in, "Select model ("+title+")", items); handled {
-		if err != nil || idx < 0 {
-			return "", "", err
+		items := c.modelItems(v, active)
+		reload := func() []pickerItem {
+			items = c.modelItems(c.modelCatalog(v.Provider), active)
+			return items
 		}
-		sel := targets[idx]
-		return sel.provider, sel.model, nil
+		title := field(v.Provider)
+		if active != "" {
+			title += " / " + field(active)
+		}
+		if idx, handled, err := c.pickUpdating(ctx, in, "Select model ("+title+")", items, updates, reload); handled {
+			if err != nil || idx < 0 {
+				return "", "", err
+			}
+			provider, model := modelTarget(v.Provider, items[idx].key)
+			return provider, model, nil
+		}
 	}
 	if active != "" {
 		fmt.Fprintf(c.Out, "Current  %s  %s\n", field(v.Provider), field(active))

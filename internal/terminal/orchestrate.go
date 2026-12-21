@@ -348,6 +348,9 @@ func (c Client) handleTeam(ctx context.Context, orch *orchestratorState, d *dial
 			fmt.Fprintln(c.Err, "/team [list | set <role> <provider[/model]> [effort] | use <role> | reset]")
 			return
 		}
+		if c.modelWatch != nil {
+			c.modelWatch.Request("")
+		}
 		state := "OFF"
 		if orch.enabled {
 			state = "ON"
@@ -379,6 +382,9 @@ func (c Client) handleTeam(ctx context.Context, orch *orchestratorState, d *dial
 		if err != nil {
 			fmt.Fprintln(c.Err, st.red(Safe(err.Error())))
 			return
+		}
+		if c.modelWatch != nil {
+			c.modelWatch.Request(spec.Provider)
 		}
 		if spec.Effort != "" && !c.supportsEffort(spec.Provider, spec.Model, spec.Effort) {
 			fmt.Fprintf(c.Err, "Effort %s unavailable for %s. Check /model --refresh %s.\n", spec.Effort, field(spec.Target()), spec.Provider)

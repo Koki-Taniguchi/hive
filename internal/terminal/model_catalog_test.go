@@ -49,7 +49,7 @@ func TestPopupPickerAndTeamShareProfileCatalogs(t *testing.T) {
 		return host.Response{Models: &v}, nil
 	})
 	c := Client{API: api, Out: &log, Err: &log, Raw: func() (func(), error) { return func() {}, nil }}
-	c.catalog = catalogsForLine(ctx, api, d)
+	c.catalog = c.catalogsForLine(ctx, d)
 	for _, test := range []struct {
 		query, want string
 		submit      bool
@@ -130,7 +130,7 @@ func TestRefreshAnotherProviderAndCancel(t *testing.T) {
 		v.Refresh = "updated"
 		return host.Response{Models: &v}, nil
 	})}
-	c.catalog = catalogsForLine(ctx, c.API, d)
+	c.catalog = c.catalogsForLine(ctx, d)
 	before := d
 	for _, tc := range []struct{ arg, keys string }{
 		{"--refresh missing", ""}, {"--refresh agy extra", ""}, {"--refresh agy", "\x1b"},

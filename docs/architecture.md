@@ -164,10 +164,11 @@ Codex のファイル変更は `item/started` と `item/fileChange/patchUpdated`
 ## モデルの候補
 
 - モデル一覧は JSON の1配列につき1,024件までを1件ずつ読み込みます。Codex は全ページの表示対象の合計、Antigravity は候補の行数にも同じ上限を適用します。超過や途中の失敗時は以前の一覧を残します。
-- `models.Build` は同梱の候補か最後に取得した完全な一覧に、指定された表示名と追加 ID を統合します。`ModelQueries` を通じて全クライアントが同じ処理を使います。対話画面では `/model`、入力補完、`/team set`、`/effort` が入力行ごとに必要な CLI の一覧を一度だけ読み取ります。
+- `models.Build` は同梱の候補か最後に取得した完全な一覧に、指定された表示名と追加 ID を統合します。`ModelQueries` を通じて全クライアントが同じ処理を使います。対話画面では `/model`、入力補完、`/team set`、`/effort` が同じ入力行の読み取り結果を共有し、バックグラウンド更新時に再読込します。
 - `agy models` の推論レベル別の行は保存したまま、読み取り時に同じモデルの候補を統合します。ACP は `session/new` の `configOptions` に従い、`session/set_config_option` で `model` を選んでから、その応答に含まれる `thought_level` を検証して設定します。旧 ACP は `session/set_model` を使います。
-- 明示した更新だけが `agent.Connection.ReadModels` を呼びます。[Codex](https://developers.openai.com/codex/app-server/) は `model/list` のページをたどり、Claude Code は初期化応答、[Pi](https://docs.pi.dev/latest/rpc-commands) は `get_available_models`、[Antigravity](https://codelabs.developers.google.com/antigravity-cli-hands-on) は `agy models` のテキスト出力を読みます。Antigravity は ID と表示名の2列を想定しています。形式を判定できない場合は以前の候補を残します。
-- 照会中は CLI の更新を防ぐ共有ロックだけを保持します。空の結果、重複、無効な ID や表示名があれば置き換えません。`infra/modelcache` は `$HIVE_HOME/models/` に CLI 名とプロファイルのハッシュごとにファイルを作り、照会開始時刻の新しい一覧を残します。プロジェクトの表示名はこのファイルに書きません。
+- 手動更新と自動更新は共通の `agent.Connection.ReadModels` で一覧だけを取得します。[Codex](https://developers.openai.com/codex/app-server/) は `model/list` のページをたどり、Claude Code は初期化応答、[Pi](https://docs.pi.dev/latest/rpc-commands) は `get_available_models`、[Antigravity](https://codelabs.developers.google.com/antigravity-cli-hands-on) は `agy models` のテキスト出力を読みます。Antigravity は ID と表示名の2列を想定しています。形式を判定できない場合は以前の候補を残します。
+- 対話画面と常駐サーバーの `host.ModelWatch` は起動時と毎分、CLI の実体パス、ファイル識別子、サイズ、更新時刻に基づくハッシュを前回と比較します。管理版 Pi では `install/current-version` の変更も検出します。CLI が変わった時、1 時間経過した時、一覧の欠損時、利用者が `/model` や `/team` を開いた時に再取得します。
+- CLI・プロファイルごとに照会を直列化します。照会用の `.check` ファイルには完了時刻、ハッシュ、結果の種別を保存します。重なった照会は先に完了した結果を再利用します。照会中は CLI の更新を防ぐ共有ロックを保持し、一覧の読み取りは止めません。空の結果、重複、無効な ID や表示名があれば置き換えません。`infra/modelcache` は `$HIVE_HOME/models/` に CLI 名とプロファイルのハッシュごとにファイルを作り、照会開始時刻の新しい一覧を残します。プロジェクトの表示名はこのファイルに書きません。
 
 ## 使用量と利用枠
 

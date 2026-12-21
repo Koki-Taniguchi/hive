@@ -51,6 +51,7 @@ type WorkspaceContext interface {
 
 type Service struct {
 	ModelCache    ModelCache
+	ModelRevision func(string) (string, error)
 	Installed     func(string) bool
 	Settings      func() (domain.Settings, error)
 	Prices        func() (meter.Prices, error)

@@ -14,8 +14,8 @@ import (
 
 var errModelList = errors.New("unexpected model list from provider")
 
-// Only an explicit refresh can run this exchange. Do not bind tools or
-// create a conversation to learn the names available to a picker.
+// Manual and background discovery use the same metadata-only exchange.
+// Do not bind tools or create a conversation for the model picker.
 func (a adapter) readModels(ctx context.Context) ([]models.Option, error) {
 	cfg, err := a.probeLaunch()
 	if err != nil {

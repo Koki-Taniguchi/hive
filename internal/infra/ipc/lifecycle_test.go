@@ -17,7 +17,7 @@ func TestLifecycleReservationsAndExpiry(t *testing.T) {
 	now := time.Now()
 	l := newLifecycle(Settings{Idle: time.Minute}, nil, func() { t.Error("canceled") })
 	l.last = now
-	if !l.enter() || l.remaining(now.Add(time.Minute)) != time.Minute {
+	if !l.enter(host.Send) || l.remaining(now.Add(time.Minute)) != time.Minute {
 		t.Fatal("premature timeout")
 	}
 	if v, err := l.inspect(true); err == nil || v.Calls != 1 {
@@ -36,7 +36,7 @@ func TestLifecycleReservationsAndExpiry(t *testing.T) {
 		t.Fatal("stopped while waking a queue")
 	}
 	l.activity = nil
-	if l.remaining(now.Add(time.Hour+time.Second)) != 59*time.Second || l.remaining(now.Add(time.Hour+time.Minute)) != 0 || l.enter() {
+	if l.remaining(now.Add(time.Hour+time.Second)) != 59*time.Second || l.remaining(now.Add(time.Hour+time.Minute)) != 0 || l.enter(host.Send) || l.enter(host.CheckModels) {
 		t.Fatal("idle shutdown lost")
 	}
 	if _, err := l.inspect(false); err == nil || l.remaining(now) == 0 {
@@ -130,7 +130,7 @@ func TestIdleTimerAndClosingGate(t *testing.T) {
 	sub, end := context.WithCancel(ctx)
 	defer end()
 	gate := newLifecycle(s.settings, nil, end)
-	gate.enter()
+	gate.enter(host.Send)
 	go gate.expire(sub)
 	time.Sleep(time.Millisecond * 25)
 	if sub.Err() != nil {
@@ -149,5 +149,53 @@ func TestIdleTimerAndClosingGate(t *testing.T) {
 	}}
 	if _, err := r.Call(ctx, start("blocked"), host.Events{}); err == nil || !strings.Contains(err.Error(), "stopping") {
 		t.Fatal(err)
+	}
+}
+
+type waitingCatalog struct{ started chan context.Context }
+
+func (w waitingCatalog) Call(ctx context.Context, _ host.Request, _ host.Events) (host.Response, error) {
+	w.started <- ctx
+	<-ctx.Done()
+	return host.Response{}, ctx.Err()
+}
+
+func TestModelChecksReleaseOnDisconnectAndAllowShutdown(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	api := waitingCatalog{started: make(chan context.Context, 1)}
+	s := &Server{token: secret(), api: api}
+	l := listener()
+	done := make(chan error, 1)
+	go func() { done <- s.serve(ctx, l) }()
+	r := Remote{dial: l.dial, token: s.token}
+	for _, shutdown := range []bool{false, true} {
+		client, closeClient := context.WithCancel(ctx)
+		ended := make(chan struct{})
+		go func() {
+			defer close(ended)
+			r.Call(client, host.Request{Op: host.CheckModels, Provider: "agy", Refresh: true}, host.Events{})
+		}()
+		var check context.Context
+		select {
+		case check = <-api.started:
+		case <-ctx.Done():
+			closeClient()
+			t.Fatal(ctx.Err())
+		}
+		if shutdown {
+			if v := call(t, ctx, r, host.Request{Op: host.Shutdown}).Server; v == nil || busy(*v) {
+				t.Fatal(v)
+			}
+		}
+		closeClient()
+		<-ended
+		<-check.Done()
+		if ctx.Err() != nil {
+			t.Fatal("background check still running")
+		}
+	}
+	if err := <-done; err != nil || ctx.Err() != nil {
+		t.Fatal(err, ctx.Err())
 	}
 }

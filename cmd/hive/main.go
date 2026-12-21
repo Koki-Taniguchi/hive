@@ -405,6 +405,13 @@ func (e endpoints) run(ctx context.Context, args []string, in *os.File, out, std
 			local.Close()
 			workers.Wait()
 		}()
+		// Auto-started, idle-expiring servers are driven by their interactive
+		// clients, which know the current project. An always-on service also
+		// keeps the default profile fresh without an attached terminal.
+		if cfg.Idle == 0 && os.Getenv("HIVE_MODEL_AUTO_REFRESH") != "0" {
+			watch := host.WatchModels(serveCtx, local, "")
+			defer watch.Close()
+		}
 		disp := automation.HostDispatcher{Host: local}
 		sched := &automation.Scheduler{
 			Store:    automation.NewScheduleStore(dir),
@@ -539,6 +546,7 @@ func (e endpoints) run(ctx context.Context, args []string, in *os.File, out, std
 	ui.Interrupts = e.interrupts
 	ui.OnREPL = e.onREPL
 	ui.DefaultOrch = true
+	ui.AutoModels = os.Getenv("HIVE_MODEL_AUTO_REFRESH") != "0"
 	ui.DefaultAutoMemory = true
 	ui.DefaultAutoCompact = true
 	ui.DefaultAutoPermission = true
@@ -576,7 +584,19 @@ func localService(db *journal.DB, dir, exe string) *usecase.Service {
 	registry := provider.New(stdio.Process{PrivateDir: dir}, os.Environ())
 	registry.Tools = mcpdir.Binder{Home: dir, Executable: exe, Resolve: resolveExecutable}
 	return &usecase.Service{
-		ModelCache:    modelcache.Cache{Dir: filepath.Join(dir, "models")},
+		ModelCache: modelcache.Cache{Dir: filepath.Join(dir, "models")},
+		ModelRevision: func(name string) (string, error) {
+			policy, _, active, err := managedinfra.Load(dir)
+			if err != nil {
+				return "", err
+			}
+			if active {
+				if err := policy.CheckProvider(name); err != nil {
+					return "", err
+				}
+			}
+			return modelcache.Revision(name)
+		},
 		Installed:     func(name string) bool { _, e := exec.LookPath(name); return e == nil },
 		Settings:      func() (domain.Settings, error) { return readSettings(dir) },
 		ContextLoader: skillsfs.Loader{Getenv: os.Getenv},

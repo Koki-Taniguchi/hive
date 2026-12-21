@@ -53,6 +53,7 @@ type Memory interface {
 
 type ModelQueries interface {
 	Models(ctx context.Context, project, provider string, refresh bool) (models.Catalog, error)
+	CheckModels(ctx context.Context, project, provider string, requested bool) (models.Catalog, error)
 }
 
 type UsageQueries interface {

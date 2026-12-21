@@ -91,12 +91,15 @@ func modelDescription(o models.Option) string {
 	return desc
 }
 
-func loadCatalog(ctx context.Context, api host.Executor, d dialogue, provider string, refresh bool) (models.Catalog, error) {
-	project := d.dir
+func (d dialogue) modelProject() string {
 	if d.scratch {
-		project = ""
+		return ""
 	}
-	q := host.Request{Op: host.Models, Provider: provider, Project: project, Refresh: refresh}
+	return d.dir
+}
+
+func loadCatalog(ctx context.Context, api host.Executor, d dialogue, provider string, refresh bool) (models.Catalog, error) {
+	q := host.Request{Op: host.Models, Provider: provider, Project: d.modelProject(), Refresh: refresh}
 	r, err := api.Call(ctx, q, host.Events{})
 	if err != nil {
 		return models.Catalog{}, err
@@ -111,18 +114,24 @@ type catalogReader func(provider string, refresh bool) (models.Catalog, error)
 
 // Share one local read per provider across the popup, completion, and picker.
 // The next command sees project changes and refreshes from other clients.
-func catalogsForLine(ctx context.Context, api host.Executor, d dialogue) catalogReader {
+func (c Client) catalogsForLine(ctx context.Context, d dialogue) catalogReader {
 	type entry struct {
-		v   models.Catalog
-		err error
+		v          models.Catalog
+		err        error
+		generation uint64
 	}
 	cache := make(map[string]entry)
+	api, watch := c.API, c.modelWatch
 	return func(p string, refresh bool) (models.Catalog, error) {
-		if item, ok := cache[p]; ok && !refresh {
+		var generation uint64
+		if watch != nil {
+			generation = watch.Generation(p)
+		}
+		if item, ok := cache[p]; ok && !refresh && item.generation == generation {
 			return item.v, item.err
 		}
 		v, err := loadCatalog(ctx, api, d, p, refresh)
-		cache[p] = entry{v, err}
+		cache[p] = entry{v, err, generation}
 		return v, err
 	}
 }

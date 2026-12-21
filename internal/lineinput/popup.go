@@ -38,6 +38,24 @@ func (e *Editor) refreshPopup(st *editState) {
 	st.clampPopup()
 }
 
+// Preserve the highlighted completion when a new catalog reorders entries.
+func (e *Editor) reloadPopup(st *editState) bool {
+	old, idx := st.popup, st.popupIdx
+	e.refreshPopup(st)
+	if old.Title == st.popup.Title && old.Start == st.popup.Start && slices.Equal(old.Items, st.popup.Items) {
+		return false
+	}
+	if idx >= 0 && idx < len(old.Items) {
+		for i, item := range st.popup.Items {
+			if item.Insert == old.Items[idx].Insert {
+				st.popupIdx = i
+				break
+			}
+		}
+	}
+	return true
+}
+
 func (e *Editor) buildHistoryPopup(query []rune) Popup {
 	q := strings.ToLower(strings.TrimSpace(string(query)))
 	tokens := strings.Fields(q)

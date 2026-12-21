@@ -65,6 +65,10 @@ type KeyDecoder struct {
 	// runs on the caller's goroutine and must not consume input.
 	Resize   <-chan struct{}
 	OnResize func()
+	// Background results are consumed on the input goroutine. Never redraw
+	// from a worker or start a second read on the terminal.
+	Updates  <-chan struct{}
+	OnUpdate func()
 }
 
 // NewKeyDecoder wraps an existing bufio.Reader so buffered bytes are never lost.
@@ -98,6 +102,12 @@ func (d *KeyDecoder) readRune(ctx context.Context) (rune, error) {
 				d.Resize = nil
 			} else if d.OnResize != nil {
 				d.OnResize()
+			}
+		case _, ok := <-d.Updates:
+			if !ok {
+				d.Updates = nil
+			} else if d.OnUpdate != nil {
+				d.OnUpdate()
 			}
 		case v := <-ch:
 			return v.r, v.err

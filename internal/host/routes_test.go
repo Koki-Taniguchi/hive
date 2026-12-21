@@ -243,20 +243,31 @@ type modelQuery struct {
 
 func (p *modelQuery) Models(_ context.Context, project, provider string, refresh bool) (models.Catalog, error) {
 	p.got = Request{Op: Models, Project: project, Provider: provider, Refresh: refresh}
-	return models.Catalog{Provider: provider, Source: "bundled"}, p.fail
+	return models.Build(provider, models.Snapshot{}, nil), p.fail
+}
+
+func (p *modelQuery) CheckModels(ctx context.Context, project, provider string, requested bool) (models.Catalog, error) {
+	v, err := p.Models(ctx, project, provider, requested)
+	p.got.Op = CheckModels
+	return v, err
 }
 
 func TestModelQueriesUseOnlyTheProfilePort(t *testing.T) {
-	for _, refresh := range []bool{false, true} {
-		for _, failure := range []error{nil, domain.ErrSettings} {
-			p := &modelQuery{fail: failure}
-			want := Request{Op: Models, Project: "/project", Provider: "pi", Refresh: refresh}
-			v, err := New(Services{ModelQueries: p}).Call(t.Context(), want, Events{})
-			if !reflect.DeepEqual(p.got, want) || !errors.Is(err, failure) || (failure == nil) != (v.Models != nil) {
-				t.Fatal(p, v, err)
-			}
-			if v.Models != nil && (v.Models.Provider != "pi" || v.Models.Source != "bundled") {
-				t.Fatal(v.Models)
+	for _, op := range []Op{Models, CheckModels} {
+		for _, refresh := range []bool{false, true} {
+			for _, failure := range []error{nil, domain.ErrSettings} {
+				p := &modelQuery{fail: failure}
+				want := Request{Op: op, Project: "/project", Provider: "pi", Refresh: refresh}
+				v, err := New(Services{ModelQueries: p}).Call(t.Context(), want, Events{})
+				if !reflect.DeepEqual(p.got, want) || !errors.Is(err, failure) || (failure == nil) != (v.Models != nil) {
+					t.Fatal(p, v, err)
+				}
+				if v.Models != nil && (v.Models.Provider != "pi" || v.Models.Source != "bundled") {
+					t.Fatal(v.Models)
+				}
+				if v.Models != nil && (op == Models) != (len(v.Models.Options) > 0) {
+					t.Fatal("unexpected model payload", op, v.Models)
+				}
 			}
 		}
 	}

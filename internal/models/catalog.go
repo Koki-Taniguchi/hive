@@ -17,6 +17,11 @@ const (
 	MaxCatalogOptions = 1 + MaxOptions + 2*MaxLabels // default, CLI, profile, project
 )
 
+// Providers lists the built-in CLIs with model discovery in picker order.
+func Providers() []string {
+	return []string{"codex", "claude", "agy", "pi"}
+}
+
 type Option struct {
 	ID    string `json:"id"`
 	Label string `json:"label"`
@@ -30,6 +35,14 @@ type Option struct {
 type Scope struct {
 	Provider string
 	Profile  string
+}
+
+// Check records the last completed metadata probe, including failures. It
+// lives separately from the last usable snapshot and carries no CLI output.
+type Check struct {
+	Finished time.Time `json:"finished"`
+	Revision string    `json:"revision"`
+	Result   string    `json:"result"`
 }
 
 // Snapshot contains only public picker values from one CLI profile. A

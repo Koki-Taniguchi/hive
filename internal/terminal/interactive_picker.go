@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 
 	"github.com/Koki-Taniguchi/hive/internal/lineinput"
@@ -13,6 +14,7 @@ import (
 const pickerPageSize = 10
 
 type pickerItem struct {
+	key    string
 	label  string
 	search string
 	active bool
@@ -22,6 +24,10 @@ type pickerItem struct {
 // raw terminal mode is available. It returns handled=false when raw mode is
 // unavailable so callers can fall back to line-based numeric selection.
 func (c Client) pickInteractive(ctx context.Context, in lineReader, title string, items []pickerItem) (index int, handled bool, err error) {
+	return c.pickUpdating(ctx, in, title, items, nil, nil)
+}
+
+func (c Client) pickUpdating(ctx context.Context, in lineReader, title string, items []pickerItem, updates <-chan struct{}, reload func() []pickerItem) (index int, handled bool, err error) {
 	reader, ok := in.(*lineinput.Reader)
 	if !ok || c.Raw == nil || len(items) == 0 {
 		return -1, false, nil
@@ -76,6 +82,27 @@ func (c Client) pickInteractive(ctx context.Context, in lineReader, title string
 		return rows
 	})
 	defer menu.clear()
+	menu.Updates = updates
+	menu.OnUpdate = func() {
+		next := reload()
+		if slices.Equal(items, next) {
+			return
+		}
+		var key string
+		if len(matched) > 0 {
+			key = items[matched[cursor]].key
+		}
+		items = next
+		matched = filterPickerItems(items, string(query))
+		cursor, offset = 0, 0
+		for i, idx := range matched {
+			if items[idx].key == key {
+				cursor = i
+				break
+			}
+		}
+		menu.render()
+	}
 	for {
 		k, kerr := menu.Next(ctx)
 		if kerr != nil {

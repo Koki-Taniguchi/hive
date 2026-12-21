@@ -134,6 +134,8 @@ type Projects interface {
 
 type Client struct {
 	catalog               catalogReader
+	modelWatch            *host.ModelWatch
+	AutoModels            bool
 	Projects              Projects
 	Files                 mention.Reader
 	ListFiles             func(dir string) []string

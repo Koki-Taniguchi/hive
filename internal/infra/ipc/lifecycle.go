@@ -30,11 +30,17 @@ func newLifecycle(cfg Settings, api host.Executor, cancel context.CancelFunc) *l
 	return l
 }
 
-func (l *lifecycle) enter() bool {
+func (l *lifecycle) enter(op host.Op) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.closing {
 		return false
+	}
+	// An attached terminal keeps the idle timer alive. Its background
+	// checks can be cancelled at shutdown and never reserve a user call.
+	if op == host.CheckModels {
+		l.last = time.Now()
+		return true
 	}
 	l.calls++
 	return true

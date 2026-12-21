@@ -85,7 +85,9 @@ hive --auto                         # Start in Auto permission mode
 hive --dangerous                    # Skip all approval prompts for this session
 ```
 
-Open `/model` and search for `carbon` or `fable` across providers. Choose a reasoning level separately with `/effort`. The picker, command completion, and `/team set` use the same catalog. Run `/model --refresh agy` or `/model --refresh claude` to update one provider.
+Open `/model` and search for `carbon` or `fable` across providers. Choose a reasoning level separately with `/effort`. The picker, command completion, and `/team set` use the same catalog.
+
+Hive refreshes the catalog hourly and when it detects a CLI update. Opening `/model` or `/team` also fetches fresh data in the background while cached choices remain available. Use `/model --refresh agy` to wait for a specific CLI. Set `HIVE_MODEL_AUTO_REFRESH=0` to disable automatic lookups.
 
 When you exit a session (`Ctrl+C` while idle or `/exit`), hive prints the resume command:
 

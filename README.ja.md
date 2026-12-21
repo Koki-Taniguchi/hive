@@ -85,7 +85,9 @@ hive --auto                         # Auto 権限モードで起動
 hive --dangerous                    # すべての承認プロンプトをスキップして起動
 ```
 
-`/model` を開いて `carbon` や `fable` を検索し、`/effort` で推論レベルを選べます。入力補完と `/team set` にも同じ候補が表示されます。一覧の更新には `/model --refresh agy` または `/model --refresh claude` を使います。
+`/model` を開いて `carbon` や `fable` を検索し、`/effort` で推論レベルを選べます。入力補完と `/team set` にも同じ候補が表示されます。
+
+モデル一覧は CLI の更新を検知した時と前回の取得から 1 時間後に自動更新します。`/model` や `/team` を開いた時も、直前の一覧を表示しながら裏で取り直します。特定の CLI の更新結果を待つには `/model --refresh agy` などを使います。`HIVE_MODEL_AUTO_REFRESH=0` で自動更新を停止できます。
 
 セッション終了時（待機中の `Ctrl+C` または `/exit`）には、再開コマンドが表示されます。
 

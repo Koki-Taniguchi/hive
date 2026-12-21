@@ -104,6 +104,44 @@ func TestSharedBootstrapReconnectAndNoRetry(t *testing.T) {
 	(<-release)()
 }
 
+func TestBackgroundModelCheckOnlyUsesAnExistingMatchingProfile(t *testing.T) {
+	ctx := t.Context()
+	var peer host.Executor
+	c := persistentClient{bootstrap{
+		connect: func(string) (host.Executor, error) { return peer, nil },
+		start: func(string) (<-chan error, error) {
+			t.Fatal("a timer started a new server")
+			return nil, nil
+		},
+	}}
+	check := func() error {
+		_, err := c.Call(ctx, host.Request{Op: host.CheckModels, Provider: "agy"}, host.Events{})
+		return err
+	}
+	if err := check(); err != nil {
+		t.Fatal(err)
+	}
+	profile, checks := "another profile", 0
+	peer = adminHost(func(_ context.Context, q host.Request) (host.Response, error) {
+		switch q.Op {
+		case host.ServerStatus:
+			return host.Response{Server: &host.ServerInfo{PID: 1, Profile: profile}}, nil
+		case host.CheckModels:
+			checks++
+		default:
+			t.Fatal(q)
+		}
+		return host.Response{}, nil
+	})
+	if err := check(); err == nil || checks != 0 {
+		t.Fatal(err, checks)
+	}
+	profile = serverProfile()
+	if err := check(); err != nil || checks != 1 {
+		t.Fatal(err, checks)
+	}
+}
+
 type startupFault struct{ tx.Locker }
 
 func (f startupFault) TryThreadLock(ctx context.Context, key string) (func(), bool, error) {

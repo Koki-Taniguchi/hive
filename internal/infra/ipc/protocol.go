@@ -100,11 +100,13 @@ func (s *Server) handle(ctx context.Context, c net.Conn) {
 			}
 			return
 		}
-		if !s.control.enter() {
+		if !s.control.enter(cmd.Request.Op) {
 			send(frame{Error: "hive server is stopping"})
 			return
 		}
-		defer s.control.leave()
+		if cmd.Request.Op != host.CheckModels {
+			defer s.control.leave()
+		}
 	}
 	detach := cmd.Request.Detach
 	cmd.Request.Detach = false
@@ -171,13 +173,13 @@ func (s *Server) handle(ctx context.Context, c net.Conn) {
 			}
 		}
 	}
-	// A read-only follower has no responses to send. Closing its connection
-	// releases only its subscription, never the provider's context.
-	if cmd.Request.Op == host.Follow {
-		follow, cancel := context.WithCancel(ctx)
+	// Followers and background catalog checks have no responses to send.
+	// Disconnecting releases their work without interrupting admitted turns.
+	if cmd.Request.Op == host.Follow || cmd.Request.Op == host.CheckModels {
+		client, cancel := context.WithCancel(ctx)
 		defer cancel()
 		go func() { scanner.Scan(); cancel() }()
-		ctx = follow
+		ctx = client
 		events.Confirm = nil
 		events.Input = nil
 	}

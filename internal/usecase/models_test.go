@@ -16,10 +16,15 @@ import (
 )
 
 type modelCache struct {
+	check             models.Check
 	key               models.Scope
 	loads, stores     int
 	loadErr, storeErr error
 	data, submitted   models.Snapshot
+}
+
+func (m *modelCache) WithCheck(_ context.Context, _ models.Scope, run func(*models.Check) error) error {
+	return run(&m.check)
 }
 
 func (m *modelCache) Load(scope models.Scope) (models.Snapshot, error) {
