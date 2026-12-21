@@ -1,5 +1,7 @@
 # hive
 
+[![CI](https://github.com/Koki-Taniguchi/hive/actions/workflows/ci.yml/badge.svg)](https://github.com/Koki-Taniguchi/hive/actions/workflows/ci.yml)
+
 **Multi-CLI coding agent orchestrator in a single zero-dependency Go binary.**
 
 Run **Claude Code**, **Codex**, **Antigravity**, **Pi**, and generic **ACP** agents from one terminal — with role-based automatic model routing, unified conversation history & context compaction, shared project memory with 2-layer fact-checking, git worktree isolation, MCP bridging, and durable automation.
