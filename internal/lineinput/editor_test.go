@@ -367,3 +367,77 @@ func TestEditorChromePlaceholderAndFooterInPackage(t *testing.T) {
 		t.Fatalf("echo got (%q, %v, out=%q)", got4, err, out4.String())
 	}
 }
+
+func TestEditorResizeReflowAndExactMarginWrap(t *testing.T) {
+	// Simulate narrowing the terminal pane mid-edit (120 -> 100 cols) before typing.
+	// The first keystroke must move up 2 rows (past the reflowed 120-col top rule)
+	// and redraw rules and footer at the new 100-col width.
+	calls := 0
+	var footerWidths []int
+	ed, out, _ := newTestEditor("あいう\r")
+	ed.Chrome = true
+	ed.Width = func() int {
+		calls++
+		if calls <= 2 {
+			return 120
+		}
+		return 100
+	}
+	ed.Footer = func(w int) string {
+		footerWidths = append(footerWidths, w)
+		return "footer"
+	}
+	got, err := ed.Edit(context.Background(), "auto › ")
+	if err != nil || got != "あいう" {
+		t.Fatalf("got (%q, %v)", got, err)
+	}
+	raw := out.String()
+	// Initial render had 120-col rule; after resize, clear moved up 2 rows and redrew 100-col rules.
+	if !strings.Contains(raw, "\r\033[2A\033[J") {
+		t.Fatalf("expected reflow clear \\r\\033[2A\\033[J after narrowing, got %q", raw)
+	}
+	if !strings.Contains(raw, strings.Repeat("─", 100)) {
+		t.Fatalf("expected updated 100-col rule after resize, got %q", raw)
+	}
+	if !slices.Contains(footerWidths, 100) {
+		t.Fatalf("expected footer refreshed at width 100, got %v", footerWidths)
+	}
+
+	// Exact right-margin fill (col == width) must stay in pending-wrap on the same
+	// row until a subsequent non-newline rune forces the wrap.
+	var buf bytes.Buffer
+	st := editState{
+		prompt:      "> ",
+		promptWidth: 2,
+		width:       10,
+		chrome:      true,
+		buf:         []rune("12345678"), // 2 + 8 == 10 (exact right margin)
+		cursor:      8,
+	}
+	st.render(&buf)
+	if st.cursorRow != 1 {
+		t.Fatalf("exact-margin cursorRow = %d, want 1", st.cursorRow)
+	}
+	// Cursor right before a wrapped character sits on the next row.
+	st.buf = []rune("12345678X")
+	st.cursor = 8
+	buf.Reset()
+	st.render(&buf)
+	if st.cursorRow != 2 {
+		t.Fatalf("pre-wrapped cursorRow = %d, want 2", st.cursorRow)
+	}
+	// Reflow helper covers newline, wide-char wrap, pending-wrap, and narrow prompt.
+	st2 := editState{
+		promptWidth: 12,
+		width:       30,
+		chrome:      true,
+		buf:         []rune("abcdef\nあいうえおかきくけこX"),
+		cursor:      len([]rune("abcdef\nあいうえおかきくけこ")),
+	}
+	if r := st2.cursorRowAtWidth(10); r < 4 {
+		t.Fatalf("cursorRowAtWidth(10) = %d, expected >= 4", r)
+	}
+	if wrappedRows(0, 10) != 1 || wrappedRows(10, 0) != 1 {
+		t.Fatal("wrappedRows edge case failed")
+	}
+}
