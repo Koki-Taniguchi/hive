@@ -158,6 +158,28 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 			toolInputs := map[int]string{}
 			toolErrors := map[int]string{}
 			h.Activity = func(e activity.Event) {
+				if e.Tool == "update_steps" && e.Delta {
+					if steps, ok := activity.DecodeSteps(e.Output); ok {
+						if c.OnSteps != nil {
+							c.OnSteps(steps)
+						}
+						if thoughts.flush(spin.pause) {
+							needDivider = true
+						}
+						spin.pause()
+						renderStepChecklist(c.Err, st, steps, c.width())
+						if st.on {
+							needDivider = true
+						}
+						_, _, active := activity.StepSummary(steps)
+						if active != "" {
+							spin.setPhase(truncateCells(active, 32), "")
+						} else {
+							spin.resume("")
+						}
+					}
+					return
+				}
 				if e.Parent != 0 && e.Tool == "thinking" && e.Delta {
 					if e.Output != "" {
 						if st.on && !c.HideThinking {

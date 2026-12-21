@@ -34,7 +34,7 @@ func TestDependencyDirection(t *testing.T) {
 	// through an interface to acquire a file lock or launch a command themselves.
 	deps := map[string][]string{
 		"mention": nil, "lineinput": nil, "activity": nil, "policy": nil, "history": {"activity", "mention"}, "upgrade": nil, "domain/tx": nil, "queue": nil, "catalog": nil, "memory": nil, "mcpconfig": nil, "meter": nil, "models": nil, "transcript": nil,
-		"schedule": nil, "webhook": nil, "prwatch": nil, "service": nil,
+		"schedule": nil, "webhook": nil, "prwatch": nil, "service": nil, "guardian": nil,
 		"remote": {"policy"}, "extmcp": {"remote"}, "managed": {"policy"},
 		"workflow": nil, "acpclient": {"policy"}, "memimport": {"memory"}, "skills": nil,
 		"agent": {"policy", "meter", "activity", "models"}, "domain": {"agent", "policy", "catalog", "history", "models", "mention"},
@@ -43,7 +43,7 @@ func TestDependencyDirection(t *testing.T) {
 		"provider":          {"agent", "policy", "meter", "activity", "models"},
 		"mcp":               {"agent", "policy", "domain"},
 		"host":              {"activity", "agent", "domain", "usecase", "catalog", "meter", "models"},
-		"terminal":          {"lineinput", "activity", "agent", "domain", "host", "policy", "usecase", "catalog", "meter", "models", "mention"},
+		"terminal":          {"lineinput", "activity", "agent", "domain", "guardian", "host", "policy", "usecase", "catalog", "meter", "models", "mention"},
 		"infra/upstream":    {"infra/private", "mcpconfig", "agent", "infra/mcphttp", "infra/mcpauth"},
 		"infra/mcpauth":     {"infra/private", "mcpconfig"},
 		"infra/mcphttp":     {"mcpconfig"},

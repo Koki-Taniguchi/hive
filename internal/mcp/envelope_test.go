@@ -119,7 +119,7 @@ func TestOnlyInitializedNotificationAfterHandshakeUnlocksTools(t *testing.T) {
 	checkEnvelope(t, lines[2], `"list"`, -32002)
 	raw := checkEnvelope(t, lines[3], `"list"`, 0)
 	var result struct{ Tools []tool }
-	if json.Unmarshal(raw, &result) != nil || len(result.Tools) != 1 || result.Tools[0].Name != "thread_read" {
+	if json.Unmarshal(raw, &result) != nil || len(result.Tools) != 2 || result.Tools[0].Name != "thread_read" || result.Tools[1].Name != "update_steps" {
 		t.Fatal(string(raw))
 	}
 }

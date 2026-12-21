@@ -8,6 +8,7 @@ import (
 	"errors"
 	"unicode/utf8"
 
+	"github.com/Koki-Taniguchi/hive/internal/activity"
 	"github.com/Koki-Taniguchi/hive/internal/agent"
 	"github.com/Koki-Taniguchi/hive/internal/catalog"
 	"github.com/Koki-Taniguchi/hive/internal/domain"
@@ -140,6 +141,19 @@ func (s *Service) CallTool(ctx context.Context, g agent.Grant, tool string, a ag
 		}
 		a.Op = "wait"
 		return s.Relay(ctx, a)
+	case "update_steps":
+		steps, ok := activity.ValidateSteps(a.Steps)
+		if !ok {
+			return nil, ErrToolDenied
+		}
+		// Only relay when delegation is active on this turn; mcpdir only
+		// starts its file-backed relay goroutine when d.request.Delegate is
+		// bound (turn.At.Tools.Targets != "").
+		if s.Relay != nil && access.Targets != "" {
+			_, _ = s.Relay(ctx, agent.ToolInput{Op: "steps", Steps: steps})
+		}
+		done, total, active := activity.StepSummary(steps)
+		return map[string]any{"ok": true, "done": done, "total": total, "active": active}, nil
 	}
 	if tool == "memory_write" {
 		if memory.Sensitive(a.Name) || memory.Sensitive(a.Text) {

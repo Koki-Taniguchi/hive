@@ -13,6 +13,7 @@ import (
 	"io"
 	"strings"
 
+	"github.com/Koki-Taniguchi/hive/internal/activity"
 	"github.com/Koki-Taniguchi/hive/internal/agent"
 	"github.com/Koki-Taniguchi/hive/internal/domain"
 	"github.com/Koki-Taniguchi/hive/internal/host"
@@ -29,6 +30,7 @@ hive exec [resume] [options] [prompt]      Non-interactive execution
   -C, --cd <path>  -m, --model <name>  --provider codex|claude|agy|pi
   --permission-mode <mode>            plan, default, workspace-write, acceptEdits, auto, bypassPermissions
   --auto                              Start in Auto mode (automatic review)
+  --persistent                        Start with Persistent Guardian shadow reviewer
   --dangerous, --dangerously-skip-permissions  Skip all prompts for this session
   --effort low|medium|high|xhigh|max  Set reasoning effort level
   --orch / --no-orch                  Enable/disable role-based auto routing & delegation
@@ -151,6 +153,7 @@ type Client struct {
 	Activity              string
 	Verbose               bool
 	HideThinking          bool
+	OnSteps               func([]activity.Step)
 	Settings              func() (domain.Settings, error)
 	Connect               func(context.Context, bool) (host.Executor, error)
 	API                   host.Executor

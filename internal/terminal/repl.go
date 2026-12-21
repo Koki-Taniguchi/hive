@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/Koki-Taniguchi/hive/internal/activity"
 	"github.com/Koki-Taniguchi/hive/internal/agent"
 	"github.com/Koki-Taniguchi/hive/internal/domain"
 	"github.com/Koki-Taniguchi/hive/internal/host"
@@ -23,7 +24,9 @@ const commands = `/resume [id|title]   Resume a conversation (--all for other pr
 /compact [auto|--boundary] Compact context (auto on|off [50-99], default 80%)
 /model [model]       Select CLI and model (--refresh to update)
 /effort [level]      Set reasoning effort (default|low|medium|high|xhigh|max)
-/orch [on|off]       Toggle role-based auto routing & delegation
+/orch [on|off|mode]  Toggle orchestration (mode supervisor|direct)
+/steps               Show current task step progress checklist
+/persistent [on|off] Persistent Guardian shadow reviewer (status|rule)
 /thinking [on|off]   Toggle live agent reasoning display
 /team [set|use]      View or edit specialist role roster
 /mention path[#L]    Attach file or line range to next prompt
@@ -71,6 +74,10 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 		defer c.OnREPL(false)
 	}
 	st := c.style()
+	steps := &stepTracker{}
+	c.OnSteps = steps.set
+	pg := newPersistentGuardian(initial.persistent)
+	defer pg.close()
 	var startedThread atomic.Value
 	var allowMu sync.Mutex
 	sessionAllows := map[string]bool{}
@@ -90,6 +97,10 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 					fmt.Fprintf(c.Err, "  %s %s\n", st.dim("✓"), st.dim("Auto-allowed "+field(a.Action)+" (session)"))
 				}
 				return agent.Decision{Allow: true}
+			}
+			tid, _ := startedThread.Load().(string)
+			if dec, handled := c.evaluatePersistentApproval(ctx, pg, tid, a); handled {
+				return dec
 			}
 			dec, always := c.reviewWithSession(ctx, in, a)
 			if always && dec.Allow && a.Action != "" {
@@ -179,9 +190,13 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 			ANSI:        c.ANSI,
 			Chrome:      true,
 			Placeholder: "Ask anything (/ commands · @ files/agents · Ctrl+R history)",
-			Footer:      func(w int) string { return c.composerFooter(d, info, orch, len(drafts.items), w) },
-			Complete:    func(prefix string) lineinput.Completion { return c.complete(d, prefix) },
-			Popup:       func(prefix string) lineinput.Popup { return c.popup(d, prefix, filesFor) },
+			Footer: func(w int) string {
+				info.persistent = pg.enabled
+				info.stepsDone, info.stepsTotal, _ = activity.StepSummary(steps.snapshot())
+				return c.composerFooter(d, info, orch, len(drafts.items), w)
+			},
+			Complete: func(prefix string) lineinput.Completion { return c.complete(d, prefix) },
+			Popup:    func(prefix string) lineinput.Popup { return c.popup(d, prefix, filesFor) },
 			OnBackTab: func() string {
 				c.cycleMode(&d)
 				return c.composerPrompt(d, info)
@@ -201,6 +216,7 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 		}
 	}
 	if initial.prompt != "" {
+		pg.recordUserPrompt(initial.prompt)
 		turnEvents, stopQueue := c.startBusyQueue(ctx, in, events, c.announceQueued)
 		var v host.Response
 		var err error
@@ -332,6 +348,7 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 			d.clear(initial.skip)
 			startedThread.Store("")
 			info = statusSummary{}
+			steps.clear()
 			clearScreen(c.Out, c.ANSI)
 			continue
 		case "/new", "/worktree", "/scratch":
@@ -342,6 +359,7 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 			d.start(cmd, arg, initial.skip, cfg)
 			startedThread.Store("")
 			info = statusSummary{}
+			steps.clear()
 			continue
 		case "/threads":
 			q.Op = host.List
@@ -420,6 +438,12 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 			continue
 		case "/orch":
 			c.handleOrch(&orch, &d, arg)
+			continue
+		case "/steps":
+			c.handleSteps(steps)
+			continue
+		case "/persistent":
+			c.handlePersistent(pg, arg)
 			continue
 		case "/thinking":
 			c.handleThinking(arg)
@@ -619,6 +643,7 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 				fmt.Fprintln(c.Err, "Unknown command (see /help)")
 				continue
 			}
+			pg.recordUserPrompt(line)
 			var orchTargets, orchGuide string
 			var routedRole domain.RoleSpec
 			var routed bool

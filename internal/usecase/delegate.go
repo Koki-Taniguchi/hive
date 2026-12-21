@@ -113,6 +113,8 @@ func (s *Service) bindDelegationWithCleanup(ctx context.Context, d *dispatch, h 
 			return agent.Child{}, call.Err()
 		}
 		switch a.Op {
+		case "steps":
+			return emitStepsActivity(run, hooks, a.Steps)
 		case "spawn":
 			return s.spawnSubagent(ctx, run, pool, turn, thread, hooks, a)
 		case "wait":
@@ -286,6 +288,27 @@ func delegateSummary(a agent.ToolInput) string {
 		label += " · " + brief
 	}
 	return label
+}
+
+const stepsActivityNumber = 9999
+
+func emitStepsActivity(ctx context.Context, h agent.Hooks, raw []activity.Step) (agent.Child, error) {
+	if ctx.Err() != nil {
+		return agent.Child{}, ErrToolDenied
+	}
+	steps, ok := activity.ValidateSteps(raw)
+	if !ok {
+		return agent.Child{}, ErrToolDenied
+	}
+	if h.Activity != nil {
+		h.Activity(activity.Event{
+			Item:   activity.Item{Number: stepsActivityNumber, Kind: activity.Other, State: activity.Running},
+			Tool:   "update_steps",
+			Delta:  true,
+			Output: activity.EncodeSteps(steps),
+		})
+	}
+	return agent.Child{Status: "ok"}, nil
 }
 
 func emitDelegateActivity(h agent.Hooks, num int, state activity.State, summary string) {

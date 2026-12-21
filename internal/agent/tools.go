@@ -1,6 +1,9 @@
 package agent
 
-import "github.com/Koki-Taniguchi/hive/internal/policy"
+import (
+	"github.com/Koki-Taniguchi/hive/internal/activity"
+	"github.com/Koki-Taniguchi/hive/internal/policy"
+)
 
 // ToolSet contains only local command lines. Upstream credentials and the
 // active grant are never provider arguments.
@@ -38,15 +41,22 @@ type ToolInput struct {
 	Role       string        `json:"role,omitempty"`
 	ByteOffset int           `json:"byte_offset,omitempty"`
 
-	PRURL           string `json:"url,omitempty"`
-	Title           string `json:"title,omitempty"`
-	Body            string `json:"body,omitempty"`
-	Base            string `json:"base,omitempty"`
-	Head            string `json:"head,omitempty"`
-	Draft           bool   `json:"draft,omitempty"`
-	Method          string `json:"method,omitempty"`
-	ExpectedHeadSHA string `json:"expected_head_sha,omitempty"`
-	DeleteBranch    bool   `json:"delete_branch,omitempty"`
+	PRURL           string          `json:"url,omitempty"`
+	Title           string          `json:"title,omitempty"`
+	Body            string          `json:"body,omitempty"`
+	Base            string          `json:"base,omitempty"`
+	Head            string          `json:"head,omitempty"`
+	Draft           bool            `json:"draft,omitempty"`
+	Method          string          `json:"method,omitempty"`
+	ExpectedHeadSHA string          `json:"expected_head_sha,omitempty"`
+	DeleteBranch    bool            `json:"delete_branch,omitempty"`
+	Steps           []activity.Step `json:"steps,omitempty"`
+}
+
+// ValidSteps reports whether Steps contains a valid task checklist.
+func (a ToolInput) ValidSteps() bool {
+	_, ok := activity.ValidateSteps(a.Steps)
+	return ok
 }
 
 // ValidRead distinguishes a page of visible turns from a chunk of one

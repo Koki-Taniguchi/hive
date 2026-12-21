@@ -22,6 +22,7 @@ type launch struct {
 	choices                                    []string
 	plan                                       bool
 	dangerous                                  bool
+	persistent                                 bool
 	orch                                       bool
 	noOrch                                     bool
 	explicitTarget                             bool
@@ -159,6 +160,8 @@ func parseLaunch(projects Projects, args []string) (launch, error) {
 					return l, errLaunch
 				}
 				l.permission = policy.Auto
+			case "--persistent":
+				l.persistent = true
 			case "--dangerous", "--dangerously-skip-permissions":
 				if l.permission != "" || l.plan {
 					return l, errLaunch

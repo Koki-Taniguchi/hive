@@ -93,7 +93,7 @@ func TestEffortAndOrchFlagsAndCommands(t *testing.T) {
 	}
 	c.handleOrch(&orch, &d, "on")
 	c.handleOrch(&orch, &d, "bad")
-	if !strings.Contains(errOut.String(), "/orch [on|off]") {
+	if !strings.Contains(errOut.String(), "/orch [on|off|mode supervisor|direct]") {
 		t.Fatalf("bad /orch err=%q", errOut.String())
 	}
 
@@ -206,7 +206,7 @@ func TestOrchestratedRoutingQuotaFallbackAndREPLFlow(t *testing.T) {
 			}}}, nil
 		},
 		In: strings.NewReader(strings.Join([]string{
-			"/orch on",
+			"/orch mode direct",
 			"最新の日本のニュース教えて",      // search -> agy saturated -> falls back to claude/haiku (low)
 			"auth.go を実装してテスト追加", // coding -> claude/opus (high)
 			"この差分をレビューしてバグを見つけて", // review -> codex/gpt-6.3-astra (xhigh)
@@ -323,7 +323,7 @@ func TestDefaultOrchAutoEnableModelPauseAndRuntimeFallback(t *testing.T) {
 		},
 		In: strings.NewReader(strings.Join([]string{
 			"最新のAIニュースを調べて",              // search: agy (ErrNotInstalled) -> claude/haiku (RateLimit) -> codex/gpt-6.0-luna (ok)
-			"README.md を日本語で書いて",         // writer: claude/opus (ok)
+			"Hydrogenで日本語の文章を書いて",        // explicit writer: agy (ErrNotInstalled) -> claude/opus (ok)
 			"/model codex/gpt-6.3-astra", // pauses orch
 			"hello fixed",                // fixed codex
 			"/exit",
@@ -404,7 +404,7 @@ func TestDefaultOrchRemainsOnWithSettingsDefaultAndInitialPrompt(t *testing.T) {
 		Out: &out,
 		Err: &errOut,
 	}
-	if _, _, err := c.start(context.Background(), []string{"search latest Go release"}); err != nil {
+	if _, _, err := c.start(context.Background(), []string{"search latest AI news"}); err != nil {
 		t.Fatalf("start with DefaultOrch failed: %v", err)
 	}
 	plainOut := withoutSGR(out.String())

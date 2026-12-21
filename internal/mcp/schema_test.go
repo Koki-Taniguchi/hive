@@ -34,7 +34,7 @@ func TestToolVisibilityForEveryGrant(t *testing.T) {
 				p.Targets = "claude/opus,pi"
 			}
 			tools := byName(t, p)
-			want := []string{"thread_read"}
+			want := []string{"thread_read", "update_steps"}
 			if p.Threads {
 				want = append(want, "thread_list")
 			}
@@ -114,6 +114,22 @@ func TestPublishedToolArguments(t *testing.T) {
 			"thread": str, "request": {"type": "string", "minLength": 1}, "role": {"type": "string", "enum": []string{"user", "assistant"}},
 			"offset": count, "byte_offset": count,
 		}},
+		{"update_steps", []string{"steps"}, map[string]object{
+			"steps": {
+				"type":     "array",
+				"minItems": 1,
+				"maxItems": 12,
+				"items": object{
+					"type": "object",
+					"properties": map[string]object{
+						"title":  {"type": "string", "minLength": 1, "maxLength": 160},
+						"status": {"type": "string", "enum": []string{"pending", "in_progress", "done", "skipped", "failed"}},
+					},
+					"required":             []string{"title", "status"},
+					"additionalProperties": false,
+				},
+			},
+		}},
 		{"memory_read", []string{"name"}, map[string]object{"name": str, "scope": scope}},
 		{"memory_search", nil, map[string]object{"query": str, "scope": scope}},
 		{"memory_write", []string{"name", "text", "revision"}, map[string]object{"name": str, "text": str, "revision": count}},
@@ -162,6 +178,7 @@ func TestRequiredAndNullableFieldsCannotReachBackend(t *testing.T) {
 		{"delegate_task", object{"target": "pi", "task": "analyze"}},
 		{"spawn_agent", object{"target": "pi", "task": "analyze"}},
 		{"wait_agents", object{"threads": []string{"child-1"}}},
+		{"update_steps", object{"steps": []object{{"title": "Plan", "status": "in_progress"}}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			parse := func(args object) (string, bool) {
@@ -203,6 +220,13 @@ func TestInvalidCallReturnsNoSelectedTool(t *testing.T) {
 		`{"name":"wait_agents","arguments":{"threads":["a","b","c","d","e","f","g","h","i"]}}`,
 		`{"name":"thread_read","arguments":{"role":"user"}}`, `{"name":"thread_read","arguments":{"offset":0,"request":"r","role":"user"}}`,
 		`{"name":"thread_read","arguments":{"offset":-1}}`,
+		`{"name":"update_steps","arguments":{"steps":[]}}`,
+		`{"name":"update_steps","arguments":{"steps":[null]}}`,
+		`{"name":"update_steps","arguments":{"steps":[{"title":" ","status":"pending"}]}}`,
+		`{"name":"update_steps","arguments":{"steps":[{"title":"ok","status":"running"}]}}`,
+		`{"name":"update_steps","arguments":{"steps":[{"title":"` + strings.Repeat("x", 161) + `","status":"pending"}]}}`,
+		`{"name":"update_steps","arguments":{"steps":[{"title":"1","status":"pending"},{"title":"2","status":"pending"},{"title":"3","status":"pending"},{"title":"4","status":"pending"},{"title":"5","status":"pending"},{"title":"6","status":"pending"},{"title":"7","status":"pending"},{"title":"8","status":"pending"},{"title":"9","status":"pending"},{"title":"10","status":"pending"},{"title":"11","status":"pending"},{"title":"12","status":"pending"},{"title":"13","status":"pending"}]}}`,
+		`{"name":"update_steps","arguments":{"steps":[{"title":"ok","status":"done"}],"extra":true}}`,
 	} {
 		if name, _, ok := parseCall([]byte(data), tools); ok || name != "" {
 			t.Fatalf("invalid call %s selected %q", data, name)
@@ -254,5 +278,13 @@ func TestInvalidPRCallsCannotReachBackend(t *testing.T) {
 	read := available(policy.Tools{Enabled: true, PR: true})
 	if name, _, ok := parseCall([]byte(`{"name":"pr_comment","arguments":{"url":"u","body":"b"}}`), read); ok || name != "" {
 		t.Fatal(name)
+	}
+}
+
+func TestUpdateStepsArgumentsReachBackendIntact(t *testing.T) {
+	tools := available(policy.Tools{Enabled: true})
+	name, got, ok := parseCall([]byte(`{"name":"update_steps","arguments":{"steps":[{"title":"Inspect","status":"done"},{"title":"Implement","status":"in_progress"},{"title":"Test","status":"pending"}]}}`), tools)
+	if !ok || name != "update_steps" || len(got.Steps) != 3 || got.Steps[0].Title != "Inspect" || got.Steps[0].Status != "done" || got.Steps[1].Status != "in_progress" || got.Steps[2].Status != "pending" {
+		t.Fatalf("got (%q, %+v, %v)", name, got, ok)
 	}
 }

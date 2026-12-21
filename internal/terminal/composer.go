@@ -12,13 +12,16 @@ import (
 )
 
 type statusSummary struct {
-	branch    string
-	used      int64
-	capacity  int64
-	hasCtx    bool
-	activeRun string
-	canSteer  bool
-	waiting   int
+	branch     string
+	used       int64
+	capacity   int64
+	hasCtx     bool
+	activeRun  string
+	canSteer   bool
+	waiting    int
+	persistent bool
+	stepsDone  int
+	stepsTotal int
 }
 
 func (s *statusSummary) observeTurn(t domain.Turn) {
@@ -183,6 +186,12 @@ func (c Client) composerFooter(d dialogue, info statusSummary, orch orchestrator
 	}
 	if drafts > 0 {
 		line1 = append(line1, st.dim(fmt.Sprintf("drafts %d", drafts)))
+	}
+	if info.stepsTotal > 0 {
+		line1 = append(line1, st.cyan(fmt.Sprintf("📋 %d/%d", info.stepsDone, info.stepsTotal)))
+	}
+	if info.persistent {
+		line1 = append(line1, st.green("🛡 persistent"))
 	}
 	if d.busy != "reject" {
 		line1 = append(line1, st.dim("busy="+d.busy))

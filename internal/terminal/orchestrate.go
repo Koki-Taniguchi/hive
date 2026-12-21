@@ -18,12 +18,13 @@ import (
 type orchestratorState struct {
 	enabled  bool
 	loaded   bool
+	mode     string
 	roles    []domain.RoleSpec
 	lastRole string
 }
 
 func newOrchestratorState(roles []domain.RoleSpec, enabled bool) orchestratorState {
-	return orchestratorState{enabled: enabled, roles: slices.Clone(roles)}
+	return orchestratorState{enabled: enabled, mode: domain.OrchSupervisor, roles: slices.Clone(roles)}
 }
 
 func (o *orchestratorState) setRole(roleID string, spec domain.MemberSpec) bool {
@@ -89,7 +90,7 @@ func (c Client) routeOrchestrated(ctx context.Context, d *dialogue, orch *orches
 	if !orch.enabled || len(orch.roles) == 0 {
 		return domain.RoleSpec{}, "", ""
 	}
-	roleID, reason := domain.ClassifyRoleInContext(orch.roles, prompt, d.access.plan, orch.lastRole, d.id != "")
+	roleID, reason := domain.ClassifyRoleWithMode(orch.roles, prompt, d.access.plan, orch.lastRole, d.id != "", orch.mode)
 	role, ok := domain.RoleByID(orch.roles, roleID)
 	if !ok {
 		role = orch.roles[0]
@@ -238,15 +239,31 @@ func (c Client) handleEffort(d *dialogue, arg string, ctx context.Context, in li
 
 func (c Client) handleOrch(orch *orchestratorState, d *dialogue, arg string) {
 	st := c.style()
-	switch arg {
+	sub, rest := split(arg)
+	switch sub {
 	case "":
 		orch.enabled = !orch.enabled
 	case "on":
 		orch.enabled = true
 	case "off":
 		orch.enabled = false
+	case "mode":
+		switch strings.TrimSpace(rest) {
+		case domain.OrchSupervisor, domain.OrchDirect:
+			orch.mode = strings.TrimSpace(rest)
+			orch.enabled = true
+			if !orch.loaded {
+				orch.roles = c.settings(false).Team(d.dir)
+				orch.loaded = true
+			}
+			fmt.Fprintf(c.Out, "%s\n", st.green("✦ Orchestration mode set to "+orch.mode))
+			return
+		default:
+			fmt.Fprintln(c.Err, "/orch mode supervisor|direct")
+			return
+		}
 	default:
-		fmt.Fprintln(c.Err, "/orch [on|off]")
+		fmt.Fprintln(c.Err, "/orch [on|off|mode supervisor|direct]")
 		return
 	}
 	if orch.enabled {
@@ -254,7 +271,10 @@ func (c Client) handleOrch(orch *orchestratorState, d *dialogue, arg string) {
 			orch.roles = c.settings(false).Team(d.dir)
 			orch.loaded = true
 		}
-		fmt.Fprintln(c.Out, st.green("✦ Orchestration enabled (auto-routing by role + autonomous delegation)"))
+		if orch.mode == "" {
+			orch.mode = domain.OrchSupervisor
+		}
+		fmt.Fprintln(c.Out, st.green("✦ Orchestration enabled ("+orch.mode+" mode + autonomous delegation)"))
 		return
 	}
 	fmt.Fprintln(c.Out, st.dim("Orchestration disabled (pinned to "+d.provider+")"))

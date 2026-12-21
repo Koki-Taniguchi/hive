@@ -1,0 +1,135 @@
+package terminal
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"sync/atomic"
+
+	"github.com/Koki-Taniguchi/hive/internal/agent"
+	"github.com/Koki-Taniguchi/hive/internal/guardian"
+)
+
+// persistentGuardian manages a long-lived Guardian shadow reviewer for the
+// interactive session, modeled on Codex's guardian-v3 persistent mode.
+type persistentGuardian struct {
+	enabled  bool
+	reviewer *guardian.PersistentReviewer
+	seq      atomic.Uint64
+}
+
+func newPersistentGuardian(enabled bool) *persistentGuardian {
+	pg := &persistentGuardian{}
+	if enabled {
+		pg.enable()
+	}
+	return pg
+}
+
+func (pg *persistentGuardian) enable() {
+	if pg.reviewer == nil {
+		pg.reviewer = guardian.NewPersistentReviewer(guardian.NewHeuristicSession(), guardian.NewBoard(), guardian.DefaultThresholds())
+	}
+	pg.enabled = true
+}
+
+func (pg *persistentGuardian) disable() {
+	pg.enabled = false
+}
+
+func (pg *persistentGuardian) close() {
+	if pg == nil || pg.reviewer == nil {
+		return
+	}
+	_ = pg.reviewer.Close()
+}
+
+func (pg *persistentGuardian) recordUserPrompt(prompt string) {
+	if pg == nil || !pg.enabled || pg.reviewer == nil || strings.TrimSpace(prompt) == "" {
+		return
+	}
+	pg.reviewer.PostUserInstruction(prompt)
+}
+
+func (pg *persistentGuardian) addRule(rule string) {
+	if pg == nil {
+		return
+	}
+	if pg.reviewer == nil {
+		pg.enable()
+	}
+	pg.reviewer.PostPolicyRule(rule)
+}
+
+func (c Client) evaluatePersistentApproval(ctx context.Context, pg *persistentGuardian, threadID string, a agent.Approval) (agent.Decision, bool) {
+	if pg == nil || !pg.enabled || pg.reviewer == nil {
+		return agent.Decision{}, false
+	}
+	st := c.style()
+	reviewID := fmt.Sprintf("rev-%d", pg.seq.Add(1))
+	res := pg.reviewer.Review(ctx, guardian.ReviewRequest{
+		ReviewID: reviewID,
+		Action:   a.Action,
+		Details:  a.Details,
+		Thread:   threadID,
+	})
+	switch res.Decision {
+	case guardian.DecisionAllow:
+		fmt.Fprintf(c.Err, "  %s %s\n", st.green("🛡"), st.dim(fmt.Sprintf("Guardian allowed (risk %d/100) · %s", res.Risk, field(res.Reason))))
+		return agent.Decision{Allow: true}, true
+	case guardian.DecisionDeny:
+		fmt.Fprintf(c.Err, "  %s %s\n", st.red("🛡"), st.red(fmt.Sprintf("Guardian denied (risk %d/100) · %s", res.Risk, field(res.Reason))))
+		return agent.Decision{Allow: false, Message: "Guardian denied: " + res.Reason}, true
+	default:
+		fmt.Fprintf(c.Err, "  %s %s\n", st.yellow("🛡"), st.yellow(fmt.Sprintf("Guardian escalated (risk %d/100) · %s", res.Risk, field(res.Reason))))
+		return agent.Decision{}, false
+	}
+}
+
+func (c Client) handlePersistent(pg *persistentGuardian, arg string) {
+	st := c.style()
+	sub, rest := split(arg)
+	switch sub {
+	case "":
+		if pg.enabled {
+			pg.disable()
+			fmt.Fprintln(c.Out, st.dim("Persistent Guardian mode off"))
+			return
+		}
+		pg.enable()
+		fmt.Fprintln(c.Out, st.green("🛡 Persistent Guardian mode enabled (shadow review with session evidence board)"))
+	case "on":
+		pg.enable()
+		fmt.Fprintln(c.Out, st.green("🛡 Persistent Guardian mode enabled (shadow review with session evidence board)"))
+	case "off":
+		pg.disable()
+		fmt.Fprintln(c.Out, st.dim("Persistent Guardian mode off"))
+	case "status":
+		state := "OFF"
+		if pg.enabled {
+			state = "ON"
+		}
+		if pg.reviewer == nil {
+			fmt.Fprintf(c.Out, "Persistent Guardian  %s  (not initialized)\n", st.cyan(state))
+			return
+		}
+		warm := "cold"
+		if pg.reviewer.HasPriorContext() {
+			warm = "warm"
+		}
+		th := pg.reviewer.Thresholds()
+		fmt.Fprintf(c.Out, "Persistent Guardian  %s  context=%s  board=%d posts  thresholds=allow<=%d/deny>=%d\n",
+			st.cyan(state), warm, pg.reviewer.Board().Len(), th.AllowMaxRisk, th.DenyMinRisk)
+		fmt.Fprintf(c.Out, "  reviews=%d  allowed=%d  denied=%d  escalated=%d\n",
+			pg.reviewer.ReviewsCount(), pg.reviewer.AllowedCount(), pg.reviewer.DeniedCount(), pg.reviewer.EscalatedCount())
+	case "rule":
+		if strings.TrimSpace(rest) == "" {
+			fmt.Fprintln(c.Err, "/persistent rule <policy instruction>")
+			return
+		}
+		pg.addRule(rest)
+		fmt.Fprintf(c.Out, "%s %s\n", st.green("🛡 Recorded persistent rule:"), field(rest))
+	default:
+		fmt.Fprintln(c.Err, "/persistent [on|off|status|rule <text>]")
+	}
+}

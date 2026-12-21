@@ -25,7 +25,9 @@ type optionDoc struct {
 var popupCommands = []commandDoc{
 	{"/model", "Select CLI and model", true},
 	{"/effort", "Set reasoning effort (low/medium/high/xhigh/max)", true},
-	{"/orch", "Toggle role-based auto routing & delegation", true},
+	{"/orch", "Toggle orchestration (on/off/mode supervisor|direct)", true},
+	{"/steps", "Show current task step progress checklist", true},
+	{"/persistent", "Persistent Guardian shadow reviewer (on/off/status/rule)", true},
 	{"/team", "View or edit specialist role roster", true},
 	{"/thinking", "Toggle inline agent thinking display (on/off)", true},
 	{"/resume", "Resume a saved conversation", true},
@@ -170,8 +172,15 @@ var commandOptions = map[string][]optionDoc{
 		{"pi", "Switch provider to Pi", true},
 	}, submitOptions(modelOptionDocs)...),
 	"/orch": {
-		{"on", "Enable role-based routing & delegation", true},
+		{"on", "Enable orchestration & delegation", true},
 		{"off", "Disable orchestration (pin target)", true},
+		{"mode", "Set routing mode: supervisor | direct", false},
+	},
+	"/persistent": {
+		{"on", "Enable Persistent Guardian shadow reviewer", true},
+		{"off", "Disable Persistent Guardian mode", true},
+		{"status", "Show Guardian context, board posts, and verdicts", true},
+		{"rule", "Record a persistent policy rule (e.g. no push)", false},
 	},
 	"/pr": {
 		{"list", "List watched PRs", true},
@@ -434,6 +443,13 @@ func (c Client) slashOptionsFor(d dialogue, cmd string, prior []string, current 
 		return "", nil
 	case 1:
 		switch cmd {
+		case "/orch":
+			if prior[0] == "mode" {
+				return "/orch mode", []optionDoc{
+					{"supervisor", "Lead orchestrator decomposes & delegates (default)", true},
+					{"direct", "Direct keyword routing to specialist roles", true},
+				}
+			}
 		case "/team":
 			switch prior[0] {
 			case "use":

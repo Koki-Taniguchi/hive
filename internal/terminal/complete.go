@@ -12,9 +12,9 @@ import (
 var slashCommands = []string{
 	"/archive", "/auto", "/bg", "/busy", "/clear", "/compact", "/context", "/dangerous", "/diff", "/draft", "/effort", "/exit",
 	"/follow", "/fork", "/git", "/global-memory", "/help", "/history", "/memory", "/mention",
-	"/model", "/new", "/orch", "/permissions", "/pin", "/plan", "/pr", "/queue", "/rename",
+	"/model", "/new", "/orch", "/permissions", "/persistent", "/pin", "/plan", "/pr", "/queue", "/rename",
 	"/restore", "/resume", "/retitle", "/rewind", "/schedule", "/scratch", "/search", "/settle",
-	"/skill", "/skills", "/snooze", "/status", "/steer", "/stop", "/team", "/thinking", "/threads", "/undo-state", "/unpin",
+	"/skill", "/skills", "/snooze", "/status", "/steer", "/steps", "/stop", "/team", "/thinking", "/threads", "/undo-state", "/unpin",
 	"/usage", "/webhook", "/worktree",
 }
 
@@ -35,7 +35,8 @@ var subcommandCandidates = map[string][]string{
 	"/memory":        {"auto", "import", "list", "off", "on", "remove", "search", "set", "show", "undo"},
 	"/mention":       {"--clear", "--remove", "--show"},
 	"/model":         {"--refresh", "agy", "claude", "codex", "pi"},
-	"/orch":          {"off", "on"},
+	"/orch":          {"mode", "off", "on"},
+	"/persistent":    {"off", "on", "rule", "status"},
 	"/pr":            {"check", "comment", "create", "link", "list", "merge", "status", "unlink", "unwatch", "watch"},
 	"/queue":         {"add", "cancel", "edit", "list", "now", "pause", "resume"},
 	"/resume":        {"--all"},
