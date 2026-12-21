@@ -22,24 +22,43 @@
 - **共有プロジェクトメモリ ＆ 4 CLI 裏どりインポート** — フォルダごとの自動メモリがデフォルト ON（不要なフォルダは `/memory auto off` で恒久無効化）。Claude Code / Codex / Antigravity / Pi のメモリ・セッション・指示ファイル（`CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `.pi/*.md`）をフォルダ単位で収集し、**1 層目（実ファイル・Makefile・シンボル照合）＋ 2 層目（LLM によるコード突合）**で裏どり済みの事実だけを取り込めます。
 - **Git Worktree・差分・チェックポイント・巻き戻し** — スレッドごとの専用ブランチ分離、複数モデルの並列 worktree 比較、色分け差分表示、ターン／ファイルの安全な巻き戻しに対応。
 - **MCP ゲートウェイ・自動化・リモート接続** — 上流 MCP サーバーの集中管理、外部エージェント向け MCP HTTP/SSE 公開、予約タスク、PR 監視、HMAC 検証付き Webhook、再起動耐性のあるマルチステップワークフロー、Fail-closed 管理ポリシー、`launchd` / `systemd` 常駐サービスに対応。
+- **オープン標準対応（`AGENTS.md` ＆ Agent Skills）** — リポジトリ階層の `AGENTS.md` / `AGENTS.override.md` を自動読み込みし、`.agents/skills`・`.hive/skills`・`.claude/skills`・`~/.agents/skills`・`~/.codex/skills` の **Agent Skills（`SKILL.md`）** を全 CLI 横断で共有（プログレッシブ開示 ＋ `$skill-name` / `/skill <name>` 明示呼び出し）。
 - **完全ゼロ外部依存** — **Go 1.27.5 標準ライブラリのみ**で実装（`go.mod` に外部パッケージなし、単体バイナリで動作）。
 
 ---
 
 ## セットアップ
 
-**macOS** および **Linux** に対応しています。Go 1.27.5、`make`、SHA-256 リポジトリ対応の Git を用意してください。利用したい CLI（`claude`, `codex`, `agy`, `pi`）は個別にインストール・サインインしておきます。
+**macOS** および **Linux** に対応しています。利用したい CLI（`claude`, `codex`, `agy`, `pi`）は個別にインストール・サインインしておきます。
+
+### Homebrew（おすすめ）
+
+```sh
+brew install Koki-Taniguchi/tap/hive
+```
+
+### `go install`
+
+```sh
+go install github.com/Koki-Taniguchi/hive/cmd/hive@latest
+```
+
+### ソースからビルド
+
+Go 1.27.5、`make`、SHA-256 リポジトリ対応の Git が必要です：
 
 ```sh
 git clone https://github.com/Koki-Taniguchi/hive.git
 cd hive
 make build
-
-# PATH を通す（例: ~/.local/bin にシンボリックリンクを作成）
 ln -sfn "$PWD/bin/hive" ~/.local/bin/hive
+```
 
-# インストール済み CLI と機能を確認
+インストール済み CLI とスキルを確認：
+
+```sh
 hive providers
+hive skills list
 ```
 
 ---
@@ -114,6 +133,7 @@ hive --resume <thread-id>
 | `/permissions` · `/auto` · `/dangerous` | 権限モード変更（`Shift+Tab` で順番に切替） |
 | `/plan [text]` | 読み取り専用の計画モードへ切替 |
 | `/memory [list\|auto on\|off\|import\|undo]` | プロジェクトメモリの確認・設定・裏どり取り込み・取り消し |
+| `/skills [list\|show\|check\|agents]` · `/skill <name>` | `AGENTS.md`・Agent Skills の確認・呼び出し（`$name`） |
 | `/diff` · `/git` · `/fork` · `/rewind` | 差分表示・ブランチ分岐・ターン／ファイルの巻き戻し |
 | `/status` · `/usage` | 実行状態・コンテキスト残量・トークン使用量・利用枠を確認 |
 | `/draft save\|pop` | 入力中の下書きと添付ファイルを退避・復元 |

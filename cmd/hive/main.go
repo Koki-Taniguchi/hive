@@ -31,6 +31,7 @@ import (
 	"github.com/Koki-Taniguchi/hive/internal/infra/private"
 	remoteinfra "github.com/Koki-Taniguchi/hive/internal/infra/remote"
 	"github.com/Koki-Taniguchi/hive/internal/infra/scm"
+	"github.com/Koki-Taniguchi/hive/internal/infra/skillsfs"
 	"github.com/Koki-Taniguchi/hive/internal/infra/stdio"
 	"github.com/Koki-Taniguchi/hive/internal/infra/sysservice"
 	"github.com/Koki-Taniguchi/hive/internal/infra/tty"
@@ -119,6 +120,11 @@ func (e endpoints) run(ctx context.Context, args []string, in *os.File, out, std
 		switch args[0] {
 		case "import":
 			if err := importCLI(ctx, args[1:], out, stderr); err != nil {
+				return fail(err)
+			}
+			return 0
+		case "skills":
+			if err := manageSkills(args[1:], out); err != nil {
 				return fail(err)
 			}
 			return 0
@@ -490,6 +496,8 @@ func (e endpoints) run(ctx context.Context, args []string, in *os.File, out, std
 			return manageWebhooks(ctx, dir, subArgs, exec, w)
 		case "memory-import":
 			return manageMemoryImport(ctx, subArgs, exec, w)
+		case "skills":
+			return manageSkills(subArgs, w)
 		default:
 			return fmt.Errorf("unknown management command %q", kind)
 		}
@@ -533,9 +541,10 @@ func localService(db *journal.DB, dir, exe string) *usecase.Service {
 	registry := provider.New(stdio.Process{PrivateDir: dir}, os.Environ())
 	registry.Tools = mcpdir.Binder{Home: dir, Executable: exe}
 	return &usecase.Service{
-		ModelCache: modelcache.Cache{Dir: filepath.Join(dir, "models")},
-		Installed:  func(name string) bool { _, e := exec.LookPath(name); return e == nil },
-		Settings:   func() (domain.Settings, error) { return readSettings(dir) },
+		ModelCache:    modelcache.Cache{Dir: filepath.Join(dir, "models")},
+		Installed:     func(name string) bool { _, e := exec.LookPath(name); return e == nil },
+		Settings:      func() (domain.Settings, error) { return readSettings(dir) },
+		ContextLoader: skillsfs.Loader{Getenv: os.Getenv},
 		Prices: func() (meter.Prices, error) {
 			var p meter.Prices
 			err := (private.Store{Dir: dir}).Read("pricing.json", &p)

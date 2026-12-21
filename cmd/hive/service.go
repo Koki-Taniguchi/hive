@@ -15,7 +15,7 @@ import (
 	"github.com/Koki-Taniguchi/hive/internal/service"
 )
 
-const hiveVersion = "0.1.0-dev"
+var hiveVersion = "0.1.0-dev"
 
 const serviceUsage = `usage: hive service <command> [flags]
 

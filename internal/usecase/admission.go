@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/Koki-Taniguchi/hive/internal/agent"
 	"github.com/Koki-Taniguchi/hive/internal/catalog"
@@ -13,6 +14,7 @@ import (
 	"github.com/Koki-Taniguchi/hive/internal/history"
 	"github.com/Koki-Taniguchi/hive/internal/mention"
 	"github.com/Koki-Taniguchi/hive/internal/policy"
+	"github.com/Koki-Taniguchi/hive/internal/skills"
 )
 
 // dispatch contains values read at one snapshot. It never contains a live
@@ -20,6 +22,7 @@ import (
 type dispatch struct {
 	settings        domain.Settings
 	settingsWarning bool
+	contextLoader   WorkspaceContext
 	selectUpstreams agent.SelectUpstreams
 	origin          domain.Effect
 	parent          domain.Thread
@@ -194,10 +197,29 @@ func (d *dispatch) buildContext(c Submit) error {
 	user, project := d.settings.Instructions(d.before.Project)
 	d.outcome.Turn.UserInstructions, d.outcome.Turn.ProjectInstructions = user != "", project != ""
 	d.outcome.Turn.SettingsWarning = d.settingsWarning
+	combinedProject := project
+	if d.contextLoader != nil && !d.before.Workspace.Scratch && d.before.Project != "" {
+		agentsDoc, avail := d.contextLoader.LoadWorkspace(d.before.Project)
+		activated := skills.ResolveMentions(d.request.Prompt, avail)
+		var parts []string
+		if combinedProject != "" {
+			parts = append(parts, combinedProject)
+		}
+		if agentsDoc != "" {
+			parts = append(parts, agentsDoc)
+		}
+		if cat := skills.RenderCatalog(avail); cat != "" {
+			parts = append(parts, cat)
+		}
+		if act := skills.RenderActivated(activated); act != "" {
+			parts = append(parts, act)
+		}
+		combinedProject = strings.Join(parts, "\n\n")
+	}
 	if d.request.Plan {
 		d.request.Prompt = agent.PlanGuide + d.request.Prompt
 	}
-	d.request.Prompt = agent.WithInstructions(d.request.Prompt, user, project)
+	d.request.Prompt = agent.WithInstructions(d.request.Prompt, user, combinedProject)
 	if d.request.ResumeID != "" {
 		return nil
 	}

@@ -91,6 +91,7 @@ func TestLocalBackgroundSocket(t *testing.T) {
 func verifySocketUnavailable(t *testing.T, dir string) {
 	w := setup(t)
 	isolate(t, w)
+	t.Chdir(w.dir)
 	t.Setenv("HIVE_HOME", dir)
 	t.Setenv("HIVE_NO_SERVER", "")
 	out := invoke(t, 1, "thread", "start", "--detach", w.dir, "never delivered")

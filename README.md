@@ -22,24 +22,43 @@ Different coding CLIs and models shine at different tasks — frontier reasoning
 - **Shared Project Memory & 4-CLI Fact-Checked Import** — Per-folder auto-memory is enabled by default (opt out per folder with `/memory auto off`). Import existing memories, sessions, and repo docs (`CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `.pi/*.md`) from all 4 CLIs with 2-layer fact-checking (local workspace path/Makefile/symbol verification + LLM code verification).
 - **Git Worktrees, Checkpoints & Rewind** — Run isolated branches per thread, compare multiple models side-by-side in separate worktrees, inspect colorized diffs, and rewind turns or files safely.
 - **MCP Gateway, Automation & Remote Access** — Centrally manage upstream MCP servers, expose an external MCP HTTP/SSE endpoint, schedule recurring tasks, monitor PRs, trigger HMAC-verified webhooks, run durable multi-step workflows, enforce fail-closed managed policies, and run as a background OS service (`launchd` / `systemd`).
+- **Open Standards (`AGENTS.md` & Agent Skills)** — Automatically loads hierarchical `AGENTS.md` / `AGENTS.override.md` instructions and discovers **Agent Skills** (`SKILL.md` under `.agents/skills`, `.hive/skills`, `.claude/skills`, `~/.agents/skills`, `~/.codex/skills`) across all CLIs with progressive disclosure and `$skill-name` / `/skill <name>` invocation.
 - **Zero External Dependencies** — Built strictly on the **Go 1.27.5 standard library** (`go.mod` has zero third-party dependencies, single standalone binary).
 
 ---
 
 ## Installation
 
-Supports **macOS** and **Linux**. Requires Go 1.27.5, `make`, and Git (with SHA-256 repository support). Install and sign in to whichever agent CLIs you want to use (`claude`, `codex`, `agy`, `pi`).
+Supports **macOS** and **Linux**. Install and sign in to whichever agent CLIs you want to use (`claude`, `codex`, `agy`, `pi`).
+
+### Homebrew (recommended)
+
+```sh
+brew install Koki-Taniguchi/tap/hive
+```
+
+### Go Install
+
+```sh
+go install github.com/Koki-Taniguchi/hive/cmd/hive@latest
+```
+
+### Build from Source
+
+Requires Go 1.27.5, `make`, and Git (with SHA-256 repository support):
 
 ```sh
 git clone https://github.com/Koki-Taniguchi/hive.git
 cd hive
 make build
-
-# Add to PATH (e.g. symlink into ~/.local/bin)
 ln -sfn "$PWD/bin/hive" ~/.local/bin/hive
+```
 
-# Verify installed CLIs and capabilities
+Verify installed CLIs and capabilities:
+
+```sh
 hive providers
+hive skills list
 ```
 
 ---
@@ -114,6 +133,7 @@ Inspect or customize the specialist roster with `/team`:
 | `/permissions` · `/auto` · `/dangerous` | Switch permission modes (`Shift+Tab` cycles modes inline) |
 | `/plan [text]` | Enter read-only plan mode |
 | `/memory [list\|auto on\|off\|import\|undo]` | Inspect, configure, or fact-check & import folder memories |
+| `/skills [list\|show\|check\|agents]` · `/skill <name>` | Inspect `AGENTS.md` / Agent Skills or invoke a skill (`$name`) |
 | `/diff` · `/git` · `/fork` · `/rewind` | Inspect diffs, branch conversations, or rewind turns/files |
 | `/status` · `/usage` | Check active runs, context window, token usage, and rate limits |
 | `/draft save\|pop` | Stash or restore your in-progress draft and file mentions |

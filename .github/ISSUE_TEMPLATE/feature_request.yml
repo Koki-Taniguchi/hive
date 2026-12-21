@@ -1,0 +1,19 @@
+name: Feature Request
+description: Suggest a new feature or UX improvement for hive
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      description: What workflow are you trying to improve?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: How should hive behave?
+    validations:
+      required: true

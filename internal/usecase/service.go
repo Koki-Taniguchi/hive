@@ -15,6 +15,7 @@ import (
 	"github.com/Koki-Taniguchi/hive/internal/domain/repository"
 	"github.com/Koki-Taniguchi/hive/internal/domain/tx"
 	"github.com/Koki-Taniguchi/hive/internal/meter"
+	"github.com/Koki-Taniguchi/hive/internal/skills"
 )
 
 // Resolve is a pure lookup over the profiles configured at process startup.
@@ -42,28 +43,35 @@ type PRTools interface {
 	MergePR(ctx context.Context, project, threadID string, in agent.ToolInput) (any, error)
 }
 
+// WorkspaceContext discovers AGENTS.md instructions and Agent Skills (SKILL.md)
+// for a project directory so every CLI shares consistent project guidance.
+type WorkspaceContext interface {
+	LoadWorkspace(projectDir string) (agentsDoc string, available []skills.Skill)
+}
+
 type Service struct {
-	ModelCache   ModelCache
-	Installed    func(string) bool
-	Settings     func() (domain.Settings, error)
-	Prices       func() (meter.Prices, error)
-	Upstreams    UpstreamRegistry
-	Relay        agent.Delegate
-	PRTools      PRTools
-	Workspaces   Workspaces
-	Home         string
-	Tx           tx.Runner
-	Locks        Locks
-	Threads      repository.Threads
-	Conversation repository.Conversation
-	Sessions     repository.Sessions
-	Receipts     repository.Receipts
-	Outbox       repository.Outbox
-	Queues       repository.Queues
-	Memories     repository.Memories
-	Quotas       repository.Quotas
-	Agents       Registry
-	Now          func() time.Time
+	ModelCache    ModelCache
+	Installed     func(string) bool
+	Settings      func() (domain.Settings, error)
+	Prices        func() (meter.Prices, error)
+	ContextLoader WorkspaceContext
+	Upstreams     UpstreamRegistry
+	Relay         agent.Delegate
+	PRTools       PRTools
+	Workspaces    Workspaces
+	Home          string
+	Tx            tx.Runner
+	Locks         Locks
+	Threads       repository.Threads
+	Conversation  repository.Conversation
+	Sessions      repository.Sessions
+	Receipts      repository.Receipts
+	Outbox        repository.Outbox
+	Queues        repository.Queues
+	Memories      repository.Memories
+	Quotas        repository.Quotas
+	Agents        Registry
+	Now           func() time.Time
 }
 
 // Submit starts a thread when Thread is empty. Its ID then equals Key.
@@ -136,6 +144,7 @@ func (s *Service) send(ctx context.Context, c Submit, h agent.Hooks, server stri
 		return Outcome{}, ErrWorkspaceBusy
 	}
 	defer unlockDir()
+	d.contextLoader = s.ContextLoader
 	if err := d.buildContext(c); err != nil {
 		return Outcome{}, err
 	}

@@ -29,6 +29,7 @@ const commands = `/resume [id|title]   Resume a conversation (--all for other pr
 /status              Show active run, workspace, context, and quota
 /usage               Token usage and rate limits (--refresh, --all, --since 7d)
 /memory              Show project memory notes
+/skills [agents]     List Agent Skills (SKILL.md) and AGENTS.md (/skill <name>)
 /diff [run-id]       Show workspace diff (--path, --search)
 /fork [text]         Fork from current conversation
 /rewind <run-id>     Rewind thread to a specific turn
@@ -489,6 +490,29 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 				fmt.Fprintln(c.Err, Safe(err.Error()))
 			}
 			continue
+		case "/skills":
+			if c.Manage == nil {
+				fmt.Fprintln(c.Err, "/skills is unavailable in this session")
+				continue
+			}
+			parsedArgs := splitCommandArgs(arg)
+			if len(parsedArgs) == 0 {
+				parsedArgs = []string{"list"}
+			}
+			hasProject := false
+			for _, a := range parsedArgs {
+				if a == "--project" || strings.HasPrefix(a, "--project=") {
+					hasProject = true
+					break
+				}
+			}
+			if !hasProject && d.dir != "" {
+				parsedArgs = append(parsedArgs, "--project", d.dir)
+			}
+			if err := c.Manage(ctx, "skills", parsedArgs, d.id, c.API, c.Out); err != nil {
+				fmt.Fprintln(c.Err, Safe(err.Error()))
+			}
+			continue
 		case "/memory", "/global-memory":
 			scope, enabled := d.dir, &d.share
 			if cmd == "/global-memory" {
@@ -549,6 +573,18 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 					continue
 				}
 				line = arg
+			case cmd == "/skill":
+				name, rest := split(arg)
+				name = strings.TrimPrefix(strings.TrimSpace(name), "$")
+				if name == "" {
+					fmt.Fprintln(c.Err, "/skill <name> [prompt]")
+					continue
+				}
+				if rest == "" {
+					line = "Use $" + name
+				} else {
+					line = "$" + name + " " + rest
+				}
 			case cmd == "/bg":
 				q.Detach = true
 				line = arg

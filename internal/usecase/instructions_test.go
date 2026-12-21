@@ -7,6 +7,7 @@ import (
 
 	"github.com/Koki-Taniguchi/hive/internal/agent"
 	"github.com/Koki-Taniguchi/hive/internal/domain"
+	"github.com/Koki-Taniguchi/hive/internal/skills"
 	"github.com/Koki-Taniguchi/hive/internal/usecase"
 )
 
@@ -57,5 +58,37 @@ func TestInstructionsAreNotAgentWritableOrStoredAsPrompts(t *testing.T) {
 	data := fixture.Records(t)
 	if strings.Contains(data, "local-owner") || strings.Contains(data, "project-only") || strings.Contains(data, "updated-owner") {
 		t.Fatal("settings body in committed data")
+	}
+}
+
+type stubWorkspaceContext struct {
+	agents string
+	list   []skills.Skill
+}
+
+func (s stubWorkspaceContext) LoadWorkspace(string) (string, []skills.Skill) {
+	return s.agents, s.list
+}
+
+func TestWorkspaceContextInjectsAgentsMDAndSkills(t *testing.T) {
+	fixture := newStore(t)
+	var seen agent.Request
+	s := open(t, fixture, func(_ context.Context, r agent.Request, _ agent.Hooks) (agent.Result, error) {
+		seen = r
+		return agent.Result{Text: "ok"}, nil
+	})
+	s.ContextLoader = stubWorkspaceContext{
+		agents: "[AGENTS.md (project): /project/AGENTS.md]\nKeep go.mod stdlib-only.",
+		list: []skills.Skill{
+			{Name: "rex", Description: "Manage rex panes", Scope: skills.ScopeUser, Path: "/home/.agents/skills/rex/SKILL.md", Body: "Run rex list to inspect panes."},
+		},
+	}
+	msg := first("sk1")
+	msg.Text = "Use $rex to inspect panes"
+	send(t, s, msg)
+	for _, want := range []string{"Keep go.mod stdlib-only.", "<available_skills>", `<activated_skill name="rex"`, "Run rex list to inspect panes."} {
+		if !strings.Contains(seen.Prompt, want) {
+			t.Fatalf("prompt missing %q:\n%s", want, seen.Prompt)
+		}
 	}
 }

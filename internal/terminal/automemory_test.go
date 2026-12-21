@@ -60,6 +60,69 @@ func TestREPLMemoryImportSlashCommand(t *testing.T) {
 	}
 }
 
+func TestREPLSkillsSlashCommands(t *testing.T) {
+	var manageCalls []string
+	var prompts []string
+	var out, errBuf bytes.Buffer
+	api := fakeAPI(func(_ context.Context, q host.Request, _ host.Events) (host.Response, error) {
+		if q.Op == host.Send {
+			prompts = append(prompts, q.Submit.Text)
+			return answerFor(q, domain.Turn{Status: domain.Completed}), nil
+		}
+		return host.Response{}, nil
+	})
+	client := Client{
+		API: api,
+		Out: &out,
+		Err: &errBuf,
+		Manage: func(_ context.Context, kind string, args []string, _ string, _ host.Executor, w io.Writer) error {
+			manageCalls = append(manageCalls, kind+":"+strings.Join(args, " "))
+			if slices.Contains(args, "fail") {
+				return errors.New("skills boom")
+			}
+			_, _ = io.WriteString(w, "skills-ok\n")
+			return nil
+		},
+	}
+	in := answers(t,
+		"/skills",
+		"/skills agents --project /custom",
+		"/skills fail",
+		"/skill",
+		"/skill rex",
+		"/skill rex open a tab",
+		"/quit",
+	)
+	if err := client.repl(context.Background(), launch{dir: testProject, provider: "codex"}, in); err != nil {
+		t.Fatalf("repl failed: %v", err)
+	}
+	wantManage := []string{
+		"skills:list --project " + testProject,
+		"skills:agents --project /custom",
+		"skills:fail --project " + testProject,
+	}
+	if !slices.Equal(manageCalls, wantManage) {
+		t.Fatalf("manageCalls = %#v, want %#v", manageCalls, wantManage)
+	}
+	wantPrompts := []string{"Use $rex", "$rex open a tab"}
+	if !slices.Equal(prompts, wantPrompts) {
+		t.Fatalf("prompts = %#v, want %#v", prompts, wantPrompts)
+	}
+	if !strings.Contains(errBuf.String(), "skills boom") || !strings.Contains(errBuf.String(), "/skill <name>") {
+		t.Fatalf("unexpected errBuf: %q", errBuf.String())
+	}
+
+	// Nil Manage handler fails gracefully.
+	errBuf.Reset()
+	client.Manage = nil
+	if err := client.repl(context.Background(), launch{dir: testProject}, answers(t, "/skills", "/quit")); err != nil {
+		t.Fatalf("repl nil manage: %v", err)
+	}
+	if !strings.Contains(errBuf.String(), "/skills is unavailable") {
+		t.Fatalf("expected unavailable message, got %q", errBuf.String())
+	}
+}
+
 func TestEnsureDefaultAutoMemoryRespectsOptOut(t *testing.T) {
 	ctx := t.Context()
 	mem := domain.Memory{Project: "/w"}
