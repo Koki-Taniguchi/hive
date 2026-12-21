@@ -375,3 +375,53 @@ func TestDefaultOrchAutoEnableModelPauseAndRuntimeFallback(t *testing.T) {
 		t.Fatalf("expected ErrProviderDisabled, got %v", err)
 	}
 }
+
+func TestDefaultOrchRemainsOnWithSettingsDefaultAndInitialPrompt(t *testing.T) {
+	var seen []string
+	var out, errOut bytes.Buffer
+	api := fakeAPI(func(_ context.Context, q host.Request, _ host.Events) (host.Response, error) {
+		if q.Op == host.Send {
+			seen = append(seen, q.Submit.Provider+"/"+q.Submit.Model)
+			return host.Response{Outcome: &usecase.Outcome{Turn: domain.Turn{
+				Key:    q.Submit.Key,
+				At:     policy.Anchor{Thread: q.Submit.ThreadID()},
+				Status: domain.Completed,
+				Reply:  agent.Result{Text: "ok"},
+			}}}, nil
+		}
+		return host.Response{}, nil
+	})
+	c := Client{
+		Projects:    fixtureProjects{},
+		API:         api,
+		DefaultOrch: true,
+		Interactive: true,
+		ANSI:        true,
+		Settings: func() (domain.Settings, error) {
+			return domain.Settings{Defaults: domain.Preferences{Provider: "codex"}}, nil
+		},
+		In:  strings.NewReader("/orch\n/exit\n"),
+		Out: &out,
+		Err: &errOut,
+	}
+	if _, _, err := c.start(context.Background(), []string{"search latest Go release"}); err != nil {
+		t.Fatalf("start with DefaultOrch failed: %v", err)
+	}
+	plainOut := withoutSGR(out.String())
+	if !strings.Contains(plainOut, "✦ orch") || !strings.Contains(plainOut, "Orchestration disabled") {
+		t.Fatalf("expected orch ON by default even with settings.Provider=codex, got:\n%s", plainOut)
+	}
+	if len(seen) != 1 || !strings.HasPrefix(seen[0], "agy/") {
+		t.Fatalf("expected initial prompt routed to search specialist (agy), got %v", seen)
+	}
+
+	// Explicit --provider claude turns default orch off (so /orch enables it).
+	out.Reset()
+	c.In = strings.NewReader("/orch\n/exit\n")
+	if _, _, err := c.start(context.Background(), []string{"--provider", "claude"}); err != nil {
+		t.Fatalf("start with explicit --provider failed: %v", err)
+	}
+	if !strings.Contains(withoutSGR(out.String()), "Orchestration enabled") {
+		t.Fatalf("expected explicit --provider to disable default orch, got:\n%s", withoutSGR(out.String()))
+	}
+}

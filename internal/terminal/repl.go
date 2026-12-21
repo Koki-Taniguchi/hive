@@ -79,13 +79,17 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 		resumedPrompts = prompts
 	}
 	d := newDialogue(initial)
-	orchOn := initial.orch || (c.DefaultOrch && !initial.noOrch && initial.provider == "" && initial.model == "" && !initial.resume)
+	orchOn := initial.orch || (c.DefaultOrch && !initial.noOrch && !initial.explicitTarget)
 	orch := newOrchestratorState(domain.DefaultTeam(), orchOn)
 	if orchOn {
 		orch.roles = c.settings(false).Team(d.dir)
 		orch.loaded = true
 	}
-	fmt.Fprint(c.Out, st.banner(initial.dir, d.choice(), c.width()))
+	bannerTarget := d.choice()
+	if orchOn {
+		bannerTarget = "✦ orch"
+	}
+	fmt.Fprint(c.Out, st.banner(initial.dir, bannerTarget, c.width()))
 	var info statusSummary
 	info.observeThread(initial.selected)
 	stopActive := func() bool {
@@ -148,7 +152,25 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 		}
 	}
 	if initial.prompt != "" {
-		v, err := c.call(ctx, initial.request(), false, &events)
+		var v host.Response
+		var err error
+		if orch.enabled {
+			routedRole, orchTargets, orchGuide := c.routeOrchestrated(ctx, &d, &orch, initial.prompt)
+			q := initial.request()
+			if orchTargets != "" && q.Op == host.Send {
+				q.Submit.Delegate = true
+				q.Submit.AutoDelegate = true
+				q.Submit.DelegateTargets = orchTargets
+				q.Submit.TeamGuide = orchGuide
+			}
+			if routedRole.ID != "" && q.Op == host.Send {
+				v, err = c.sendWithFallback(ctx, &d, &orch, routedRole, q, submissionOptions{key: newID(), budget: initial.budget, mcp: initial.mcp, configured: c.Settings != nil}, &events)
+			} else {
+				v, err = c.call(ctx, q, false, &events)
+			}
+		} else {
+			v, err = c.call(ctx, initial.request(), false, &events)
+		}
 		if errors.Is(err, errTurnInterrupted) {
 			fmt.Fprintln(c.Err, st.dim("Stopped."))
 			info.activeRun = ""

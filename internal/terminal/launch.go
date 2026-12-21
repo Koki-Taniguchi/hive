@@ -24,6 +24,7 @@ type launch struct {
 	dangerous                                  bool
 	orch                                       bool
 	noOrch                                     bool
+	explicitTarget                             bool
 	verbose                                    bool
 	initialPermission                          policy.Permission
 	budget                                     int
@@ -107,8 +108,10 @@ func parseLaunch(projects Projects, args []string) (launch, error) {
 				l.effort = eff
 			case "--provider":
 				l.choices = append(l.choices, val)
+				l.explicitTarget = true
 			case "-m", "--model":
 				l.model = val
+				l.explicitTarget = true
 			case "--cd", "-C":
 				path = val
 			case "--output-format":
