@@ -184,7 +184,7 @@ hive import --provider codex --list
 
 # 自動化：予約タスク・PR 監視・Webhook・永続ワークフロー
 hive schedule list
-hive pr watch https://github.com/owner/repo/pull/123
+hive pr watch https://github.com/owner/repo/pull/123 --thread THREAD_ID
 hive webhook add --name ci --secret-env WEBHOOK_SECRET --prompt 'CI 失敗を調査して'
 hive workflow list
 
@@ -195,6 +195,16 @@ hive policy check
 hive providers acp list
 hive upgrade --dry-run
 ```
+
+### CI 失敗やレビュー指摘を担当に戻す
+
+PR のブランチで会話を始めた後に `/pr watch --fix` を実行すると、対象の PR を自動検出し、現在のスレッドに修正を依頼します。同じプロジェクトの別の担当に送る場合は `/pr watch PR_URL --fix --owner THREAD_ID --max-attempts 2` を使います。監視は親スレッドが行い、親が委任した子にも修正を依頼できます。
+
+Hive は担当の作業先のブランチとコミットが PR の先頭と一致することを確認し、失敗したチェックや未解決の指摘を渡します。担当が処理中なら次の確認まで待ちます。解決済みや古くなった行コメントは除外します。担当にはローカルでの修正とテストを依頼し、以降の確認で CI の成功を記録します。修正依頼は既定で 3 回までです。監視によって公開やマージの権限が追加されることはありません。
+
+`/pr check WATCH_ID` ですぐに確認し、`/pr status WATCH_ID` で担当・試行回数・検証結果を表示します。停止は `/pr unwatch WATCH_ID` です。修正モードには、CI とレビューを読み取れる認証済みの `gh` が必要です。`--fix` を省くと通常の通知になります。
+
+サーバーは `HIVE_HOME`（既定は `~/.hive`）ごとに 1 つで、起動中は 2 分ごとに確認します。自動起動したサーバーは待機時間が 30 分に達すると終了します。継続監視には `hive serve` または常駐サービスを使います。`HIVE_NO_SERVER=1` の場合は手動で確認してください。
 
 ---
 

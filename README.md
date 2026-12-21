@@ -184,7 +184,7 @@ hive import --provider codex --list
 
 # Automation: schedules, PR monitoring, webhooks, durable workflows
 hive schedule list
-hive pr watch https://github.com/owner/repo/pull/123
+hive pr watch https://github.com/owner/repo/pull/123 --thread THREAD_ID
 hive webhook add --name ci --secret-env WEBHOOK_SECRET --prompt 'Triage CI failure'
 hive workflow list
 
@@ -195,6 +195,16 @@ hive policy check
 hive providers acp list
 hive upgrade --dry-run
 ```
+
+### Route CI failures and review feedback
+
+In an existing conversation on the PR branch, run `/pr watch --fix`. Hive detects the PR and makes the current thread responsible for fixes. To send work to another thread in the same project, use `/pr watch PR_URL --fix --owner THREAD_ID --max-attempts 2`. The parent owns the watch. Its delegated child can receive fixes.
+
+Hive checks the owner's local branch and commit against the PR before handing off failing checks and outstanding review feedback. It waits for busy owners, ignores resolved or outdated inline comments, and asks the owner to test the fix locally. The default limit is three handoffs per watch. Hive records passing checks on a subsequent poll. The watch grants no additional permissions to publish or merge.
+
+Use `/pr check WATCH_ID` to poll now, `/pr status WATCH_ID` to inspect the owner, attempts and verification, and `/pr unwatch WATCH_ID` to stop. Repair uses authenticated `gh` access to checks and review threads. Omit `--fix` for standard notifications.
+
+One server runs per `HIVE_HOME` (default `~/.hive`). It polls every two minutes while running. The auto-started server exits after 30 idle minutes. Use `hive serve` or the installed service for continuous monitoring. With `HIVE_NO_SERVER=1`, use manual checks.
 
 ---
 

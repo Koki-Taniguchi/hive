@@ -13,6 +13,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -115,6 +116,7 @@ func (e endpoints) run(ctx context.Context, args []string, in *os.File, out, std
 		return 1
 	}
 	serve := false
+	var upPublicURL string
 	var sf serveFlags
 	if len(args) > 0 {
 		switch args[0] {
@@ -189,13 +191,7 @@ func (e endpoints) run(ctx context.Context, args []string, in *os.File, out, std
 			if err := fs.Parse(args[1:]); err != nil {
 				return fail(err)
 			}
-			dir, homeErr := home()
-			if homeErr != nil {
-				return fail(homeErr)
-			}
-			if err := remoteinfra.NewStore(dir).SetEndpoints(ctx, *listen, *publicURL); err != nil {
-				return fail(err)
-			}
+			upPublicURL = *publicURL
 			sf = serveFlags{
 				IPC:           ipc.Settings{Profile: serverProfile(), Build: serverBuild()},
 				RemoteListen:  *listen,
@@ -314,18 +310,28 @@ func (e endpoints) run(ctx context.Context, args []string, in *os.File, out, std
 			}
 			if srv, connErr := connect(dir); connErr == nil && srv != nil {
 				execHost = srv
-			} else if args[1] != "watch" {
+			} else if args[1] != "watch" || args[0] == "pr" {
 				db, dbErr := journal.Open(dir)
 				if dbErr != nil {
 					return fail(dbErr)
 				}
 				defer db.Close()
-				exe, _ := os.Executable()
-				service := localService(db, dir, exe)
-				if recErr := service.Recover(ctx); recErr != nil {
-					return fail(recErr)
+				if args[0] == "pr" && args[1] == "watch" && e.connect == nil && os.Getenv("HIVE_NO_SERVER") != "1" {
+					b := bootstrap{dir: dir, locks: db, connect: ipc.Connect, start: background, build: serverBuild()}
+					peer, err := b.open(ctx)
+					if err != nil && !errors.Is(err, errNoSocket) {
+						return fail(err)
+					}
+					execHost = peer
 				}
-				execHost = host.New(host.Bind(service))
+				if execHost == nil {
+					exe, _ := os.Executable()
+					service := localService(db, dir, exe)
+					if recErr := service.Recover(ctx); recErr != nil {
+						return fail(recErr)
+					}
+					execHost = host.New(host.Bind(service))
+				}
 			}
 		}
 		var cmdErr error
@@ -375,60 +381,79 @@ func (e endpoints) run(ctx context.Context, args []string, in *os.File, out, std
 		return service, service.Recover(ctx)
 	}
 	if serve {
+		lease, err := ipc.AcquireServer(ctx, db)
+		if err != nil {
+			return fail(err)
+		}
+		defer lease.Release()
+		if args[0] == "up" {
+			if err := remoteinfra.NewStore(dir).SetEndpoints(ctx, remoteListen, upPublicURL); err != nil {
+				return fail(err)
+			}
+		}
 		service, err := open()
 		if err != nil {
 			return fail(err)
 		}
 		serveCtx, cancelServe := context.WithCancel(ctx)
-		defer cancelServe()
 		local := host.NewServer(serveCtx, host.Bind(service), func(id string, err error) {
 			fmt.Fprintf(stderr, "hive queue %s: %s\n", terminal.Safe(id), terminal.Safe(err.Error()))
 		})
-		defer local.Close()
+		var workers sync.WaitGroup
+		defer func() {
+			cancelServe()
+			local.Close()
+			workers.Wait()
+		}()
 		disp := automation.HostDispatcher{Host: local}
 		sched := &automation.Scheduler{
 			Store:    automation.NewScheduleStore(dir),
 			Dispatch: disp,
 		}
-		go sched.Start(serveCtx)
+		workers.Go(func() { sched.Start(serveCtx) })
 		prMon := &automation.PRMonitor{
 			Store:     automation.NewPRWatchStore(dir),
 			Fetcher:   scm.GitHub{},
 			Dispatch:  disp,
 			Inspector: disp,
+			Checkout:  scm.GitHub{}.CheckoutHead,
 		}
-		go prMon.Start(serveCtx)
+		workers.Go(func() { prMon.Start(serveCtx) })
 		whRecv := &automation.WebhookReceiver{
 			Store:    automation.NewWebhookStore(dir),
 			Dispatch: disp,
 		}
-		go whRecv.StartLoop(serveCtx)
+		workers.Go(func() { whRecv.StartLoop(serveCtx) })
 		wfRunner := workflows.Runner{
 			Store:    workflows.NewStore(dir),
 			Dispatch: disp,
 		}
-		go func() { _, _ = wfRunner.RecoverInterrupted(serveCtx) }()
+		workers.Go(func() { _, _ = wfRunner.RecoverInterrupted(serveCtx) })
 		if webhookListen != "" {
 			whSrv := &http.Server{
 				Addr:              webhookListen,
 				Handler:           whRecv.Handler(),
 				ReadHeaderTimeout: 10 * time.Second,
 			}
-			go func() {
+			workers.Go(func() {
 				<-serveCtx.Done()
 				shutCtx, shutCancel := context.WithTimeout(context.Background(), 3*time.Second)
 				defer shutCancel()
 				_ = whSrv.Shutdown(shutCtx)
-			}()
-			go func() {
+			})
+			workers.Go(func() {
 				if err := whSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 					fmt.Fprintf(stderr, "hive webhook server: %s\n", terminal.Safe(err.Error()))
 				}
-			}()
+			})
 		}
 		if remoteListen != "" {
 			rmStore := remoteinfra.NewStore(dir)
-			_ = rmStore.SetEndpoints(serveCtx, remoteListen, "")
+			if args[0] != "up" {
+				if err := rmStore.SetEndpoints(serveCtx, remoteListen, ""); err != nil {
+					return fail(err)
+				}
+			}
 			rmHandler := (&remoteinfra.Server{
 				Store:   rmStore,
 				Host:    local,
@@ -439,22 +464,24 @@ func (e endpoints) run(ctx context.Context, args []string, in *os.File, out, std
 				Handler:           rmHandler,
 				ReadHeaderTimeout: 10 * time.Second,
 			}
-			go func() {
+			workers.Go(func() {
 				<-serveCtx.Done()
 				shutCtx, shutCancel := context.WithTimeout(context.Background(), 3*time.Second)
 				defer shutCancel()
 				_ = rmSrv.Shutdown(shutCtx)
-			}()
-			go func() {
+			})
+			workers.Go(func() {
 				if err := rmSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 					fmt.Fprintf(stderr, "hive remote server: %s\n", terminal.Safe(err.Error()))
 				}
-			}()
+			})
 		}
-		if e.serve == nil {
-			e.serve = cfg.Serve
+		if e.serve != nil {
+			err = e.serve(serveCtx, dir, db, local)
+		} else {
+			err = lease.Serve(serveCtx, dir, cfg, local)
 		}
-		if err := e.serve(serveCtx, dir, db, local); err != nil {
+		if err != nil {
 			if bindUnavailable(err) {
 				fail(err)
 				return noSocketExit

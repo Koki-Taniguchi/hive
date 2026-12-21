@@ -61,14 +61,53 @@ func (cfg Settings) Serve(ctx context.Context, dir string, locks tx.Locker, api 
 }
 
 func (u sockets) serve(ctx context.Context, dir string, locks tx.Locker, api host.Executor) error {
-	release, ok, err := locks.TryThreadLock(ctx, "@server")
+	lease, err := AcquireServer(ctx, locks)
 	if err != nil {
 		return err
 	}
-	if !ok {
-		return errors.New("hive serve is already running")
+	defer lease.Release()
+	return u.serveOwned(ctx, dir, api)
+}
+
+// ServerLease covers startup and shutdown as well as serving the socket.
+// Acquire it before recovering work or starting background monitors.
+type ServerLease struct {
+	mu      sync.Mutex
+	release func()
+}
+
+func AcquireServer(ctx context.Context, locks tx.Locker) (*ServerLease, error) {
+	release, ok, err := locks.TryThreadLock(ctx, "@server")
+	if err != nil {
+		return nil, err
 	}
-	defer release()
+	if !ok {
+		return nil, errors.New("hive serve is already running")
+	}
+	return &ServerLease{release: release}, nil
+}
+
+func (l *ServerLease) Release() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.release != nil {
+		l.release()
+		l.release = nil
+	}
+}
+
+func (l *ServerLease) Serve(ctx context.Context, dir string, cfg Settings, api host.Executor) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.release == nil {
+		return errors.New("hive server lease expired")
+	}
+	u := unix()
+	u.settings = cfg
+	return u.serveOwned(ctx, dir, api)
+}
+
+func (u sockets) serveOwned(ctx context.Context, dir string, api host.Executor) error {
 	if closer, ok := api.(io.Closer); ok {
 		defer closer.Close()
 	}

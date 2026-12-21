@@ -123,14 +123,29 @@ func repoFlag(ref prwatch.PRRef) string {
 
 // FetchSnapshot reads the pull request state, checks, comments, reviews, and merge queue.
 func (g GitHub) FetchSnapshot(ctx context.Context, projectDir string, ref prwatch.PRRef) (prwatch.Snapshot, error) {
-	fields := "url,state,title,isDraft,headRefOid,baseRefName,headRefName,mergeable,mergeStateStatus,statusCheckRollup,comments,reviews,mergeQueueEntry"
+	fields := "url,state,title,isDraft,headRefOid,baseRefName,headRefName,mergeable,mergeStateStatus,statusCheckRollup,comments,reviews,reviewDecision"
 	args := []string{"pr", "view", prTargetArg(ref), "--json", fields}
 	if repo := repoFlag(ref); repo != "" && ref.URL == "" {
 		args = append(args, "--repo", repo)
 	}
 	out, err := g.run(ctx, projectDir, "gh", args...)
 	if err == nil {
-		return parseGHView(out, ref, g.now())
+		snap, err := parseGHView(out, ref, g.now())
+		if err != nil || snap.State != prwatch.StateOpen {
+			return snap, err
+		}
+		if snap.Ref.Key() != ref.Key() {
+			return prwatch.Snapshot{}, errors.New("pull request identity changed")
+		}
+		if err := g.reviewThreads(ctx, projectDir, &snap); err != nil {
+			if errors.Is(err, prwatch.ErrHeadMoved) {
+				return prwatch.Snapshot{}, err
+			}
+			// Basic status still works with limited API permissions. Repair
+			// requires a complete view and will wait for the next poll.
+			snap.Incomplete = true
+		}
+		return snap, nil
 	}
 	// If gh failed and we have a token or custom API base, try GitHub REST API.
 	if g.token() != "" || g.APIBaseURL != "" {
@@ -271,6 +286,7 @@ type ghPRView struct {
 	HeadRefName       string `json:"headRefName"`
 	Mergeable         string `json:"mergeable"`
 	MergeStateStatus  string `json:"mergeStateStatus"`
+	ReviewDecision    string `json:"reviewDecision"`
 	StatusCheckRollup []struct {
 		TypeName   string `json:"__typename"`
 		Name       string `json:"name"`
@@ -314,17 +330,18 @@ func parseGHView(raw []byte, ref prwatch.PRRef, now time.Time) (prwatch.Snapshot
 		}
 	}
 	snap := prwatch.Snapshot{
-		Ref:          ref,
-		State:        normalizePRState(v.State),
-		HeadSHA:      v.HeadRefOid,
-		BaseBranch:   v.BaseRefName,
-		HeadBranch:   v.HeadRefName,
-		Title:        v.Title,
-		Draft:        v.IsDraft,
-		Mergeable:    strings.EqualFold(v.Mergeable, "MERGEABLE"),
-		HasConflicts: strings.EqualFold(v.Mergeable, "CONFLICTING") || strings.EqualFold(v.MergeStateStatus, "DIRTY"),
-		MergeQueue:   prwatch.MergeQueueNone,
-		FetchedAt:    now,
+		Ref:            ref,
+		State:          normalizePRState(v.State),
+		HeadSHA:        v.HeadRefOid,
+		BaseBranch:     v.BaseRefName,
+		HeadBranch:     v.HeadRefName,
+		ReviewDecision: v.ReviewDecision,
+		Title:          v.Title,
+		Draft:          v.IsDraft,
+		Mergeable:      strings.EqualFold(v.Mergeable, "MERGEABLE"),
+		HasConflicts:   strings.EqualFold(v.Mergeable, "CONFLICTING") || strings.EqualFold(v.MergeStateStatus, "DIRTY"),
+		MergeQueue:     prwatch.MergeQueueNone,
+		FetchedAt:      now,
 	}
 	if v.MergeQueueEntry != nil {
 		switch strings.ToUpper(v.MergeQueueEntry.State) {
@@ -472,6 +489,7 @@ func (g GitHub) fetchREST(ctx context.Context, ref prwatch.PRRef) (prwatch.Snaps
 	return prwatch.Snapshot{
 		Ref:          ref,
 		State:        state,
+		Incomplete:   state == prwatch.StateOpen,
 		HeadSHA:      pr.Head.SHA,
 		BaseBranch:   pr.Base.Ref,
 		HeadBranch:   pr.Head.Ref,

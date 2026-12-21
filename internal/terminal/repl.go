@@ -64,6 +64,7 @@ const moreCommands = `/new [provider]    New conversation       /threads [state]
 /queue edit <req-id> <msg>                /queue cancel <req-id>
 /queue now <req-id>                       /queue pause | /queue resume
 /pr [list|watch|unwatch|status|check|link|create|comment|merge]
+/pr watch [url] --fix [--owner <thread>] [--max-attempts 3]
 /schedule [list|add|show|edit|pause|resume|run|delete]
 /webhook [list|add|show|enable|disable|delete|deliveries|test]
 Start with // to send a literal leading /

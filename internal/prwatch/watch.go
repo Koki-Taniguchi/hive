@@ -50,6 +50,7 @@ type Comment struct {
 	CreatedAt   time.Time
 	IsReview    bool
 	ReviewState string
+	Inline      bool
 }
 
 type MergeQueueState string
@@ -71,19 +72,21 @@ const (
 
 // Snapshot is one successful read of a pull request.
 type Snapshot struct {
-	Ref          PRRef
-	State        PRState
-	HeadSHA      string
-	BaseBranch   string
-	HeadBranch   string
-	Title        string
-	Draft        bool
-	Mergeable    bool
-	HasConflicts bool
-	Checks       []Check
-	Comments     []Comment
-	MergeQueue   MergeQueueState
-	FetchedAt    time.Time
+	Ref            PRRef
+	State          PRState
+	HeadSHA        string
+	BaseBranch     string
+	HeadBranch     string
+	Title          string
+	Draft          bool
+	Mergeable      bool
+	HasConflicts   bool
+	Checks         []Check
+	Comments       []Comment
+	ReviewDecision string
+	Incomplete     bool
+	MergeQueue     MergeQueueState
+	FetchedAt      time.Time
 }
 
 // Watch is a value. Evaluate and RecordReadFailure return a new one.
@@ -103,6 +106,8 @@ type Watch struct {
 	CreatedAt        time.Time
 	UpdatedAt        time.Time
 	LastCheckedAt    time.Time
+	Repair           Repair `json:",omitzero"`
+	Revision         uint64 `json:",omitempty"`
 }
 
 type TriggerKind string
@@ -144,12 +149,12 @@ func (w Watch) Validate() error {
 	if w.CommentOnlyWakes < 0 || w.ReadFailures < 0 {
 		return errors.New("PR watch counters must not be negative")
 	}
-	return nil
+	return w.Repair.Validate()
 }
 
 // Evaluate compares a successful read with the previous one. The first read
-// is a baseline: existing comments are marked seen and only a merged or
-// closed PR wakes. stopReason is set only when this call stops the watch.
+// establishes a baseline. Explicit repair watches also pick up outstanding
+// failures and requested changes. stopReason is set only when this call stops the watch.
 // An inactive watch is returned unchanged.
 func Evaluate(w Watch, snap Snapshot, threadStoppedOrSettled bool, now time.Time) (next Watch, events []Event, wake bool, stopReason string) {
 	if !w.Active {
@@ -210,12 +215,11 @@ func changes(w Watch, snap Snapshot) (events []Event, seen []string) {
 	case StateClosed:
 		events = append(events, Event{Kind: TriggerClosed, Summary: "The pull request was closed without merging. Watching stopped."})
 	}
-	// Comments already on the PR at the first read are only marked seen.
-	if prev == nil {
+	if prev == nil && (!w.Repair.Enabled() || snap.State != StateOpen) {
 		return events, seen
 	}
 	// Checks of a new head are new even if a check of the same name failed before.
-	sameHead := prev.HeadSHA == snap.HeadSHA
+	sameHead := prev != nil && prev.HeadSHA == snap.HeadSHA
 	var failed []string
 	for _, c := range snap.Checks {
 		if failing(c) && !(sameHead && slices.ContainsFunc(prev.Checks, func(p Check) bool { return p.Name == c.Name && failing(p) })) {
@@ -224,6 +228,12 @@ func changes(w Watch, snap Snapshot) (events []Event, seen []string) {
 	}
 	if len(failed) > 0 {
 		events = append(events, Event{Kind: TriggerChecksFailed, Summary: fmt.Sprintf("Checks failed (%d):", len(failed)), Details: failed})
+	}
+	if prev == nil {
+		if details := reviewFeedback(w, snap); len(details) != 0 {
+			events = append(events, Event{Kind: TriggerReview, Summary: "Outstanding review feedback", Details: details})
+		}
+		return events, seen
 	}
 	if requiredPassed(snap.Checks) && !(sameHead && requiredPassed(prev.Checks)) {
 		events = append(events, Event{Kind: TriggerRequiredChecksPassed, Summary: "All required checks passed."})

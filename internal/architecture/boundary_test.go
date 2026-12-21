@@ -62,7 +62,7 @@ func TestDependencyDirection(t *testing.T) {
 		"testprop":          nil,
 		"infra/updater":     {"upgrade"},
 		"infra/scm":         {"prwatch"},
-		"infra/automation":  {"catalog", "domain", "host", "infra/private", "policy", "prwatch", "schedule", "usecase", "webhook"},
+		"infra/automation":  {"catalog", "domain", "host", "infra/private", "policy", "prwatch", "queue", "schedule", "usecase", "webhook"},
 		"infra/sysservice":  {"domain", "host", "infra/private", "service"},
 		"infra/remote":      {"catalog", "extmcp", "host", "infra/private", "policy", "remote", "usecase"},
 		"infra/managed":     {"managed"},

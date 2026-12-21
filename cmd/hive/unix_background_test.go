@@ -106,6 +106,44 @@ func verifySocketUnavailable(t *testing.T, dir string) {
 	}
 }
 
+func TestServerLeasePrecedesRecoveryAndListeners(t *testing.T) {
+	w := setup(t)
+	isolate(t, w)
+	dir, err := home()
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := journal.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	lease, err := ipc.AcquireServer(t.Context(), db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lease.Release()
+	e := endpoints{serve: func(context.Context, string, tx.Locker, host.Executor) error {
+		t.Fatal("second server reached listener startup")
+		return nil
+	}}
+	for _, args := range [][]string{{"serve"}, {"up", "--listen", "127.0.0.1:0"}} {
+		var out bytes.Buffer
+		if code := e.run(t.Context(), args, os.Stdin, &out, &out); code != 1 || !strings.Contains(out.String(), "already running") {
+			t.Fatalf("duplicate %v returned %d %s", args, code, out.String())
+		}
+	}
+	lease.Release()
+	if err := lease.Serve(t.Context(), dir, ipc.Settings{}, nil); err == nil || !strings.Contains(err.Error(), "expired") {
+		t.Fatal(err)
+	}
+	next, err := ipc.AcquireServer(t.Context(), db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next.Release()
+}
+
 func TestUnsupportedUnixSocketClassification(t *testing.T) {
 	w := setup(t)
 	isolate(t, w)

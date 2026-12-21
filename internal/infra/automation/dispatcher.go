@@ -14,6 +14,7 @@ import (
 	"github.com/Koki-Taniguchi/hive/internal/domain"
 	"github.com/Koki-Taniguchi/hive/internal/host"
 	"github.com/Koki-Taniguchi/hive/internal/policy"
+	"github.com/Koki-Taniguchi/hive/internal/queue"
 	"github.com/Koki-Taniguchi/hive/internal/usecase"
 )
 
@@ -104,6 +105,11 @@ func (d HostDispatcher) Dispatch(ctx context.Context, req DispatchRequest) (Disp
 		Plan:       plan,
 		Text:       req.Prompt,
 	}
+	// The journal owns an existing thread's project and worktree. Passing
+	// both identifiers would cause submission validation to reject the wake.
+	if submit.Thread != "" {
+		submit.Project = ""
+	}
 
 	// If SteerIfBusy is set and the thread currently has a steerable active turn, try steering first.
 	if req.SteerIfBusy && req.ThreadID != "" {
@@ -126,8 +132,8 @@ func (d HostDispatcher) Dispatch(ctx context.Context, req DispatchRequest) (Disp
 		if err == nil && enq.Enqueued != nil {
 			return DispatchResult{ThreadID: enq.Enqueued.Thread, Enqueued: true}, nil
 		}
-		if err != nil && !errors.Is(err, domain.ErrBusy) {
-			// Fall back to direct Send if enqueue isn't applicable (e.g. non-serving local host).
+		if err != nil && !errors.Is(err, queue.ErrOwner) {
+			return DispatchResult{}, err
 		}
 	}
 

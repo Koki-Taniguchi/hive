@@ -15,6 +15,7 @@ import (
 	"github.com/Koki-Taniguchi/hive/internal/infra/automation"
 	"github.com/Koki-Taniguchi/hive/internal/infra/scm"
 	"github.com/Koki-Taniguchi/hive/internal/prwatch"
+	"github.com/Koki-Taniguchi/hive/internal/terminal"
 )
 
 const prUsage = `usage: hive pr <command> [flags]
@@ -22,6 +23,7 @@ const prUsage = `usage: hive pr <command> [flags]
 Commands:
   list     List PR watches and thread-linked pull requests
   watch    Watch a pull request and wake a thread on CI/review/conflict/merge events
+           [url] --thread <id> [--fix [--owner <thread-id>] [--max-attempts 3]]
   unwatch  Stop watching a pull request
   status   Show details for a PR watch or read a PR snapshot
   check    Poll a watched pull request immediately
@@ -92,6 +94,9 @@ func managePRs(ctx context.Context, home string, args []string, exec host.Execut
 		threadID := fs.String("thread", "", "thread ID to wake on PR events (required)")
 		project := fs.String("project", "", "project directory")
 		selfAuthor := fs.String("self", "", "ignore comments from this author (default: gh authenticated user)")
+		fix := fs.Bool("fix", false, "route failing checks and requested changes to the branch owner")
+		owner := fs.String("owner", "", "repair thread ID (defaults to the watching thread)")
+		limit := fs.Int("max-attempts", prwatch.DefaultAttempts, "maximum repair attempts for this watch")
 		rest, rawURL := extractPositionalURL(args[1:])
 		if err := fs.Parse(rest); err != nil {
 			return err
@@ -100,9 +105,24 @@ func managePRs(ctx context.Context, home string, args []string, exec host.Execut
 			rawURL = fs.Arg(0)
 		}
 		if strings.TrimSpace(*threadID) == "" {
-			return errors.New("usage: hive pr watch <pr-url> --thread <thread-id>")
+			return errors.New("usage: hive pr watch [pr-url] --thread <thread-id> [--fix [--owner <id>] [--max-attempts 3]]")
+		}
+		if !*fix && (*owner != "" || *limit != prwatch.DefaultAttempts) {
+			return errors.New("--owner and --max-attempts require --fix")
 		}
 		proj := resolveProjectDir(*project)
+		var target automation.RepairWorkspace
+		if *fix {
+			if *owner == "" {
+				*owner = *threadID
+			}
+			var err error
+			target, err = (automation.HostDispatcher{Host: exec}).RepairWorkspace(ctx, *threadID, *owner)
+			if err != nil {
+				return err
+			}
+			proj = target.Directory
+		}
 		ref, err := resolvePRRef(ctx, client, proj, rawURL)
 		if err != nil {
 			return err
@@ -118,12 +138,27 @@ func managePRs(ctx context.Context, home string, args []string, exec host.Execut
 		if self == "" {
 			self = client.CurrentUser(ctx, proj)
 		}
-		watch, err := store.StartWatch(ctx, *threadID, proj, ref, self, isSubagent, now)
+		var repair prwatch.Repair
+		if *fix {
+			snap, err := client.FetchSnapshot(ctx, proj, ref)
+			if err != nil {
+				return err
+			}
+			if snap.Ref.Key() != ref.Key() {
+				return errors.New("PR reference changed during registration")
+			}
+			if err := automation.CheckRepairCheckout(ctx, target, snap, checkoutReader(client)); err != nil {
+				return err
+			}
+			repair = prwatch.Repair{Owner: *owner, Branch: snap.HeadBranch, Limit: *limit, State: "watching"}
+		}
+		watch, err := store.StartWatchWithRepair(ctx, *threadID, proj, ref, self, isSubagent, now, repair)
 		if err != nil {
 			return err
 		}
 		fmt.Fprintf(out, "Watching %s (%s) -> thread %s (poll every %s)\n",
 			prDisplay(watch.Ref), watch.ID, shortID(watch.ThreadID), prwatch.DefaultPollInterval)
+		printRepair(out, watch.Repair)
 		return nil
 
 	case "unwatch":
@@ -146,6 +181,7 @@ func managePRs(ctx context.Context, home string, args []string, exec host.Execut
 			fmt.Fprintf(out, "PR:       %s\n", prDisplay(w.Ref))
 			fmt.Fprintf(out, "Thread:   %s\n", w.ThreadID)
 			fmt.Fprintf(out, "HEAD SHA: %s\n", w.LastHeadSHA)
+			printRepair(out, w.Repair)
 			fmt.Fprintf(out, "Counters: comment_wakes=%d/%d  read_failures=%d/%d\n",
 				w.CommentOnlyWakes, prwatch.MaxCommentOnlyWakes, w.ReadFailures, prwatch.MaxReadFailures)
 			if !w.LastCheckedAt.IsZero() {
@@ -164,13 +200,24 @@ func managePRs(ctx context.Context, home string, args []string, exec host.Execut
 		}
 		_ = store.RecordReadSHA(ctx, ref, snap.HeadSHA)
 		fmt.Fprintf(out, "PR:       %s\n", prDisplay(snap.Ref))
-		fmt.Fprintf(out, "Title:    %s\n", snap.Title)
+		fmt.Fprintf(out, "Title:    %s\n", terminal.Safe(snap.Title))
 		fmt.Fprintf(out, "State:    %s  draft=%v  mergeable=%v  conflicts=%v\n", snap.State, snap.Draft, snap.Mergeable, snap.HasConflicts)
-		fmt.Fprintf(out, "Branch:   %s -> %s  HEAD=%s\n", snap.HeadBranch, snap.BaseBranch, snap.HeadSHA)
+		fmt.Fprintf(out, "Branch:   %s -> %s  HEAD=%s\n", terminal.Safe(snap.HeadBranch), terminal.Safe(snap.BaseBranch), terminal.Safe(snap.HeadSHA))
+		if snap.Incomplete {
+			fmt.Fprintln(out, "Incomplete PR data. Automatic repair waits for a complete snapshot.")
+		} else if snap.State == prwatch.StateOpen {
+			inline := 0
+			for _, c := range snap.Comments {
+				if c.Inline {
+					inline++
+				}
+			}
+			fmt.Fprintf(out, "Reviews:  %d unresolved inline comment(s)\n", inline)
+		}
 		if len(snap.Checks) > 0 {
 			fmt.Fprintln(out, "Checks:")
 			for _, c := range snap.Checks {
-				fmt.Fprintf(out, "  - %-30s %s\n", c.Name, c.State)
+				fmt.Fprintf(out, "  - %-30s %s\n", terminal.Safe(c.Name), c.State)
 			}
 		}
 		return nil
@@ -191,12 +238,14 @@ func managePRs(ctx context.Context, home string, args []string, exec host.Execut
 			Fetcher:   client,
 			Dispatch:  disp,
 			Inspector: insp,
+			Checkout:  checkoutReader(client),
 		}
 		updated, events, err := mon.CheckWatch(ctx, args[1])
 		if err != nil {
 			return err
 		}
 		fmt.Fprintf(out, "Checked %s (%s)  active=%v  events=%d\n", prDisplay(updated.Ref), updated.ID, updated.Active, len(events))
+		printRepair(out, updated.Repair)
 		for _, ev := range events {
 			fmt.Fprintf(out, "  - [%s] %s\n", ev.Kind, ev.Summary)
 		}
@@ -352,6 +401,25 @@ func managePRs(ctx context.Context, home string, args []string, exec host.Execut
 
 	default:
 		return fmt.Errorf("unknown pr command %q\n\n%s", args[0], prUsage)
+	}
+}
+
+func checkoutReader(client scm.Client) automation.CheckoutReader {
+	if reader, ok := client.(interface {
+		CheckoutHead(context.Context, string) (string, string, error)
+	}); ok {
+		return reader.CheckoutHead
+	}
+	return scm.GitHub{}.CheckoutHead
+}
+
+func printRepair(out io.Writer, r prwatch.Repair) {
+	if !r.Enabled() {
+		return
+	}
+	fmt.Fprintf(out, "Repair owner=%s branch=%s attempts=%d/%d state=%s\n", terminal.Safe(r.Owner), terminal.Safe(r.Branch), r.Attempts, r.Limit, r.State)
+	if r.VerifiedHead != "" {
+		fmt.Fprintf(out, "Checks passed at %s\n", terminal.Safe(r.VerifiedHead))
 	}
 }
 

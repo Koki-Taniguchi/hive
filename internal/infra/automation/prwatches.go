@@ -177,6 +177,11 @@ func (s PRWatchStore) LastReadSHA(ref prwatch.PRRef) (string, error) {
 
 // StartWatch registers (or reactivates) PR monitoring for a thread (SCM-11, SUB-06).
 func (s PRWatchStore) StartWatch(ctx context.Context, threadID, project string, ref prwatch.PRRef, selfAuthor string, isSubagent bool, now time.Time) (prwatch.Watch, error) {
+	return s.StartWatchWithRepair(ctx, threadID, project, ref, selfAuthor, isSubagent, now, prwatch.Repair{})
+}
+
+// StartWatchWithRepair pins the responsible thread and branch explicitly.
+func (s PRWatchStore) StartWatchWithRepair(ctx context.Context, threadID, project string, ref prwatch.PRRef, selfAuthor string, isSubagent bool, now time.Time, repair prwatch.Repair) (prwatch.Watch, error) {
 	if err := prwatch.CanWatch(isSubagent); err != nil {
 		return prwatch.Watch{}, err
 	}
@@ -189,6 +194,8 @@ func (s PRWatchStore) StartWatch(ctx context.Context, threadID, project string, 
 		SelfAuthor: selfAuthor,
 		CreatedAt:  now,
 		UpdatedAt:  now,
+		Repair:     repair,
+		Revision:   1,
 	}
 	if err := watch.Validate(); err != nil {
 		return prwatch.Watch{}, err
@@ -200,6 +207,13 @@ func (s PRWatchStore) StartWatch(ctx context.Context, threadID, project string, 
 		}
 		doc.Version = 1
 		key := ref.Key()
+		if repair.Enabled() {
+			for _, other := range doc.Watches {
+				if other.Active && other.Ref.Key() == key && other.ThreadID != threadID && other.Repair.Enabled() {
+					return errors.New("this pull request already has an active repair owner")
+				}
+			}
+		}
 		// Auto-link PR to the thread (SCM-09).
 		linked := false
 		for _, l := range doc.Links {
@@ -213,6 +227,19 @@ func (s PRWatchStore) StartWatch(ctx context.Context, threadID, project string, 
 		}
 		for i, existing := range doc.Watches {
 			if existing.ThreadID == threadID && existing.Ref.Key() == key {
+				if repair.Enabled() && (!existing.Active || existing.Repair.Owner != repair.Owner || existing.Repair.Branch != repair.Branch) {
+					existing.LastSnapshot, existing.SeenCommentIDs = nil, nil
+					existing.Repair = repair
+				} else if repair.Enabled() {
+					if existing.Repair.Attempts > repair.Limit {
+						return errors.New("attempt limit is below attempts already made")
+					}
+					existing.Repair.Limit = repair.Limit
+				} else {
+					existing.Repair = prwatch.Repair{}
+				}
+				existing.Revision++
+				existing.Project = project
 				existing.Active = true
 				existing.StopReason = ""
 				existing.ReadFailures = 0
@@ -253,6 +280,7 @@ func (s PRWatchStore) StopWatch(ctx context.Context, idOrKey, reason string, now
 		for i, w := range doc.Watches {
 			if w.ID == idOrKey || w.Ref.Key() == targetKey {
 				w.Active = false
+				w.Revision++
 				w.StopReason = reason
 				w.UpdatedAt = now
 				doc.Watches[i] = w
@@ -307,6 +335,17 @@ func (s PRWatchStore) saveWatch(ctx context.Context, w prwatch.Watch) error {
 		}
 		for i, existing := range doc.Watches {
 			if existing.ID == w.ID {
+				if existing.Revision != w.Revision || !existing.Active {
+					return errors.New("PR watch changed during polling")
+				}
+				w.Revision++
+				if w.LastHeadSHA != "" {
+					for j := range doc.Links {
+						if doc.Links[j].Ref.Key() == w.Ref.Key() {
+							doc.Links[j].LastReadSHA = w.LastHeadSHA
+						}
+					}
+				}
 				doc.Watches[i] = w
 				return d.Write(doc)
 			}
@@ -323,6 +362,7 @@ type PRMonitor struct {
 	Fetcher   PRSnapshotFetcher
 	Dispatch  Dispatcher
 	Inspector ThreadInspector
+	Checkout  CheckoutReader
 	Interval  time.Duration
 	Now       func() time.Time
 }
@@ -345,68 +385,128 @@ func (m *PRMonitor) PollOnce(ctx context.Context) (checked int, woke int, err er
 			return checked, woke, ctx.Err()
 		}
 		checked++
-		didWake, _ := m.checkOne(ctx, w)
+		didWake, _, checkErr := m.checkOne(ctx, w.ID)
+		err = errors.Join(err, checkErr)
 		if didWake {
 			woke++
 		}
 	}
-	return checked, woke, nil
+	return checked, woke, err
 }
 
 // CheckWatch performs an immediate poll on a single watch by ID.
 func (m *PRMonitor) CheckWatch(ctx context.Context, id string) (prwatch.Watch, []prwatch.Event, error) {
-	w, ok, err := m.Store.GetWatch(id)
+	_, events, err := m.checkOne(ctx, id)
 	if err != nil {
-		return prwatch.Watch{}, nil, err
+		return prwatch.Watch{}, events, err
 	}
-	if !ok {
-		return prwatch.Watch{}, nil, ErrNotFound
+	w, ok, err := m.Store.GetWatch(id)
+	if !ok && err == nil {
+		err = ErrNotFound
 	}
-	_, events := m.checkOne(ctx, w)
-	updated, _, _ := m.Store.GetWatch(id)
-	return updated, events, nil
+	return w, events, err
 }
 
-func (m *PRMonitor) checkOne(ctx context.Context, w prwatch.Watch) (bool, []prwatch.Event) {
+// Manual checks and the daemon share a per-watch lease, never the global
+// document lock while waiting on GitHub or a host. Reload after acquiring it.
+func (m *PRMonitor) checkOne(ctx context.Context, id string) (sent bool, events []prwatch.Event, err error) {
+	if !strings.HasPrefix(id, "prw_") || filepath.Base(id) != id {
+		return false, nil, ErrNotFound
+	}
+	err = m.Store.store.Locked(ctx, "poll-"+id, func(private.Document) error {
+		w, ok, readErr := m.Store.GetWatch(id)
+		if readErr != nil {
+			return readErr
+		}
+		if !ok {
+			return ErrNotFound
+		}
+		if !w.Active {
+			return nil
+		}
+		if err := w.Validate(); err != nil {
+			return err
+		}
+		var pollErr error
+		sent, events, pollErr = m.poll(ctx, w)
+		return pollErr
+	})
+	return sent, events, err
+}
+
+func (m *PRMonitor) poll(ctx context.Context, w prwatch.Watch) (bool, []prwatch.Event, error) {
 	now := m.now()
-	inactive := false
 	if m.Inspector != nil {
-		inact, isSub, err := m.Inspector.ThreadInactive(ctx, w.ThreadID)
-		if err == nil && (inact || isSub) {
-			inactive = true
+		inactive, sub, err := m.Inspector.ThreadInactive(ctx, w.ThreadID)
+		if err != nil {
+			return false, nil, err
+		}
+		if inactive || sub {
+			next, _, _, _ := prwatch.Evaluate(w, prwatch.Snapshot{}, true, now)
+			return false, nil, m.Store.saveWatch(ctx, next)
 		}
 	}
-	if inactive {
-		next, _, _, _ := prwatch.Evaluate(w, prwatch.Snapshot{}, true, now)
-		_ = m.Store.saveWatch(ctx, next)
-		return false, nil
-	}
 	if m.Fetcher == nil {
-		return false, nil
+		return false, nil, errors.New("PR monitoring requires a snapshot reader")
 	}
 	snap, err := m.Fetcher.FetchSnapshot(ctx, w.Project, w.Ref)
+	if err == nil && snap.Ref.Key() != w.Ref.Key() {
+		err = errors.New("PR reference changed during polling")
+	}
 	if err != nil {
 		next, _, _ := prwatch.RecordReadFailure(w, now)
-		_ = m.Store.saveWatch(ctx, next)
-		return false, nil
+		return false, nil, errors.Join(err, m.Store.saveWatch(ctx, next))
 	}
-	next, events, wake, _ := prwatch.Evaluate(w, snap, false, now)
-	_ = m.Store.saveWatch(ctx, next)
-	if snap.HeadSHA != "" {
-		_ = m.Store.RecordReadSHA(ctx, w.Ref, snap.HeadSHA)
+	next, events, _, _ := prwatch.Evaluate(w, snap, false, now)
+	delivery := prwatch.PrepareDelivery(w, &next, events)
+	// A blocked checkout or busy owner may become eligible later. Preserve
+	// the previous baseline so the next poll can still deliver this feedback.
+	deferRepair := func(reason string, cause error) (bool, []prwatch.Event, error) {
+		w.LastCheckedAt, w.UpdatedAt, w.Repair.State = now, now, reason
+		return false, events, errors.Join(cause, m.Store.saveWatch(ctx, w))
 	}
-	if !wake || len(events) == 0 || m.Dispatch == nil {
-		return false, events
+	if w.Repair.Enabled() && snap.State == prwatch.StateOpen && (snap.HeadBranch != w.Repair.Branch || snap.HeadSHA == "" || snap.Incomplete) {
+		return deferRepair("blocked", errors.New("PR branch or snapshot cannot be verified"))
 	}
-	prompt := prwatch.FormatWakePrompt(w.Ref, events)
-	_, dispatchErr := m.Dispatch.Dispatch(ctx, DispatchRequest{
-		ThreadID:    w.ThreadID,
-		SteerIfBusy: false,
-		Project:     w.Project,
-		Prompt:      prompt,
-		Key:         fmt.Sprintf("prw_%s_%d", w.ID, now.UnixNano()),
-	})
-	return dispatchErr == nil, events
+	if delivery.Repair {
+		resolver, ok := m.Inspector.(RepairResolver)
+		if !ok {
+			return deferRepair("blocked", errors.New("PR repair requires an owner lookup"))
+		}
+		owner, err := resolver.RepairWorkspace(ctx, w.ThreadID, delivery.Thread)
+		if err != nil {
+			return deferRepair("blocked", err)
+		}
+		if owner.Busy {
+			return deferRepair("waiting_for_owner", nil)
+		}
+		if err := CheckRepairCheckout(ctx, owner, snap, m.Checkout); err != nil {
+			return deferRepair("blocked", err)
+		}
+	}
+	if delivery.Thread != "" {
+		if m.Dispatch == nil {
+			return false, events, errors.New("PR monitoring requires a dispatcher")
+		}
+		current, ok, err := m.Store.GetWatch(w.ID)
+		if err != nil {
+			return false, events, err
+		}
+		if !ok || !current.Active || current.Revision != w.Revision {
+			return false, nil, nil
+		}
+		// A stable request ID also covers a crash after acceptance and before
+		// the watch was saved. The journal deduplicates identical submissions.
+		_, err = m.Dispatch.Dispatch(ctx, DispatchRequest{
+			ThreadID: delivery.Thread, Prompt: delivery.Prompt, Key: fmt.Sprintf("%s_%d", w.ID, w.Revision),
+		})
+		if err != nil {
+			return false, events, err
+		}
+	}
+	// The next comparison only needs IDs and check states, not review bodies.
+	next.LastSnapshot.Comments = nil
+	return delivery.Thread != "", events, m.Store.saveWatch(ctx, next)
 }
 
 // Start runs the 2-minute PR monitor polling loop until ctx is cancelled.
