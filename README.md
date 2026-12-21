@@ -1,89 +1,189 @@
 # hive
 
-Claude Code、Codex、Antigravity、Pi をひとつの端末で使うための CLI です。たとえば、Codex にコードを調べてもらい、同じ会話のまま Claude Code にレビューを頼めます。
+**Multi-CLI coding agent orchestrator in a single zero-dependency Go binary.**
 
-[使い方](docs/usage.md) · [開発とテスト](docs/development.md) · [設計](docs/architecture.md) · [BSD-3-Clause](LICENSE)
+Run **Claude Code**, **Codex**, **Antigravity (`agy`)**, **Pi**, and generic **ACP** agents from one terminal — with role-based automatic model routing, unified conversation history & context compaction, shared project memory with 2-layer fact-checking, git worktree isolation, MCP bridging, and durable automation.
 
-## セットアップ
+[日本語版 README](README.ja.md) · [Usage Guide](docs/usage.md) · [Architecture](docs/architecture.md) · [Development & Testing](docs/development.md) · [BSD-3-Clause](LICENSE)
 
-macOS と Linux に対応しています。Go 1.27.5、`make`、SHA-256 リポジトリに対応した Git を用意してください。使いたい CLI は個別にインストールし、各 CLI でサインインします。
+---
+
+## Why hive?
+
+Different coding CLIs and models shine at different tasks — frontier reasoning for planning & review, coding models for implementation, fast low-cost models for search, strong prose models for docs. Switching tools normally splits your conversation history, sessions, and memory across four silos.
+
+**hive owns the conversation, sessions, and memory as the single source of truth**, while orchestrating each installed CLI cleanly underneath:
+
+- **Role-Based Orchestration (ON by default)** — Automatically routes each turn and delegates subtasks across specialist roles (`orchestrator`, `coding`, `review`, `writer`, `search`, `fast`, `compactor`) with per-role reasoning effort and automatic quota/availability fallback.
+- **Unified Sessions & Context Compaction** — Switch CLIs mid-thread seamlessly, resume any thread with `hive --resume <id>` (printed on exit), and compact long threads with the configurable `compactor` role (aligned with `orchestrator` by default).
+- **Live Input Queue & Fast Interrupts** — Type and queue follow-up messages while an agent is streaming. Press `Ctrl+C` to stop the active turn and immediately replay queued messages (or exit when idle).
+- **Shared Project Memory & 4-CLI Fact-Checked Import** — Per-folder auto-memory is enabled by default (opt out per folder with `/memory auto off`). Import existing memories, sessions, and repo docs (`CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `.pi/*.md`) from all 4 CLIs with 2-layer fact-checking (local workspace path/Makefile/symbol verification + LLM code verification).
+- **Git Worktrees, Checkpoints & Rewind** — Run isolated branches per thread, compare multiple models side-by-side in separate worktrees, inspect colorized diffs, and rewind turns or files safely.
+- **MCP Gateway, Automation & Remote Access** — Centrally manage upstream MCP servers, expose an external MCP HTTP/SSE endpoint, schedule recurring tasks, monitor PRs, trigger HMAC-verified webhooks, run durable multi-step workflows, enforce fail-closed managed policies, and run as a background OS service (`launchd` / `systemd`).
+- **Zero External Dependencies** — Built strictly on the **Go 1.27.5 standard library** (`go.mod` has zero third-party dependencies, single standalone binary).
+
+---
+
+## Installation
+
+Supports **macOS** and **Linux**. Requires Go 1.27.5, `make`, and Git (with SHA-256 repository support). Install and sign in to whichever agent CLIs you want to use (`claude`, `codex`, `agy`, `pi`).
 
 ```sh
 git clone https://github.com/Koki-Taniguchi/hive.git
 cd hive
 make build
-export PATH="$PWD/bin:$PATH"
+
+# Add to PATH (e.g. symlink into ~/.local/bin)
+ln -sfn "$PWD/bin/hive" ~/.local/bin/hive
+
+# Verify installed CLIs and capabilities
 hive providers
 ```
 
-`hive providers` で CLI のインストール先を確認できます。ビルドした `bin/hive` は単体で動きます。
+---
 
-## 会話を始める
+## Quick Start
 
-作業するプロジェクトで `hive` を起動します。初期設定は Codex です。[プロジェクトごとに変更](docs/usage.md#cli-とモデルの初期設定)できます。Claude Code で始める場合は `hive --provider claude` を使います。
+Start an interactive session in any project directory:
+
+```sh
+cd /path/to/your/project
+hive
+```
+
+By default, **role-based orchestration** (`✦ orch`) and **per-project auto-memory** are enabled. Pin a specific CLI/model anytime with `--provider`, `-m`, or `/model`:
+
+```sh
+hive --provider claude -m opus      # Pin Claude Opus (pauses auto-orchestration)
+hive --no-orch                      # Start without orchestration
+hive -c                             # Continue the most recent thread in this folder
+hive --resume <thread-id>           # Resume a specific thread directly
+hive --auto                         # Start in Auto permission mode
+hive --dangerous                    # Skip all approval prompts for this session
+```
+
+When you exit a session (`Ctrl+C` while idle or `/exit`), hive prints the resume command:
 
 ```text
-認証処理がどこから呼ばれているか調べて
-/model claude
-さっきの調査結果をもとに、認証が抜けている経路をレビューして
-/status
+Resume this session with:
+hive --resume <thread-id>
 ```
 
-対話中は [ローカルサーバー](docs/usage.md#並行実行) が自動で起動します。端末を閉じても進行中の処理は続き、`hive -c` で応答を途中から確認できます。
+---
 
-**会話の保存と再開は hive が管理します。** 各 CLI は毎回新しく起動し、続きに必要な履歴を渡します。各 CLI の再開一覧に会話が分散しないよう、[一時セッションと保存先の分離](docs/usage.md#各-cli-の会話はどこに残るか)を使います。送信すると各 CLI の契約に応じて利用量が発生します。
+## Role-Based Orchestration & Compaction
 
-| 操作 | 動作 |
+Inspect or customize the specialist roster with `/team`:
+
+| Role | Default Primary | Default Effort | Purpose |
+| --- | --- | --- | --- |
+| `orchestrator` | `codex/gpt-6.3-astra` | `xhigh` | Planning, decomposition, delegation, synthesis |
+| `compactor` | *(inherits `orchestrator`)* | `xhigh` | LLM context compaction summary for `/compact` |
+| `coding` | `claude/opus` | `high` | Feature implementation, refactoring, debugging, tests |
+| `review` | `codex/gpt-6.3-astra` | `xhigh` | Diff review, bug hunting, security & architecture audit |
+| `writer` | `claude/opus` | `medium` | Docs, READMEs, reports, structured prose |
+| `search` | `agy/gemini-4-hydrogen-low` | `low` | Web search, doc lookup, lightweight research |
+| `fast` | `claude/haiku` | `low` | Quick questions and low-latency tasks |
+
+```text
+/team                                      # View active roster & fallbacks
+/team set coding claude/opus high          # Override & persist a role
+/team set orchestrator claude/opus xhigh   # Also updates compactor unless overridden
+/team set compactor claude/haiku low       # Customize compaction model independently
+/compact                                   # Summarize & compact context via compactor
+/compact --boundary                        # Deterministic boundary-only compaction
+/orch on | off                             # Toggle automatic routing & delegation
+/effort default|low|medium|high|xhigh|max  # Override reasoning effort
+```
+
+---
+
+## Interactive Slash Commands
+
+| Command | Description |
 | --- | --- |
-| `hive -c` または `hive --continue` | 今のプロジェクトで直近の会話を再開 |
-| `hive --resume` または `/resume` | 一覧から選んで再開。ID やタイトルも指定可能 |
-| `/clear` | 画面を消し、同じ作業先で新しい会話を開始。前の会話は再開可能 |
-| `/compact` | [これまでの会話を短く引き継ぐ](docs/usage.md#履歴を圧縮する)。元の履歴は保持 |
-| `/model` | [候補から選択](docs/usage.md#モデルを選ぶ)。`/model --refresh` で更新（固定モデルへ切替） |
-| `/orch`・`/team`・`/effort` | [ロール別の自動モデル選択・自律並列委任](docs/usage.md#対話画面の入力と表示機能)（既定 ON、`--no-orch` で無効化）・推論 effort 設定 |
-| `/mention src/main.go#L12-L20` | [ファイルの一部を次の依頼に添付](docs/usage.md#ファイルや行にコメントを付けて送る)。後ろに ` -- コメント` を追加可能 |
-| `/plan` | [計画を依頼](docs/usage.md#計画を依頼する)（Codex・Claude Code）。`/permissions default` で通常の作業に戻る |
-| `/permissions` | [編集やコマンド実行の権限](docs/usage.md#権限を選ぶ)を確認・変更 |
-| `/status` | [作業の進み具合](docs/usage.md#作業の進み具合を確認する)、作業先、文脈の使用量を確認 |
-| `/usage` | `/usage --refresh` で[利用枠を確認](docs/usage.md#利用枠の確認)。`/usage --all --since 7d` で[全会話の使用量を集計](docs/usage.md#使用量を集計する) |
-| `/diff` | [作業先の差分を確認](docs/usage.md#スレッドごとに作業先を分ける)。`--path` でファイル、`--search` で行を絞り込み。実端末では差分を色分け表示 |
-| `/draft` | 書きかけの下書きと添付を退避・復元（`/draft save`・`/draft pop`） |
-| `/schedule`・`/pr`・`/webhook` | [予約タスク・PR監視・Webhook](docs/usage.md#自動化予約タスクpr監視webhook)の管理 |
-| `/help`、`/exit` | 操作の確認、終了 |
+| `/resume [id\|title]` | Pick or resume a thread (`--all` includes other projects) |
+| `/model [cli/model]` | Switch CLI/model (`/model --refresh` updates cached catalogs) |
+| `/orch` · `/team` · `/effort` | Manage role routing, specialist roster, and reasoning effort |
+| `/compact [--boundary]` | Compact prior turns into a continuation summary |
+| `/clear` · `/new` · `/worktree` | Start a fresh session or isolated git worktree branch |
+| `/mention path[#Lstart-Lend]` | Attach a file or exact line range to your next prompt |
+| `/permissions` · `/auto` · `/dangerous` | Switch permission modes (`Shift+Tab` cycles modes inline) |
+| `/plan [text]` | Enter read-only plan mode |
+| `/memory [list\|auto on\|off\|import\|undo]` | Inspect, configure, or fact-check & import folder memories |
+| `/diff` · `/git` · `/fork` · `/rewind` | Inspect diffs, branch conversations, or rewind turns/files |
+| `/status` · `/usage` | Check active runs, context window, token usage, and rate limits |
+| `/draft save\|pop` | Stash or restore your in-progress draft and file mentions |
+| `/bg` · `/follow` · `/stop` · `/steer` · `/queue` | Run turns in background, steer active runs, manage turn queue |
+| `/schedule` · `/pr` · `/webhook` | Manage scheduled tasks, PR watchers, and HMAC webhooks |
+| `/help [all]` · `/exit` | Show commands or exit |
 
-以前の会話を引き継ぐには、プロジェクトで `hive import --provider codex --list` を実行し、[取り込む会話を選びます](docs/usage.md#過去の会話を取り込む)。Claude Code と Pi の履歴も選べます。
+> **Tip:** While an agent is working, you can keep typing messages and pressing Enter to queue them. Press `Ctrl+C` to stop the current turn and immediately send all queued messages.
 
-別の CLI に一部を任せたいときは「`@claude` にテストを依頼して、結果をレビューして」のように入力します。親が委任を提案すると、送信先と依頼文を確認してから実行できます。[委任と作業先の選び方](docs/usage.md#別の-cli-に依頼する)
+---
 
-## プロジェクトのメモ
+## Shared Memory & 4-CLI Fact-Checked Import
 
-[全 CLI に共通の指示](docs/usage.md#全-cli-に共通の指示を渡す)は、自分の設定ファイルに書けます。
+Per-project automatic memory is enabled by default in interactive sessions (stored locally under `~/.hive`). Opt out per folder anytime with `hive memory auto off` or `/memory auto off`.
 
-会話の履歴は自動で保存します。複数の会話や CLI で共有したい決まりごとには、プロジェクトごとのメモを使えます。
-
-```sh
-hive memory auto on   # エージェントにメモの読み書きを許可
-hive memory list      # 内容と記録元を確認
-hive memory undo      # 直前の変更を取り消す
-hive memory auto off  # 自動更新を停止
-```
-
-自動更新は初期状態では無効です。有効にすると、エージェントが次回も使える決定事項や方針をメモに残せます。エージェントが書き込まなかった場合も、「今後はレビューに行番号を添えて」のような明示的な依頼は、成功したターンの終了時に hive が保存します。[保存条件と取り消し方](docs/usage.md#エージェントにメモを更新させる)を確認できます。
-
-会話やメモは既定で `~/.hive` に平文で残ります。機密情報の取り扱いは[保存先と注意点](docs/usage.md#保存先と注意点)を確認してください。
-
-## ターミナルから実行する
+To migrate existing project knowledge from **Claude Code**, **Codex**, **Antigravity**, and **Pi** into hive — with **2-layer fact-checking** against your current codebase:
 
 ```sh
-hive -p 'テストの実行方法を教えて'                # 1回だけ送信
-hive -p --file 'main.go#L1-L20' 'この範囲を説明して'   # 選んだ行を添付
-hive -c -p '失敗しそうなケースも教えて'            # 前の会話を続ける
-hive -p --provider codex --provider claude '改善案を出して'  # モデル別の worktree で比較
-hive thread start --worktree '別ブランチで調査して'  # 作業先を分ける
-hive service install && hive doctor                # 常駐サービス導入と環境診断
-hive up && hive mcp url                            # リモート接続・外部 MCP エンドポイント確認
-hive workflow list && hive policy check            # ワークフロー・管理ポリシーの確認
-hive upgrade --dry-run                             # 各 CLI の更新方法を確認
+# Preview discovered candidates and local workspace checks (no writes)
+hive memory import --dry-run
+
+# Collect from all 4 CLIs, verify against real files/Makefile/symbols + LLM code check, save verified notes
+hive memory import
+
+# Filter specific CLIs or skip LLM check (local workspace verification only)
+hive memory import --provider claude,codex --no-llm
+
+# Review or roll back
+hive memory list
+hive memory undo
 ```
 
-[会話の引き継ぎ](docs/usage.md#会話を引き継ぐ) · [並行実行とキュー](docs/usage.md#並行実行) · [差分と巻き戻し](docs/usage.md#会話の分岐と巻き戻し) · [CLI の更新](docs/usage.md#cli-の更新)
+---
+
+## CLI & Automation Commands
+
+```sh
+# Non-interactive single-turn execution & model comparison
+hive -p 'How do I run the unit tests?'
+hive -p --file 'main.go#L1-L40' 'Explain this entry point'
+hive -p --provider codex --provider claude 'Propose a refactoring plan'
+
+# Worktrees, history & session import
+hive thread start --worktree 'Investigate flaky tests on an isolated branch'
+hive import --provider codex --list
+
+# Automation: schedules, PR monitoring, webhooks, durable workflows
+hive schedule list
+hive pr watch https://github.com/owner/repo/pull/123
+hive webhook add --name ci --secret-env WEBHOOK_SECRET --prompt 'Triage CI failure'
+hive workflow list
+
+# Background OS daemon, remote pairing, external MCP server, policy & health
+hive service install && hive doctor
+hive up && hive pair --level standard && hive mcp url
+hive policy check
+hive providers acp list
+hive upgrade --dry-run
+```
+
+---
+
+## Architecture & Quality
+
+- **Stdlib-only Go 1.27.5** with strict compile-time dependency boundaries enforced by [`internal/architecture/boundary_test.go`](internal/architecture/boundary_test.go).
+- **High test rigor**:
+  - `make unit` & `make coverage-unit`: **~99% statement coverage** across all 33 core unit packages (`>= 95%` enforced per package).
+  - `make contract`: storage contract suite against both in-memory and durable disk journals.
+  - `CGO_ENABLED=1 go test -race ./...`: race-detector clean.
+  - `make vet && make build`: zero warnings, single static binary (`CGO_ENABLED=0`).
+
+---
+
+## License
+
+[BSD-3-Clause](LICENSE)

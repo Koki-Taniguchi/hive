@@ -1,0 +1,189 @@
+# hive
+
+**外部依存ゼロ・単一 Go バイナリで動くマルチ CLI エージェント・オーケストレーター**
+
+**Claude Code**、**Codex**、**Antigravity (`agy`)**、**Pi**、および汎用 **ACP** エージェントを 1 つの端末から統合操作できます。ロール別の自動モデルルーティング、会話履歴とコンテキスト圧縮の統一管理、2 層裏どり付きの共有プロジェクトメモリ、Git worktree 分離、MCP 中継、各種自動化機能を備えています。
+
+[English README](README.md) · [使い方](docs/usage.md) · [設計](docs/architecture.md) · [開発とテスト](docs/development.md) · [BSD-3-Clause](LICENSE)
+
+---
+
+## hive の特徴
+
+コーディング CLI やモデルにはそれぞれ得意領域（設計・レビュー向けの推論モデル、実装向けのコーディングモデル、調査向けの高速モデル、文章構成に強いモデルなど）がありますが、ツールを行き来すると会話履歴・セッション・メモリがバラバラに分断されます。
+
+**hive は会話・セッション・メモリの正本を一元管理**し、裏側でインストール済みの各 CLI を自在にオーケストレーションします。
+
+- **ロール別オーケストレーション（デフォルト ON）** — 依頼内容に応じて最適なロール（`orchestrator`, `coding`, `review`, `writer`, `search`, `fast`, `compactor`）へ自動ルーティングし、自律的なサブエージェント並列委任・推論 effort 設定・利用枠枯渇時の自動フォールバックを行います。
+- **セッション統一管理 ＆ コンテキスト圧縮** — 同じスレッドのまま途中で別 CLI へ切り替え可能。終了時に再開コマンド（`hive --resume <id>`）を表示し、`/compact` では `compactor` ロール（デフォルトは `orchestrator` と連動）による構造化要約を保存します。
+- **処理中のメッセージ投入キュー ＆ `Ctrl+C` 即再送** — LLM の処理・ストリーミング中でも次の指示を続けて入力してキューに積めます。`Ctrl+C` で実行中ターンを止めると、溜まっていたキューをそのまま即座に再送信します（待機中の `Ctrl+C` で終了）。
+- **共有プロジェクトメモリ ＆ 4 CLI 裏どりインポート** — フォルダごとの自動メモリがデフォルト ON（不要なフォルダは `/memory auto off` で恒久無効化）。Claude Code / Codex / Antigravity / Pi のメモリ・セッション・指示ファイル（`CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `.pi/*.md`）をフォルダ単位で収集し、**1 層目（実ファイル・Makefile・シンボル照合）＋ 2 層目（LLM によるコード突合）**で裏どり済みの事実だけを取り込めます。
+- **Git Worktree・差分・チェックポイント・巻き戻し** — スレッドごとの専用ブランチ分離、複数モデルの並列 worktree 比較、色分け差分表示、ターン／ファイルの安全な巻き戻しに対応。
+- **MCP ゲートウェイ・自動化・リモート接続** — 上流 MCP サーバーの集中管理、外部エージェント向け MCP HTTP/SSE 公開、予約タスク、PR 監視、HMAC 検証付き Webhook、再起動耐性のあるマルチステップワークフロー、Fail-closed 管理ポリシー、`launchd` / `systemd` 常駐サービスに対応。
+- **完全ゼロ外部依存** — **Go 1.27.5 標準ライブラリのみ**で実装（`go.mod` に外部パッケージなし、単体バイナリで動作）。
+
+---
+
+## セットアップ
+
+**macOS** および **Linux** に対応しています。Go 1.27.5、`make`、SHA-256 リポジトリ対応の Git を用意してください。利用したい CLI（`claude`, `codex`, `agy`, `pi`）は個別にインストール・サインインしておきます。
+
+```sh
+git clone https://github.com/Koki-Taniguchi/hive.git
+cd hive
+make build
+
+# PATH を通す（例: ~/.local/bin にシンボリックリンクを作成）
+ln -sfn "$PWD/bin/hive" ~/.local/bin/hive
+
+# インストール済み CLI と機能を確認
+hive providers
+```
+
+---
+
+## クイックスタート
+
+作業したいプロジェクトディレクトリで `hive` を起動します。
+
+```sh
+cd /path/to/your/project
+hive
+```
+
+初期状態で **ロール別オーケストレーション（`✦ orch`）** と **プロジェクト自動メモリ** が有効です。特定の CLI / モデルに固定したい場合は `--provider`・`-m`・`/model` を指定します。
+
+```sh
+hive --provider claude -m opus      # Claude Opus に固定して起動
+hive --no-orch                      # オーケストレーション無効で起動
+hive -c                             # このフォルダの直近スレッドを再開
+hive --resume <thread-id>           # スレッド ID を指定して復帰
+hive --auto                         # Auto 権限モードで起動
+hive --dangerous                    # すべての承認プロンプトをスキップして起動
+```
+
+セッション終了時（待機中の `Ctrl+C` または `/exit`）には、再開コマンドが表示されます。
+
+```text
+Resume this session with:
+hive --resume <thread-id>
+```
+
+---
+
+## ロール構成とコンテキスト圧縮（`/team`・`/compact`）
+
+`/team` でロールごとの担当モデル・effort・フォールバックを確認・編集できます。
+
+| ロール | 既定の担当モデル | 既定 Effort | 用途 |
+| --- | --- | --- | --- |
+| `orchestrator` | `codex/gpt-6.3-astra` | `xhigh` | 計画立案・タスク分解・専門モデルへの委任・最終統合 |
+| `compactor` | *（`orchestrator` を自動継承）* | `xhigh` | `/compact` 時のコンテキスト要約生成 |
+| `coding` | `claude/opus` | `high` | 機能実装・リファクタリング・デバッグ・テスト作成 |
+| `review` | `codex/gpt-6.3-astra` | `xhigh` | 差分レビュー・バグ検出・セキュリティ／設計監査 |
+| `writer` | `claude/opus` | `medium` | README・設計書・報告書・日本語／英語ドキュメント |
+| `search` | `agy/gemini-4-hydrogen-low` | `low` | Web 検索・公式ドキュメント調査・軽量リサーチ |
+| `fast` | `claude/haiku` | `low` | 短い質問・簡単な変換・低レイテンシ処理 |
+
+```text
+/team                                      # ロール一覧とフォールバックを確認
+/team set coding claude/opus high          # ロールのモデルと effort を変更・保存
+/team set orchestrator claude/opus xhigh   # 個別未設定なら compactor も自動追従
+/team set compactor claude/haiku low       # 圧縮専用モデルを個別に設定
+/compact                                   # compactor ロールで履歴を要約圧縮
+/compact --boundary                        # LLM を使わない境界圧縮のみ実行
+/orch on | off                             # 自動ルーティング＆委任の ON/OFF
+/effort default|low|medium|high|xhigh|max  # 推論 effort の切り替え
+```
+
+---
+
+## 対話コマンド一覧
+
+| コマンド | 内容 |
+| --- | --- |
+| `/resume [id\|title]` | 会話を選んで再開（`--all` で他プロジェクトも対象） |
+| `/model [cli/model]` | CLI / モデルを切替（`/model --refresh` で一覧更新） |
+| `/orch` · `/team` · `/effort` | オーケストレーション・ロール構成・推論 effort の管理 |
+| `/compact [--boundary]` | 会話履歴を要約して引き継ぎ枠を圧縮 |
+| `/clear` · `/new` · `/worktree` | 新しい会話や専用 Git worktree ブランチを開始 |
+| `/mention path[#Lstart-Lend]` | ファイルまたは指定行範囲を次の依頼に添付 |
+| `/permissions` · `/auto` · `/dangerous` | 権限モード変更（`Shift+Tab` で順番に切替） |
+| `/plan [text]` | 読み取り専用の計画モードへ切替 |
+| `/memory [list\|auto on\|off\|import\|undo]` | プロジェクトメモリの確認・設定・裏どり取り込み・取り消し |
+| `/diff` · `/git` · `/fork` · `/rewind` | 差分表示・ブランチ分岐・ターン／ファイルの巻き戻し |
+| `/status` · `/usage` | 実行状態・コンテキスト残量・トークン使用量・利用枠を確認 |
+| `/draft save\|pop` | 入力中の下書きと添付ファイルを退避・復元 |
+| `/bg` · `/follow` · `/stop` · `/steer` · `/queue` | バックグラウンド実行・軌道修正・送信キュー操作 |
+| `/schedule` · `/pr` · `/webhook` | 予約タスク・PR 監視・Webhook の管理 |
+| `/help [all]` · `/exit` | コマンド一覧の表示・終了 |
+
+> **ヒント:** 応答生成中でもそのまま次のメッセージを入力して Enter でキューに積めます。`Ctrl+C` を押すと現在の処理を即中断し、溜まっていたキューを直ちに送信します。
+
+---
+
+## 共有メモリと 4 CLI からの裏どり取り込み
+
+対話セッションではプロジェクトごとの自動メモリが既定で有効です（保存先は `~/.hive`）。特定のフォルダだけ自動保存を止めたい場合は `hive memory auto off` または `/memory auto off` を実行します。
+
+Claude Code / Codex / Antigravity / Pi に蓄積されたメモリ・セッション・指示ファイルを、**現在のコードベースと 2 層で裏どり**しながら hive へ取り込めます。
+
+```sh
+# まずはドライランで候補とローカル裏どり結果を確認（保存なし）
+hive memory import --dry-run
+
+# 全 4 CLI から収集し、ローカル照合 ＋ LLM コード突合で検証済みの事実だけ保存
+hive memory import
+
+# 特定 CLI のみ対象にする / ローカル照合のみで保存する
+hive memory import --provider claude,codex --no-llm
+
+# 確認・直前の取り消し
+hive memory list
+hive memory undo
+```
+
+---
+
+## CLI・自動化コマンド
+
+```sh
+# 非対話での単発実行・複数モデル比較
+hive -p '単体テストの実行方法を教えて'
+hive -p --file 'main.go#L1-L40' 'このエントリポイントを説明して'
+hive -p --provider codex --provider claude 'リファクタリング案を比較して'
+
+# Worktree 分離・過去セッションの取り込み
+hive thread start --worktree '別ブランチで不安定なテストを調査して'
+hive import --provider codex --list
+
+# 自動化：予約タスク・PR 監視・Webhook・永続ワークフロー
+hive schedule list
+hive pr watch https://github.com/owner/repo/pull/123
+hive webhook add --name ci --secret-env WEBHOOK_SECRET --prompt 'CI 失敗を調査して'
+hive workflow list
+
+# 常駐サービス・リモート接続・外部 MCP・管理ポリシー・環境診断
+hive service install && hive doctor
+hive up && hive pair --level standard && hive mcp url
+hive policy check
+hive providers acp list
+hive upgrade --dry-run
+```
+
+---
+
+## アーキテクチャと品質基準
+
+- **Go 1.27.5 標準ライブラリのみ**：[`internal/architecture/boundary_test.go`](internal/architecture/boundary_test.go) によりレイヤー依存方向と外部依存ゼロをテストで強制。
+- **検証体制**：
+  - `make unit` / `make coverage-unit`：全 33 コアパッケージで **約 99% のステートメントカバレッジ**（パッケージ単位で 95% 以上を必須化）。
+  - `make contract`：インメモリ実装と永続ディスクジャーナル実装の双方で契約テストを実行。
+  - `CGO_ENABLED=1 go test -race ./...`：データ競合ゼロを確認。
+  - `make vet && make build`：警告ゼロ・単一バイナリ（`CGO_ENABLED=0`）。
+
+---
+
+## ライセンス
+
+[BSD-3-Clause](LICENSE)
