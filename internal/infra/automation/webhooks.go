@@ -347,8 +347,8 @@ func (s WebhookStore) ListDeliveries(hookID string, limit int) ([]webhook.Delive
 		return nil, err
 	}
 	var out []webhook.DeliveryRecord
-	for i := len(doc.Deliveries) - 1; i >= 0; i-- {
-		rec := doc.Deliveries[i]
+	for _, rec := range slices.Backward(doc.Deliveries) {
+
 		if hookID != "" && rec.HookID != hookID {
 			continue
 		}

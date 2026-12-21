@@ -51,7 +51,7 @@ func TestHistoryTextEstimateIncludesEverySteerInBytes(t *testing.T) {
 func TestEncodingBoundsAtEachField(t *testing.T) {
 	x := Exchange{User: "x", Assistant: "reply", Outcome: "done",
 		Steers: []Instruction{{Text: "next", Delivery: "queued"}},
-		Files:  []mention.Reference{{Location: mention.Location{Path: "first.go"}, Comment: "質問"}, {Location: mention.Location{Path: "a"}}},
+		Files:  []mention.Reference{{Path: "first.go", Comment: "質問"}, {Path: "a"}},
 	}
 	const minimum = len(`{"user":"x","outcome":"done"}`) + len("replynextqueuedfirst.go質問a")
 	for _, delta := range []int{-1, 0, 1} {
@@ -74,7 +74,7 @@ func TestEncodingBoundsAtEachField(t *testing.T) {
 // attachment metadata and escaped user text, independent of the size formula.
 func TestExactEncodingAlwaysClearsLowerBoundProperty(t *testing.T) {
 	testprop.Config{Cases: 100}.Check(t, func(user, reply, comment string, line uint16) bool {
-		x := Exchange{User: user, Assistant: reply, Outcome: "completed", Files: []mention.Reference{{Location: mention.Location{Path: "src/x", First: int(line) + 1, Last: int(line) + 1}, Comment: comment}}}
+		x := Exchange{User: user, Assistant: reply, Outcome: "completed", Files: []mention.Reference{{Path: "src/x", First: int(line) + 1, Last: int(line) + 1, Comment: comment}}}
 		raw, err := json.Marshal(x)
 		if err != nil || !x.mayFit(len(raw)) {
 			return false

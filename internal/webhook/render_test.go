@@ -47,7 +47,7 @@ func TestSanitizeValueIsInertAndLossless(t *testing.T) {
 		if inner, ok = strings.CutSuffix(inner, dataClose); !ok || !utf8.ValidString(got) || strings.ContainsAny(inner, "<>") {
 			return false
 		}
-		for _, line := range strings.Split(inner, "\n") {
+		for line := range strings.SplitSeq(inner, "\n") {
 			if strings.HasPrefix(strings.TrimLeft(line, " \t"), "/") {
 				return false
 			}

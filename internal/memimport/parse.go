@@ -90,7 +90,7 @@ func ParseMarkdownMemory(src Source, kind OriginKind, originPath, content string
 	var sections []section
 	current := section{title: ""}
 	inFence := false
-	for _, rawLine := range strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n") {
+	for rawLine := range strings.SplitSeq(strings.ReplaceAll(body, "\r\n", "\n"), "\n") {
 		trimmed := strings.TrimSpace(rawLine)
 		if strings.HasPrefix(trimmed, "```") {
 			inFence = !inFence
@@ -202,7 +202,7 @@ func stripFrontmatter(content string) (body, name, desc string) {
 		}
 	}
 	header := rest[:end]
-	for _, line := range strings.Split(header, "\n") {
+	for line := range strings.SplitSeq(header, "\n") {
 		k, v, ok := strings.Cut(line, ":")
 		if !ok {
 			continue
@@ -216,10 +216,7 @@ func stripFrontmatter(content string) (body, name, desc string) {
 			desc = v
 		}
 	}
-	after := end + 5
-	if after > len(rest) {
-		after = len(rest)
-	}
+	after := min(end+5, len(rest))
 	return rest[after:], name, desc
 }
 

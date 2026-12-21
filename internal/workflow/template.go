@@ -29,7 +29,7 @@ func RenderTemplate(tmpl string, state map[string]any) string {
 
 func lookup(state map[string]any, name string) string {
 	var cur any = state
-	for _, key := range strings.Split(name, ".") {
+	for key := range strings.SplitSeq(name, ".") {
 		m, ok := cur.(map[string]any)
 		if !ok {
 			return ""

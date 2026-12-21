@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -75,9 +76,7 @@ func TestCodexNoEscalation(t *testing.T) {
 		{"cwd": 42}, {"threadId": ""}, {"turnId": ""},
 	} {
 		p := object{"threadId": "t", "turnId": "u", "kind": "command", "command": "cmd"}
-		for k, v := range change {
-			p[k] = v
-		}
+		maps.Copy(p, change)
 		data, _ := json.Marshal(p)
 		c := codexTurn{thread: "t", turn: "u", req: request(), hooks: agent.Hooks{Confirm: func(agent.Approval) agent.Decision {
 			t.Fatal("unexpected approval", change)

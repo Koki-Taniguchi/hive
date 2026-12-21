@@ -123,8 +123,7 @@ func shouldFallback(r host.Response, err error) bool {
 		if errors.Is(err, agent.ErrNotInstalled) || errors.Is(err, usecase.ErrProviderDisabled) {
 			return true
 		}
-		var lim *agent.StopLimit
-		if errors.As(err, &lim) {
+		if _, ok := errors.AsType[*agent.StopLimit](err); ok {
 			return true
 		}
 		msg := err.Error()

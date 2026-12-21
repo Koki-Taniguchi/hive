@@ -177,7 +177,7 @@ func TestNamedToolClassification(t *testing.T) {
 		{activity.MCP, "mcp__hive__thread_read mcp__local__Bash"},
 		{activity.Other, "Executor bash-extra unknown"},
 	} {
-		for _, name := range strings.Fields(tc.names) {
+		for name := range strings.FieldsSeq(tc.names) {
 			t.Run(name, func(t *testing.T) {
 				if got := namedTool(name); got != tc.want {
 					t.Fatalf("got %q want %q", got, tc.want)

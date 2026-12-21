@@ -159,7 +159,7 @@ func TestFilterMatchesLineSelectionProperty(t *testing.T) {
 	testprop.Config{Cases: 200}.Check(t, func(raw, part string) bool {
 		raw = "begin\n" + raw + "\n" + part + "\n" + part + " suffix\n"
 		var want []string
-		for _, line := range strings.Split(raw, "\n") {
+		for line := range strings.SplitSeq(raw, "\n") {
 			if strings.Contains(line, part) {
 				want = append(want, line)
 			}

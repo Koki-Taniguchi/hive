@@ -31,12 +31,18 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      - name: Check formatting
+      - name: Check formatting and modernizers
         run: |
-          unformatted="$(gofmt -l cmd internal)"
+          unformatted="$(gofmt -l -s cmd internal)"
           if [ -n "$unformatted" ]; then
-            echo "Files need gofmt:" >&2
+            echo "Files need gofmt -s:" >&2
             echo "$unformatted" >&2
+            exit 1
+          fi
+          fix_diff="$(go fix -diff ./... 2>/dev/null)"
+          if [ -n "$fix_diff" ]; then
+            echo "Files need go fix (modernize):" >&2
+            echo "$fix_diff" >&2
             exit 1
           fi
 

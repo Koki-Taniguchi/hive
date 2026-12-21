@@ -3,6 +3,7 @@ package provider
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"strings"
 	"testing"
 
@@ -72,9 +73,7 @@ func TestNeverApproveWithoutMatchingPatch(t *testing.T) {
 		{"networkApprovalContext": object{}}, {"availableDecisions": []string{"acceptForSession"}}, {"availableDecisions": []string{}}, {},
 	} {
 		params := object{"threadId": "a", "turnId": "t", "itemId": "i"}
-		for k, v := range extra {
-			params[k] = v
-		}
+		maps.Copy(params, extra)
 		raw, _ := json.Marshal(params)
 		s := codexTurn{thread: "a", turn: "t", req: request()}
 		asked := false

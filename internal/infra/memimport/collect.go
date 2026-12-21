@@ -90,7 +90,7 @@ func normalizeProviders(providers []string) (map[string]bool, error) {
 	}
 	out := make(map[string]bool)
 	for _, raw := range providers {
-		for _, part := range strings.Split(raw, ",") {
+		for part := range strings.SplitSeq(raw, ",") {
 			p := strings.ToLower(strings.TrimSpace(part))
 			if p == "" {
 				continue

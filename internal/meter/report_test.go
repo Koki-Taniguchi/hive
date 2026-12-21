@@ -11,7 +11,8 @@ import (
 	"github.com/Koki-Taniguchi/hive/internal/testprop"
 )
 
-func money(n float64) *float64 { return &n }
+//go:fix inline
+func money(n float64) *float64 { return new(n) }
 func TestPeriodAndPrices(t *testing.T) {
 	for _, test := range []struct {
 		p    string
@@ -25,25 +26,25 @@ func TestPeriodAndPrices(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, p := range []Prices{
-		{Models: map[string]Price{"no-agent": {Input: money(1)}}},
-		{Models: map[string]Price{"a/m": {}}}, {Models: map[string]Price{"a/m": {Read: money(-1)}}},
-		{Models: map[string]Price{"a/m": {Output: money(math.NaN())}}}, {Models: map[string]Price{"a/m": {Write: money(math.Inf(1))}}},
+		{Models: map[string]Price{"no-agent": {Input: new(float64(1))}}},
+		{Models: map[string]Price{"a/m": {}}}, {Models: map[string]Price{"a/m": {Read: new(float64(-1))}}},
+		{Models: map[string]Price{"a/m": {Output: new(math.NaN())}}}, {Models: map[string]Price{"a/m": {Write: new(math.Inf(1))}}},
 		{Aliases: map[string]string{"a/q": "b/q"}}, {Aliases: map[string]string{"a/q": "a/q"}},
 		{Aliases: map[string]string{"a/q": "a/a", "a/a": "a/r"}}, {Aliases: map[string]string{"a/q": "a/"}},
-		{Aliases: map[string]string{"a/q": "a/x"}, Models: map[string]Price{"a/q": {Input: money(0)}}},
+		{Aliases: map[string]string{"a/q": "a/x"}, Models: map[string]Price{"a/q": {Input: new(float64(0))}}},
 	} {
 		if _, err := Summarize(time.Now(), "24h", "", p, nil); !errors.Is(err, ErrPrices) {
 			t.Fatal(p, err)
 		}
 	}
-	price := Price{Input: money(1), Output: money(5), Read: money(.25), Write: money(2)}
+	price := Price{Input: new(float64(1)), Output: new(float64(5)), Read: new(.25), Write: new(float64(2))}
 	if v := price.estimate(Tokens{Input: 1_000_000, Output: 2_000_000, Read: 4_000_000, Write: 3_000_000}); v == nil || *v != 18 {
 		t.Fatal(v)
 	}
-	if v := (Price{Input: money(1)}).estimate(Tokens{Read: 5}); v != nil {
+	if v := (Price{Input: new(float64(1))}).estimate(Tokens{Read: 5}); v != nil {
 		t.Fatal(*v)
 	}
-	if v := (Price{Input: money(math.MaxFloat64)}).estimate(Tokens{Input: 2_000_000}); v != nil {
+	if v := (Price{Input: new(math.MaxFloat64)}).estimate(Tokens{Input: 2_000_000}); v != nil {
 		t.Fatal(*v)
 	}
 }
@@ -68,7 +69,7 @@ func TestNoDoubleCountingOrPartialCosts(t *testing.T) {
 	invalid.Breakdown = &Tokens{Input: 2}
 	different := in
 	different.Provider = "pi"
-	prices := Prices{Models: map[string]Price{"claude/m": {Input: money(1), Read: money(0), Output: money(5)}}, Aliases: map[string]string{"claude/alias": "claude/m"}}
+	prices := Prices{Models: map[string]Price{"claude/m": {Input: new(float64(1)), Read: new(float64(0)), Output: new(float64(5))}}, Aliases: map[string]string{"claude/alias": "claude/m"}}
 	rows := []Record{future, different, missing, partial, older, in, other, invalid}
 	report, err := Summarize(now, "24h", "", prices, rows)
 	if err != nil || len(report.Rows) != 3 || report.Period != "24h" || report.From != other.Ended || report.Until != now {
@@ -122,7 +123,7 @@ func TestModelKeyAndRateBoundaries(t *testing.T) {
 	if (Prices{Aliases: map[string]string{"a/": "a/x"}}).Validate() == nil {
 		t.Fatal("missing alias model")
 	}
-	largest := Price{Input: money(math.MaxFloat64)}
+	largest := Price{Input: new(math.MaxFloat64)}
 	if err := (Prices{Models: map[string]Price{"c/m": largest}}).Validate(); err != nil {
 		t.Fatal(err)
 	}

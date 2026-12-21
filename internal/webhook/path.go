@@ -12,7 +12,7 @@ import (
 // reports false.
 func ExtractPath(payload any, path string) (string, bool) {
 	cur := payload
-	for _, key := range strings.Split(path, ".") {
+	for key := range strings.SplitSeq(path, ".") {
 		if key == "" {
 			return "", false
 		}

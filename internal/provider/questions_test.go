@@ -3,6 +3,7 @@ package provider
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"strings"
 	"testing"
 
@@ -47,12 +48,8 @@ func TestCodexQuestionRefusals(t *testing.T) {
 	good := object{"id": "x", "question": "name?"}
 	makeRaw := func(extra object) json.RawMessage {
 		body := object{"questions": []object{good}}
-		for k, v := range current {
-			body[k] = v
-		}
-		for k, v := range extra {
-			body[k] = v
-		}
+		maps.Copy(body, current)
+		maps.Copy(body, extra)
 		b, _ := json.Marshal(body)
 		return b
 	}

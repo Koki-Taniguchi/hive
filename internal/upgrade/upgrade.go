@@ -76,7 +76,7 @@ type Service struct {
 }
 
 func (s Service) one(ctx context.Context, name string, dry bool, progress func(Plan)) Result {
-	v := Result{Plan: Plan{Provider: name}}
+	v := Result{Provider: name}
 	fail := func(err error) Result {
 		v.State, v.Reason = Failed, err.Error()
 		return v

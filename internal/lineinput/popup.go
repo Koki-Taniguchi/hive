@@ -2,6 +2,7 @@ package lineinput
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -41,8 +42,8 @@ func (e *Editor) buildHistoryPopup(query []rune) Popup {
 	q := strings.ToLower(strings.TrimSpace(string(query)))
 	tokens := strings.Fields(q)
 	var items []PopupItem
-	for i := len(e.history) - 1; i >= 0; i-- {
-		entry := e.history[i]
+	for _, entry := range slices.Backward(e.history) {
+
 		lower := strings.ToLower(entry)
 		ok := true
 		for _, tok := range tokens {

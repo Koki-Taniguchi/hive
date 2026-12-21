@@ -13,7 +13,7 @@ var now = time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
 
 func TestMoveAndUndoBoundaries(t *testing.T) {
 	zero := time.Time{}
-	pinned := Layout{Position: Position{Pinned: true}}
+	pinned := Layout{Pinned: true}
 	check := func(got Layout, err error, want Layout, wantErr error) {
 		t.Helper()
 		if err != wantErr || got != want {
@@ -44,7 +44,7 @@ func TestMoveAndUndoBoundaries(t *testing.T) {
 			check(back, err, s, ErrUndo)
 		}
 		restored, err := s.Move("restore", zero, now, false)
-		check(restored, err, Layout{Position: Position{Pinned: tc.after.Pinned}}, nil)
+		check(restored, err, Layout{Pinned: tc.after.Pinned}, nil)
 	}
 	v, err := Layout{}.Move("pin", zero, now, true)
 	check(v, err, pinned, nil)
@@ -64,7 +64,7 @@ func TestMoveAndUndoBoundaries(t *testing.T) {
 	if err != nil || v.Section != Settled || !v.Until.IsZero() {
 		t.Fatal(v, err)
 	}
-	archived := Layout{Position: Position{Section: Archived}}
+	archived := Layout{Section: Archived}
 	old := Position{Section: Archived, Until: now.Add(-time.Hour)}
 	if old.At(now) != old {
 		t.Fatal("an old snooze deadline must not wake an archive")
@@ -98,7 +98,7 @@ func TestReversibleMoveProperty(t *testing.T) {
 		if action == "unpin" {
 			pinned = true
 		}
-		start := Layout{Position: Position{Pinned: pinned}}
+		start := Layout{Pinned: pinned}
 		moved, err := start.Move(action, time.Time{}, now, false)
 		if err != nil || moved == start {
 			return false

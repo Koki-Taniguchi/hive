@@ -60,7 +60,7 @@ func TestSelectHistoryAfterReservingFileFrame(t *testing.T) {
 }
 
 func TestHistoryPreservesOnlyEarlierReferences(t *testing.T) {
-	past := Exchange{User: "past", Outcome: "completed", Files: []mention.Reference{{Location: mention.Location{Path: "old"}, Comment: "look here"}}}
+	past := Exchange{User: "past", Outcome: "completed", Files: []mention.Reference{{Path: "old", Comment: "look here"}}}
 	in := Input{Files: fileSelection(t), Turns: []Exchange{past, {User: "recent", Outcome: "completed"}}, Compacted: 1, Automatic: true, Limit: 1024}
 	h, e := in.Prepare()
 	if e != nil || !strings.Contains(h.Context, `"history":{"earlier":`) || !strings.Contains(h.Context, `"files":[{"path":"old","comment":"look here"}]`) || strings.Contains(h.Context, "/checkout") || !json.Valid([]byte(h.Context)) {

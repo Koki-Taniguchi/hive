@@ -46,7 +46,7 @@ func (p Position) At(now time.Time) Position {
 }
 
 func (l Layout) Wake() Layout {
-	return Layout{Position: Position{Pinned: l.Pinned}}
+	return Layout{Pinned: l.Pinned}
 }
 
 // Move is evaluated with the server's time inside the write transaction.

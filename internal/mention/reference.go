@@ -62,7 +62,7 @@ func (l Location) Validate() error {
 	if !filepath.IsLocal(l.Path) || filepath.Clean(l.Path) != l.Path || !printable(l.Path) || len(l.Path) > 4096 {
 		return ErrPath
 	}
-	for _, part := range strings.Split(filepath.ToSlash(l.Path), "/") {
+	for part := range strings.SplitSeq(filepath.ToSlash(l.Path), "/") {
 		if strings.EqualFold(part, ".git") {
 			return ErrPath
 		}

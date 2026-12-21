@@ -2,6 +2,7 @@ package terminal
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/Koki-Taniguchi/hive/internal/domain"
@@ -93,11 +94,12 @@ func (c Client) turnSummary(t domain.Turn, replayed bool) {
 	if who.Model == "" {
 		who.Model = t.Reply.Usage.Model
 	}
-	line := st.tone(string(t.Status))("●") + " " + st.provider(target(who))
+	var line strings.Builder
+	line.WriteString(st.tone(string(t.Status))("●") + " " + st.provider(target(who)))
 	for _, note := range notes {
-		line += st.dim(" · ") + note
+		line.WriteString(st.dim(" · ") + note)
 	}
-	fmt.Fprintf(c.Err, "\n%s\n", line)
+	fmt.Fprintf(c.Err, "\n%s\n", line.String())
 }
 
 // turnElapsed reads like "8s", "2m05s" or "1h02m".

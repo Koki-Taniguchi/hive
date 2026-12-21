@@ -3,6 +3,7 @@ package terminal
 import (
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -219,8 +220,8 @@ func (s *spinner) addThought(delta string) {
 
 func latestThoughtSnippet(raw string, maxCells int) string {
 	lines := strings.Split(Safe(raw), "\n")
-	for i := len(lines) - 1; i >= 0; i-- {
-		line := strings.TrimSpace(lines[i])
+	for _, line := range slices.Backward(lines) {
+		line := strings.TrimSpace(line)
 		line = strings.TrimLeft(line, "#>-* ")
 		line = strings.ReplaceAll(line, "**", "")
 		line = strings.ReplaceAll(line, "`", "")

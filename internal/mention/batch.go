@@ -103,7 +103,7 @@ func (b Batch) Attach(ctx context.Context, files Reader, dir, arg string) (Batch
 	if err := ctx.Err(); err != nil {
 		return b, err
 	}
-	next, err := pack(dir, append(items, Item{Reference: Reference{Location: l, Comment: comment, Folder: folder}, Text: body}))
+	next, err := pack(dir, append(items, Item{Location: l, Comment: comment, Folder: folder, Text: body}))
 	if err != nil {
 		return b, err
 	}

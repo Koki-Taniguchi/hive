@@ -102,7 +102,7 @@ func loadMakeTargets(path string) map[string]bool {
 		if colon+1 < len(line) && line[colon+1] == '=' {
 			continue
 		}
-		for _, tok := range strings.Fields(lhs) {
+		for tok := range strings.FieldsSeq(lhs) {
 			if strings.HasPrefix(tok, ".") || strings.ContainsAny(tok, "$%()") {
 				continue
 			}

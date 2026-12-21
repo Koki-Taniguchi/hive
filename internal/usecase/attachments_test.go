@@ -19,7 +19,7 @@ import (
 func fileInput(t *testing.T, dir, body string) mention.Batch {
 	t.Helper()
 	var b mention.Batch
-	item := mention.Item{Reference: mention.Reference{Location: mention.Location{Path: "file.go", First: 3, Last: 4}, Comment: "review these lines"}, Text: body}
+	item := mention.Item{Path: "file.go", First: 3, Last: 4, Comment: "review these lines", Text: body}
 	raw, err := json.Marshal(map[string]any{"directory": dir, "items": []mention.Item{item}})
 	if err != nil {
 		t.Fatal(err)

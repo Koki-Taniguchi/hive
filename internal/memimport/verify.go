@@ -351,8 +351,8 @@ func uniqueName(base string, used map[string]bool) string {
 func extractJSONArray(s string) string {
 	trimmed := strings.TrimSpace(s)
 	// Strip fenced code block if present.
-	if idx := strings.Index(trimmed, "```"); idx >= 0 {
-		rest := trimmed[idx+3:]
+	if _, after, ok := strings.Cut(trimmed, "```"); ok {
+		rest := after
 		if nl := strings.IndexByte(rest, '\n'); nl >= 0 {
 			rest = rest[nl+1:]
 		}

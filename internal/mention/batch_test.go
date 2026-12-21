@@ -35,7 +35,7 @@ func TestBatchPreservesOrderAndSnapshots(t *testing.T) {
 		t.Fatal(err, calls)
 	}
 	b, err := one.Attach(t.Context(), contents("", true), "/p", "dir")
-	refs := []Reference{{Location: Location{"x", 2, 2}, Comment: "first"}, {Location: Location{Path: "dir"}, Folder: true}}
+	refs := []Reference{{Location: Location{"x", 2, 2}, Comment: "first"}, {Path: "dir", Folder: true}}
 	if err != nil || !slices.Equal(b.References(), refs) || !slices.Equal(one.References(), refs[:1]) || strings.Contains(b.Content(), "/p") {
 		t.Fatal(err, b)
 	}
@@ -191,7 +191,7 @@ func TestNumberedAttachments(t *testing.T) {
 }
 
 func TestValidateTextAndNoteOnBothSides(t *testing.T) {
-	v := Item{Reference: Reference{Location: Location{Path: "x"}, Comment: strings.Repeat("n", 4096)}}
+	v := Item{Path: "x", Comment: strings.Repeat("n", 4096)}
 	if _, err := pack("/p", []Item{v}); err != nil {
 		t.Fatal(err)
 	}

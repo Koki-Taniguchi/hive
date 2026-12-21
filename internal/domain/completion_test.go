@@ -90,7 +90,7 @@ func TestFinishClearsOnlyLiveStateAndResolvesPendingSteers(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := th
-	want.Layout = catalog.Layout{Position: catalog.Position{Pinned: true}}
+	want.Layout = catalog.Layout{Pinned: true}
 	want.Updated, want.Active, want.Permission, want.LimitedBy = end.UTC(), "", policy.Auto, ""
 	if got.Thread != want || got.Turn.Ended != want.Updated || got.Turn.GrantHash != "" || got.Turn.Key != "run" || got.Turn.At != turn.At {
 		t.Fatal(got, want)

@@ -30,7 +30,7 @@ func TestRemoteAuthEnvironmentAndStatusCLI(t *testing.T) {
 	if !strings.Contains(out.String(), "Code:") || !strings.Contains(out.String(), "/api/v1/pair/exchange") {
 		t.Fatalf("unexpected pair output: %q", out.String())
 	}
-	pairLine := strings.Split(out.String(), "\n")[0]
+	pairLine, _, _ := strings.Cut(out.String(), "\n")
 	pairID := strings.Fields(pairLine)[2]
 
 	out.Reset()
