@@ -2,7 +2,7 @@
 
 **外部依存ゼロ・単一 Go バイナリで動くマルチ CLI エージェント・オーケストレーター**
 
-**Claude Code**、**Codex**、**Antigravity (`agy`)**、**Pi**、および汎用 **ACP** エージェントを 1 つの端末から統合操作できます。ロール別の自動モデルルーティング、会話履歴とコンテキスト圧縮の統一管理、2 層裏どり付きの共有プロジェクトメモリ、Git worktree 分離、MCP 中継、各種自動化機能を備えています。
+**Claude Code**、**Codex**、**Antigravity**、**Pi**、および汎用 **ACP** エージェントを 1 つの端末から統合操作できます。ロール別の自動モデルルーティング、会話履歴とコンテキスト圧縮の統一管理、2 層裏どり付きの共有プロジェクトメモリ、Git worktree 分離、MCP 中継、各種自動化機能を備えています。
 
 [English README](README.md) · [使い方](docs/usage.md) · [設計](docs/architecture.md) · [開発とテスト](docs/development.md) · [BSD-3-Clause](LICENSE)
 

@@ -2,7 +2,7 @@
 
 **Multi-CLI coding agent orchestrator in a single zero-dependency Go binary.**
 
-Run **Claude Code**, **Codex**, **Antigravity (`agy`)**, **Pi**, and generic **ACP** agents from one terminal — with role-based automatic model routing, unified conversation history & context compaction, shared project memory with 2-layer fact-checking, git worktree isolation, MCP bridging, and durable automation.
+Run **Claude Code**, **Codex**, **Antigravity**, **Pi**, and generic **ACP** agents from one terminal — with role-based automatic model routing, unified conversation history & context compaction, shared project memory with 2-layer fact-checking, git worktree isolation, MCP bridging, and durable automation.
 
 [日本語版 README](README.ja.md) · [Usage Guide](docs/usage.md) · [Architecture](docs/architecture.md) · [Development & Testing](docs/development.md) · [BSD-3-Clause](LICENSE)
 
