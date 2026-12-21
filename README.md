@@ -81,9 +81,9 @@ Inspect or customize the specialist roster with `/team`:
 | --- | --- | --- | --- |
 | `orchestrator` | `codex/gpt-6.3-astra` | `xhigh` | Planning, decomposition, delegation, synthesis |
 | `compactor` | *(inherits `orchestrator`)* | `xhigh` | LLM context compaction summary for `/compact` |
-| `coding` | `claude/opus` | `high` | Feature implementation, refactoring, debugging, tests |
+| `coding` | `agy/gemini-4-neon-high` | `high` | Feature implementation, refactoring, debugging, tests |
 | `review` | `codex/gpt-6.3-astra` | `xhigh` | Diff review, bug hunting, security & architecture audit |
-| `writer` | `claude/opus` | `medium` | Docs, READMEs, reports, structured prose |
+| `writer` | `agy/gemini-4-hydrogen-medium` | `medium` | Docs, READMEs, reports, structured prose |
 | `search` | `agy/gemini-4-hydrogen-low` | `low` | Web search, doc lookup, lightweight research |
 | `fast` | `claude/haiku` | `low` | Quick questions and low-latency tasks |
 

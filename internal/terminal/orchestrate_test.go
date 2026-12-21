@@ -129,7 +129,7 @@ func TestEffortAndOrchFlagsAndCommands(t *testing.T) {
 		t.Fatalf("team use failed: %+v", d)
 	}
 	c.handleTeam(ctx, &orch, &d, "reset")
-	if r, _ := domain.RoleByID(orch.roles, "coding"); r.Primary.Provider != "claude" {
+	if r, _ := domain.RoleByID(orch.roles, "coding"); r.Primary.Provider != "agy" || r.Primary.Model != "gemini-4-neon-high" || r.Primary.Effort != policy.EffortHigh {
 		t.Fatalf("team reset failed: %+v", r)
 	}
 	if len(savedRoles) != 2 || savedRoles[1] != "reset:" {
@@ -335,7 +335,7 @@ func TestDefaultOrchAutoEnableModelPauseAndRuntimeFallback(t *testing.T) {
 	if err := c.repl(context.Background(), launch{dir: "/repo"}, in); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"agy/gemini-4-hydrogen-low", "claude/haiku", "codex/gpt-6.0-luna", "claude/opus", "codex/gpt-6.3-astra"}
+	want := []string{"agy/gemini-4-hydrogen-low", "claude/haiku", "codex/gpt-6.0-luna", "agy/gemini-4-hydrogen-medium", "claude/opus", "codex/gpt-6.3-astra"}
 	if strings.Join(seen, ",") != strings.Join(want, ",") {
 		t.Fatalf("seen=%v want=%v err=%s", seen, want, errOut.String())
 	}

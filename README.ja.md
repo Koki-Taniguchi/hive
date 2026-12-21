@@ -81,9 +81,9 @@ hive --resume <thread-id>
 | --- | --- | --- | --- |
 | `orchestrator` | `codex/gpt-6.3-astra` | `xhigh` | 計画立案・タスク分解・専門モデルへの委任・最終統合 |
 | `compactor` | *（`orchestrator` を自動継承）* | `xhigh` | `/compact` 時のコンテキスト要約生成 |
-| `coding` | `claude/opus` | `high` | 機能実装・リファクタリング・デバッグ・テスト作成 |
+| `coding` | `agy/gemini-4-neon-high` | `high` | 機能実装・リファクタリング・デバッグ・テスト作成 |
 | `review` | `codex/gpt-6.3-astra` | `xhigh` | 差分レビュー・バグ検出・セキュリティ／設計監査 |
-| `writer` | `claude/opus` | `medium` | README・設計書・報告書・日本語／英語ドキュメント |
+| `writer` | `agy/gemini-4-hydrogen-medium` | `medium` | README・設計書・報告書・日本語／英語ドキュメント |
 | `search` | `agy/gemini-4-hydrogen-low` | `low` | Web 検索・公式ドキュメント調査・軽量リサーチ |
 | `fast` | `claude/haiku` | `low` | 短い質問・簡単な変換・低レイテンシ処理 |
 

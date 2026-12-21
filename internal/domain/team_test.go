@@ -26,8 +26,12 @@ func TestDefaultTeamAndOverrides(t *testing.T) {
 		t.Fatalf("compactor default should match orchestrator: comp=%+v orch=%+v", comp, orch)
 	}
 	coding, ok := RoleByID(team, "coding")
-	if !ok || coding.Primary.Provider != "claude" || coding.Primary.Model != "opus" || coding.Primary.Effort != policy.EffortHigh {
+	if !ok || coding.Primary.Provider != "agy" || coding.Primary.Model != "gemini-4-neon-high" || coding.Primary.Effort != policy.EffortHigh {
 		t.Fatalf("coding = %+v", coding)
+	}
+	writer, ok := RoleByID(team, "writer")
+	if !ok || writer.Primary.Provider != "agy" || writer.Primary.Model != "gemini-4-hydrogen-medium" || writer.Primary.Effort != policy.EffortMedium {
+		t.Fatalf("writer = %+v", writer)
 	}
 	search, ok := RoleByID(team, "search")
 	if !ok || search.Primary.Provider != "agy" || search.Primary.Effort != policy.EffortLow || len(search.Fallback) < 3 {

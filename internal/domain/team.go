@@ -66,8 +66,8 @@ type TeamConfig struct {
 
 // DefaultTeam returns the bundled role roster matching current model strengths:
 //   - orchestrator / review / compactor: Codex Astra 6.3 (xhigh)
-//   - coding:                Claude Opus 5.5 (high) -> fallback Antigravity Neon 4 (high)
-//   - writer:                Claude Opus 5.5 (medium) -> fallback Antigravity Neon 4 (medium) — 日本語構成・ドキュメント・報告生成
+//   - coding:                Antigravity Neon 4 (high) -> fallback Claude Opus 5.5 (high) / Codex Astra 6.3
+//   - writer:                Antigravity Hydrogen 4 (medium) -> fallback Claude Opus 5.5 (medium) / Antigravity Neon 4
 //   - search / research:     Antigravity Hydrogen 4 (low) -> Claude Haiku 5.5 / Codex Luna 6 / Pi DeepSeek
 //   - fast:                  Claude Haiku 5.5 (low) -> Antigravity Hydrogen 4 (low) / Pi DeepSeek
 func DefaultTeam() []RoleSpec {
@@ -96,9 +96,9 @@ func DefaultTeam() []RoleSpec {
 			ID:      "coding",
 			Label:   "Coding / Implementation",
 			Summary: "Feature implementation, refactoring, debugging, and test authoring",
-			Primary: MemberSpec{Provider: "claude", Model: "opus", Effort: policy.EffortHigh},
+			Primary: MemberSpec{Provider: "agy", Model: "gemini-4-neon-high", Effort: policy.EffortHigh},
 			Fallback: []MemberSpec{
-				{Provider: "agy", Model: "gemini-4-neon-high", Effort: policy.EffortHigh},
+				{Provider: "claude", Model: "opus", Effort: policy.EffortHigh},
 				{Provider: "codex", Model: "gpt-6.3-astra", Effort: policy.EffortHigh},
 			},
 		},
@@ -116,9 +116,10 @@ func DefaultTeam() []RoleSpec {
 			ID:      "writer",
 			Label:   "Writing / Docs",
 			Summary: "Structured prose, READMEs, design docs, reports, and Japanese/English writing",
-			Primary: MemberSpec{Provider: "claude", Model: "opus", Effort: policy.EffortMedium},
+			Primary: MemberSpec{Provider: "agy", Model: "gemini-4-hydrogen-medium", Effort: policy.EffortMedium},
 			Fallback: []MemberSpec{
-				{Provider: "agy", Model: "gemini-4-neon-medium", Effort: policy.EffortMedium},
+				{Provider: "claude", Model: "opus", Effort: policy.EffortMedium},
+				{Provider: "agy", Model: "gemini-4-neon-high", Effort: policy.EffortMedium},
 				{Provider: "codex", Model: "gpt-6.3-astra", Effort: policy.EffortMedium},
 			},
 		},
