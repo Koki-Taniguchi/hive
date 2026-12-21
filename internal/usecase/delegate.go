@@ -362,6 +362,9 @@ func (s *Service) delegateWithSeq(ctx context.Context, num int, parent domain.Tu
 	result, err := s.send(ctx, child, childHooksFor(h, approval, num, a.Target), "", domain.Effect{Thread: t.ID, Key: parent.Key})
 	if err != nil {
 		emitDelegateActivity(h, num, activity.Failed, summary)
+		if stop, ok := errors.AsType[*agent.StopLimit](err); ok {
+			return agent.Child{Status: "failed", Limit: stop.Kind}, nil
+		}
 		return agent.Child{}, err
 	}
 	emitDelegateActivity(h, num, turnActivityState(result.Turn.Status), summary)
@@ -406,7 +409,11 @@ func (s *Service) spawnSubagent(parentCtx, callCtx context.Context, pool *subage
 		defer close(job.done)
 		result, runErr := s.send(parentCtx, child, childHooksFor(h, approval, num, a.Target), "", domain.Effect{Thread: t.ID, Key: parent.Key})
 		if runErr != nil {
-			job.err = runErr
+			if stop, ok := errors.AsType[*agent.StopLimit](runErr); ok {
+				job.result = agent.Child{Thread: child.Key, Status: "failed", Limit: stop.Kind}
+			} else {
+				job.err = runErr
+			}
 			emitDelegateActivity(h, num, activity.Failed, summary)
 			return
 		}
@@ -440,6 +447,9 @@ func (p *subagentPool) waitSubagents(ctx context.Context, threads []string) (age
 				continue
 			}
 			children = append(children, job.result)
+			if job.result.Status != "completed" {
+				failed = true
+			}
 		case <-ctx.Done():
 			return agent.Child{}, ctx.Err()
 		}
@@ -453,5 +463,9 @@ func (p *subagentPool) waitSubagents(ctx context.Context, threads []string) (age
 
 func childResult(v domain.Turn) agent.Child {
 	body := textPrefix(v.Reply.Text, 32*1024)
-	return agent.Child{Thread: v.At.Thread, Status: string(v.Status), Text: body, Truncated: len(body) != len(v.Reply.Text)}
+	result := agent.Child{Thread: v.At.Thread, Status: string(v.Status), Text: body, Truncated: len(body) != len(v.Reply.Text)}
+	if l := v.Reply.Usage.Limit; l != nil {
+		result.Limit = l.Kind
+	}
+	return result
 }

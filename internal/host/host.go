@@ -47,29 +47,30 @@ const (
 )
 
 type Request struct {
-	Choices    []string             `json:"choices,omitempty"`
-	Refresh    bool                 `json:"refresh,omitempty"`
-	Period     string               `json:"period,omitempty"`
-	Rewind     usecase.Rewind       `json:"rewind,omitzero"`
-	Inspection domain.Inspection    `json:"inspection,omitzero"`
-	Query      catalog.Query        `json:"query,omitzero"`
-	Edit       usecase.ThreadChange `json:"edit,omitzero"`
-	Op         Op                   `json:"op"`
-	Detach     bool                 `json:"detach,omitempty"`
-	Submit     usecase.Submit       `json:"submit,omitzero"`
-	Change     usecase.QueueChange  `json:"change,omitzero"`
-	Thread     string               `json:"thread,omitempty"`
-	Key        string               `json:"key,omitempty"`
-	Project    string               `json:"project,omitempty"`
-	Name       string               `json:"name,omitempty"`
-	Value      *string              `json:"value,omitempty"`
-	Match      string               `json:"match,omitempty"`
-	Expected   *uint64              `json:"expected,omitempty"`
-	Undo       bool                 `json:"undo,omitempty"`
-	Enable     bool                 `json:"enable,omitempty"`
-	Provider   string               `json:"provider,omitempty"`
-	Model      string               `json:"model,omitempty"`
-	Summary    string               `json:"summary,omitempty"`
+	Choices         []string             `json:"choices,omitempty"`
+	Refresh         bool                 `json:"refresh,omitempty"`
+	CurrentProfiles bool                 `json:"current_profiles,omitempty"`
+	Period          string               `json:"period,omitempty"`
+	Rewind          usecase.Rewind       `json:"rewind,omitzero"`
+	Inspection      domain.Inspection    `json:"inspection,omitzero"`
+	Query           catalog.Query        `json:"query,omitzero"`
+	Edit            usecase.ThreadChange `json:"edit,omitzero"`
+	Op              Op                   `json:"op"`
+	Detach          bool                 `json:"detach,omitempty"`
+	Submit          usecase.Submit       `json:"submit,omitzero"`
+	Change          usecase.QueueChange  `json:"change,omitzero"`
+	Thread          string               `json:"thread,omitempty"`
+	Key             string               `json:"key,omitempty"`
+	Project         string               `json:"project,omitempty"`
+	Name            string               `json:"name,omitempty"`
+	Value           *string              `json:"value,omitempty"`
+	Match           string               `json:"match,omitempty"`
+	Expected        *uint64              `json:"expected,omitempty"`
+	Undo            bool                 `json:"undo,omitempty"`
+	Enable          bool                 `json:"enable,omitempty"`
+	Provider        string               `json:"provider,omitempty"`
+	Model           string               `json:"model,omitempty"`
+	Summary         string               `json:"summary,omitempty"`
 }
 
 // MatchesStart binds the first event and subsequent approval prompts to
@@ -325,7 +326,7 @@ func (l *Local) Call(ctx context.Context, q Request, events Events) (r Response,
 		}
 		r.Models = &v
 	case Usage:
-		if q.Refresh || q.Provider != "" {
+		if q.Refresh || q.Provider != "" || q.CurrentProfiles {
 			if q.Period != "" || q.Thread != "" || q.Model != "" {
 				return Response{}, errors.New("account usage cannot be scoped to a period, model or thread")
 			}

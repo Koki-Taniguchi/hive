@@ -64,6 +64,16 @@ func renderUsageStyled(w io.Writer, v usecase.Observation, now time.Time, st sty
 	if u.Limit != nil {
 		renderLimitStyled(w, u.Limit, "  last run  ", st)
 	}
+	for _, pause := range v.Pauses {
+		scope := "provider"
+		if pause.Inferred {
+			scope = "supervisor report, " + field(pause.Model)
+			if pause.Model == "" {
+				scope = "supervisor report, default model"
+			}
+		}
+		fmt.Fprintf(w, "  automatic routing paused until %s (%s, %s)\n", pause.Until.Local().Format(time.RFC3339), scope, field(string(pause.Kind)))
+	}
 	if v.Check != "" {
 		msg := refreshMessage(v.Check)
 		fmt.Fprintln(w, "  "+msg)

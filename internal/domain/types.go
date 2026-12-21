@@ -3,6 +3,7 @@ package domain
 
 import (
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/Koki-Taniguchi/hive/internal/agent"
@@ -19,13 +20,56 @@ var (
 	ErrDuplicate = errors.New("receipt already exists")
 )
 
-// QuotaSnapshot contains no account identifiers from vendor responses. The
-// profile fingerprint scopes it independently of conversations and models.
+// QuotaSnapshot stores either a provider observation or one routing pause.
+// Account measurements, provider stops and model reports have independent clocks.
 type QuotaSnapshot struct {
 	Provider string          `json:"provider"`
 	Profile  string          `json:"profile"`
 	At       time.Time       `json:"at"`
 	Value    agent.Allowance `json:"value"`
+	Pause    QuotaPause      `json:"pause,omitzero"`
+}
+
+// QuotaPause is a routing hint, independent of measured account windows.
+// An inferred pause applies only to the child's exact model, including
+// the default model. A provider stop can cover the whole profile.
+type QuotaPause struct {
+	Model    string          `json:"model,omitempty"`
+	Kind     agent.LimitKind `json:"kind"`
+	Until    time.Time       `json:"until"`
+	Inferred bool            `json:"inferred,omitempty"`
+}
+
+func (x QuotaSnapshot) Valid() bool {
+	if x.Provider == "" || x.Profile == "" || strings.ContainsRune(x.Provider+x.Profile, 0) || x.At.IsZero() {
+		return false
+	}
+	measured := len(x.Value.Windows) > 0 || x.Value.Allowed != nil || x.Value.Resets != nil
+	if x.Pause == (QuotaPause{}) {
+		return measured
+	}
+	if measured || x.Pause.Until.IsZero() || ValidateModel(x.Pause.Model) != nil || !x.Pause.Inferred && x.Pause.Model != "" {
+		return false
+	}
+	switch x.Pause.Kind {
+	case agent.RateLimit, agent.UsageLimit:
+		return true
+	case agent.SpendLimit:
+		return !x.Pause.Inferred
+	}
+	return false
+}
+
+func (x QuotaSnapshot) StorageKey() string {
+	key := x.Provider + "\x00" + x.Profile
+	if x.Pause.Inferred {
+		return key + "\x00model\x00" + x.Pause.Model
+	}
+	if x.Pause.Kind != "" {
+		// A short rate limit must not replace a longer usage window.
+		return key + "\x00stop\x00" + string(x.Pause.Kind)
+	}
+	return key
 }
 
 // ImportState is a content checkpoint. It is never a native resume token.

@@ -16,18 +16,19 @@ import (
 // Observation is the last finished turn per provider profile in scope.
 // Never add together counters from different windows or native sessions.
 type Observation struct {
-	Target    policy.Target `json:"target"`
-	Thread    string        `json:"thread,omitempty"`
-	Key       string        `json:"key,omitempty"`
-	Ended     time.Time     `json:"ended,omitzero"`
-	LimitsAt  time.Time     `json:"limits_at,omitzero"`
-	Status    domain.Status `json:"status,omitempty"`
-	Source    string        `json:"limits_source,omitempty"`
-	Check     string        `json:"refresh,omitempty"`
-	AccountAt time.Time     `json:"account_at,omitzero"`
-	Allowed   *bool         `json:"allowed,omitempty"`
-	Resets    *int64        `json:"available_resets,omitempty"`
-	Usage     agent.Usage   `json:"usage"`
+	Target    policy.Target       `json:"target"`
+	Thread    string              `json:"thread,omitempty"`
+	Key       string              `json:"key,omitempty"`
+	Ended     time.Time           `json:"ended,omitzero"`
+	LimitsAt  time.Time           `json:"limits_at,omitzero"`
+	Status    domain.Status       `json:"status,omitempty"`
+	Source    string              `json:"limits_source,omitempty"`
+	Check     string              `json:"refresh,omitempty"`
+	AccountAt time.Time           `json:"account_at,omitzero"`
+	Allowed   *bool               `json:"allowed,omitempty"`
+	Resets    *int64              `json:"available_resets,omitempty"`
+	Usage     agent.Usage         `json:"usage"`
+	Pauses    []domain.QuotaPause `json:"pauses,omitempty"`
 }
 
 func (s *Service) visitUsage(ctx context.Context, id string, visit func(domain.Turn), quota func(domain.QuotaSnapshot)) error {
@@ -104,9 +105,25 @@ func (s *Service) Usage(ctx context.Context, id string) ([]Observation, error) {
 
 func (s *Service) observations(ctx context.Context, id string, filter map[profile]string) ([]Observation, error) {
 	latest := make(observations)
-	err := s.visitUsage(ctx, id, latest.recordTurn, func(q domain.QuotaSnapshot) { latest.recordQuota(q, id != "") })
+	var pauses []domain.QuotaSnapshot
+	err := s.visitUsage(ctx, id, latest.recordTurn, func(q domain.QuotaSnapshot) {
+		if q.Pause.Kind != "" {
+			pauses = append(pauses, q)
+			return
+		}
+		latest.recordQuota(q, id != "")
+	})
 	if err != nil {
 		return nil, err
+	}
+	for _, q := range pauses {
+		k := profile{q.Provider, q.Profile}
+		v, ok := latest[k]
+		if !ok {
+			continue
+		}
+		v.includePause(q, s.Now())
+		latest[k] = v
 	}
 	return latest.rows(filter), nil
 }

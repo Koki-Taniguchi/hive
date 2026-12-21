@@ -121,6 +121,11 @@ func (s *Service) CallTool(ctx context.Context, g agent.Grant, tool string, a ag
 	}
 	access := turn.At.Tools
 	switch tool {
+	case "report_quota":
+		if !access.AutoDelegate || access.Targets == "" || !a.ValidQuotaReport() || s.Quotas == nil {
+			return nil, ErrToolDenied
+		}
+		return s.reportQuota(ctx, g, a)
 	case "pr_read", "pr_create", "pr_update", "pr_comment", "pr_merge":
 		return s.callPR(ctx, turn.At, tool, a)
 	case "delegate_task":

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/Koki-Taniguchi/hive/internal/agent"
 	"github.com/Koki-Taniguchi/hive/internal/domain"
@@ -21,6 +22,7 @@ type orchestratorState struct {
 	mode     string
 	roles    []domain.RoleSpec
 	lastRole string
+	blocked  quotaBlocks
 }
 
 func newOrchestratorState(roles []domain.RoleSpec, enabled bool) orchestratorState {
@@ -37,47 +39,75 @@ func (o *orchestratorState) setRole(roleID string, spec domain.MemberSpec) bool 
 	return false
 }
 
-// pickMember selects the primary member for roleID, or falls back when a
-// provider is near/at quota exhaustion (used >= 95%) or explicitly disabled.
-func (c Client) pickMember(ctx context.Context, role domain.RoleSpec, dir string) (domain.MemberSpec, string) {
-	saturated := c.saturatedProviders(ctx)
-	cfg := c.settings(false)
+type quotaBlocks map[string]bool
+
+func (b quotaBlocks) skips(m domain.MemberSpec) bool {
+	p := policy.CanonicalProvider(m.Provider)
+	return b[p] || b[p+"/"+m.Model]
+}
+
+func (b quotaBlocks) pickMember(role domain.RoleSpec, cfg domain.Settings, dir string) (domain.MemberSpec, string) {
 	candidates := append([]domain.MemberSpec{role.Primary}, role.Fallback...)
 	for i, m := range candidates {
-		p := policy.CanonicalProvider(m.Provider)
-		if cfg.Choose(dir, p).Disabled {
-			continue
-		}
-		if saturated[p] {
+		if b.skips(m) || cfg.Choose(dir, policy.CanonicalProvider(m.Provider)).Disabled {
 			continue
 		}
 		if i == 0 {
 			return m, ""
+		}
+		if b.skips(role.Primary) {
+			return m, fmt.Sprintf("fallback from %s (quota)", field(shortTarget(role.Primary.Target())))
 		}
 		return m, fmt.Sprintf("fallback from %s", field(role.Primary.Provider))
 	}
 	return role.Primary, ""
 }
 
-func (c Client) saturatedProviders(ctx context.Context) map[string]bool {
-	out := map[string]bool{}
+// Select the same available models for both the prompt and the tool schema.
+// Never mutate the configured team, including its shared fallback slices.
+func (b quotaBlocks) roster(roles []domain.RoleSpec, d *dialogue, cfg domain.Settings) (string, string) {
+	var available []domain.RoleSpec
+	for _, role := range roles {
+		var members []domain.MemberSpec
+		for _, m := range append([]domain.MemberSpec{role.Primary}, role.Fallback...) {
+			if !b.skips(m) && !cfg.Choose(d.dir, policy.CanonicalProvider(m.Provider)).Disabled {
+				members = append(members, m)
+			}
+		}
+		if len(members) > 0 {
+			role.Primary, role.Fallback = members[0], members[1:]
+			available = append(available, role)
+		}
+	}
+	if len(available) == 0 {
+		return "", ""
+	}
+	return domain.DelegationRoster(available, d.provider, d.model)
+}
+
+func (c Client) saturatedProviders(ctx context.Context) quotaBlocks {
+	out := quotaBlocks{}
 	if c.API == nil {
 		return out
 	}
-	r, err := c.API.Call(ctx, host.Request{Op: host.Usage}, host.Events{})
+	r, err := c.API.Call(ctx, host.Request{Op: host.Usage, CurrentProfiles: true}, host.Events{})
 	if err != nil {
 		return out
 	}
+	now := time.Now()
 	for _, obs := range r.Usage {
 		p := policy.CanonicalProvider(obs.Target.Provider)
-		if obs.Usage.Limit != nil {
+		if obs.Saturated(now) {
 			out[p] = true
-			continue
 		}
-		for _, q := range obs.Usage.Limits {
-			if q.UsedPercent >= 95 {
+		for _, pause := range obs.Pauses {
+			if !now.Before(pause.Until) {
+				continue
+			}
+			if pause.Inferred {
+				out[p+"/"+pause.Model] = true
+			} else {
 				out[p] = true
-				break
 			}
 		}
 	}
@@ -96,7 +126,9 @@ func (c Client) routeOrchestrated(ctx context.Context, d *dialogue, orch *orches
 		role = orch.roles[0]
 		roleID = role.ID
 	}
-	chosen, note := c.pickMember(ctx, role, d.dir)
+	orch.blocked = c.saturatedProviders(ctx)
+	cfg := c.settings(false)
+	chosen, note := orch.blocked.pickMember(role, cfg, d.dir)
 	d.provider = policy.CanonicalProvider(chosen.Provider)
 	d.model = chosen.Model
 	d.effort = chosen.Effort
@@ -119,7 +151,7 @@ func (c Client) routeOrchestrated(ctx context.Context, d *dialogue, orch *orches
 	if d.access.plan {
 		return role, "", ""
 	}
-	targets, guide = domain.DelegationRoster(orch.roles, d.provider, d.model)
+	targets, guide = orch.blocked.roster(orch.roles, d, cfg)
 	return role, targets, guide
 }
 
@@ -141,6 +173,9 @@ func shouldFallback(r host.Response, err error) bool {
 // unavailable or stops on a rate/usage limit, automatically retries with the
 // role's next configured fallback candidate.
 func (c Client) sendWithFallback(ctx context.Context, d *dialogue, orch *orchestratorState, role domain.RoleSpec, base host.Request, opts submissionOptions, events *host.Events) (host.Response, error) {
+	if orch.blocked.skips(domain.MemberSpec{Provider: d.provider, Model: d.model}) {
+		return host.Response{}, errors.New("all available models for this role are limited. Check /usage --refresh --all")
+	}
 	tried := map[string]bool{}
 	attempt := func() (host.Response, error) {
 		tried[d.provider+"/"+d.model] = true
@@ -156,10 +191,14 @@ func (c Client) sendWithFallback(ctx context.Context, d *dialogue, orch *orchest
 	}
 	cfg := c.settings(false)
 	st := c.style()
+	if orch.blocked == nil {
+		orch.blocked = quotaBlocks{}
+	}
 	candidates := append([]domain.MemberSpec{role.Primary}, role.Fallback...)
 	for _, m := range candidates {
+		orch.blocked[d.provider] = true
 		p := policy.CanonicalProvider(m.Provider)
-		if tried[p+"/"+m.Model] || cfg.Choose(d.dir, p).Disabled {
+		if tried[p+"/"+m.Model] || orch.blocked.skips(m) || cfg.Choose(d.dir, p).Disabled {
 			continue
 		}
 		prev := d.provider
@@ -168,7 +207,7 @@ func (c Client) sendWithFallback(ctx context.Context, d *dialogue, orch *orchest
 			d.access.plan = false
 		}
 		if base.Submit.Delegate && !d.access.plan {
-			base.Submit.DelegateTargets, base.Submit.TeamGuide = domain.DelegationRoster(orch.roles, d.provider, d.model)
+			base.Submit.DelegateTargets, base.Submit.TeamGuide = orch.blocked.roster(orch.roles, d, cfg)
 		}
 		fmt.Fprintln(c.Err, st.yellow(fmt.Sprintf("↻ %s unavailable/limited, falling back to %s", field(prev), m.String())))
 		opts.key = newID()

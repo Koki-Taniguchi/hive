@@ -172,7 +172,9 @@ func (c Client) runCompaction(ctx context.Context, d dialogue, orch *orchestrato
 	}
 
 	role := c.resolveCompactorRole(orch, d.dir)
-	chosen, note := c.pickMember(ctx, role, d.dir)
+	cfg := c.settings(false)
+	blocked := c.saturatedProviders(ctx)
+	chosen, note := blocked.pickMember(role, cfg, d.dir)
 	candidates := append([]domain.MemberSpec{chosen}, role.Fallback...)
 	prompt := buildCompactionPrompt(tlRes.Timeline.Turns)
 
@@ -186,12 +188,11 @@ func (c Client) runCompaction(ctx context.Context, d dialogue, orch *orchestrato
 	var used domain.MemberSpec
 	var lastErr error
 	tried := map[string]bool{}
-	cfg := c.settings(false)
 
 	for _, m := range candidates {
 		p := policy.CanonicalProvider(m.Provider)
 		key := p + "/" + m.Model
-		if tried[key] || cfg.Choose(d.dir, p).Disabled {
+		if tried[key] || blocked.skips(m) || cfg.Choose(d.dir, p).Disabled {
 			continue
 		}
 		tried[key] = true

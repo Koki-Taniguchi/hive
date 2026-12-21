@@ -151,10 +151,10 @@ func (db *client) Quotas(ctx context.Context, t tx.ReadOnlyTx) ([]domain.QuotaSn
 	return scan[domain.QuotaSnapshot](ctx, db, t, "quota/")
 }
 func (db *client) SaveQuota(ctx context.Context, t tx.WritableTx, x domain.QuotaSnapshot) error {
-	if x.Provider == "" || x.Profile == "" || strings.ContainsRune(x.Provider, 0) || x.At.IsZero() || len(x.Value.Windows) == 0 && x.Value.Allowed == nil && x.Value.Resets == nil {
+	if !x.Valid() {
 		return invalid
 	}
-	k := "quota/" + x.Provider + "\x00" + x.Profile
+	k := "quota/" + x.StorageKey()
 	old, ok, err := load[domain.QuotaSnapshot](ctx, db, t, k)
 	if err != nil || ok && old.At.After(x.At) {
 		return err

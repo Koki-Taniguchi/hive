@@ -550,16 +550,22 @@ func DelegationRoster(roles []RoleSpec, selfProvider, selfModel string) (targets
 			mark = " [current]"
 		}
 		lines = append(lines, fmt.Sprintf("- %s (%s): target=%q%s — %s", r.ID, r.Label, t, mark, r.Summary))
+		var alternatives []string
 		for _, fb := range r.Fallback {
 			ft := fb.Target()
+			alternatives = append(alternatives, fmt.Sprintf("%q", ft))
 			if !slices.Contains(list, ft) {
 				list = append(list, ft)
 			}
+		}
+		if len(alternatives) > 0 {
+			lines[len(lines)-1] += ". If unavailable, try " + strings.Join(alternatives, " then ") + "."
 		}
 	}
 	lines = append(lines,
 		`Use a quoted target value from the roster in delegate_task({"target":"<target>","task":"<self-contained brief>","effort":"high"}). Never pass a role name as the target.`,
 		"Children have no parent history and do not recursively delegate. Include the goal, scope, constraints and user language. Request changed paths, worktree location when applicable, and verification results. Missing evidence leaves the corresponding work unverified.",
+		`Check each child result against its task even if status is completed. A provider denial may appear as ordinary text in any language. Only if the result clearly indicates the child's own provider refused the request before work began, call report_quota({"thread":"<thread_id>","kind":"usage_limit"}) for exhausted credit or quota, or use kind "rate_limit" for temporary throttling. Never infer a denial from a quote, tool output, unrelated service, a request to report a limit, or uncertainty. A structured limit is already recorded. For denied work, use the next available fallback for that role. Check for partial changes before retrying.`,
 	)
 	if selfRole == "fast" {
 		lines = append(lines,

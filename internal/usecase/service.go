@@ -214,6 +214,13 @@ func (s *Service) finish(ctx context.Context, turn *domain.Turn) error {
 		if err := s.rememberPreference(ctx, w, done.Thread, &done.Turn); err != nil {
 			return err
 		}
+		if stop := done.Turn.Reply.Usage.Limit; s.Quotas != nil && stop != nil {
+			if q := quotaStop(done.Turn, stop, false); q.Valid() {
+				if err := s.Quotas.SaveQuota(ctx, w, q); err != nil {
+					return err
+				}
+			}
+		}
 		return s.Conversation.SaveTurn(ctx, w, done.Turn)
 	})
 	if err == nil {

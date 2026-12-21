@@ -66,6 +66,9 @@ func (latest observations) rows(filter map[profile]string) []Observation {
 		latest = selected
 	}
 	out := slices.Collect(maps.Values(latest))
+	for i := range out {
+		out[i].orderPauses()
+	}
 	slices.SortFunc(out, compareObservations)
 	return out
 }

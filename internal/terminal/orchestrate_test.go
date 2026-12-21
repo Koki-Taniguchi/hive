@@ -245,7 +245,8 @@ func TestOrchestratedRoutingQuotaFallbackAndREPLFlow(t *testing.T) {
 	orch := newOrchestratorState([]domain.RoleSpec{{ID: "only", Primary: domain.MemberSpec{Provider: "pi", Model: "deepseek/deepseek-chat", Effort: policy.EffortLow}}}, true)
 	d := dialogue{dir: "/repo", access: permissionChoice{plan: true}}
 	_, targets, guide := c.routeOrchestrated(context.Background(), &d, &orch, "review this")
-	if d.access.plan || d.provider != "pi" || targets == "" || guide == "" {
+	// With every provider disabled there must be no delegation targets.
+	if d.access.plan || d.provider != "pi" || targets != "" || guide != "" {
 		t.Fatalf("fallback/plan-dropped edge = (%q, %q, %+v)", targets, guide, d)
 	}
 	// Plan-capable provider preserves plan mode and omits delegation.

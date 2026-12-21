@@ -211,10 +211,10 @@ func (db *DB) SaveQuota(ctx context.Context, t tx.WritableTx, x domain.QuotaSnap
 	if err != nil {
 		return err
 	}
-	if x.Provider == "" || x.Profile == "" || strings.ContainsRune(x.Provider, 0) || x.At.IsZero() || (len(x.Value.Windows) == 0 && x.Value.Allowed == nil && x.Value.Resets == nil) {
+	if !x.Valid() {
 		return errors.New("missing quota observation")
 	}
-	key := x.Provider + "\x00" + x.Profile
+	key := x.StorageKey()
 	// Two independent refreshes may complete out of order.
 	if prev, ok := lookup(db.data.Quotas, v.staged.Quotas, key); ok && prev.At.After(x.At) {
 		return nil

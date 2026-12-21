@@ -108,6 +108,9 @@ func (s *Service) prepare(ctx context.Context, r tx.ReadOnlyTx, c Submit, held b
 	}
 	conn, mode, plan := options.connection, options.mode, options.plan
 	d.connection = conn
+	if err := s.checkChildQuota(ctx, r, d.origin, conn.Target); err != nil {
+		return err
+	}
 	var notes domain.Memory
 	if !c.SkipMemory {
 		notes, err = s.Memories.Memory(ctx, r, thread.Project)

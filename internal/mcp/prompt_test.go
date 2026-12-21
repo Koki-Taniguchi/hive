@@ -13,7 +13,7 @@ import (
 // Exercise the examples that agents see against the actual tool parser.
 func TestPromptExamplesMatchToolSchemas(t *testing.T) {
 	targets, guide := domain.DelegationRoster(domain.DefaultTeam(), "codex", "gpt-6.3-astra")
-	tools := available(policy.Tools{Targets: targets, Project: true, Write: true})
+	tools := available(policy.Tools{Targets: targets, Project: true, Write: true, AutoDelegate: true})
 	target, _, _ := strings.Cut(targets, ",")
 	for _, tc := range []struct{ prompt, name string }{
 		{agent.MemoryGuide, "memory_search"},
@@ -21,6 +21,7 @@ func TestPromptExamplesMatchToolSchemas(t *testing.T) {
 		{agent.MemoryGuide, "memory_write"},
 		{guide, "delegate_task"},
 		{guide, "wait_agents"},
+		{guide, "report_quota"},
 		{guide, "update_steps"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -30,7 +31,7 @@ func TestPromptExamplesMatchToolSchemas(t *testing.T) {
 				t.Fatalf("missing %s example", tc.name)
 			}
 			args = strings.ReplaceAll(args, "<target>", target)
-			args = strings.ReplaceAll(args, "<thread_id>", "child-1")
+			args = strings.ReplaceAll(args, "<thread_id>", "child-"+strings.Repeat("0", 32))
 			raw := fmt.Sprintf(`{"name":%q,"arguments":%s}`, tc.name, args)
 			if _, _, ok := parseCall([]byte(raw), tools); !ok {
 				t.Fatalf("invalid tool example: %s", raw)

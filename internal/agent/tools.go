@@ -42,6 +42,7 @@ type ToolInput struct {
 	Query      string        `json:"query,omitempty"`
 	Revision   *uint64       `json:"revision,omitempty"`
 	Thread     string        `json:"thread,omitempty"`
+	Limit      LimitKind     `json:"kind,omitempty"`
 	Offset     int           `json:"offset,omitempty"`
 	Request    string        `json:"request,omitempty"`
 	Role       string        `json:"role,omitempty"`
