@@ -51,6 +51,14 @@ func TestSlashAndMentionCompletion(t *testing.T) {
 	if !slices.Equal(got.Candidates, []string{"coding", "compactor"}) {
 		t.Fatalf("/team set c = %+v", got)
 	}
+	got = c.complete(d, "/team set p")
+	if !slices.Equal(got.Candidates, []string{"planner"}) {
+		t.Fatalf("/team set p = %+v", got)
+	}
+	got = c.complete(d, "/team use p")
+	if !slices.Equal(got.Candidates, []string{"planner"}) {
+		t.Fatalf("/team use p = %+v", got)
+	}
 	got = c.complete(d, "/diff --source w")
 	if !slices.Equal(got.Candidates, []string{"working"}) {
 		t.Fatalf("/diff --source w = %+v", got)

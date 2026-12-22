@@ -101,7 +101,40 @@ func openPipes(cmd *exec.Cmd) (io.WriteCloser, io.ReadCloser, error) {
 	return in, out, nil
 }
 
+type workspaceWire struct {
+	provider.Wire
+	dir string
+}
+
+func (w workspaceWire) Dir() string { return w.dir }
+
 func (p Process) Exchange(ctx context.Context, c provider.Launch, f func(provider.Wire) error) (result error) {
+	exchange := p.exchange
+	if c.Binary == "pi" {
+		exchange = p.exchangePi
+	}
+	// agy already has a leased profile containing its own workspace.
+	if !c.EmptyDir || c.TemporaryAgy {
+		return exchange(ctx, c, f)
+	}
+	if !filepath.IsAbs(p.PrivateDir) {
+		return errors.New("an empty workspace requires an absolute hive data directory")
+	}
+	dir, err := os.MkdirTemp(p.PrivateDir, "workspace-")
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if os.RemoveAll(dir) != nil {
+			result = errors.Join(result, errors.New("failed to remove temporary workspace"))
+		}
+	}()
+	c.Dir = dir
+	// Expose the cwd outside Pi's model verification and discovery wrappers.
+	return exchange(ctx, c, func(w provider.Wire) error { return f(workspaceWire{w, dir}) })
+}
+
+func (p Process) exchange(ctx context.Context, c provider.Launch, f func(provider.Wire) error) (result error) {
 	if err := ctx.Err(); err != nil {
 		return err
 	}

@@ -1233,6 +1233,9 @@ func TestCheckRepairStaysOnItsRoleAndThread(t *testing.T) {
 				}
 				ops = append(ops, q.Op)
 				targets = append(targets, q.Submit.Provider+"/"+q.Submit.Model)
+				if !q.Submit.Shadow || q.Submit.SkipAutoGoal != (len(ops) == 2) {
+					t.Fatal("only automatic repairs should skip goal planning", q)
+				}
 				if len(ops) == 1 {
 					fc.setDirty(testProject, "a.go", "v1")
 					return completedTurn(q, testProject, "", policy.Default), nil

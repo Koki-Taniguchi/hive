@@ -17,6 +17,7 @@ import (
 	"github.com/Koki-Taniguchi/hive/internal/domain/tx"
 	"github.com/Koki-Taniguchi/hive/internal/host"
 	"github.com/Koki-Taniguchi/hive/internal/infra/journal"
+	managedinfra "github.com/Koki-Taniguchi/hive/internal/infra/managed"
 )
 
 func bootstrapDB(t *testing.T) (*journal.DB, string) {
@@ -127,7 +128,7 @@ func TestBackgroundModelCheckOnlyUsesAnExistingMatchingProfile(t *testing.T) {
 		switch q.Op {
 		case host.ServerStatus:
 			return host.Response{Server: &host.ServerInfo{PID: 1, Profile: profile}}, nil
-		case host.CheckModels:
+		case host.CheckModels, host.Usage:
 			checks++
 		default:
 			t.Fatal(q)
@@ -139,6 +140,14 @@ func TestBackgroundModelCheckOnlyUsesAnExistingMatchingProfile(t *testing.T) {
 	}
 	profile = serverProfile()
 	if err := check(); err != nil || checks != 1 {
+		t.Fatal(err, checks)
+	}
+	q := host.Request{Op: host.Usage, Provider: "agy", Refresh: true, Background: true}
+	if _, err := c.Call(ctx, q, host.Events{}); err != nil || checks != 2 {
+		t.Fatal(err, checks)
+	}
+	peer = nil
+	if _, err := c.Call(ctx, q, host.Events{}); err != nil || checks != 2 {
 		t.Fatal(err, checks)
 	}
 }
@@ -208,7 +217,7 @@ func TestStartupFailureNeverFallsBack(t *testing.T) {
 			return host.Response{Server: &host.ServerInfo{PID: 1, Profile: "other"}}, nil
 		}), nil
 	}
-	if _, err := b.ready(ctx); err == nil || !strings.Contains(err.Error(), "設定先") {
+	if _, err := b.ready(ctx); err == nil || !strings.Contains(err.Error(), "configuration paths differ") {
 		t.Fatal(err)
 	}
 }
@@ -372,5 +381,45 @@ func TestDetachedChildAndDirectOptOut(t *testing.T) {
 	}
 	if got := invoke(t, 1, "thread", "start", "--detach", "hello"); !strings.Contains(got, "requires") {
 		t.Fatal(got)
+	}
+}
+
+func TestLaunchServerResolvesRelativeManagedPolicy(t *testing.T) {
+	clientDir := t.TempDir()
+	serverDir := t.TempDir()
+	t.Chdir(clientDir)
+
+	relPath := filepath.Join("configs", "managed-policy.json")
+	wantAbs, err := filepath.Abs(relPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(managedinfra.EnvPolicyPath, " "+relPath+" ")
+
+	// Verify launchServer passes the resolved absolute path even though cmd.Dir is serverDir.
+	outFile := filepath.Join(serverDir, "child-policy.txt")
+	script := filepath.Join(t.TempDir(), "fake-hive.sh")
+	body := "#!/bin/sh\nprintf '%s' \"$" + managedinfra.EnvPolicyPath + "\" > child-policy.txt\n"
+	if err := os.WriteFile(script, []byte(body), 0700); err != nil {
+		t.Fatal(err)
+	}
+	exited, err := launchServer(script, serverDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-exited:
+		if err != nil {
+			t.Fatalf("fake server failed: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("fake server timed out")
+	}
+	raw, err := os.ReadFile(outFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(raw) != wantAbs {
+		t.Fatalf("child received %s=%q, want %q", managedinfra.EnvPolicyPath, string(raw), wantAbs)
 	}
 }

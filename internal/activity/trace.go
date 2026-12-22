@@ -146,15 +146,18 @@ func (l Log) WithoutVerbatim() Log {
 // Thoughts are the only verbatim fields; tool output, search queries, MCP
 // arguments and child prompts are never stored.
 type Event struct {
-	Item      Item   `json:"item"`
-	Tool      string `json:"tool,omitempty"`
-	Subject   string `json:"subject,omitempty"`
-	Parent    int    `json:"parent,omitempty"`
-	Agent     string `json:"agent,omitempty"`
-	Input     string `json:"input,omitempty"`
-	Output    string `json:"output,omitempty"`
-	Delta     bool   `json:"delta,omitempty"`
-	Truncated bool   `json:"truncated,omitempty"`
+	// StepWarnings contains only fixed diagnostics computed by the owner of
+	// a running turn, using its admitted goal rather than a client's cache.
+	StepWarnings string `json:"step_warnings,omitempty"`
+	Item         Item   `json:"item"`
+	Tool         string `json:"tool,omitempty"`
+	Subject      string `json:"subject,omitempty"`
+	Parent       int    `json:"parent,omitempty"`
+	Agent        string `json:"agent,omitempty"`
+	Input        string `json:"input,omitempty"`
+	Output       string `json:"output,omitempty"`
+	Delta        bool   `json:"delta,omitempty"`
+	Truncated    bool   `json:"truncated,omitempty"`
 	// Heading is the label in the saved record. It is present without details
 	// and stays inside the host.
 	Heading Heading `json:"-"`

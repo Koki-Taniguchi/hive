@@ -52,7 +52,7 @@ func TestUsageWindowAtResetAndAtCapacity(t *testing.T) {
 		"  last run  usage limit reached (spend limit)\n" +
 		"  window  budget  resets " + past.Format(time.RFC3339) + "\n" +
 		"  plan " + stamp + "\n" +
-		"  week  used 99.0%  left 1.0%  resets " + future.Format(time.RFC3339) + "\n" +
+		"  week  used 99.0%  left 1.0%  resets " + future.Format(time.RFC3339) + " (in <1m)\n" +
 		"  full  used 100.0%  left 0.0%  resets unknown (limit reached)\n" +
 		"  expired  used 101.0%  left 0.0%  resets " + stamp + " (past reset time; refresh to update)\n"
 	if b.String() != want {

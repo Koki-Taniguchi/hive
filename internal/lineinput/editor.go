@@ -6,6 +6,7 @@ import (
 	"io"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 )
@@ -27,22 +28,23 @@ type Completion struct {
 // underlying Reader so cooked-mode prompts (approvals, questions) never lose
 // buffered bytes.
 type Editor struct {
-	Reader       *Reader
-	Out          io.Writer
-	Raw          func() (func(), error)
-	Width        func() int
-	Resize       <-chan struct{}
-	Complete     func(prefix string) Completion
-	Popup        func(prefix string) Popup
-	PopupChanged <-chan struct{}
-	OnBackTab    func() (prompt string)
-	OnCtrlC      func(empty bool) (quit bool)
-	OnEvent      func(Key) bool
-	Echo         func(text string) string
-	Placeholder  string
-	Footer       func(width int) string
-	Chrome       bool
-	ANSI         bool
+	Reader        *Reader
+	Out           io.Writer
+	Raw           func() (func(), error)
+	Width         func() int
+	Resize        <-chan struct{}
+	Complete      func(prefix string) Completion
+	Popup         func(prefix string) Popup
+	PopupChanged  <-chan struct{}
+	FooterChanged <-chan struct{}
+	OnBackTab     func() (prompt string)
+	OnCtrlC       func(empty bool) (quit bool)
+	OnEvent       func(Key) bool
+	Echo          func(text string) string
+	Placeholder   string
+	Footer        func(width int) string
+	Chrome        bool
+	ANSI          bool
 
 	history         []string
 	pending         *editState
@@ -126,6 +128,19 @@ func (e *Editor) EditWithInitial(ctx context.Context, prompt, initial string) (s
 		st.setText(initial)
 	}
 	dec.Resize = e.Resize
+	dec.Redraw = e.FooterChanged
+	if e.FooterChanged != nil {
+		// Keep reset countdowns current even while the user is idle.
+		ticker := time.NewTicker(time.Minute)
+		defer ticker.Stop()
+		dec.tick = ticker.C
+	}
+	dec.OnRedraw = func() {
+		if footer := e.footerText(st.width); footer != st.footer {
+			st.footer = footer
+			st.render(e.Out)
+		}
+	}
 	dec.Updates = e.PopupChanged
 	dec.OnUpdate = func() {
 		if !st.pasting && !st.histSearch && !st.popupDismissed && e.reloadPopup(st) {

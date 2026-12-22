@@ -72,8 +72,21 @@ func (c Client) openSelectedWithPrompts(ctx context.Context, t domain.Thread) (d
 		if err != nil {
 			return domain.Thread{}, nil, err
 		}
-		done, err := completedSelection(t, r.Outcome.Turn)
-		return done, prompts, err
+		turn := r.Outcome.Turn
+		done, err := completedSelection(t, turn)
+		if err != nil || turn.GoalRevision <= t.GoalRevision {
+			return done, prompts, err
+		}
+		// The final notice can supersede an automatic goal created after
+		// selection. Recover both values from the same thread snapshot.
+		status, err := c.checkedStatus(ctx, t.ID)
+		if err != nil {
+			return domain.Thread{}, nil, err
+		}
+		if !matchesGoalUpdate(done, status.Thread, turn) {
+			return domain.Thread{}, nil, usecase.ErrChanged
+		}
+		return status.Thread, prompts, nil
 	}
 	return t, prompts, nil
 }
@@ -87,13 +100,18 @@ func resolveSelection(selected domain.Thread, v host.Response) (domain.Thread, e
 		return domain.Thread{}, usecase.ErrChanged
 	}
 	current := v.Timeline.Thread
-	if current != selected {
+	if current != selected && current.Active != "" {
+		if v.Pending == nil || !matchesGoalUpdate(selected, current, *v.Pending) {
+			return domain.Thread{}, usecase.ErrChanged
+		}
+	} else if current != selected {
 		items := v.Timeline.Turns
 		if len(items) == 0 {
 			return domain.Thread{}, usecase.ErrChanged
 		}
-		completed, err := completedSelection(selected, items[len(items)-1])
-		if err != nil || completed != current {
+		last := items[len(items)-1]
+		completed, err := completedSelection(selected, last)
+		if err != nil || completed != current && !matchesGoalUpdate(completed, current, last) {
 			return domain.Thread{}, usecase.ErrChanged
 		}
 	}
@@ -101,6 +119,20 @@ func resolveSelection(selected domain.Thread, v host.Response) (domain.Thread, e
 		return domain.Thread{}, usecase.ErrChanged
 	}
 	return current, nil
+}
+
+// While a run is active, only its recorded planner decisions may account
+// for a goal change. Preserve the exact comparison for all other fields.
+func matchesGoalUpdate(before, after domain.Thread, turn domain.Turn) bool {
+	if !turn.Shadow || turn.GoalRevision != after.GoalRevision || turn.GoalNotice == "" {
+		return false
+	}
+	if before.Goal == "" && turn.GoalReason != "" {
+		if !before.ApplyGoalDraft(after.Goal, "") {
+			return false
+		}
+	}
+	return before.ApplyGoalDraft(turn.GoalNotice, turn.GoalReason) && before == after
 }
 
 func completedSelection(selected domain.Thread, turn domain.Turn) (domain.Thread, error) {

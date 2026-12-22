@@ -50,6 +50,7 @@ type WorkspaceContext interface {
 }
 
 type Service struct {
+	CheckProvider func(string) error
 	ModelCache    ModelCache
 	ModelRevision func(string) (string, error)
 	Installed     func(string) bool
@@ -118,6 +119,10 @@ func (s *Service) Send(ctx context.Context, c Submit, h agent.Hooks) (Outcome, e
 }
 
 func (s *Service) send(ctx context.Context, c Submit, h agent.Hooks, server string, origin domain.Effect) (Outcome, error) {
+	return s.execute(ctx, c, h, dispatch{server: server, origin: origin, planner: s.planGoal})
+}
+
+func (s *Service) execute(ctx context.Context, c Submit, h agent.Hooks, d dispatch) (Outcome, error) {
 	if err := domain.Submission(c).Validate(); err != nil {
 		return Outcome{}, err
 	}
@@ -128,9 +133,9 @@ func (s *Service) send(ctx context.Context, c Submit, h agent.Hooks, server stri
 	if held {
 		defer release()
 	}
-	d := dispatch{receipt: c.receipt(), server: server, origin: origin}
+	d.receipt = c.receipt()
 	d.settings, d.settingsWarning = s.settings()
-	if s.Upstreams != nil && origin.Key == "" && !c.Plan {
+	if s.Upstreams != nil && d.origin.Key == "" && !c.Plan {
 		d.selectUpstreams = s.Upstreams.Snapshot()
 	}
 	err = s.Tx.RunReadOnly(ctx, func(r tx.ReadOnlyTx) error { return s.prepare(ctx, r, c, held, &d) })
@@ -167,21 +172,34 @@ func (s *Service) send(ctx context.Context, c Submit, h agent.Hooks, server stri
 		h.Started(c.ThreadID(), c.Key)
 	}
 	turn := d.outcome.Turn
-	reply, runErr := s.runInWorkspace(ctx, &d, c.Thread == "" && (c.Parent == "" || c.Worktree), h, &turn)
-	if ctx.Err() != nil {
-		runErr = ctx.Err()
+	if !c.Shadow || c.SkipAutoGoal || s.Settings == nil || d.settingsWarning ||
+		d.origin.Key != "" || d.before.DelegatedBy != "" || d.before.GoalCleared || d.before.GoalProposal != "" || !safeGoalPrompt(c.Text) {
+		d.planner = nil
 	}
+	reply, runErr := s.runInWorkspace(ctx, &d, c, h, &turn)
+	if err := ctx.Err(); err != nil {
+		runErr = err
+	}
+	// Cancelling the optional steering review cannot interrupt a finished run.
 	turn = turn.WithResult(reply, runErr, d.request.Ephemeral)
+	steered := d.steerGoal(ctx, &turn)
 	// Stopping the provider cannot cancel the transaction recording that stop.
 	commitCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
-	if err := s.finish(commitCtx, &turn); err != nil {
+	if err := s.finishWithGoal(commitCtx, &turn, steered, d.before.GoalRevision); err != nil {
 		return Outcome{}, fmt.Errorf("cannot confirm turn %s; inspect before retrying: %w", turn.Key, err)
+	}
+	if turn.GoalRevision > d.before.GoalRevision && h.Goal != nil {
+		h.Goal(turn.GoalNotice, turn.GoalReason, turn.GoalRevision)
 	}
 	return Outcome{Turn: turn}, nil
 }
 
 func (s *Service) finish(ctx context.Context, turn *domain.Turn) error {
+	return s.finishWithGoal(ctx, turn, goalDraft{}, 0)
+}
+
+func (s *Service) finishWithGoal(ctx context.Context, turn *domain.Turn, steered goalDraft, expected uint64) error {
 	var done domain.Completion
 	err := s.Tx.RunWritable(ctx, func(w tx.WritableTx) error {
 		id := turn.At.Thread
@@ -195,6 +213,9 @@ func (s *Service) finish(ctx context.Context, turn *domain.Turn) error {
 		done, err = current.Finish(*turn, s.Now())
 		if err != nil {
 			return err
+		}
+		if done.Thread.GoalRevision == expected && done.Thread.Goal != "" {
+			applyDraft(&done.Thread, &done.Turn, steered)
 		}
 		if err := s.Outbox.Retire(ctx, w, domain.Effect{Thread: id, Key: turn.Key}); err != nil {
 			return err

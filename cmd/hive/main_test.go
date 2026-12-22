@@ -84,8 +84,8 @@ func fakeCodex() int {
 	s := bufio.NewScanner(os.Stdin)
 	s.Buffer(nil, 2<<20)
 	session := fmt.Sprintf("native-%d", os.Getpid())
-	var history string
-	var plan bool
+	var history, configDir string
+	var plan, planner bool
 	for s.Scan() {
 		var v struct {
 			ID     json.RawMessage
@@ -98,6 +98,7 @@ func fakeCodex() int {
 					Settings struct{ Model string }
 				}
 				Sandbox, ApprovalPolicy, ApprovalsReviewer string
+				Cwd, Model, Effort                         string
 				Items                                      []struct{ Content []struct{ Text string } }
 				ThreadID                                   string
 				ExpectedTurnID                             string
@@ -125,6 +126,7 @@ func fakeCodex() int {
 		case "initialized":
 			continue
 		case "config/read":
+			configDir = v.Params.Cwd
 			reply(obj{"config": obj{"features": obj{"hooks": false, "plugins": false, "apps": false, "skill_mcp_dependency_install": false}, "mcp_servers": obj{}}})
 		case "model/list":
 			reply(obj{"data": []obj{{"id": "picker", "model": "remote-option", "displayName": "Remote option", "hidden": false}}, "nextCursor": nil})
@@ -133,6 +135,11 @@ func fakeCodex() int {
 		case "thread/start":
 			if !v.Params.Ephemeral {
 				return 27
+			}
+			planner = v.Params.Model == "planner-test"
+			if planner && (plan || v.Params.Sandbox != "read-only" || v.Params.ApprovalPolicy != "on-request" ||
+				configDir != v.Params.Cwd || !fakePlannerWorkspace(configDir)) {
+				return 37
 			}
 			kind := map[string]string{"read-only": "readOnly", "workspace-write": "workspaceWrite", "danger-full-access": "dangerFullAccess"}[v.Params.Sandbox]
 			out := obj{"approvalPolicy": v.Params.ApprovalPolicy, "approvalsReviewer": v.Params.ApprovalsReviewer, "sandbox": obj{"type": kind, "networkAccess": false}, "thread": obj{"id": session, "ephemeral": true}}
@@ -194,7 +201,14 @@ func fakeCodex() int {
 			if text == "await-direction" {
 				continue
 			}
-			notice("item/agentMessage/delta", obj{"turnId": "t", "itemId": "msg", "delta": "echo " + text})
+			answer := "echo " + text
+			if planner {
+				if v.Params.Effort != "low" || history != "" {
+					return 38
+				}
+				answer = fakeGoalDraft(text)
+			}
+			notice("item/agentMessage/delta", obj{"turnId": "t", "itemId": "msg", "delta": answer})
 			notice("thread/tokenUsage/updated", obj{"turnId": "t", "tokenUsage": obj{"last": obj{"totalTokens": 12}, "total": obj{"totalTokens": 38, "inputTokens": 30, "cachedInputTokens": 10, "outputTokens": 8}, "modelContextWindow": 200000}})
 			notice("turn/completed", obj{"turn": obj{"id": "t", "status": "completed"}})
 		case "turn/steer":

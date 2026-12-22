@@ -124,6 +124,11 @@ func buildReloadArgs(argv0 string, s terminal.ReloadState) []string {
 	} else {
 		args = append(args, "--no-orch")
 	}
+	// A fresh reviewer cannot recover in-memory approval rules. Never
+	// restore automatic decisions without those rules.
+	if s.NoPersistent {
+		args = append(args, "--no-persistent")
+	}
 	if !s.Orch && s.Provider != "" {
 		args = append(args, "--provider", s.Provider)
 		if s.Model != "" {

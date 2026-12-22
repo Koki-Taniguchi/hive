@@ -83,7 +83,7 @@ func TestLocalBackgroundSocket(t *testing.T) {
 		t.Fatal(s)
 	}
 	t.Setenv("CODEX_HOME", filepath.Join(dir, "other"))
-	if s := invoke(t, 1, "thread", "list"); !strings.Contains(s, "設定先") {
+	if s := invoke(t, 1, "thread", "list"); !strings.Contains(s, "configuration paths differ") {
 		t.Fatal(s)
 	}
 }

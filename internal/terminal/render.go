@@ -74,6 +74,7 @@ func consumeLines(buf *strings.Builder, chunk string, emit func(string)) {
 func (c Client) call(ctx context.Context, q host.Request, machine bool, interactive *host.Events) (host.Response, error) {
 	var h host.Events
 	var streamed strings.Builder
+	var announced goalNotice
 	var progress bool
 	var needDivider bool
 	var spin *spinner
@@ -136,6 +137,17 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 			defer spin.stop()
 		}
 		if interactive != nil {
+			if interactive.Goal != nil && waiting {
+				h.Goal = func(notice, reason string, revision uint64) {
+					spin.pause()
+					if streamed.Len() != 0 {
+						flushText()
+					}
+					interactive.Goal(notice, reason, revision)
+					announced = goalNotice{notice, reason, revision}
+					spin.resume("")
+				}
+			}
 			if interactive.Confirm != nil {
 				h.Confirm = func(ctx context.Context, a agent.Approval) agent.Decision {
 					if thoughts.flush(spin.pause) {
@@ -255,6 +267,9 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 							renderStepDelta(c.Err, st, lastSteps, steps, c.width())
 						} else {
 							renderStepChecklist(c.Err, st, steps, c.width())
+						}
+						if e.StepWarnings != "" {
+							c.showGoalWarnings(strings.Split(e.StepWarnings, "\n"))
 						}
 						lastSteps = steps
 						if st.on {
@@ -565,6 +580,12 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 		return r, json.NewEncoder(c.Out).Encode(payload(q.Op, r))
 	}
 	if r.Outcome != nil {
+		// Followers and clients without live notices learn the decision
+		// from the committed turn. An old receipt is not a new proposal.
+		t := r.Outcome.Turn
+		if h.Goal != nil && !r.Outcome.Replayed && t.GoalNotice != "" && announced != (goalNotice{t.GoalNotice, t.GoalReason, t.GoalRevision}) {
+			h.Goal(t.GoalNotice, t.GoalReason, t.GoalRevision)
+		}
 		log := r.Outcome.Turn.Reply.Activity
 		if !progress {
 			c.pastActivity(c.Err, log, false)

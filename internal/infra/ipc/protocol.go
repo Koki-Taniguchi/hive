@@ -22,12 +22,18 @@ import (
 )
 
 const (
-	version    = 6
-	ioTimeout  = 5 * time.Second
-	maxRequest = 1 << 20
+	version = 6
+	// Earlier v6 servers support send_with_goal but discard unknown fields.
+	// Clearing a goal and skipping the planner require newer operations.
+	sendWithGoal            host.Op = "send_with_goal"
+	sendWithGoalControls    host.Op = "send_with_goal_controls"
+	enqueueWithGoalControls host.Op = "enqueue_with_goal_controls"
+	ioTimeout                       = 5 * time.Second
+	maxRequest                      = 1 << 20
 )
 
 type command struct {
+	Goals    bool         `json:"goals,omitempty"`
 	Progress bool         `json:"progress,omitempty"`
 	Details  bool         `json:"details,omitempty"`
 	Version  int          `json:"version"`
@@ -35,15 +41,18 @@ type command struct {
 	Request  host.Request `json:"request"`
 }
 type frame struct {
-	Activity *activity.Event `json:"activity,omitempty"`
-	Started  *domain.Effect  `json:"started,omitempty"`
-	Text     string          `json:"text,omitempty"`
-	Thinking string          `json:"thinking,omitempty"`
-	Question *agent.Question `json:"question,omitempty"`
-	Ask      *agent.Approval `json:"ask,omitempty"`
-	Nonce    string          `json:"nonce,omitempty"`
-	Result   *host.Response  `json:"result,omitempty"`
-	Error    string          `json:"error,omitempty"`
+	Activity     *activity.Event `json:"activity,omitempty"`
+	Started      *domain.Effect  `json:"started,omitempty"`
+	GoalNotice   string          `json:"goal_notice,omitempty"`
+	GoalReason   string          `json:"goal_reason,omitempty"`
+	GoalRevision uint64          `json:"goal_revision,omitempty"`
+	Text         string          `json:"text,omitempty"`
+	Thinking     string          `json:"thinking,omitempty"`
+	Question     *agent.Question `json:"question,omitempty"`
+	Ask          *agent.Approval `json:"ask,omitempty"`
+	Nonce        string          `json:"nonce,omitempty"`
+	Result       *host.Response  `json:"result,omitempty"`
+	Error        string          `json:"error,omitempty"`
 }
 type answer struct {
 	Nonce   string   `json:"nonce"`
@@ -84,6 +93,12 @@ func (s *Server) handle(ctx context.Context, c net.Conn) {
 		return
 	}
 	c.SetReadDeadline(time.Time{})
+	switch cmd.Request.Op {
+	case sendWithGoal, sendWithGoalControls:
+		cmd.Request.Op = host.Send
+	case enqueueWithGoalControls:
+		cmd.Request.Op = host.Enqueue
+	}
 	if s.control != nil {
 		switch cmd.Request.Op {
 		case host.ServerStatus, host.Shutdown:
@@ -163,6 +178,11 @@ func (s *Server) handle(ctx context.Context, c net.Conn) {
 			return a.Check(agent.Decision{Allow: reply.Allow, Message: reply.Message})
 		},
 	}
+	if cmd.Goals && !detach && cmd.Request.Op == host.Send {
+		events.Goal = func(notice, reason string, revision uint64) {
+			send(frame{GoalNotice: notice, GoalReason: reason, GoalRevision: revision})
+		}
+	}
 	if cmd.Progress && !detach && (cmd.Request.Op == host.Send || cmd.Request.Op == host.Follow) {
 		sink := host.Events{Details: cmd.Details && cmd.Request.Op == host.Send, Activity: func(e activity.Event) { send(frame{Activity: &e}) }}
 		events.Details, events.Activity = sink.Details, sink.Report
@@ -177,7 +197,7 @@ func (s *Server) handle(ctx context.Context, c net.Conn) {
 	// Followers, side questions and background catalog checks have no
 	// responses to send. Disconnecting releases their work without
 	// interrupting admitted turns.
-	if cmd.Request.Op == host.Follow || cmd.Request.Op == host.Ask || cmd.Request.Op == host.CheckModels {
+	if cmd.Request.Op == host.Follow || cmd.Request.Op == host.Ask || cmd.Request.Op == host.CheckModels || cmd.Request.Op == host.Usage && cmd.Request.Refresh {
 		client, cancel := context.WithCancel(ctx)
 		defer cancel()
 		go func() { scanner.Scan(); cancel() }()
@@ -212,10 +232,24 @@ func (r Remote) Call(ctx context.Context, q host.Request, h host.Events) (host.R
 	c.SetWriteDeadline(time.Now().Add(ioTimeout))
 	progress := h.Activity != nil && !q.Detach && (q.Op == host.Send || q.Op == host.Follow)
 	h.Details = h.Details && progress && q.Op == host.Send
-	if err := enc.Encode(command{Version: version, Token: r.token, Request: q, Progress: progress, Details: h.Details}); err != nil {
+	wire := q
+	if q.Submit.InitialGoalCleared || q.Submit.SkipAutoGoal {
+		switch q.Op {
+		case host.Send:
+			wire.Op = sendWithGoalControls
+		case host.Enqueue:
+			wire.Op = enqueueWithGoalControls
+		}
+	} else if q.Op == host.Send && q.Submit.InitialGoal != "" {
+		wire.Op = sendWithGoal
+	}
+	goals := h.Goal != nil && !q.Detach && q.Op == host.Send
+	if err := enc.Encode(command{Version: version, Token: r.token, Request: wire, Progress: progress, Details: h.Details, Goals: goals}); err != nil {
 		return host.Response{}, err
 	}
 	var started *domain.Effect
+	var goalRevision uint64
+	var goalCount int
 	for {
 		var m frame
 		// Consume the entire line before sending a reply. Stopping at the
@@ -235,6 +269,14 @@ func (r Remote) Call(ctx context.Context, q host.Request, h host.Events) (host.R
 		}
 		switch {
 		case m.Error != "":
+			if m.Error == "unknown operation" {
+				switch wire.Op {
+				case sendWithGoal:
+					return host.Response{}, errors.New("server cannot save goals; retry after the server updates")
+				case sendWithGoalControls, enqueueWithGoalControls:
+					return host.Response{}, errors.New("server cannot apply goal settings. Retry after the server updates")
+				}
+			}
 			return host.Response{}, errors.New(m.Error)
 		case m.Started != nil:
 			if started != nil || !q.MatchesStart(*m.Started) {
@@ -247,6 +289,14 @@ func (r Remote) Call(ctx context.Context, q host.Request, h host.Events) (host.R
 			if q.Detach {
 				return host.Response{Accepted: started}, nil
 			}
+		case m.GoalNotice != "":
+			// Admission and a later live instruction may each produce one notice.
+			if started == nil || !goals || goalCount >= 2 || m.GoalRevision <= goalRevision {
+				return host.Response{}, errors.New("invalid server frame")
+			}
+			h.Goal(m.GoalNotice, m.GoalReason, m.GoalRevision)
+			goalCount++
+			goalRevision = m.GoalRevision
 		case m.Activity != nil:
 			if progress && (q.Op == host.Follow || started != nil) {
 				h.Report(*m.Activity)

@@ -63,6 +63,8 @@ func TestPlanningIsReadOnlyIncludingAutomaticMemory(t *testing.T) {
 	c := first("root")
 	c.Provider = ""
 	c.Plan = true
+	c.Shadow = true
+	c.InitialGoal = "Keep the plan read-only"
 	c.Text = "今後は短く回答してください"
 	v, e := s.Send(ctx, c, agent.Hooks{Confirm: func(agent.Approval) agent.Decision { return agent.Decision{Allow: true} }, Input: func(agent.Question) []string { return []string{"x"} }})
 	if e != nil || !v.Turn.Plan || v.Turn.Reply.Session != "" || v.Turn.MemoryNote != "" || v.Turn.Prompt != c.Text || v.Turn.At.Permission != "" || v.Turn.Status != domain.Completed {
@@ -73,6 +75,8 @@ func TestPlanningIsReadOnlyIncludingAutomaticMemory(t *testing.T) {
 	}
 	q := follow("next")
 	q.Text = "@pi review"
+	q.SkipAutoGoal = true // This test counts only the main plan driver calls.
+	q.Shadow, q.MCP = true, true
 	q.Delegate = true
 	if v := send(t, s, q); !v.Turn.Plan || v.Turn.Route != policy.Handoff || v.Turn.Reply.Session != "" || count != 2 {
 		t.Fatal(v, count)

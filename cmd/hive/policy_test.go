@@ -43,6 +43,28 @@ func TestManagePolicyCLI(t *testing.T) {
 
 type stubPolicyHost func(context.Context, host.Request, host.Events) (host.Response, error)
 
+func TestPlannerChecksManagedPolicyAtCallTime(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "managed-policy.json")
+	t.Setenv("HIVE_MANAGED_POLICY", file)
+	s := localService(nil, dir, "hive")
+	if s.CheckProvider("codex") == nil {
+		t.Fatal("missing configured policy allowed a planner")
+	}
+	if err := os.WriteFile(file, []byte(`{"version":1,"allowed_providers":["claude"]}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if s.CheckProvider("codex") == nil || s.CheckProvider("claude") != nil {
+		t.Fatal("planner ignored the provider allowlist")
+	}
+	if err := os.WriteFile(file, []byte(`{"version":1,"unknown":true}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if s.CheckProvider("claude") == nil {
+		t.Fatal("invalid policy allowed a planner")
+	}
+}
+
 func (f stubPolicyHost) Call(ctx context.Context, q host.Request, h host.Events) (host.Response, error) {
 	return f(ctx, q, h)
 }

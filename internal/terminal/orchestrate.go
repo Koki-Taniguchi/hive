@@ -17,16 +17,35 @@ import (
 )
 
 type orchestratorState struct {
-	enabled  bool
-	loaded   bool
-	mode     string
-	roles    []domain.RoleSpec
-	lastRole string
-	blocked  quotaBlocks
+	enabled     bool
+	loaded      bool
+	mode        string
+	roles       []domain.RoleSpec
+	customRoles map[string]bool
+	lastRole    string
+	blocked     quotaBlocks
 }
 
 func newOrchestratorState(roles []domain.RoleSpec, enabled bool) orchestratorState {
 	return orchestratorState{enabled: enabled, mode: domain.OrchSupervisor, roles: slices.Clone(roles)}
+}
+
+func (o *orchestratorState) load(cfg domain.Settings, dir string) {
+	o.roles = cfg.Team(dir)
+	o.customRoles = make(map[string]bool)
+	for _, r := range o.roles {
+		if cfg.HasRoleOverride(dir, r.ID) {
+			o.customRoles[r.ID] = true
+		}
+	}
+	o.loaded = true
+}
+
+func (o *orchestratorState) markCustomRole(roleID string) {
+	if o.customRoles == nil {
+		o.customRoles = make(map[string]bool)
+	}
+	o.customRoles[roleID] = true
 }
 
 func (o *orchestratorState) setRole(roleID string, spec domain.MemberSpec) bool {
@@ -68,6 +87,9 @@ func (b quotaBlocks) pickMember(role domain.RoleSpec, cfg domain.Settings, dir s
 func (b quotaBlocks) roster(roles []domain.RoleSpec, d *dialogue, cfg domain.Settings, roleID string) (string, string) {
 	var available []domain.RoleSpec
 	for _, role := range roles {
+		if domain.IsInternalRole(role.ID) {
+			continue
+		}
 		var members []domain.MemberSpec
 		for _, m := range append([]domain.MemberSpec{role.Primary}, role.Fallback...) {
 			if !b.skips(m) && !cfg.Choose(d.dir, policy.CanonicalProvider(m.Provider)).Disabled {
@@ -308,8 +330,7 @@ func (c Client) handleOrch(orch *orchestratorState, d *dialogue, arg string) {
 			orch.mode = strings.TrimSpace(rest)
 			orch.enabled = true
 			if !orch.loaded {
-				orch.roles = c.settings(false).Team(d.dir)
-				orch.loaded = true
+				orch.load(c.settings(false), d.dir)
 			}
 			fmt.Fprintf(c.Out, "%s\n", st.green("✦ Orchestration mode set to "+orch.mode))
 			return
@@ -323,8 +344,7 @@ func (c Client) handleOrch(orch *orchestratorState, d *dialogue, arg string) {
 	}
 	if orch.enabled {
 		if !orch.loaded {
-			orch.roles = c.settings(false).Team(d.dir)
-			orch.loaded = true
+			orch.load(c.settings(false), d.dir)
 		}
 		if orch.mode == "" {
 			orch.mode = domain.OrchSupervisor
@@ -337,8 +357,7 @@ func (c Client) handleOrch(orch *orchestratorState, d *dialogue, arg string) {
 
 func (c Client) handleTeam(ctx context.Context, orch *orchestratorState, d *dialogue, arg string) {
 	if !orch.loaded {
-		orch.roles = c.settings(false).Team(d.dir)
-		orch.loaded = true
+		orch.load(c.settings(false), d.dir)
 	}
 	st := c.style()
 	action, rest := split(arg)
@@ -395,9 +414,15 @@ func (c Client) handleTeam(ctx context.Context, orch *orchestratorState, d *dial
 			fmt.Fprintf(c.Err, "Unknown role %q. Run /team to list roles\n", field(fields[0]))
 			return
 		}
+		orch.markCustomRole(fields[0])
 		if fields[0] == "orchestrator" && hadOrch {
-			if comp, ok := domain.RoleByID(orch.roles, "compactor"); ok && comp.Primary == prevOrch.Primary {
-				orch.setRole("compactor", spec)
+			for _, helperID := range []string{"compactor", "planner"} {
+				if orch.customRoles[helperID] {
+					continue
+				}
+				if helper, ok := domain.RoleByID(orch.roles, helperID); ok && helper.Primary == prevOrch.Primary {
+					orch.setRole(helperID, spec)
+				}
 			}
 		}
 		saved := ""
@@ -434,6 +459,7 @@ func (c Client) handleTeam(ctx context.Context, orch *orchestratorState, d *dial
 			return
 		}
 		orch.roles = domain.DefaultTeam()
+		orch.customRoles = nil
 		if c.SaveRole != nil {
 			if err := c.SaveRole(ctx, "", nil); err != nil {
 				fmt.Fprintln(c.Err, st.yellow("Failed to reset settings: "+Safe(err.Error())))

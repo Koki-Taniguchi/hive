@@ -102,6 +102,8 @@ type Hooks struct {
 	Details  bool
 	// Started is emitted by the orchestrator after durable admission.
 	Started func(thread, key string)
+	// Goal reports an automatic goal or a proposed revision after Started.
+	Goal func(notice, reason string, revision uint64)
 	// Steering is published only after the provider accepts this exact turn.
 	// The sender may run concurrently with the stream reader. A nil sender
 	// withdraws the previous one while no provider is connected.

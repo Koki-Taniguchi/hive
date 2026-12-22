@@ -157,3 +157,49 @@ func TestPartialUsageBoundaries(t *testing.T) {
 		t.Fatal(c)
 	}
 }
+
+func TestGroupedRowsKeepProjectsAndSessionsApart(t *testing.T) {
+	now := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	at := func(project, session string, age time.Duration, v *Tokens) Record {
+		r := Record{Project: project, Session: session, Title: "title-" + session, Provider: "claude", Model: "m", Profile: "p", Ended: now.Add(-age), Breakdown: v}
+		if v != nil {
+			r.Tokens = v.Total()
+		}
+		return r
+	}
+	year := 365 * 24 * time.Hour
+	unmeasured := at("", "c", 0, nil)
+	unmeasured.Ended = time.Time{}
+	rows := []Record{
+		at("/b", "a", 0, &Tokens{Input: 1, Output: 2}), at("/a", "b", 0, &Tokens{Input: 4, Output: 8}),
+		at("/a", "a", 0, &Tokens{Input: 16}), at("/a", "a", 2*year, &Tokens{Output: 32}), unmeasured,
+		at("/a", "a", -time.Second, &Tokens{Input: 64}),
+	}
+	v, err := Summarize(now, "all", "", Prices{}, rows)
+	if err != nil || !v.From.IsZero() || v.Until != now {
+		t.Fatal(v, err)
+	}
+	want := []Group{
+		{Session: "c", Title: "title-c", Turns: 1},
+		{Project: "/a", Session: "a", Title: "title-a", Turns: 2, Measured: 2, Detailed: 2, Tokens: 48, Breakdown: Tokens{Input: 16, Output: 32}},
+		{Project: "/a", Session: "b", Title: "title-b", Turns: 1, Measured: 1, Detailed: 1, Tokens: 12, Breakdown: Tokens{Input: 4, Output: 8}},
+		{Project: "/b", Session: "a", Title: "title-a", Turns: 1, Measured: 1, Detailed: 1, Tokens: 3, Breakdown: Tokens{Input: 1, Output: 2}},
+	}
+	for i := range v.Rows {
+		v.Rows[i].CachePercent = nil
+	}
+	for i := range want {
+		want[i].Provider, want[i].Model, want[i].Profile = "claude", "m", "p"
+	}
+	if !slices.Equal(v.Rows, want) {
+		t.Fatalf("got %+v want %+v", v.Rows, want)
+	}
+	for _, by := range []string{"", "project", "session"} {
+		if err := ValidateGroup(by); err != nil {
+			t.Fatal(by, err)
+		}
+	}
+	if err := ValidateGroup("model"); !errors.Is(err, ErrGroup) {
+		t.Fatal(err)
+	}
+}

@@ -101,7 +101,7 @@ func refreshWithoutSession(t *testing.T) {
 		t.Fatal(got, err)
 	}
 	verify(got[0])
-	rep, err := s.Report(ctx, "", "7d", "")
+	rep, err := s.Report(ctx, "", "7d", "", "")
 	if err != nil || len(rep.Rows) > 0 {
 		t.Fatal(rep, err)
 	}

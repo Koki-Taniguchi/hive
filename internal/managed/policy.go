@@ -159,18 +159,21 @@ func (p Policy) EnforcePermission(requested policy.Permission) (policy.Permissio
 
 // CheckProvider verifies provider is permitted by AllowedProviders/DeniedProviders.
 func (p Policy) CheckProvider(provider string) error {
-	norm := strings.ToLower(strings.TrimSpace(provider))
+	canonical := func(name string) string {
+		return policy.CanonicalProvider(strings.ToLower(strings.TrimSpace(name)))
+	}
+	norm := canonical(provider)
 	if norm == "" {
 		return nil
 	}
 	for _, d := range p.DeniedProviders {
-		if strings.ToLower(strings.TrimSpace(d)) == norm {
+		if canonical(d) == norm {
 			return fmt.Errorf("%w: provider %q is denied", ErrPolicyViolation, provider)
 		}
 	}
 	if len(p.AllowedProviders) > 0 {
 		for _, a := range p.AllowedProviders {
-			if strings.ToLower(strings.TrimSpace(a)) == norm {
+			if canonical(a) == norm {
 				return nil
 			}
 		}

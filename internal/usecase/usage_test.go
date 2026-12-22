@@ -42,7 +42,7 @@ func TestUsageSkipsImportedAndRunningTurnsButCountsLaterWork(t *testing.T) {
 	if data, err := s.Usage(ctx, "root"); err != nil || len(data) != 1 || data[0].Key != "paid" {
 		t.Fatal(data, err)
 	}
-	report, err := s.Report(ctx, "root", "24h", "chosen")
+	report, err := s.Report(ctx, "root", "24h", "chosen", "")
 	if err != nil || len(report.Rows) != 1 || report.Rows[0].Turns != 1 || report.Rows[0].Tokens != 19 {
 		t.Fatal(report, err)
 	}
@@ -114,7 +114,7 @@ func TestReportCountsEachCompletedTurnOnce(t *testing.T) {
 	}{
 		{"", "", 2, 2}, {"a", "observed", 1, 1}, {"", "alias", 0, 0}, {"", "observed", 1, 2},
 	} {
-		r, err := s.Report(ctx, v.id, "24h", v.model)
+		r, err := s.Report(ctx, v.id, "24h", v.model, "")
 		if err != nil || len(r.Rows) != v.rows {
 			t.Fatal(r, err)
 		}
@@ -128,20 +128,84 @@ func TestReportCountsEachCompletedTurnOnce(t *testing.T) {
 			}
 		}
 	}
-	if _, err := s.Report(ctx, "missing", "7d", ""); !errors.Is(err, domain.ErrMissing) {
+	if _, err := s.Report(ctx, "missing", "7d", "", ""); !errors.Is(err, domain.ErrMissing) {
 		t.Fatal(err)
 	}
 	s.Prices = func() (meter.Prices, error) { return meter.Prices{}, context.Canceled }
-	if _, err := s.Report(ctx, "", "bad", ""); !errors.Is(err, meter.ErrPeriod) {
+	if _, err := s.Report(ctx, "", "bad", "", ""); !errors.Is(err, meter.ErrPeriod) {
 		t.Fatal(err)
 	}
-	if _, err := s.Report(ctx, "", "7d", "-flag"); err == nil || errors.Is(err, context.Canceled) {
+	if _, err := s.Report(ctx, "", "7d", "-flag", ""); err == nil || errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
-	if _, err := s.Report(ctx, "", "7d", ""); !errors.Is(err, context.Canceled) {
+	if _, err := s.Report(ctx, "", "7d", "", ""); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
 	if seen != 3 {
 		t.Fatal(seen)
+	}
+}
+
+func TestGroupedReportFollowsWorktreeChildrenAndMoves(t *testing.T) {
+	ctx := t.Context()
+	var child string
+	s := open(t, newStore(t), func(run context.Context, r agent.Request, _ agent.Hooks) (agent.Result, error) {
+		if r.Key == "root" {
+			got, err := (*r.Delegate)(run, agent.ToolInput{Target: "claude/opus", Task: "work", Worktree: true})
+			if err != nil || got.Status != "completed" {
+				t.Fatal(got, err)
+			}
+			child = got.Thread
+		}
+		if r.Key == "moved" {
+			return agent.Result{}, nil
+		}
+		v := meter.Tokens{Input: 10, Output: 3}
+		return agent.Result{Usage: agent.Usage{Model: "m", Tokens: v.Total(), Breakdown: &v}}, nil
+	})
+	s.Home, s.Workspaces = testHome, &testWork{}
+	in := first("root")
+	in.Delegate, in.AutoDelegate, in.DelegateTargets = true, true, "claude/opus"
+	send(t, s, in)
+	if err := s.Move(ctx, "root", "/elsewhere"); err != nil {
+		t.Fatal(err)
+	}
+	send(t, s, usecase.Submit{Thread: "root", Key: "moved", Text: "more"})
+	line, err := s.Context(ctx, child)
+	if err != nil || line.Thread.Workspace.Directory == "" || line.Thread.Workspace.Directory == "/project" {
+		t.Fatal(line.Thread, err)
+	}
+
+	byProject, err := s.Report(ctx, "", "all", "", "project")
+	if err != nil || byProject.GroupBy != "project" || len(byProject.Rows) != 3 {
+		t.Fatal(byProject, err)
+	}
+	if g := byProject.Rows[0]; g.Project != "/elsewhere" || g.Turns != 1 || g.Measured != 0 || g.Detailed != 0 {
+		t.Fatal(g)
+	}
+	for _, g := range byProject.Rows[1:] {
+		if g.Project != "/project" || g.Session != "" || g.Title != "" || g.Tokens != 13 || g.Breakdown != (meter.Tokens{Input: 10, Output: 3}) {
+			t.Fatal(g)
+		}
+	}
+	bySession, err := s.Report(ctx, "", "all", "m", "session")
+	if err != nil || len(bySession.Rows) != 2 {
+		t.Fatal(bySession, err)
+	}
+	for i, id := range []string{child, "root"} {
+		if g := bySession.Rows[i]; g.Session != id || g.Project != "/project" || g.Title == "" || g.Turns != 1 {
+			t.Fatal(g)
+		}
+	}
+	scoped, err := s.Report(ctx, "root", "all", "", "project")
+	if err != nil || len(scoped.Rows) != 2 || scoped.Rows[1].Turns != 1 {
+		t.Fatal(scoped, err)
+	}
+	plain, err := s.Report(ctx, child, "all", "", "")
+	if err != nil || plain.GroupBy != "" || len(plain.Rows) != 1 || plain.Rows[0].Project != "" || plain.Rows[0].Session != "" {
+		t.Fatal(plain, err)
+	}
+	if _, err := s.Report(ctx, "", "all", "", "model"); !errors.Is(err, meter.ErrGroup) {
+		t.Fatal(err)
 	}
 }

@@ -242,13 +242,14 @@ func formatProgramResumeClear(pid int, now time.Time, token string) string {
 }
 
 type resumeReporter struct {
-	w       io.Writer
-	ansi    bool
-	token   string
-	pid     int
-	bin     string
-	now     func() time.Time
-	lastKey string
+	w            io.Writer
+	ansi         bool
+	token        string
+	pid          int
+	bin          string
+	now          func() time.Time
+	lastKey      string
+	noPersistent bool
 }
 
 func newResumeReporter(w io.Writer, ansi bool, token string, pid int, bin string, now func() time.Time) *resumeReporter {
@@ -276,6 +277,9 @@ func (r *resumeReporter) buildCommand(d dialogue, orchOn bool) ([]string, string
 	argv := []string{r.bin}
 	if d.id != "" {
 		argv = append(argv, "--resume", d.id)
+	}
+	if r.noPersistent {
+		argv = append(argv, "--no-persistent")
 	}
 	if !orchOn {
 		argv = append(argv, "--no-orch")

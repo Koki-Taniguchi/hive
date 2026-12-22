@@ -84,6 +84,17 @@ type ImportState struct {
 }
 
 type Thread struct {
+	// GoalRevision covers both the active goal and its pending proposal.
+	// An explicit clear suppresses automatic creation until a fresh start.
+	GoalAuto     bool   `json:"goal_auto,omitempty"`
+	GoalCleared  bool   `json:"goal_cleared,omitempty"`
+	GoalProposal string `json:"goal_proposal,omitempty"`
+	GoalReason   string `json:"goal_reason,omitempty"`
+	Goal         string `json:"goal,omitempty"`
+	GoalRevision uint64 `json:"goal_revision,omitempty"`
+	// GoalDelivered is the revision sent with the latest turn, zero for none.
+	// Its native session cannot be resumed once a different one applies.
+	GoalDelivered     uint64            `json:"goal_delivered,omitempty"`
 	LimitedBy         string            `json:"limited_by,omitempty"`
 	Plan              bool              `json:"plan,omitempty"`
 	CompactedThrough  string            `json:"compacted_through,omitempty"`
@@ -118,8 +129,24 @@ const (
 	Failed      Status = "failed"
 )
 
+// PlannerUsage keeps advisory calls separate from the main session counters.
+type PlannerUsage struct {
+	Target   policy.Target `json:"target"`
+	Tokens   int64         `json:"tokens"`
+	Input    int64         `json:"input,omitempty"`
+	Output   int64         `json:"output,omitempty"`
+	Read     int64         `json:"cache_read,omitempty"`
+	Write    int64         `json:"cache_write,omitempty"`
+	Detailed bool          `json:"detailed,omitempty"`
+}
+
 // At identifies the conversation just before this turn.
 type Turn struct {
+	GoalNotice          string              `json:"goal_notice,omitempty"`
+	GoalReason          string              `json:"goal_reason,omitempty"`
+	GoalRevision        uint64              `json:"goal_revision,omitempty"`
+	PlannerUsage        []PlannerUsage      `json:"planner_usage,omitempty"`
+	Shadow              bool                `json:"shadow,omitempty"`
 	Plan                bool                `json:"plan,omitempty"`
 	Compacted           int                 `json:"compacted,omitempty"`
 	UserInstructions    bool                `json:"user_instructions,omitempty"`
@@ -176,6 +203,13 @@ type Steer struct {
 // Submission contains the original client input, before history or credentials
 // are resolved. A queued submission always names an existing thread.
 type Submission struct {
+	// Shadow keeps the turn aligned with the pinned goal. InitialGoal pins one
+	// on a new thread; an existing thread changes it with SetGoal.
+	Shadow bool `json:"shadow,omitempty"`
+	// SkipAutoGoal suppresses planning for synthetic turns without changing reminders.
+	SkipAutoGoal       bool              `json:"skip_auto_goal,omitempty"`
+	InitialGoalCleared bool              `json:"initial_goal_cleared,omitempty"`
+	InitialGoal        string            `json:"initial_goal,omitempty"`
 	Plan               bool              `json:"plan,omitempty"`
 	ExpectedPermission policy.Permission `json:"expected_permission,omitempty"`
 	Permission         policy.Permission `json:"permission_mode,omitempty"`

@@ -7,6 +7,7 @@ import (
 	"math"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/Koki-Taniguchi/hive/internal/agent"
@@ -265,8 +266,8 @@ func TestLimitFormattingAndWidthAdaptation(t *testing.T) {
 		{12 * time.Minute, "12m"},
 		{75 * time.Minute, "1h15m"},
 		{2 * time.Hour, "2h"},
-		{12*time.Hour + 30*time.Minute, "12h"},
-		{48 * time.Hour, "2d"},
+		{12*time.Hour + 30*time.Minute, "12h30m"},
+		{48 * time.Hour, "48h"},
 	} {
 		if got := formatLimitDuration(tc.d); got != tc.want {
 			t.Errorf("formatLimitDuration(%v) = %q, want %q", tc.d, got, tc.want)
@@ -294,11 +295,11 @@ func TestLimitFormattingAndWidthAdaptation(t *testing.T) {
 			t.Fatalf("width %d overflowed (%d): %q", w, vw, withoutSGR(row))
 		}
 	}
-	if plain := withoutSGR(formatLimitsRow(style{}, items, 58)); plain != "limits  claude 5h 64% 7d 90% · codex limit · agy 8% left" {
-		t.Fatalf("medium row = %q", plain)
+	if plain := withoutSGR(formatLimitsRow(style{}, items, 58)); plain != "claude 5h 64% 7d 90% · codex limit (12m) · agy 8% left" {
+		t.Fatalf("countdown row = %q", plain)
 	}
-	if plain := withoutSGR(formatLimitsRow(style{}, items, 48)); plain != "claude 5h 64% 7d 90% · codex limit · agy 8% left" {
-		t.Fatalf("no-prefix row = %q", plain)
+	if plain := withoutSGR(formatLimitsRow(style{}, items, 48)); plain != "claude 64%/90% · codex limit (12m) · agy 8% left" {
+		t.Fatalf("brief row = %q", plain)
 	}
 	if plain := withoutSGR(formatLimitsRow(style{}, items, 38)); plain != "claude 64%/90% · codex limit · agy 8%" {
 		t.Fatalf("compact row = %q", plain)
@@ -354,7 +355,7 @@ func TestComposerFooterIncludesLimitsRowWhenEnabled(t *testing.T) {
 	if len(rows) != 3 {
 		t.Fatalf("expected 3 footer rows, got %d:\n%s", len(rows), footer)
 	}
-	if rows[0] != "claude/opus" || rows[1] != "limits  claude 5h 70% · codex 7d 20% · agy 7d 50%" || !strings.Contains(rows[2], "default mode") {
+	if rows[0] != "claude/opus" || rows[1] != "limits  claude 5h 70%(1h) · codex 7d 20%(1h) · agy 7d 50%(1h)" || !strings.Contains(rows[2], "default mode") {
 		t.Fatalf("unexpected rows:\n%q", rows)
 	}
 
@@ -489,9 +490,9 @@ func TestREPLStatusBarLimitsCacheFirstAndUpdates(t *testing.T) {
 	}
 	plain := withoutSGR(out.String())
 	for _, want := range []string{
-		"limits  claude 5h 75% · codex 5h 0%(10m) · agy --",
-		"limits  claude 5h 75% · codex 5h 0%(10m) · agy 60% left",
-		"limits  claude 5h 45% · codex 5h 0%(10m) · agy 60% left",
+		"limits  claude 5h 75%(2h) · codex 5h 0%(10m) · agy --",
+		"limits  claude 5h 75%(2h) · codex 5h 0%(10m) · agy 60% left (2h)",
+		"limits  claude 5h 45%(2h) · codex 5h 0%(10m) · agy 60% left (2h)",
 	} {
 		if !strings.Contains(plain, want) {
 			t.Errorf("missing expected status bar update %q in output", want)
@@ -529,7 +530,7 @@ func TestREPLStatusBarLimitsCacheFirstAndUpdates(t *testing.T) {
 	if cacheReads != 2 {
 		t.Fatalf("expected initial read + 1 TTL retry after expiry, got %d", cacheReads)
 	}
-	if !strings.Contains(withoutSGR(out.String()), "limits  claude 5h 45% · codex 5h 0%(10m) · agy 60% left") {
+	if !strings.Contains(withoutSGR(out.String()), "limits  claude 5h 45%(2h) · codex 5h 0%(10m) · agy 60% left (2h)") {
 		t.Fatalf("transient error wiped prior limits: %q", withoutSGR(out.String()))
 	}
 }
@@ -577,4 +578,144 @@ func TestExpiredCodexLimitsWithSameSnapshotAllowedShowsStale(t *testing.T) {
 	if len(s.limits["claude"].Pauses) != 0 {
 		t.Fatalf("healthy turn did not clear stale pauses: %+v", s.limits["claude"].Pauses)
 	}
+}
+
+func TestCountdownsAdaptToWidth(t *testing.T) {
+	now := time.Unix(100_000, 0).UTC()
+	quota := func(name string, used float64, reset time.Duration) agent.Quota {
+		q := agent.Quota{Name: name, UsedPercent: used}
+		if reset != 0 {
+			q.ResetsAt = new(now.Add(reset))
+		}
+		return q
+	}
+	s := statusSummary{}
+	s.observeUsage([]usecase.Observation{
+		{Target: policy.Target{Provider: "claude"}, LimitsAt: now, Usage: agent.Usage{Limits: []agent.Quota{quota("five_hour", 36, 125*time.Minute), quota("seven_day", 10, 96*time.Hour)}}},
+		{Target: policy.Target{Provider: "codex"}, LimitsAt: now, Usage: agent.Usage{Limits: []agent.Quota{quota("codex/weekly", 36, 120*time.Hour)}}},
+		{Target: policy.Target{Provider: "agy"}, LimitsAt: now, Usage: agent.Usage{Limits: []agent.Quota{
+			quota("gemini-weekly", 75, 18*time.Hour), quota("gemini-5h", 2, 289*time.Minute), quota("3p-weekly", 0, 0), quota("3p-5h", 0, 0),
+		}}},
+	}, true)
+	items := s.limitSummaries(now)
+	for width, want := range map[int]string{
+		95: "limits  claude 5h 64%(2h05m) 7d 90%(96h) · codex 7d 64%(120h) · agy 5h 98%(4h49m) 7d 25%(18h)",
+		89: "claude 5h 64%(2h05m) 7d 90%(96h) · codex 7d 64%(120h) · agy 5h 98%(4h49m) 7d 25%(18h)",
+		80: "claude 5h 64%(2h05m) 7d 90% · codex 7d 64%(120h) · agy 5h 98% 7d 25%(18h)",
+		60: "claude 64%(2h05m)/90% · codex 64%(120h) · agy 98%/25%(18h)",
+		55: "claude 5h 64% 7d 90% · codex 7d 64% · agy 5h 98% 7d 25%",
+		45: "claude 64%/90% · codex 64% · agy 98%/25%",
+		30: "cl:64/90 cx:64 agy:98/25",
+	} {
+		if got := formatLimitsRow(style{}, items, width); got != want {
+			t.Errorf("width %d = %q, want %q", width, got, want)
+		}
+	}
+
+	// Past and unknown resets have no countdown. Exhausted windows that
+	// share a provider wait for the later one.
+	mixed := func(limits ...agent.Quota) string {
+		item := summarizeProviderLimit("agy", usecase.Observation{LimitsAt: now, Usage: agent.Usage{Limits: limits}}, true, now)
+		return renderLimitItem(style{}, item, limitNearest)
+	}
+	for _, tc := range []struct{ got, want string }{
+		{mixed(quota("gemini-5h", 50, -time.Minute), quota("gemini-weekly", 20, 0)), "agy 7d 80%"},
+		{mixed(quota("gemini-5h", 50, -time.Minute)), "agy stale"},
+		{mixed(quota("gemini-5h", 100, time.Hour), quota("gemini-weekly", 100, 48*time.Hour)), "agy 5h 0% 7d 0%(48h)"},
+		{mixed(quota("gemini-5h", 100, time.Hour), quota("gemini-weekly", 20, 48*time.Hour)), "agy 5h 0%(1h) 7d 80%"},
+		{mixed(quota("other", 40, 30*time.Minute)), "agy 60% left (30m)"},
+		{mixed(quota("other", 40, 0)), "agy 60% left"},
+		{mixed(quota("other", 100, time.Hour), quota("more", 40, 30*time.Minute)), "agy limit (1h)"},
+	} {
+		if tc.got != tc.want {
+			t.Errorf("got %q, want %q", tc.got, tc.want)
+		}
+	}
+}
+
+func TestAgyProbeFillsMissingQuotaWithoutBlocking(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var calls, notified int
+		api := fakeAPI(func(ctx context.Context, q host.Request, _ host.Events) (host.Response, error) {
+			calls++
+			if q.Op != host.Usage || q.Provider != "agy" || !q.Refresh || q.Thread != "" {
+				t.Errorf("unexpected request: %+v", q)
+			}
+			time.Sleep(6 * time.Second)
+			return host.Response{Usage: []usecase.Observation{
+				{Target: policy.Target{Provider: "claude"}, LimitsAt: time.Now()},
+				{Target: policy.Target{Provider: "antigravity"}, LimitsAt: time.Now(), Usage: agent.Usage{Limits: []agent.Quota{
+					{Name: "gemini-5h", UsedPercent: 2, ResetsAt: new(time.Now().Add(2 * time.Minute))},
+				}}},
+			}}, ctx.Err()
+		})
+		var p agyProbe
+		defer p.close()
+		var s statusSummary
+		start := func() bool { return p.start(t.Context(), api, s, time.Now(), func() { notified++ }) }
+
+		began := time.Now()
+		if p.collect(&s) || !start() || start() || p.collect(&s) || time.Since(began) != 0 {
+			t.Fatal("probe blocked or ran twice")
+		}
+		time.Sleep(7 * time.Second)
+		synctest.Wait()
+		if notified != 1 || !p.collect(&s) || p.collect(&s) || len(s.limits) != 1 || len(s.limits["agy"].Usage.Limits) != 1 {
+			t.Fatalf("notified=%d limits=%+v", notified, s.limits)
+		}
+		// Neither fresh quota nor a reset inside the interval starts another.
+		if start() {
+			t.Fatal("fresh quota probed")
+		}
+		time.Sleep(3 * time.Minute)
+		if !agyQuotaOutdated(s.limits["agy"], time.Now()) || start() {
+			t.Fatal("interval ignored")
+		}
+		time.Sleep(2 * time.Minute)
+		if !start() {
+			t.Fatal("outdated quota not probed")
+		}
+		// A newer limit from a turn wins over the running probe.
+		newer := usecase.Observation{Target: policy.Target{Provider: "agy"}, Ended: time.Now().Add(time.Minute)}
+		s.observeUsage([]usecase.Observation{newer}, true)
+		time.Sleep(7 * time.Second)
+		synctest.Wait()
+		if p.collect(&s) || !s.limits["agy"].Ended.Equal(newer.Ended) || calls != 2 {
+			t.Fatalf("calls=%d limits=%+v", calls, s.limits)
+		}
+	})
+}
+
+func TestAgyProbeFailureKeepsLimitsAndBacksOff(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		calls := 0
+		api := fakeAPI(func(ctx context.Context, _ host.Request, _ host.Events) (host.Response, error) {
+			calls++
+			<-ctx.Done()
+			return host.Response{Usage: []usecase.Observation{{Target: policy.Target{Provider: "agy"}, LimitsAt: time.Now()}}}, ctx.Err()
+		})
+		s := statusSummary{}
+		old := time.Now().Add(-time.Hour)
+		s.observeUsage([]usecase.Observation{{Target: policy.Target{Provider: "agy"}, LimitsAt: old}}, true)
+		var p agyProbe
+		p.close() // before any probe
+		if !p.start(t.Context(), api, s, time.Now(), nil) {
+			t.Fatal("not started")
+		}
+		time.Sleep(agyProbeTimeout)
+		synctest.Wait()
+		if p.collect(&s) || !s.limits["agy"].LimitsAt.Equal(old) || p.start(t.Context(), api, s, time.Now(), nil) {
+			t.Fatal("failure changed limits or retried at once")
+		}
+		time.Sleep(agyProbeInterval)
+		if !p.start(t.Context(), api, s, time.Now(), nil) {
+			t.Fatal("no retry after the interval")
+		}
+		synctest.Wait()
+		began := time.Now()
+		p.close()
+		if time.Since(began) != 0 || calls != 2 {
+			t.Fatalf("close waited %v, calls=%d", time.Since(began), calls)
+		}
+	})
 }

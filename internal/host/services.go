@@ -37,6 +37,8 @@ type Threads interface {
 	Organize(context.Context, string, usecase.ThreadChange) error
 	Compact(context.Context, string) (int, error)
 	Clear(context.Context, string) error
+	SetGoal(ctx context.Context, thread, text string, expected uint64) error
+	ResolveGoal(ctx context.Context, thread string, accept bool, expected uint64) error
 	Configure(ctx context.Context, thread, provider, model string) error
 }
 
@@ -59,7 +61,7 @@ type ModelQueries interface {
 
 type UsageQueries interface {
 	CheckUsage(ctx context.Context, provider string, refresh bool) ([]usecase.Observation, error)
-	Report(ctx context.Context, thread, period, model string) (meter.Report, error)
+	Report(ctx context.Context, thread, period, model, group string) (meter.Report, error)
 	Usage(context.Context, string) ([]usecase.Observation, error)
 }
 

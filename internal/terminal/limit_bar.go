@@ -1,14 +1,17 @@
 package terminal
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Koki-Taniguchi/hive/internal/agent"
 	"github.com/Koki-Taniguchi/hive/internal/domain"
+	"github.com/Koki-Taniguchi/hive/internal/host"
 	"github.com/Koki-Taniguchi/hive/internal/lineinput"
 	"github.com/Koki-Taniguchi/hive/internal/policy"
 	"github.com/Koki-Taniguchi/hive/internal/usecase"
@@ -17,6 +20,11 @@ import (
 var statusBarLimitProviders = [...]string{"claude", "codex", "agy"}
 
 const limitsCacheTTL = 15 * time.Second
+
+const (
+	agyProbeInterval = 5 * time.Minute
+	agyProbeTimeout  = 20 * time.Second
+)
 
 type limitState uint8
 
@@ -116,6 +124,75 @@ func (s *statusSummary) observeTurnLimit(t domain.Turn) {
 		}
 	}
 	s.limits[p] = obs
+}
+
+// agyProbe reads the agy account quota in the background. agy turns never
+// report quota windows, so without it the status bar has nothing to show.
+// All methods belong to the UI goroutine. The worker only sends its result.
+type agyProbe struct {
+	done   chan []usecase.Observation // nil while idle
+	next   time.Time
+	cancel context.CancelFunc
+	worker sync.WaitGroup
+}
+
+func (p *agyProbe) due(s statusSummary, now time.Time) bool {
+	return p.done == nil && !now.Before(p.next) && agyQuotaOutdated(s.limits["agy"], now)
+}
+
+// start never blocks. It runs at most one probe at a time and one per
+// agyProbeInterval, whether or not the previous probe succeeded. The worker
+// calls notify, if set, once collect can return the result.
+func (p *agyProbe) start(ctx context.Context, api host.Executor, s statusSummary, now time.Time, notify func()) bool {
+	if !p.due(s, now) {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(ctx, agyProbeTimeout)
+	done := make(chan []usecase.Observation, 1)
+	p.done, p.cancel, p.next = done, cancel, now.Add(agyProbeInterval)
+	p.worker.Go(func() {
+		defer cancel()
+		r, err := api.Call(ctx, host.Request{Op: host.Usage, Provider: "agy", Refresh: true, Background: true}, host.Events{})
+		if err != nil {
+			r.Usage = nil
+		}
+		done <- r.Usage
+		if notify != nil {
+			notify()
+		}
+	})
+	return true
+}
+
+// collect applies a finished probe without waiting for a running one. It
+// reports whether it applied any rows. A failed probe keeps the old limits.
+func (p *agyProbe) collect(s *statusSummary) bool {
+	var rows []usecase.Observation
+	select {
+	case rows = <-p.done:
+		p.done = nil
+	default:
+		return false
+	}
+	rows = slices.DeleteFunc(rows, func(v usecase.Observation) bool {
+		// A turn may have ended after the probe read the journal.
+		return policy.CanonicalProvider(v.Target.Provider) != "agy" || observationStamp(s.limits["agy"]).After(observationStamp(v))
+	})
+	s.observeUsage(rows, false)
+	return len(rows) > 0
+}
+
+func (p *agyProbe) close() {
+	if p.cancel != nil {
+		p.cancel()
+	}
+	p.worker.Wait()
+}
+
+func agyQuotaOutdated(v usecase.Observation, now time.Time) bool {
+	return !now.Before(v.LimitsAt.Add(agyProbeInterval)) || slices.ContainsFunc(v.Usage.Limits, func(q agent.Quota) bool {
+		return q.ResetsAt != nil && !q.ResetsAt.After(now)
+	})
 }
 
 func (s statusSummary) limitSummaries(now time.Time) [3]providerLimitSummary {
@@ -226,8 +303,11 @@ func summarizeProviderLimit(provider string, obs usecase.Observation, hasObs boo
 		best := tightestQuota(combined)
 		used := min(100, max(0, best.UsedPercent))
 		state := limitActive
+		resetsIn := exhaustedResetDuration(exhausted, now)
 		if len(exhausted) > 0 && win5h == nil && win7d == nil {
 			state = limitReached
+		} else if len(exhausted) == 0 && best.ResetsAt != nil {
+			resetsIn = best.ResetsAt.Sub(now)
 		}
 		return providerLimitSummary{
 			provider:  provider,
@@ -237,7 +317,7 @@ func summarizeProviderLimit(provider string, obs usecase.Observation, hasObs boo
 			windowTag: shortWindowTag(best.Name),
 			win5h:     win5h,
 			win7d:     win7d,
-			resetsIn:  exhaustedResetDuration(exhausted, now),
+			resetsIn:  resetsIn,
 			hasPaused: !modelPauseUntil.IsZero(),
 		}
 	}
@@ -369,22 +449,20 @@ func formatLimitDuration(d time.Duration) string {
 	}
 	hours := mins / 60
 	remMins := mins % 60
-	if hours < 24 {
-		if hours < 10 && remMins > 0 {
-			return fmt.Sprintf("%dh%02dm", hours, remMins)
-		}
-		return fmt.Sprintf("%dh", hours)
+	if remMins > 0 {
+		return fmt.Sprintf("%dh%02dm", hours, remMins)
 	}
-	days := (hours + 12) / 24
-	return fmt.Sprintf("%dd", days)
+	return fmt.Sprintf("%dh", hours)
 }
 
 type limitDensity uint8
 
 const (
-	limitFull limitDensity = iota
-	limitMedium
-	limitNoPrefix
+	limitFull      limitDensity = iota
+	limitCountdown              // no prefix
+	limitNearest                // reset of the tightest window only
+	limitBrief                  // percentages with one countdown, without window labels
+	limitNoReset
 	limitCompact
 	limitTiny
 )
@@ -425,37 +503,62 @@ func paintRemain(st style, used float64, hasPaused bool) func(string) string {
 	}
 }
 
+func resetCountdown(st style, d time.Duration) string {
+	if d <= 0 {
+		return ""
+	}
+	return st.dim("(" + formatLimitDuration(d) + ")")
+}
+
 func formatWindowRemain(st style, tag string, w *windowRemain, density limitDensity, hasPaused bool) string {
 	pct := formatLeftPercent(w.leftPct)
 	paint := paintRemain(st, w.usedPct, hasPaused)
-	switch density {
-	case limitFull, limitMedium, limitNoPrefix:
-		out := st.dim(tag+" ") + paint(pct)
-		if density == limitFull && w.exhausted && w.resetsIn > 0 {
-			out += st.dim("(" + formatLimitDuration(w.resetsIn) + ")")
-		}
-		return out
-	case limitCompact:
+	switch {
+	case density <= limitNearest || density == limitNoReset:
+		return st.dim(tag+" ") + paint(pct)
+	case density == limitCompact || density == limitBrief:
 		return paint(pct)
 	default:
 		return paint(strings.TrimSuffix(pct, "%"))
 	}
 }
 
+// tightestReset selects the window whose reset matters most. When both are
+// equally used, the provider is not fully available until the later reset.
+func tightestReset(windows ...*windowRemain) *windowRemain {
+	var best *windowRemain
+	for _, w := range windows {
+		if w == nil || w.resetsIn <= 0 {
+			continue
+		}
+		if best == nil || w.usedPct > best.usedPct || w.usedPct == best.usedPct && w.resetsIn > best.resetsIn {
+			best = w
+		}
+	}
+	return best
+}
+
 func renderWindowPair(st style, item providerLimitSummary, density limitDensity) string {
 	var parts []string
-	if item.win5h != nil {
-		parts = append(parts, formatWindowRemain(st, "5h", item.win5h, density, item.hasPaused))
+	nearest := tightestReset(item.win5h, item.win7d)
+	add := func(tag string, w *windowRemain) {
+		if w == nil {
+			return
+		}
+		out := formatWindowRemain(st, tag, w, density, item.hasPaused)
+		if density <= limitCountdown || density <= limitBrief && w == nearest {
+			out += resetCountdown(st, w.resetsIn)
+		}
+		parts = append(parts, out)
 	}
-	if item.win7d != nil {
-		parts = append(parts, formatWindowRemain(st, "7d", item.win7d, density, item.hasPaused))
-	}
+	add("5h", item.win5h)
+	add("7d", item.win7d)
 	sep := " "
-	if density >= limitCompact {
+	if density >= limitCompact || density == limitBrief {
 		sep = st.dim("/")
 	}
 	val := strings.Join(parts, sep)
-	if density == limitFull && item.hasPaused {
+	if density <= limitNearest && item.hasPaused {
 		val += " " + st.yellow("(paused)")
 	}
 	return val
@@ -478,12 +581,15 @@ func renderLimitItem(st style, item providerLimitSummary, density limitDensity) 
 		} else {
 			pct := formatLeftPercent(item.leftPct)
 			paint := paintRemain(st, item.usedPct, item.hasPaused)
-			if density <= limitNoPrefix {
+			if density <= limitNoReset {
 				val = paint(pct + " left")
 			} else {
 				val = paint(pct)
 			}
-			if density == limitFull && item.hasPaused {
+			if density <= limitBrief && item.resetsIn > 0 {
+				val += " " + resetCountdown(st, item.resetsIn)
+			}
+			if density <= limitNearest && item.hasPaused {
 				val += " " + st.yellow("(paused)")
 			}
 		}
@@ -492,14 +598,14 @@ func renderLimitItem(st style, item providerLimitSummary, density limitDensity) 
 			val = renderWindowPair(st, item, density)
 		} else {
 			val = st.red("limit")
-			if density == limitFull && item.resetsIn > 0 {
-				val += " " + st.dim("("+formatLimitDuration(item.resetsIn)+")")
+			if density <= limitBrief && item.resetsIn > 0 {
+				val += " " + resetCountdown(st, item.resetsIn)
 			}
 		}
 	case limitPaused:
 		val = st.yellow("paused")
-		if density == limitFull && item.resetsIn > 0 {
-			val += " " + st.dim("("+formatLimitDuration(item.resetsIn)+")")
+		if density <= limitBrief && item.resetsIn > 0 {
+			val += " " + resetCountdown(st, item.resetsIn)
 		}
 	case limitStale:
 		val = st.yellow("stale")
@@ -513,7 +619,7 @@ func renderLimitItem(st style, item providerLimitSummary, density limitDensity) 
 
 func formatLimitsRow(st style, items [3]providerLimitSummary, width int) string {
 	var last string
-	for _, density := range []limitDensity{limitFull, limitMedium, limitNoPrefix, limitCompact, limitTiny} {
+	for _, density := range []limitDensity{limitFull, limitCountdown, limitNearest, limitBrief, limitNoReset, limitCompact, limitTiny} {
 		var parts [3]string
 		for i, item := range items {
 			parts[i] = renderLimitItem(st, item, density)
@@ -521,7 +627,7 @@ func formatLimitsRow(st style, items [3]providerLimitSummary, width int) string 
 		sep := st.dim(" · ")
 		prefix := ""
 		switch density {
-		case limitFull, limitMedium:
+		case limitFull:
 			prefix = st.dim("limits  ")
 		case limitTiny:
 			sep = " "

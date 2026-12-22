@@ -26,6 +26,8 @@ func claudeArgs(r agent.Request) []string {
 		tools := "Read,Grep,Glob"
 		if r.Plan {
 			tools += ",AskUserQuestion"
+		} else if r.Dir == "" {
+			tools = ""
 		}
 		args = append(args, "--tools", tools, "--strict-mcp-config", "--setting-sources", "", "--settings", `{"disableAllHooks":true}`)
 	}

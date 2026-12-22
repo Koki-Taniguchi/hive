@@ -12,6 +12,7 @@ import (
 func (h Hooks) ForTurn(ctx context.Context, key string, plan bool) Hooks {
 	scoped := h
 	scoped.Started = nil
+	scoped.Goal = nil
 	scoped.Input = func(q Question) []string {
 		if q.Run != key || ctx.Err() != nil {
 			return nil

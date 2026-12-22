@@ -2,12 +2,13 @@ package terminal
 
 import (
 	"fmt"
-	"github.com/Koki-Taniguchi/hive/internal/agent"
-	"github.com/Koki-Taniguchi/hive/internal/domain"
-	"github.com/Koki-Taniguchi/hive/internal/usecase"
 	"io"
 	"strconv"
 	"time"
+
+	"github.com/Koki-Taniguchi/hive/internal/agent"
+	"github.com/Koki-Taniguchi/hive/internal/domain"
+	"github.com/Koki-Taniguchi/hive/internal/usecase"
 )
 
 func number(n *int64) string {
@@ -33,15 +34,28 @@ func renderLimit(w io.Writer, l *agent.StopLimit, prefix string) {
 }
 
 func renderLimitStyled(w io.Writer, l *agent.StopLimit, prefix string, st style) {
+	renderLimitAt(w, l, prefix, st, time.Time{})
+}
+
+func resetTime(at *time.Time, now time.Time) string {
+	if at == nil {
+		return "unknown"
+	}
+	when := at.Local().Format(time.RFC3339)
+	if now.IsZero() || !at.After(now) {
+		return when
+	}
+	left := formatLimitDuration(at.Sub(now))
+	return when + " (in " + left + ")"
+}
+
+func renderLimitAt(w io.Writer, l *agent.StopLimit, prefix string, st style, now time.Time) {
 	fmt.Fprintln(w, st.red(prefix+l.Error()))
 	if len(l.Windows) == 0 {
 		fmt.Fprintln(w, "  reset time unknown")
 	}
 	for _, win := range l.Windows {
-		when := "unknown"
-		if win.ResetsAt != nil {
-			when = win.ResetsAt.Local().Format(time.RFC3339)
-		}
+		when := resetTime(win.ResetsAt, now)
 		fmt.Fprintf(w, "  window  %s  resets %s\n", field(win.Name), when)
 	}
 }
@@ -62,7 +76,7 @@ func renderUsageStyled(w io.Writer, v usecase.Observation, now time.Time, st sty
 		fmt.Fprintf(w, "  turn %s  session %s  context %s/%s tokens\n", number(u.Tokens), number(u.SessionTokens), number(u.Context), number(u.Capacity))
 	}
 	if u.Limit != nil {
-		renderLimitStyled(w, u.Limit, "  last run  ", st)
+		renderLimitAt(w, u.Limit, "  last run  ", st, now)
 	}
 	for _, pause := range v.Pauses {
 		scope := "provider"
@@ -100,10 +114,7 @@ func renderUsageStyled(w io.Writer, v usecase.Observation, now time.Time, st sty
 		fmt.Fprintln(w)
 	}
 	for _, q := range u.Limits {
-		when := "unknown"
-		if q.ResetsAt != nil {
-			when = q.ResetsAt.Local().Format(time.RFC3339)
-		}
+		when := resetTime(q.ResetsAt, now)
 		state := ""
 		if q.ResetsAt != nil && !q.ResetsAt.After(now) {
 			state = " (past reset time; refresh to update)"

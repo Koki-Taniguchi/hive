@@ -232,3 +232,100 @@ func TestOrchModeAndNewCommandPopupsAndREPL(t *testing.T) {
 		t.Fatalf("expected Guardian allowed log in stderr:\n%s", withoutSGR(replErr.String()))
 	}
 }
+
+func TestPersistentRuleDoesNotEnableDisabledGuardian(t *testing.T) {
+	// 1. After --no-persistent (initial disabled state), adding a rule keeps pg.enabled false
+	// and preserves the rule once explicitly enabled (even across reset).
+	var out, errBuf strings.Builder
+	c := Client{Out: &out, Err: &errBuf, ANSI: true}
+	pg := newPersistentGuardian(false)
+	defer pg.close()
+
+	c.handlePersistent(pg, "rule never push to origin")
+	if pg.enabled {
+		t.Fatal("adding a rule must not enable a disabled persistent guardian")
+	}
+	if got := withoutSGR(out.String()); !strings.Contains(got, "/persistent on") {
+		t.Fatalf("expected off hint in output:\n%s", got)
+	}
+	req := host.Request{Op: host.Send, Submit: usecase.Submit{Text: "hello"}}
+	pg.prepare(&req)
+	if req.Submit.Shadow {
+		t.Fatal("disabled persistent guardian must not enable Shadow after adding a rule")
+	}
+	if _, handled := c.evaluatePersistentApproval(t.Context(), pg, "t1", agent.Approval{Action: "Bash", Details: `{"command":"git push origin main"}`}); handled {
+		t.Fatal("disabled guardian must not evaluate approvals after adding a rule")
+	}
+
+	pg.reset("Keep off across reset")
+	if pg.enabled {
+		t.Fatal("reset must keep disabled guardian off")
+	}
+	c.handlePersistent(pg, "on")
+	if !pg.enabled {
+		t.Fatal("expected explicit /persistent on to enable guardian")
+	}
+	dec, handled := c.evaluatePersistentApproval(t.Context(), pg, "t1", agent.Approval{Action: "Bash", Details: `{"command":"git push origin main"}`})
+	if !handled || dec.Allow || !strings.Contains(dec.Message, "Guardian denied") {
+		t.Fatalf("expected rule added while off to be enforced after on, got (%+v, %v)", dec, handled)
+	}
+
+	// 2. After /persistent off (both with and without reset), adding rules keeps pg.enabled false
+	// and preserves both earlier and newly added rules after explicit /persistent on.
+	c.handlePersistent(pg, "off")
+	c.handlePersistent(pg, "rule never delete production")
+	if pg.enabled {
+		t.Fatal("adding a rule after /persistent off must not re-enable guardian")
+	}
+	pg.reset("After off reset")
+	c.handlePersistent(pg, "rule never force push")
+	if pg.enabled {
+		t.Fatal("adding a rule after /persistent off and reset must not re-enable guardian")
+	}
+	c.handlePersistent(pg, "on")
+	if !pg.enabled {
+		t.Fatal("expected /persistent on to enable guardian")
+	}
+	if got := pg.reviewer.Board().Len(); got != 3 {
+		t.Fatalf("board posts = %d, want 3 (no duplicate replay)", got)
+	}
+	dec, handled = c.evaluatePersistentApproval(t.Context(), pg, "t1", agent.Approval{Action: "Bash", Details: `{"command":"git push origin main"}`})
+	if !handled || dec.Allow {
+		t.Fatalf("expected original rule preserved, got (%+v, %v)", dec, handled)
+	}
+
+	// 3. REPL end-to-end with --no-persistent and /persistent off:
+	// adding a rule must keep Submit.Shadow false until explicit /persistent on.
+	var shadows []bool
+	api := fakeAPI(func(_ context.Context, q host.Request, _ host.Events) (host.Response, error) {
+		if q.Op == host.Send {
+			shadows = append(shadows, q.Submit.Shadow)
+			turn := displayedTurn()
+			turn.At.Thread = q.Submit.ThreadID()
+			turn.Key = q.Submit.Key
+			turn.At.Target.Provider = "codex"
+			turn.Reply = agent.Result{Text: "ok"}
+			return host.Response{Outcome: &usecase.Outcome{Turn: turn}}, nil
+		}
+		return host.Response{}, nil
+	})
+	var replOut, replErr strings.Builder
+	rc := Client{API: api, ANSI: false, Interactive: true, Activity: "none", Out: &replOut, Err: &replErr}
+	script := strings.Join([]string{
+		"/persistent rule never push to origin",
+		"first prompt while off",
+		"/persistent on",
+		"second prompt after on",
+		"/persistent off",
+		"/persistent rule never delete files",
+		"third prompt after off and rule",
+		"/quit",
+		"",
+	}, "\n")
+	if err := rc.repl(t.Context(), launch{dir: "/repo", provider: "codex", noPersistent: true}, lineinput.New(strings.NewReader(script), io.Discard)); err != nil {
+		t.Fatal(err)
+	}
+	if len(shadows) != 3 || shadows[0] || !shadows[1] || shadows[2] {
+		t.Fatalf("Submit.Shadow sequence = %v, want [false true false]", shadows)
+	}
+}

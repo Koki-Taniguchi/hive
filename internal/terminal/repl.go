@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -29,13 +30,14 @@ const commands = `/resume [id|title]   Resume a conversation (--all for other pr
 /effort [level]      Select a supported level (default clears the override)
 /orch [on|off|mode]  Toggle orchestration (mode supervisor|direct)
 /steps               Show current task step progress checklist
-/persistent [on|off] Persistent Guardian shadow reviewer (status|rule)
+/persistent [on|off] Guardian shadow review and goal checks (default on)
+/goal                Review the automatic goal (set|check|clear) and changes (accept|reject)
 /thinking [on|off]   Toggle live agent reasoning display
 /team [set|use]      View or edit specialist role roster
 /mention path[#L]    Attach file or line range to next prompt
 /permissions         View or change permission mode (/auto · /dangerous)
 /status              Show active run, workspace, context, and quota
-/usage               Token usage and rate limits (--refresh, --all, --since 7d)
+/usage               Token usage and limits (--refresh, --all, --since 7d, --group-by project|session)
 /memory              Show project memory notes
 /skills [agents]     List Agent Skills (SKILL.md) and AGENTS.md (/skill <name>)
 /btw <question>      Ask about this conversation without stopping or steering it
@@ -90,7 +92,8 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 	st := c.style()
 	steps := &stepTracker{}
 	c.OnSteps = steps.set
-	pg := newPersistentGuardian(initial.persistent)
+	pg := newPersistentGuardian(!initial.noPersistent)
+	pg.advisory = !initial.persistent
 	defer pg.close()
 	var startedThread atomic.Value
 	var allowMu sync.Mutex
@@ -171,6 +174,7 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 	syncResume := func() {
 		resumeOrch.Store(orch.enabled)
 		resumeMu.Lock()
+		resumer.noPersistent = !pg.enabled
 		resumeBase = d
 		resumer.report(d, orch.enabled)
 		resumeMu.Unlock()
@@ -186,14 +190,16 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 		emitProgramStatus(c.Out, c.ANSI, statusIdle, "", "", "", "", -1)
 	}
 	if orchOn {
-		orch.roles = c.settings(false).Team(d.dir)
-		orch.loaded = true
+		orch.load(c.settings(false), d.dir)
 	}
 	bannerTarget := d.choice()
 	if orchOn {
 		bannerTarget = "✦ orch"
 	}
 	fmt.Fprint(c.Out, st.banner(initial.dir, bannerTarget, c.width()))
+	if !d.fork && hasGoalState(initial.selected) {
+		c.showGoal(pg, initial.selected)
+	}
 	if c.ReloadNotice {
 		fmt.Fprintln(c.Err, st.green("↻ Reloaded updated hive binary"))
 	}
@@ -205,6 +211,20 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 	c.showCheckHint(ctx, d)
 	var checks checkLoop
 	var info statusSummary
+	var probe agyProbe
+	defer probe.close()
+	footerChanged := make(chan struct{}, 1)
+	notifyQuota := func() {
+		select {
+		case footerChanged <- struct{}{}:
+		default:
+		}
+	}
+	startProbe := func() {
+		if now := c.currentTime(); c.API != nil && c.AutoLimits != nil && probe.due(info, now) && c.AutoLimits(d.dir, "agy") {
+			probe.start(ctx, c.API, info, now, notifyQuota)
+		}
+	}
 	info.observeThread(initial.selected)
 	stopActive := func() bool {
 		if info.activeRun == "" || d.id == "" || c.API == nil {
@@ -241,15 +261,18 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 			return cachedList
 		}
 		ed = &lineinput.Editor{
-			Reader:      reader,
-			Out:         c.Out,
-			Raw:         c.Raw,
-			Width:       c.Width,
-			Resize:      c.Resize,
-			ANSI:        c.ANSI,
-			Chrome:      true,
-			Placeholder: "Ask anything (/ commands · @ files/agents · Ctrl+R history)",
+			Reader:        reader,
+			Out:           c.Out,
+			Raw:           c.Raw,
+			Width:         c.Width,
+			Resize:        c.Resize,
+			ANSI:          c.ANSI,
+			Chrome:        true,
+			Placeholder:   "Ask anything (/ commands · @ files/agents · Ctrl+R history)",
+			FooterChanged: footerChanged,
 			Footer: func(w int) string {
+				probe.collect(&info)
+				startProbe()
 				info.persistent = pg.enabled
 				info.stepsDone, info.stepsTotal, _ = activity.StepSummary(steps.snapshot())
 				return c.composerFooter(d, info, orch, len(drafts.items), w)
@@ -284,14 +307,24 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 		admitted.Store("")
 		var limitsFn func(int) string
 		if info.showLimits {
-			snapshot := info.limitSummaries(c.currentTime())
-			limitsFn = func(width int) string { return formatLimitsRow(st, snapshot, width) }
+			snapshot := info
+			snapshot.limits = maps.Clone(info.limits)
+			limitsFn = func(width int) string {
+				probe.collect(&snapshot)
+				return formatLimitsRow(st, snapshot.limitSummaries(c.currentTime()), width)
+			}
 		}
 		c.lookupBranch(d, &info)
 		dSnap, infoSnap, orchSnap := d, info, orch
 		contextFn := func(width int) string { return c.busyContextRow(dSnap, infoSnap, orchSnap, width) }
 		turn := c.withComposerChrome(ed, contextFn, limitsFn)
 		base := events
+		// Following a parent's run must not seed a pending fork.
+		if !d.fork || opts.run == "" {
+			base.Goal = func(notice, reason string, revision uint64) {
+				turn.announceGoal(pg, goalNotice{notice, reason, revision})
+			}
+		}
 		base.Started = func(thread, key string) {
 			admitted.Store(thread)
 			events.Started(thread, key)
@@ -353,6 +386,7 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 		if ed == nil || c.API == nil {
 			return
 		}
+		probe.collect(&info)
 		now := c.currentTime()
 		if !limitsDirty && !limitsLoadedAt.IsZero() && now.Sub(limitsLoadedAt) < limitsCacheTTL {
 			return
@@ -362,6 +396,7 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 		cancel()
 		if err == nil {
 			info.observeUsage(r.Usage, true)
+			startProbe()
 		}
 		limitsDirty = false
 		limitsLoadedAt = now
@@ -386,6 +421,7 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 		syncLimits()
 		pg.recordUserPrompt(initial.prompt)
 		q := initial.request()
+		pg.prepare(&q)
 		before := c.beforeCheck(ctx, d, q, false)
 		turn, turnEvents, queueCtrl := beginTurn(busyQueueOptions{planMode: d.access.plan, dangerous: d.access.dangerous, allowSteer: d.busy != "queue"})
 		var v host.Response
@@ -436,17 +472,18 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 			c.finishAsides(ctx, side)
 		}
 		if c.ReloadIfUpdated != nil && len(queued) == 0 && nextInitial == "" && checks.attempts == 0 &&
-			info.activeRun == "" && d.shells.Empty() && d.files.Empty() && !d.scratch && !d.worktree {
+			info.activeRun == "" && d.shells.Empty() && d.files.Empty() && !d.scratch && !d.worktree && !d.fork && !(d.id == "" && (pg.goal != "" || pg.goalCleared)) {
 			state := ReloadState{
-				Dir:        d.dir,
-				ThreadID:   d.id,
-				Provider:   d.provider,
-				Model:      d.model,
-				Effort:     d.effortOverride,
-				Orch:       orch.enabled,
-				Dangerous:  d.access.dangerous,
-				Plan:       d.access.plan,
-				Permission: d.access.current(),
+				Dir:          d.dir,
+				ThreadID:     d.id,
+				Provider:     d.provider,
+				Model:        d.model,
+				Effort:       d.effortOverride,
+				Orch:         orch.enabled,
+				NoPersistent: !pg.enabled,
+				Dangerous:    d.access.dangerous,
+				Plan:         d.access.plan,
+				Permission:   d.access.current(),
 			}
 			if err := c.ReloadIfUpdated(state); err != nil {
 				fmt.Fprintln(c.Err, st.yellow("Updated binary detected; auto-reload failed: "+Safe(err.Error())))
@@ -458,6 +495,10 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 		if ed != nil && d.id != "" && (info.activeRun != "" || info.waiting > 0) {
 			if stRes, err := c.checkedStatus(ctx, d.id); err == nil {
 				info.observeStatus(stRes)
+				t := stRes.Thread
+				if !d.fork && (t.GoalProposal != "" && pg.shownGoal != proposal(t) || t.GoalAuto && t.Goal != pg.goal) {
+					c.showGoal(pg, t)
+				}
 			}
 		}
 		if info.activeRun != "" {
@@ -470,7 +511,8 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 		var err error
 		isRepair := false
 		var shellSource shellInput
-		if len(queued) > 0 {
+		fromQueue := len(queued) > 0
+		if fromQueue {
 			checks.stopRepair()
 			line, queued = nextQueued(queued)
 			if st.on {
@@ -574,6 +616,7 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 			startedThread.Store("")
 			info.resetThread()
 			steps.clear()
+			pg.reset("")
 			clearScreen(c.Out, c.ANSI)
 			emitProgramStatus(c.Out, c.ANSI, statusIdle, "", "", "", "", -1)
 			continue
@@ -586,6 +629,7 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 			startedThread.Store("")
 			info.resetThread()
 			steps.clear()
+			pg.reset("")
 			emitProgramStatus(c.Out, c.ANSI, statusIdle, "", "", "", "", -1)
 			continue
 		case "/threads":
@@ -611,7 +655,15 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 				fmt.Fprintln(c.Err, st.errorLine(e.Error()))
 				continue
 			}
+			if t.ID == "" {
+				continue
+			}
 			d.resume(t, initial.skip)
+			steps.clear()
+			pg.reset(t.Goal)
+			if hasGoalState(t) {
+				c.showGoal(pg, t)
+			}
 			if d.access.dangerous && c.permissionConfigured(d.dir) {
 				d.access.dangerous = false
 				d.access.next = ""
@@ -688,6 +740,13 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 		case "/steps":
 			c.handleSteps(steps)
 			continue
+		case "/goal":
+			if sub, _ := split(arg); fromQueue && (sub == "accept" || sub == "reject") {
+				fmt.Fprintln(c.Err, "Review /goal and decide while idle.")
+				continue
+			}
+			c.handleGoal(ctx, d, pg, steps, arg)
+			continue
 		case "/persistent":
 			c.handlePersistent(pg, arg)
 			continue
@@ -730,6 +789,10 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 			if err != nil {
 				fmt.Fprintln(c.Err, err)
 				continue
+			}
+			if cmd == "/fork" {
+				steps.clear()
+				pg.reset("")
 			}
 			if q.Op == "" {
 				continue
@@ -775,7 +838,7 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 		case "/usage":
 			q, _, err = usageRequest(strings.Fields(arg), d.id, true, d.provider)
 			if err != nil {
-				fmt.Fprintln(c.Err, "/usage [--all] [--since 24h|7d|30d|90d] [--model NAME]  /usage --refresh [--provider NAME | --all]")
+				fmt.Fprintln(c.Err, "/usage [--all] [--since 24h|7d|30d|90d|all] [--group-by project|session] [--model NAME]  /usage --refresh [--provider NAME | --all]")
 				continue
 			}
 		case "/schedule", "/pr", "/webhook":
@@ -925,6 +988,7 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 				fmt.Fprintln(c.Err, st.errorLine(err.Error()))
 				continue
 			}
+			q.Submit.SkipAutoGoal = isRepair
 			if orchTargets != "" && q.Op == host.Send {
 				q.Submit.Delegate = true
 				q.Submit.AutoDelegate = true
@@ -932,6 +996,7 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 				q.Submit.TeamGuide = orchGuide
 			}
 			if routed && q.Op == host.Send {
+				pg.prepare(&q)
 				before := c.beforeCheck(ctx, d, q, isRepair)
 				turn, turnEvents, queueCtrl := beginTurn(busyQueueOptions{planMode: d.access.plan, dangerous: d.access.dangerous, allowSteer: d.busy != "queue"})
 				r, err := turn.sendWithFallback(ctx, &d, &orch, routedRole, q, submissionOptions{key: newID(), directFork: cmd == "/fork", skipShell: isRepair, budget: initial.budget, mcp: initial.mcp, configured: c.Settings != nil}, &turnEvents)
@@ -958,6 +1023,7 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 				continue
 			}
 		}
+		pg.prepare(&q)
 		switch q.Op {
 		case host.Send, host.Enqueue, host.Steer:
 			if err := d.prepareSubmission(&q, submissionOptions{key: newID(), directFork: cmd == "/fork", skipShell: isRepair, budget: initial.budget, mcp: initial.mcp, configured: c.Settings != nil}); err != nil {
@@ -996,6 +1062,10 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 			continue
 		}
 		d.applied(q.Op, r)
+		if q.Op == host.Rewind {
+			steps.clear()
+			pg.reset("")
+		}
 		if q.Op == host.Usage && r.Report == nil {
 			if q.Refresh || q.Provider != "" || q.CurrentProfiles {
 				info.observeUsage(r.Usage, q.Provider == "")
@@ -1019,6 +1089,9 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 		}
 		if r.Status != nil {
 			info.observeStatus(r.Status)
+			if t := r.Status.Thread; !d.fork && hasGoalState(t) {
+				c.showGoal(pg, t)
+			}
 		}
 		if q.Op == host.Stop {
 			info.activeRun = ""

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/Koki-Taniguchi/hive/internal/activity"
@@ -150,5 +151,60 @@ func TestUpdateStepsStreamsTransientActivityOverRelay(t *testing.T) {
 	})
 	if v2, err := s2.Send(ctx, in2, agent.Hooks{}); err != nil || v2.Turn.Status != domain.Completed {
 		t.Fatalf("send2 = (%+v, %v)", v2, err)
+	}
+}
+
+func TestShadowStepsWarnAboutAbandonedWorkAndPinnedConstraints(t *testing.T) {
+	fixture := newStore(t)
+	another := open(t, fixture, nil)
+	s := open(t, fixture, func(run context.Context, r agent.Request, _ agent.Hooks) (agent.Result, error) {
+		another.Relay = *r.Delegate
+		for i, title := range []string{"Review", "git push", "git push"} {
+			res, err := another.CallTool(run, r.Grant, "update_steps", agent.ToolInput{
+				Steps: []activity.Step{{Title: title, Status: activity.StepInProgress}},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			result := res.(map[string]any)
+			if (result["plan_warning"] != nil) != (i == 1) || (result["warnings"] != nil) != (i != 0) {
+				t.Fatalf("update %d = %+v", i, result)
+			}
+		}
+		return agent.Result{Text: "done"}, nil
+	})
+	in := first("root")
+	in.Delegate, in.DelegateTargets = true, "claude/opus"
+	in.Shadow, in.InitialGoal = true, "No push"
+	send(t, s, in)
+}
+
+func TestShadowMCPStreamsStepsWithoutDelegation(t *testing.T) {
+	fixture := newStore(t)
+	another := open(t, fixture, nil)
+	s := open(t, fixture, func(ctx context.Context, r agent.Request, _ agent.Hooks) (agent.Result, error) {
+		if r.Delegate == nil {
+			t.Fatal("missing checklist relay")
+		}
+		another.Relay = *r.Delegate
+		for _, op := range []string{"", "spawn", "wait", "merge"} {
+			if _, err := another.Relay(ctx, agent.ToolInput{Op: op}); !errors.Is(err, usecase.ErrToolDenied) {
+				t.Fatalf("op %q: %v", op, err)
+			}
+		}
+		for i, title := range []string{"Review", "git push"} {
+			got, err := another.CallTool(ctx, r.Grant, "update_steps", agent.ToolInput{Steps: []activity.Step{{Title: title, Status: activity.StepInProgress}}})
+			if err != nil || (got.(map[string]any)["plan_warning"] != nil) != (i == 1) {
+				t.Fatal(got, err)
+			}
+		}
+		return agent.Result{Text: "done"}, nil
+	})
+	in := first("root")
+	in.Shadow, in.MCP, in.InitialGoal = true, true, "No push"
+	var events []activity.Event
+	v, err := s.Send(t.Context(), in, agent.Hooks{Activity: func(e activity.Event) { events = append(events, e) }})
+	if err != nil || v.Turn.At.Tools.Targets != "" || len(events) != 2 || events[0].StepWarnings != "" || !strings.Contains(events[1].StepWarnings, "rules out pushes") || !strings.Contains(events[1].StepWarnings, "Unfinished steps disappeared") {
+		t.Fatal(err, v.Turn.At.Tools, events)
 	}
 }

@@ -44,6 +44,7 @@ local hive_flags = {
   ["--permission-mode"] = { "keep", values = 1 },
   ["--auto"] = "keep",
   ["--persistent"] = "keep",
+  ["--no-persistent"] = "keep",
   ["--dangerous"] = "keep",
   ["--dangerously-skip-permissions"] = "keep",
   ["--orch"] = "keep",

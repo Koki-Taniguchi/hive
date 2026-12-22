@@ -86,8 +86,16 @@ func TestTerminalPopupSlashMentionAndAt(t *testing.T) {
 		t.Fatalf("/team use = %+v", p)
 	}
 	p = c.popup(dialogue{dir: "/repo", provider: "codex"}, "/team set ", files)
-	if len(p.Items) < 6 || p.Items[0].Submit {
+	if len(p.Items) < 8 || p.Items[0].Submit {
 		t.Fatalf("/team set = %+v", p)
+	}
+	p = c.popup(dialogue{dir: "/repo", provider: "codex"}, "/team set pl", files)
+	if len(p.Items) != 1 || p.Items[0].Label != "planner" || p.Items[0].Submit {
+		t.Fatalf("/team set pl = %+v", p)
+	}
+	p = c.popup(dialogue{dir: "/repo", provider: "codex"}, "/team set planner ", files)
+	if len(p.Items) < 5 {
+		t.Fatalf("/team set planner = %+v", p)
 	}
 	p = c.popup(dialogue{dir: "/repo", provider: "codex"}, "/team set coding ", files)
 	if len(p.Items) < 5 {

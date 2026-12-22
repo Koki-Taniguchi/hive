@@ -268,3 +268,152 @@ func TestUnixLifecycle(t *testing.T) {
 		}
 	}
 }
+
+func TestGoalSendCannotSilentlyDowngrade(t *testing.T) {
+	q := start("goal")
+	q.Submit.Shadow, q.Submit.InitialGoal = true, "No push"
+	// A legacy server ignores unknown fields, but refuses unknown operations.
+	a, b := net.Pipe()
+	r := Remote{dial: func(context.Context) (net.Conn, error) { return a, nil }}
+	go func() {
+		defer b.Close()
+		var cmd command
+		if json.NewDecoder(b).Decode(&cmd) == nil && cmd.Request.Op != host.Send {
+			json.NewEncoder(b).Encode(frame{Error: "unknown operation"})
+		}
+	}()
+	if _, err := r.Call(t.Context(), q, host.Events{}); err == nil || !strings.Contains(err.Error(), "cannot save goals") {
+		t.Fatalf("legacy server: %v", err)
+	}
+	ctx, modern := setup(t, func(_ context.Context, req agent.Request, _ agent.Hooks) (agent.Result, error) {
+		if !strings.Contains(req.Prompt, "No push") {
+			t.Errorf("goal missing: %q", req.Prompt)
+		}
+		return agent.Result{Text: "ok"}, nil
+	})
+	call(t, ctx, modern, q)
+	v := call(t, ctx, modern, host.Request{Op: host.Status, Thread: "goal"})
+	if v.Status.Thread.Goal != "No push" || v.Status.Thread.GoalRevision != 1 {
+		t.Fatal(v.Status)
+	}
+}
+
+func TestGoalControlsRequireAnAwareServer(t *testing.T) {
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	legacy := Remote{dial: func(context.Context) (net.Conn, error) {
+		a, b := net.Pipe()
+		wg.Go(func() {
+			defer b.Close()
+			var cmd command
+			if err := json.NewDecoder(b).Decode(&cmd); err != nil {
+				t.Error(err)
+				return
+			}
+			// This v6 peer knows pinned goals but silently drops the newer flags.
+			switch cmd.Request.Op {
+			case host.Send, host.Enqueue, "send_with_goal":
+				json.NewEncoder(b).Encode(frame{Result: &host.Response{Output: string(cmd.Request.Op)}})
+			default:
+				json.NewEncoder(b).Encode(frame{Error: "unknown operation"})
+			}
+		})
+		return a, nil
+	}}
+	plain := start("plain")
+	plain.Submit.Shadow = true
+	pinned := plain
+	pinned.Submit.InitialGoal = "Run tests"
+	if got := call(t, t.Context(), legacy, plain).Output; got != "send" {
+		t.Fatal(got)
+	}
+	if got := call(t, t.Context(), legacy, pinned).Output; got != "send_with_goal" {
+		t.Fatal(got)
+	}
+	clearGoal := plain
+	clearGoal.Submit.InitialGoalCleared = true
+	repair := plain
+	repair.Submit.Project, repair.Submit.Thread, repair.Submit.SkipAutoGoal = "", "thread", true
+	queued := repair
+	queued.Op = host.Enqueue
+	for _, q := range []host.Request{clearGoal, repair, queued} {
+		if _, err := legacy.Call(t.Context(), q, host.Events{}); err == nil || !strings.Contains(err.Error(), "cannot apply goal settings") {
+			t.Fatal(q, err)
+		}
+		s := &Server{token: secret(), api: stubExecutor(func(_ context.Context, got host.Request, _ host.Events) (host.Response, error) {
+			if got.Op != q.Op || got.Submit != q.Submit {
+				t.Errorf("goal controls lost: got %+v, want %+v", got, q)
+			}
+			return host.Response{}, nil
+		})}
+		modern := Remote{token: s.token, dial: func(context.Context) (net.Conn, error) {
+			a, b := net.Pipe()
+			wg.Go(func() { s.handle(t.Context(), b) })
+			return a, nil
+		}}
+		call(t, t.Context(), modern, q)
+	}
+}
+
+func TestGoalNoticesAndDecisionsThroughIPC(t *testing.T) {
+	s := &Server{token: secret(), api: stubExecutor(func(_ context.Context, q host.Request, h host.Events) (host.Response, error) {
+		switch q.Op {
+		case host.ResolveGoal:
+			if q.Accept == nil || q.Expected == nil || *q.Expected != 2 || q.Thread != "g" {
+				return host.Response{}, errors.New("missing goal decision")
+			}
+			return host.Response{Output: map[bool]string{true: "accepted", false: "rejected"}[*q.Accept]}, nil
+		case host.Send:
+			if h.Goal == nil || !q.Submit.Shadow {
+				return host.Response{}, errors.New("missing notice subscription")
+			}
+			if q.Submit.Key != "early" {
+				h.Started(q.Submit.Key, q.Submit.Key)
+			}
+			h.Goal("Fix tests", "", 1)
+			if q.Submit.Key == "stale" {
+				h.Goal("Stale", "Old proposal", 1)
+			} else {
+				h.Goal("Fix tests and docs", "Scope expanded", 2)
+			}
+			if q.Submit.Key == "extra" {
+				h.Goal("Extra", "Unexpected", 3)
+			}
+			return host.Response{Outcome: &usecase.Outcome{Turn: domain.Turn{GoalNotice: "Fix tests and docs", GoalReason: "Scope expanded", GoalRevision: 2}}}, nil
+		}
+		return host.Response{}, errors.New("unexpected request")
+	})}
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	r := Remote{token: s.token, dial: func(context.Context) (net.Conn, error) {
+		a, b := net.Pipe()
+		wg.Go(func() { s.handle(t.Context(), b) })
+		return a, nil
+	}}
+	for _, tc := range []struct {
+		key   string
+		count int
+	}{{"g", 2}, {"early", 0}, {"stale", 1}, {"extra", 2}} {
+		q := start(tc.key)
+		q.Submit.Shadow = true
+		var count uint64
+		res, err := r.Call(t.Context(), q, host.Events{Goal: func(notice, reason string, revision uint64) {
+			count++
+			if count != revision || count == 1 && (notice != "Fix tests" || reason != "") || count == 2 && (notice != "Fix tests and docs" || reason != "Scope expanded") {
+				t.Fatal(count, notice, reason, revision)
+			}
+		}})
+		if int(count) != tc.count || (err == nil) != (tc.key == "g") {
+			t.Fatal(tc, count, err)
+		}
+		if err == nil && (res.Outcome.Turn.GoalRevision != 2 || res.Outcome.Turn.GoalNotice != "Fix tests and docs" || res.Outcome.Turn.GoalReason != "Scope expanded") {
+			t.Fatal(res)
+		}
+	}
+	for accept, want := range map[bool]string{true: "accepted", false: "rejected"} {
+		q := host.Request{Op: host.ResolveGoal, Thread: "g", Accept: &accept, Expected: new(uint64(2))}
+		if got := call(t, t.Context(), r, q).Output; got != want {
+			t.Fatal(got)
+		}
+	}
+}

@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -24,8 +25,8 @@ type PlainText string
 type Launch struct {
 	SingleDocument bool
 	TemporaryAgy   bool
-	// EmptyDir replaces Dir with an empty directory inside the temporary agy
-	// profile. The Wire then reports it as Dir() string.
+	// EmptyDir runs the child in a fresh workspace. The Wire reports its
+	// absolute path as Dir() string for protocols that also send a cwd.
 	EmptyDir bool
 	Binary   string
 	Args     []string
@@ -195,13 +196,14 @@ func (a adapter) Run(ctx context.Context, r agent.Request, h agent.Hooks) (agent
 	if r.Ephemeral && a.binary == "claude" {
 		cfg.Env = claudeTemporaryEnv(cfg.Env)
 	}
-	// agy allows writes inside its workspace without asking.
-	cfg.EmptyDir = r.ReadOnly && a.binary == "agy"
+	// A read-only request without a project must never inherit hive's cwd.
+	// agy also needs isolation for asides: it allows writes without asking.
+	cfg.EmptyDir = r.ReadOnly && (r.Dir == "" || a.binary == "agy")
 	err := a.transport.Exchange(ctx, cfg, func(w Wire) error {
 		if cfg.EmptyDir {
 			placed, ok := w.(interface{ Dir() string })
-			if !ok {
-				return errors.New("agy needs an empty directory for a read-only run")
+			if !ok || !filepath.IsAbs(placed.Dir()) {
+				return fmt.Errorf("%s needs an empty directory for a read-only run", a.binary)
 			}
 			r.Dir = placed.Dir()
 		}

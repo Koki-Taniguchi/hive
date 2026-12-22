@@ -467,9 +467,15 @@ func TestRoleDelegationReadOnlyCapAndQuotaFallback(t *testing.T) {
 		if err != nil || len(w.Children) != 1 || w.Children[0].Text != "handled by claude-opus-5-6" {
 			t.Fatalf("wait fallback child = (%+v, %v)", w, err)
 		}
-		// 4. Invalid / compactor role is rejected.
+		// 4. Invalid / internal helper roles (compactor, planner) are rejected.
 		if _, err := (*r.Delegate)(run, agent.ToolInput{Role: "compactor", Task: "bad"}); !errors.Is(err, usecase.ErrToolDenied) {
 			t.Fatalf("compactor role = %v, want ErrToolDenied", err)
+		}
+		if _, err := (*r.Delegate)(run, agent.ToolInput{Role: "planner", Task: "bad"}); !errors.Is(err, usecase.ErrToolDenied) {
+			t.Fatalf("planner role = %v, want ErrToolDenied", err)
+		}
+		if _, err := (*r.Delegate)(run, agent.ToolInput{Op: "spawn", Role: "planner", Target: "codex/gpt-6.3-astra", Task: "bad"}); !errors.Is(err, usecase.ErrToolDenied) {
+			t.Fatalf("spawn planner role = %v, want ErrToolDenied", err)
 		}
 		return agent.Result{Text: "ok"}, nil
 	})

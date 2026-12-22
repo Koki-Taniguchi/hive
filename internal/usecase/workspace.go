@@ -78,8 +78,9 @@ func (s *Service) planWorkspace(t *domain.Thread, c Submit) error {
 
 // All Git I/O is outside journal transactions, but inside the thread and
 // directory leases. A failed post-run snapshot must never replay the turn.
-func (s *Service) runInWorkspace(ctx context.Context, d *dispatch, create bool, h agent.Hooks, turn *domain.Turn) (agent.Result, error) {
+func (s *Service) runInWorkspace(ctx context.Context, d *dispatch, c Submit, h agent.Hooks, turn *domain.Turn) (agent.Result, error) {
 	t := d.before
+	create := c.Thread == "" && (c.Parent == "" || c.Worktree)
 	if s.Workspaces != nil {
 		if err := s.Workspaces.Prepare(ctx, t, create); err != nil {
 			return agent.Result{}, err
@@ -98,6 +99,15 @@ func (s *Service) runInWorkspace(ctx context.Context, d *dispatch, create bool, 
 		}); err != nil {
 			return agent.Result{}, err
 		}
+	}
+	// A manual goal skips only the opening prompt. Steering can still prompt a proposal.
+	if c.InitialGoal == "" {
+		if err := s.prepareGoal(ctx, d, h, turn); err != nil {
+			return agent.Result{}, err
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return agent.Result{}, err
 	}
 	result, err := s.invoke(ctx, d, h, turn)
 	if t.Workspace.Captures() {
@@ -172,6 +182,7 @@ func (s *Service) Move(ctx context.Context, id, dir string) error {
 		t.Prefix = ""
 		t.CompactedThrough = ""
 		t.CompactionSummary = ""
+		t.DropGoal()
 		t.Epoch++
 		return nil
 	})

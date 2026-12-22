@@ -19,6 +19,12 @@ var (
 	ErrSteerLimit       = domain.ErrSteerLimit
 )
 
+// Plan mode may expose read-only memory, but providers reject any live
+// delegation callback in a plan. Keep admission and tool dispatch in sync.
+func hasStepRelay(turn domain.Turn) bool {
+	return !turn.Plan && (turn.At.Tools.Targets != "" || turn.Shadow && turn.At.Tools.Enabled)
+}
+
 // End the provider's ability to ask questions and delegate before the
 // post-run checkpoint or completion transaction starts.
 func (s *Service) invoke(ctx context.Context, d *dispatch, h agent.Hooks, turn *domain.Turn) (agent.Result, error) {
@@ -31,7 +37,7 @@ func (s *Service) invoke(ctx context.Context, d *dispatch, h agent.Hooks, turn *
 		}
 	}()
 	h = h.ForTurn(live, turn.Key, turn.Plan)
-	if turn.At.Tools.Targets != "" {
+	if hasStepRelay(*turn) {
 		h, stopChildren = s.bindDelegationWithCleanup(live, d, h, new(sync.Mutex))
 	}
 	driver, request := d.connection.Driver, d.request

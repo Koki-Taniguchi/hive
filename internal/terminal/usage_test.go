@@ -3,6 +3,7 @@ package terminal
 import (
 	"bytes"
 	"context"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -187,4 +188,67 @@ func TestRefreshScopeAndMessages(t *testing.T) {
 			t.Fatal(want, b.String())
 		}
 	}
+}
+
+func TestGroupedUsageArgs(t *testing.T) {
+	for _, tc := range []struct {
+		args                          string
+		interactive                   bool
+		thread, period, group, filter string
+	}{
+		{"--group-by project", false, "", "all", "project", ""},
+		{"--group-by session --model m id", false, "id", "all", "session", "m"},
+		{"--group-by project --since 7d", false, "", "7d", "project", ""},
+		{"--since all", false, "", "all", "", ""},
+		{"--group-by session", true, "cur", "all", "session", ""},
+		{"--all --group-by project", true, "", "all", "project", ""},
+	} {
+		q, _, err := usageRequest(strings.Fields(tc.args), "cur", tc.interactive, "codex")
+		want := host.Request{Op: host.Usage, Thread: tc.thread, Period: tc.period, GroupBy: tc.group, Model: tc.filter}
+		if err != nil || !reflect.DeepEqual(q, want) {
+			t.Fatal(tc.args, q, err)
+		}
+	}
+	for _, bad := range []string{"--group-by", "--group-by model", "--group-by project --refresh", "--group-by project --provider pi", "--all --group-by project", "--group-by project --since 1h"} {
+		if _, _, err := usageRequest(strings.Fields(bad), "", false, ""); err == nil {
+			t.Fatal(bad)
+		}
+	}
+	q := host.Request{Op: host.Usage, Period: "all", GroupBy: "project"}
+	if !responseMatches(q, host.Response{Report: &meter.Report{Period: "all", GroupBy: "project"}}) ||
+		responseMatches(q, host.Response{Report: &meter.Report{Period: "all"}}) {
+		t.Fatal("an ungrouped reply must not pass for a grouped one")
+	}
+}
+
+func TestGroupedReportOutput(t *testing.T) {
+	end := time.Date(2026, 4, 2, 15, 0, 0, 0, time.Local)
+	usd := 0.5
+	v := meter.Report{Period: "all", GroupBy: "project", Until: end, Rows: []meter.Group{
+		{Provider: "pi", Profile: "p", Turns: 1},
+		{Project: "/a\x1b", Provider: "claude", Model: "m", Profile: "p", Turns: 2, Measured: 1, Tokens: 15, Detailed: 1, Breakdown: meter.Tokens{Input: 10, Output: 5}, APIUSD: &usd},
+		{Project: "/a\x1b", Provider: "codex", Model: "m", Profile: "p", Turns: 1, Measured: 1, Tokens: 9},
+	}}
+	head := "all  until " + end.Format(time.RFC3339) + "\n"
+	check := func(want string) {
+		t.Helper()
+		var b strings.Builder
+		renderReport(&b, v)
+		if b.String() != head+want {
+			t.Fatalf("got %q want %q", b.String(), head+want)
+		}
+	}
+	check("unknown project\n" +
+		"  pi/default  [p]  ? tokens  measured 0/1 turns\n    in ?  out ?\n" +
+		"/a�\n" +
+		"  claude/m  [p]  15 tokens  measured 1/2 turns\n    breakdown 1  in 10  out 5  cache-read 0  cache-write 0\n    est. API $0.500000\n" +
+		"  codex/m  [p]  9 tokens  measured 1/1 turns\n    in ?  out ?\n" +
+		"Estimated API cost is based on configured prices and may differ from your plan billing.\n")
+	v.GroupBy = "session"
+	v.Rows = []meter.Group{
+		{Project: "/a", Session: "one", Title: "fix\nit", Provider: "pi", Profile: "p", Turns: 1},
+		{Project: "/a", Session: "two", Provider: "pi", Profile: "p", Turns: 1},
+	}
+	row := "  pi/default  [p]  ? tokens  measured 0/1 turns\n    in ?  out ?\n"
+	check("[one]  fix\\nit  /a\n" + row + "[two]  /a\n" + row)
 }

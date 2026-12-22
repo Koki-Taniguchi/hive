@@ -115,8 +115,7 @@ func (c Client) maybeAutoCompact(ctx context.Context, d dialogue, orch *orchestr
 // and inherits from orchestrator unless explicitly overridden).
 func (c Client) resolveCompactorRole(orch *orchestratorState, dir string) domain.RoleSpec {
 	if !orch.loaded {
-		orch.roles = c.settings(false).Team(dir)
-		orch.loaded = true
+		orch.load(c.settings(false), dir)
 	}
 	if role, ok := domain.RoleByID(orch.roles, "compactor"); ok {
 		return role

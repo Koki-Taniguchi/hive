@@ -16,7 +16,7 @@ Different coding CLIs and models shine at different tasks — frontier reasoning
 
 **hive owns the conversation, sessions, and memory as the single source of truth**, while orchestrating each installed CLI cleanly underneath:
 
-- **Role-Based Orchestration (ON by default)** — Automatically routes each turn and delegates subtasks across specialist roles (`orchestrator`, `coding`, `review`, `writer`, `search`, `fast`, `compactor`) with per-role reasoning effort and automatic quota/availability fallback.
+- **Role-Based Orchestration (ON by default)** — Automatically routes each turn and delegates subtasks across specialist roles (`orchestrator`, `coding`, `review`, `writer`, `search`, `fast`) with per-role reasoning effort and automatic quota/availability fallback.
 - **Unified Sessions & Context Compaction** — Switch CLIs mid-thread seamlessly, resume any thread with `hive --resume <id>` (printed on exit), and compact long threads with the configurable `compactor` role (aligned with `orchestrator` by default).
 - **Live input and local commands** — Send a follow-up during a response, or use `! <command>` while idle to attach a local result to your next question.
 - **Shared Project Memory & 4-CLI Fact-Checked Import** — Per-folder auto-memory is enabled by default (opt out per folder with `/memory auto off`). Import existing memories, sessions, and repo docs (`CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `.pi/*.md`) from all 4 CLIs with 2-layer fact-checking (local workspace path/Makefile/symbol verification + LLM code verification).
@@ -31,7 +31,8 @@ Different coding CLIs and models shine at different tasks — frontier reasoning
 
 ## Installation
 
-Supports **macOS** and **Linux**. Install and sign in to whichever agent CLIs you want to use (`claude`, `codex`, `agy`, `pi`).
+Supports **macOS** and **Linux**. Install the CLIs you use (`claude`, `codex`, `agy`, `pi`) and sign in where required.
+For a keyless local Pi model, register it in `models.json` with a loopback URL and select it explicitly, for example with `hive --provider pi --model local/demo`.
 
 ### Homebrew (recommended)
 
@@ -85,6 +86,8 @@ hive -c                             # Continue the most recent thread in this fo
 hive --resume <thread-id>           # Resume a specific thread directly
 hive --permission-mode default      # Start with approval prompts (opt out of DANGEROUS)
 hive --auto                         # Start in Auto permission mode
+hive --no-persistent                # Turn off shadow review and task checks
+hive --persistent                   # Also let Guardian decide clear approval requests
 hive -p --dangerous 'Run tests'     # Skip approval prompts in non-interactive print mode
 ```
 
@@ -109,6 +112,7 @@ Inspect or customize the specialist roster with `/team`:
 | --- | --- | --- | --- |
 | `orchestrator` | `codex/gpt-6.3-astra` | `xhigh` | Planning, decomposition, delegation, synthesis |
 | `compactor` | *(inherits `orchestrator`)* | `xhigh` | LLM context compaction summary for `/compact` |
+| `planner` | *(inherits `orchestrator`)* | `xhigh` | Draft conversation goals and suggest revisions (read-only) |
 | `coding` | `agy/gemini-4-neon` | `high` | Feature implementation, refactoring, debugging, tests |
 | `review` | `codex/gpt-6.3-astra` | `xhigh` | Diff review, bug hunting, security & architecture audit |
 | `writer` | `agy/gemini-4-hydrogen` | `medium` | Docs, READMEs, reports, structured prose |
@@ -118,14 +122,19 @@ Inspect or customize the specialist roster with `/team`:
 ```text
 /team                                      # View active roster & fallbacks
 /team set coding claude/opus high          # Override & persist a role
-/team set orchestrator claude/opus xhigh   # Also updates compactor unless overridden
+/team set orchestrator claude/opus xhigh   # Also updates compactor & planner unless overridden
 /team set compactor claude/haiku low       # Customize compaction model independently
+/team set planner claude/haiku low         # Customize goal planner model independently
 /compact                                   # Summarize & compact context via compactor
 /compact --boundary                        # Deterministic boundary-only compaction
 /compact auto on|off [50-99]               # Toggle auto-compaction (ON by default at 80%)
 /orch on | off                             # Toggle automatic routing & delegation
 /effort                                    # Choose a supported reasoning level
 ```
+
+In interactive mode, Persistent Guardian drafts a goal from your first task. If the scope changes, it can suggest a revision and explain why. Review it with `/goal`, then use `/goal accept` or `/goal reject` when idle. The current goal stays in effect until you accept a change. Newer requests take precedence.
+
+The read-only `planner` receives your message and the current goal in a separate model call. It can use a different provider and consumes tokens even with `/orch off`. Use `/goal clear` to stop drafting for this conversation or `--no-persistent` to disable automatic checks at startup.
 
 ---
 
@@ -140,6 +149,8 @@ Inspect or customize the specialist roster with `/team`:
 | `/clear` · `/new` · `/worktree` | Start a fresh session or isolated git worktree branch |
 | `/mention path[#Lstart-Lend]` | Attach a file or exact line range to your next prompt |
 | `/permissions` · `/auto` · `/dangerous` | Switch permission modes (`Shift+Tab` cycles modes inline) |
+| `/persistent [on\|off\|status\|rule <text>]` | Shadow review and task checks (on by default). Approval prompts keep their existing behavior unless you start with `--persistent`. |
+| `/goal [status\|accept\|reject\|set <text>\|check\|clear]` | View or edit the goal and review proposed changes. Goals and pending proposals survive compaction and resume. |
 | `/plan [text]` | Enter read-only plan mode |
 | `/memory [list\|auto on\|off\|import\|undo]` | Inspect, configure, or fact-check & import folder memories |
 | `/skills [list\|show\|check\|agents]` · `/skill <name>` | Inspect `AGENTS.md` / Agent Skills or invoke a skill (`$name`) |
@@ -152,6 +163,10 @@ Inspect or customize the specialist roster with `/team`:
 | `/btw <question>` | Ask about the conversation or the running work without stopping it |
 | `/schedule` · `/pr` · `/webhook` | Manage scheduled tasks, PR watchers, and HMAC webhooks |
 | `/help [all]` · `/exit` | Show commands or exit |
+
+The status bar shows time to reset when available and space permits. `/usage` includes local reset times and countdowns. Hive checks Antigravity quotas in the background. Set `HIVE_LIMITS_AUTO_REFRESH=0` to disable these checks.
+
+Use `hive usage --since all` for totals by CLI, model and profile. Add `--group-by project` or `--group-by session` to split the totals, or `--json` to export them.
 
 Press `Enter` during a response to queue a follow-up. After about a second, Hive sends it to the active Codex or Pi turn when supported. Other CLIs receive it on the next turn. Use `/busy queue` to always wait for the next turn. Hive avoids automatic retries when delivery is uncertain.
 Press `↑` to edit the last queued message, then `Enter` to requeue or `Esc` to discard. `Ctrl+C` stops the current turn and sends the remaining messages together.

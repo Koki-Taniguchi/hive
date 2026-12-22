@@ -22,11 +22,12 @@ func TestInteractionScopeChecksBeforeContactingClient(t *testing.T) {
 			var asked, confirmed int
 			client := Hooks{
 				Started: func(string, string) { t.Fatal("driver started a second run") },
+				Goal:    func(string, string, uint64) { t.Fatal("driver proposed a goal") },
 				Input:   func(q Question) []string { asked++; return []string{"Two"} },
 				Confirm: func(a Approval) Decision { confirmed++; return Decision{Allow: true} },
 			}
 			bound := client.ForTurn(ctx, tc.key, tc.plan)
-			if bound.Started != nil || client.Started == nil || (bound.Confirm == nil) != tc.plan {
+			if bound.Started != nil || client.Started == nil || bound.Goal != nil || client.Goal == nil || (bound.Confirm == nil) != tc.plan {
 				t.Fatal("wrong hook visibility")
 			}
 			if tc.cancel {

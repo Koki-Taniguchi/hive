@@ -31,7 +31,7 @@ type Observation struct {
 	Pauses    []domain.QuotaPause `json:"pauses,omitempty"`
 }
 
-func (s *Service) visitUsage(ctx context.Context, id string, visit func(domain.Turn), quota func(domain.QuotaSnapshot)) error {
+func (s *Service) visitUsage(ctx context.Context, id string, visit func(domain.Thread, domain.Turn), quota func(domain.QuotaSnapshot)) error {
 	return s.Tx.RunReadOnly(ctx, func(r tx.ReadOnlyTx) error {
 		threads, err := s.Threads.Threads(ctx, r)
 		if err != nil {
@@ -51,7 +51,7 @@ func (s *Service) visitUsage(ctx context.Context, id string, visit func(domain.T
 				if x.Status == domain.Running || x.Route == policy.Imported {
 					continue
 				}
-				visit(x)
+				visit(thread, x)
 			}
 		}
 		if !found {
@@ -70,7 +70,13 @@ func (s *Service) visitUsage(ctx context.Context, id string, visit func(domain.T
 	})
 }
 
-func (s *Service) Report(ctx context.Context, id, period, model string) (meter.Report, error) {
+// Report attributes each turn to the project recorded when it ran, so moving
+// a conversation does not move its past usage. A child in a managed worktree
+// keeps the project of its parent.
+func (s *Service) Report(ctx context.Context, id, period, model, group string) (meter.Report, error) {
+	if err := meter.ValidateGroup(group); err != nil {
+		return meter.Report{}, err
+	}
 	if _, err := meter.Duration(period); err != nil {
 		return meter.Report{}, err
 	}
@@ -86,17 +92,38 @@ func (s *Service) Report(ctx context.Context, id, period, model string) (meter.R
 		}
 	}
 	var records []meter.Record
-	err = s.visitUsage(ctx, id, func(t domain.Turn) {
-		target, u := t.At.Target, t.Reply.Usage
-		if u.Model != "" {
-			target.Model = u.Model
+	err = s.visitUsage(ctx, id, func(thread domain.Thread, t domain.Turn) {
+		record := func(target policy.Target, u agent.Usage) {
+			if u.Model != "" {
+				target.Model = u.Model
+			}
+			r := meter.Record{Provider: target.Provider, Model: target.Model, Profile: target.Profile, Ended: t.Ended, Tokens: u.Tokens, Breakdown: u.Breakdown}
+			if group != "" {
+				r.Project = t.At.Project
+			}
+			if group == "session" {
+				r.Session, r.Title = thread.ID, thread.Title
+			}
+			records = append(records, r)
 		}
-		records = append(records, meter.Record{Provider: target.Provider, Model: target.Model, Profile: target.Profile, Ended: t.Ended, Tokens: u.Tokens, Breakdown: u.Breakdown})
+		record(t.At.Target, t.Reply.Usage)
+		for _, call := range t.PlannerUsage {
+			if call.Target.Provider == "" {
+				continue
+			}
+			u := agent.Usage{Tokens: &call.Tokens}
+			if call.Detailed {
+				u.Breakdown = &meter.Tokens{Input: call.Input, Output: call.Output, Read: call.Read, Write: call.Write}
+			}
+			record(call.Target, u)
+		}
 	}, nil)
 	if err != nil {
 		return meter.Report{}, err
 	}
-	return meter.Summarize(s.Now(), period, model, prices, records)
+	report, err := meter.Summarize(s.Now(), period, model, prices, records)
+	report.GroupBy = group
+	return report, err
 }
 
 func (s *Service) Usage(ctx context.Context, id string) ([]Observation, error) {
@@ -106,7 +133,7 @@ func (s *Service) Usage(ctx context.Context, id string) ([]Observation, error) {
 func (s *Service) observations(ctx context.Context, id string, filter map[profile]string) ([]Observation, error) {
 	latest := make(observations)
 	var pauses []domain.QuotaSnapshot
-	err := s.visitUsage(ctx, id, latest.recordTurn, func(q domain.QuotaSnapshot) {
+	err := s.visitUsage(ctx, id, func(_ domain.Thread, t domain.Turn) { latest.recordTurn(t) }, func(q domain.QuotaSnapshot) {
 		if q.Pause.Kind != "" {
 			pauses = append(pauses, q)
 			return

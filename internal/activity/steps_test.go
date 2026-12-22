@@ -134,3 +134,13 @@ func TestStepSummary(t *testing.T) {
 		t.Fatalf("got (%d, %d, %q), want (1, 1, %q)", done, total, active, "")
 	}
 }
+
+func TestStepGap(t *testing.T) {
+	prev := []Step{{"design", StepDone}, {"write", StepInProgress}, {"verify", StepPending}}
+	if StepGap(prev, []Step{{"write", StepDone}}) == "" || StepGap(prev, []Step{{"verify", StepPending}}) == "" {
+		t.Fatal("dropped unfinished step was ignored")
+	}
+	if StepGap(prev, []Step{{"verify", StepSkipped}, {"write", StepDone}}) != "" || StepGap(nil, prev) != "" {
+		t.Fatal("explicit or initial plan change warned")
+	}
+}

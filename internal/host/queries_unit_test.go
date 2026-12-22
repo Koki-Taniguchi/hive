@@ -38,6 +38,12 @@ func (p *routeRecorder) Organize(_ context.Context, id string, c usecase.ThreadC
 func (p *routeRecorder) Clear(_ context.Context, id string) error {
 	return p.record(Request{Op: Clear, Thread: id})
 }
+func (p *routeRecorder) SetGoal(_ context.Context, thread, text string, expected uint64) error {
+	return p.record(Request{Op: SetGoal, Thread: thread, Value: &text, Expected: &expected})
+}
+func (p *routeRecorder) ResolveGoal(_ context.Context, thread string, accept bool, expected uint64) error {
+	return p.record(Request{Op: ResolveGoal, Thread: thread, Accept: &accept, Expected: &expected})
+}
 func (p *routeRecorder) Configure(_ context.Context, id, provider, model string) error {
 	return p.record(Request{Op: Configure, Thread: id, Provider: provider, Model: model})
 }
@@ -55,6 +61,9 @@ func TestThreadAndQueueRouting(t *testing.T) {
 		{Request{Op: Show, Thread: "two"}, Response{Timeline: &usecase.Timeline{Thread: domain.Thread{ID: "two"}}}},
 		{Request{Op: Organize, Thread: "three", Edit: usecase.ThreadChange{Action: "rename", Value: "other"}}, Response{}},
 		{Request{Op: Clear, Thread: "four"}, Response{}},
+		{Request{Op: SetGoal, Thread: "four", Value: new("check alignment"), Expected: new(uint64(5))}, Response{}},
+		{Request{Op: ResolveGoal, Thread: "four", Accept: new(true), Expected: new(uint64(6))}, Response{}},
+		{Request{Op: ResolveGoal, Thread: "four", Accept: new(false), Expected: new(uint64(7))}, Response{}},
 		{Request{Op: Configure, Thread: "five", Provider: "codex", Model: "fast"}, Response{}},
 		{Request{Op: Queue, Thread: "six"}, Response{Queue: &usecase.QueueView{Thread: "six", Paused: true}}},
 	} {
@@ -111,8 +120,8 @@ func (p *routeRecorder) CheckUsage(_ context.Context, provider string, refresh b
 func (p *routeRecorder) Usage(_ context.Context, id string) ([]usecase.Observation, error) {
 	return []usecase.Observation{{Thread: id}}, p.record(Request{Op: Usage, Thread: id})
 }
-func (p *routeRecorder) Report(_ context.Context, id, period, model string) (meter.Report, error) {
-	return meter.Report{Period: period}, p.record(Request{Op: Usage, Thread: id, Period: period, Model: model})
+func (p *routeRecorder) Report(_ context.Context, id, period, model, group string) (meter.Report, error) {
+	return meter.Report{Period: period, GroupBy: group}, p.record(Request{Op: Usage, Thread: id, Period: period, Model: model, GroupBy: group})
 }
 
 func TestUsageRoutingKeepsAccountAndHistorySeparate(t *testing.T) {
@@ -126,6 +135,8 @@ func TestUsageRoutingKeepsAccountAndHistorySeparate(t *testing.T) {
 		{"refresh", Request{Op: Usage, Provider: "pi", Refresh: true}, Response{Usage: []usecase.Observation{{Check: "account"}}}},
 		{"thread", Request{Op: Usage, Thread: "t"}, Response{Usage: []usecase.Observation{{Thread: "t"}}}},
 		{"period", Request{Op: Usage, Thread: "t", Period: "7d", Model: "fast"}, Response{Report: &meter.Report{Period: "7d"}}},
+		{"grouped", Request{Op: Usage, Thread: "t", Period: "all", GroupBy: "project"}, Response{Report: &meter.Report{Period: "all", GroupBy: "project"}}},
+		{"no period", Request{Op: Usage, GroupBy: "session"}, Response{Report: &meter.Report{GroupBy: "session"}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, failure := range []error{nil, domain.ErrBusy} {
@@ -141,9 +152,14 @@ func TestUsageRoutingKeepsAccountAndHistorySeparate(t *testing.T) {
 func TestInvalidOperationsDoNotReachServices(t *testing.T) {
 	for _, q := range []Request{
 		{Op: "unsupported"},
+		{Op: SetGoal, Thread: "four", Value: new("")},
+		{Op: SetGoal, Thread: "four", Expected: new(uint64(5))},
+		{Op: ResolveGoal, Thread: "four", Accept: new(false)},
+		{Op: ResolveGoal, Thread: "four", Expected: new(uint64(5))},
 		{Op: Usage, Provider: "codex", Thread: "id"},
 		{Op: Usage, Refresh: true, Period: "7d"},
 		{Op: Usage, Refresh: true, Model: "x"},
+		{Op: Usage, Provider: "codex", GroupBy: "project"},
 	} {
 		if v, e := New(Services{}).Call(t.Context(), q, Events{}); e == nil || !reflect.DeepEqual(v, Response{}) {
 			t.Fatal(q, e, v)

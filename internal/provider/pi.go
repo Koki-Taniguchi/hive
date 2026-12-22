@@ -1,12 +1,18 @@
 package provider
 
 import (
+	"bytes"
+	"cmp"
 	"encoding/json"
+	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"maps"
 	"math"
 	"path/filepath"
+	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -51,6 +57,222 @@ func piArgs(r agent.Request) []string {
 	return args
 }
 
+// Pi reads models.json with line comments and trailing commas. String
+// literals come first in each pattern so that their contents stay intact.
+var (
+	piComment = regexp.MustCompile(`"(?:\\.|[^"\\])*"|//[^\n]*`)
+	piComma   = regexp.MustCompile(`"(?:\\.|[^"\\])*"|,\s*[}\]]`)
+	// No user info, query, escapes or alternative spellings of an address.
+	piLoopback = regexp.MustCompile(`^https?://(?:localhost|127\.0\.0\.1|\[::1\])(?::[0-9]{1,5})?(?:/[A-Za-z0-9._~/-]*)?$`)
+	piName     = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+)
+
+// Pi's own providers sign in to a service, even behind a local proxy, and
+// may send their key elsewhere, for example to refresh a model catalog.
+var piBuiltin = strings.Fields(`amazon-bedrock ant-ling anthropic azure baseten cerebras
+	cloudflare-ai-gateway cloudflare-workers-ai deepseek fireworks github-copilot google
+	google-ai-ultra google-vertex groq huggingface kimi-coding meta minimax minimax-cn mistral
+	moonshotai moonshotai-cn nvidia openai openai-codex opencode opencode-go openrouter
+	qwen-token-plan qwen-token-plan-cn qwen-token-plan-individual qwen-token-plan-individual-cn
+	radius together typesafe vercel-ai-gateway xai xiaomi xiaomi-token-plan-ams
+	xiaomi-token-plan-cn xiaomi-token-plan-sgp zai zai-coding-cn`)
+
+type piFields = map[string]jsontext.Value
+
+type piProvider struct {
+	API                 string              `json:"api"`
+	BaseURL             string              `json:"baseUrl"`
+	APIKey              jsontext.Value      `json:"apiKey"`
+	OAuth               jsontext.Value      `json:"oauth"`
+	Headers             jsontext.Value      `json:"headers"`
+	AuthHeader          bool                `json:"authHeader"`
+	Compat              jsontext.Value      `json:"compat"`
+	Models              []jsontext.Value    `json:"models"`
+	ModelOverrides      map[string]piFields `json:"modelOverrides"`
+	ImageOverrides      map[string]piFields `json:"imageModelOverrides"`
+	ClassifierOverrides map[string]piFields `json:"classifierModelOverrides"`
+}
+
+// PiModel is a chat model with only the fields that are safe to copy.
+type PiModel struct {
+	ID               string
+	fields, override object
+}
+
+// PiLocal is a verified provider that has no authentication and only ever
+// contacts this machine.
+type PiLocal struct {
+	Models []PiModel
+	fields object
+}
+
+// Only narrows the provider to one model. Pi uses the last of several entries
+// with the same ID.
+func (p PiLocal) Only(id string) (PiLocal, bool) {
+	for _, m := range slices.Backward(p.Models) {
+		if m.ID == id {
+			p.Models = []PiModel{m}
+			return p, true
+		}
+	}
+	return PiLocal{}, false
+}
+
+// PiConfig renders a models.json that holds nothing but verified fields.
+func PiConfig(local map[string]PiLocal) []byte {
+	providers := object{}
+	for name, p := range local {
+		entry := maps.Clone(p.fields)
+		rows, overrides := []object{}, object{}
+		for _, m := range p.Models {
+			rows = append(rows, m.fields)
+			if len(m.override) > 0 {
+				overrides[m.ID] = m.override
+			}
+		}
+		entry["models"], entry["modelOverrides"] = rows, overrides
+		providers[name] = entry
+	}
+	data, _ := json.Marshal(object{"providers": providers})
+	return data
+}
+
+// The setting values that Pi defines. Any other string in a copied setting is
+// dropped because it could be a credential.
+var piWords = strings.Fields(`text image off minimal low medium high xhigh max
+	openai openai-nosession openrouter deepseek ant-ling together baseten zai qwen
+	chat-template qwen-chat-template string-thinking max_tokens max_completion_tokens
+	thinking_token_budget thinking_budget thinking_budget_tokens
+	thinking.enabled thinking.effort thinking.budget auto enabled disabled`)
+
+var piSettings = strings.Fields(`reasoning thinkingLevelMap input inputLimits cost promptCache
+	contextWindow maxTokens samplingParams samplingParamsByThinkingLevel compat`)
+
+// piSafe drops unknown strings, and any list that contains one.
+func piSafe(v any) (any, bool) {
+	switch v := v.(type) {
+	case string:
+		return v, slices.Contains(piWords, v)
+	case []any:
+		for _, item := range v {
+			if safe, ok := piSafe(item); !ok || !reflect.DeepEqual(safe, item) {
+				return nil, false
+			}
+		}
+	case map[string]any:
+		safe := object{}
+		for key, item := range v {
+			if item, ok := piSafe(item); ok {
+				safe[key] = item
+			}
+		}
+		return safe, true
+	}
+	return v, true
+}
+
+func piCopy(from piFields) object {
+	to := object{}
+	for _, key := range piSettings {
+		var v any
+		if raw, ok := from[key]; ok && json.Unmarshal(raw, &v) == nil {
+			if v, ok = piSafe(v); ok {
+				to[key] = v
+			}
+		}
+	}
+	// The name is only a label, which the model list shows as is.
+	var name string
+	if json.Unmarshal(from["name"], &name) == nil && name != "" {
+		to["name"] = name
+	}
+	return to
+}
+
+// keyless returns the provider with its chat models if it has no
+// authentication and only ever contacts this machine.
+func (p piProvider) keyless() (local PiLocal, ok bool) {
+	if p.APIKey != nil || p.OAuth != nil || p.Headers != nil || p.AuthHeader || !piLoopback.MatchString(p.BaseURL) {
+		return local, false
+	}
+	for _, overrides := range []map[string]piFields{p.ModelOverrides, p.ImageOverrides, p.ClassifierOverrides} {
+		for _, v := range overrides {
+			if v["headers"] != nil {
+				return local, false
+			}
+		}
+	}
+	local.fields = piCopy(piFields{"compat": p.Compat})
+	local.fields["baseUrl"] = p.BaseURL
+	for _, raw := range p.Models {
+		var m struct {
+			ID      string         `json:"id"`
+			Type    string         `json:"type"`
+			API     string         `json:"api"`
+			BaseURL string         `json:"baseUrl"`
+			Headers jsontext.Value `json:"headers"`
+		}
+		var fields piFields
+		if jsonv2.Unmarshal(raw, &m) != nil || jsonv2.Unmarshal(raw, &fields) != nil ||
+			m.Headers != nil || m.BaseURL != "" && !piLoopback.MatchString(m.BaseURL) {
+			return PiLocal{}, false
+		}
+		api, endpoint := cmp.Or(m.API, p.API), cmp.Or(m.BaseURL, p.BaseURL)
+		if m.ID != "" && (m.Type == "" || m.Type == "chat") && slices.Contains([]string{"openai-completions", "openai-responses", "anthropic-messages"}, api) {
+			entry := piCopy(fields)
+			entry["id"], entry["api"], entry["baseUrl"] = m.ID, api, endpoint
+			local.Models = append(local.Models, PiModel{ID: m.ID, fields: entry, override: piCopy(p.ModelOverrides[m.ID])})
+		}
+	}
+	return local, len(local.Models) > 0
+}
+
+// PiKeyless finds the providers in models.json that Pi refuses to use only
+// because they have no API key. A provider that has an
+// entry in auth.json is never included. Malformed input yields no providers.
+func PiKeyless(config, auth []byte) map[string]PiLocal {
+	var stored map[string]jsontext.Value
+	if jsonv2.Unmarshal(bytes.TrimPrefix(auth, []byte("\ufeff")), &stored) != nil {
+		return nil
+	}
+	config = piComment.ReplaceAllFunc(bytes.TrimPrefix(config, []byte("\ufeff")), func(b []byte) []byte {
+		if b[0] == '"' {
+			return b
+		}
+		return nil
+	})
+	config = piComma.ReplaceAllFunc(config, func(b []byte) []byte {
+		if b[0] == '"' {
+			return b
+		}
+		return b[1:]
+	})
+	// This decoder rejects duplicate names and matches them exactly, so Pi
+	// cannot read a different endpoint or key from the same file.
+	var file struct {
+		Providers map[string]piProvider `json:"providers"`
+	}
+	if jsonv2.Unmarshal(config, &file) != nil {
+		return nil
+	}
+	// Pi ignores case when it looks up the provider of a requested model.
+	spellings := map[string]int{}
+	for name := range file.Providers {
+		spellings[strings.ToLower(name)]++
+	}
+	found := map[string]PiLocal{}
+	for name, p := range file.Providers {
+		lower := strings.ToLower(name)
+		if _, ok := stored[name]; ok || spellings[lower] > 1 || !piName.MatchString(name) || slices.Contains(piBuiltin, lower) {
+			continue
+		}
+		if local, ok := p.keyless(); ok {
+			found[name] = local
+		}
+	}
+	return found
+}
+
 type piPacket struct {
 	Error                     json.RawMessage
 	ToolCallID, ToolName      string
@@ -89,6 +311,16 @@ func (m piPacket) acceptsState(ephemeral bool) bool {
 	d := m.Data
 	return m.Command == "get_state" && strings.TrimSpace(d.SessionID) != "" && d.SessionFile == "" &&
 		d.MessageCount != nil && *d.MessageCount == 0 && d.PendingMessageCount != nil && *d.PendingMessageCount == 0 && !d.IsStreaming
+}
+
+// piCancel declines a dialog, which Pi would otherwise wait for. The other
+// UI requests are notifications.
+func piCancel(w Wire, method, id string) error {
+	switch method {
+	case "select", "confirm", "input", "editor":
+		return w.Send(object{"type": "extension_ui_response", "id": id, "cancelled": true})
+	}
+	return nil
 }
 
 func piRun(w Wire, r agent.Request, h agent.Hooks, out *answer) error {
@@ -131,8 +363,15 @@ func piRun(w Wire, r agent.Request, h agent.Hooks, out *answer) error {
 				if r.ResumeID != "" && out.Session != r.ResumeID {
 					return errors.New("pi session mismatch")
 				}
+				// A previously selected local model may disappear before a later
+				// turn. Pi can then fall back to a remote model with a similar ID.
+				// Check every qualified selection, even without a local profile.
+				if name, id, qualified := strings.Cut(r.Model, "/"); qualified &&
+					(m.Data.Model.Provider != name || m.Data.Model.ID != id) {
+					return errors.New("pi selected a different model, refusing to send")
+				}
 				out.Usage.Model = m.Data.Model.ID
-				if m.Data.Model.Provider != "" && m.Data.Model.ID != "" && !strings.Contains(m.Data.Model.ID, "/") {
+				if m.Data.Model.Provider != "" && m.Data.Model.ID != "" {
 					out.Usage.Model = m.Data.Model.Provider + "/" + m.Data.Model.ID
 				}
 				if cap := m.Data.Model.ContextWindow; cap != nil && *cap > 0 {
@@ -150,7 +389,7 @@ func piRun(w Wire, r agent.Request, h agent.Hooks, out *answer) error {
 					return out.limited(agent.RateLimit, nil)
 				}
 				if !sent || !m.Success {
-					return errors.New("pi rejected prompt; check login and model")
+					return errors.New("pi rejected prompt; check the model and provider configuration")
 				}
 				if m.Data.Disposition == "handled" {
 					return errors.New("pi handled a command instead of starting a turn")
@@ -167,11 +406,8 @@ func piRun(w Wire, r agent.Request, h agent.Hooks, out *answer) error {
 				m.toolEventWithDiffs(&out.trace, editDiffs)
 			}
 		case "extension_ui_request":
-			switch m.Method {
-			case "select", "confirm", "input", "editor":
-				if err := w.Send(object{"type": "extension_ui_response", "id": m.ID, "cancelled": true}); err != nil {
-					return err
-				}
+			if err := piCancel(w, m.Method, m.ID); err != nil {
+				return err
 			}
 		case "message_start":
 			if m.Message.Role == "assistant" {

@@ -66,6 +66,14 @@ func TestParseAndEnforceManagedPolicy(t *testing.T) {
 	if err := p.CheckProvider("agy"); !errors.Is(err, ErrPolicyViolation) {
 		t.Fatalf("unlisted provider = %v, want ErrPolicyViolation", err)
 	}
+	for _, name := range []string{"agy", "Antigravity"} {
+		alias := Policy{AllowedProviders: []string{"agy"}, DeniedProviders: []string{name}}
+		for _, provider := range []string{"agy", "antigravity"} {
+			if err := alias.CheckProvider(provider); !errors.Is(err, ErrPolicyViolation) {
+				t.Fatalf("deny %s failed for %s: %v", name, provider, err)
+			}
+		}
+	}
 
 	// Locked field merging.
 	eff := p.EffectiveSettings(map[string]string{

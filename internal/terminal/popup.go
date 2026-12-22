@@ -30,6 +30,7 @@ var popupCommands = []commandDoc{
 	{"/orch", "Toggle orchestration (on/off/mode supervisor|direct)", true},
 	{"/steps", "Show current task step progress checklist", true},
 	{"/persistent", "Persistent Guardian shadow reviewer (on/off/status/rule)", true},
+	{"/goal", "Manage the goal and review planner suggestions", true},
 	{"/team", "View or edit specialist role roster", true},
 	{"/thinking", "Toggle inline agent thinking display (on/off)", true},
 	{"/resume", "Resume a saved conversation", true},
@@ -216,6 +217,14 @@ var commandOptions = map[string][]optionDoc{
 		{"off", "Disable orchestration (pin target)", true},
 		{"mode", "Set routing mode: supervisor | direct", false},
 	},
+	"/goal": {
+		{"status", "Show the current goal and pending proposal", true},
+		{"set", "Set or replace the goal for this conversation", false},
+		{"check", "Check task steps or proposed work against the goal", true},
+		{"accept", "Adopt the proposed goal", true},
+		{"reject", "Dismiss the proposal and keep the current goal", true},
+		{"clear", "Remove the goal and stop automatic goal creation", true},
+	},
 	"/persistent": {
 		{"on", "Enable Persistent Guardian shadow reviewer", true},
 		{"off", "Disable Persistent Guardian mode", true},
@@ -296,6 +305,7 @@ var commandOptions = map[string][]optionDoc{
 	"/usage": {
 		{"--all", "Include all projects", true},
 		{"--provider", "Filter by provider", false},
+		{"--group-by", "Group model usage by project or session", false},
 		{"--model", "Filter by model", false},
 		{"--since", "Filter by time range (e.g. 24h, 7d)", false},
 		{"--refresh", "Refresh provider quota snapshots", true},
@@ -566,6 +576,12 @@ func (c Client) slashOptionsFor(d dialogue, cmd string, prior []string, current 
 			return "/diff flags", diffFlagDocs
 		}
 	case "/usage":
+		if last == "--group-by" {
+			return "/usage --group-by", []optionDoc{
+				{"project", "Group by project at turn time", true},
+				{"session", "Group by hive thread", true},
+			}
+		}
 		if last == "--provider" {
 			return "/usage --provider", []optionDoc{
 				{"codex", "Codex CLI", true},

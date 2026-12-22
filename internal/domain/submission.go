@@ -51,6 +51,15 @@ func (c Submission) Validate() error {
 	if c.Thread != "" && c.Project != "" {
 		return errors.New("the project belongs to the thread")
 	}
+	if c.InitialGoalCleared && c.InitialGoal != "" {
+		return errors.New("cannot set and clear the initial goal together")
+	}
+	if (c.InitialGoal != "" || c.InitialGoalCleared) && c.Thread != "" {
+		return errors.New("an initial goal requires a new conversation")
+	}
+	if err := ValidateGoal(c.InitialGoal); err != nil {
+		return err
+	}
 	if c.SkipMemory && c.IncludeMemory {
 		return errors.New("--no-memory conflicts with explicit memory access")
 	}

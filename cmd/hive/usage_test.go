@@ -90,3 +90,33 @@ func TestRefreshAllDoesNotCreateConversations(t *testing.T) {
 		t.Fatal("failed refresh overwrote a reading", err)
 	}
 }
+
+func TestGroupedUsageKeepsWorktreeInItsProject(t *testing.T) {
+	w := setup(t)
+	project := gitProject(t, w)
+	invoke(t, 0, "thread", "start", "--request-id", "plain", "--model", "test", project, "hi")
+	invoke(t, 0, "thread", "start", "--worktree", "--request-id", "tree", "--model", "test", project, "hi")
+	report := func(args ...string) meter.Report {
+		t.Helper()
+		raw := invoke(t, 0, append([]string{"usage", "--json"}, args...)...)
+		var v meter.Report
+		if err := json.Unmarshal([]byte(raw), &v); err != nil || v.Period != "all" || strings.Contains(raw, `"from"`) {
+			t.Fatal(err, raw)
+		}
+		return v
+	}
+	v := report("--group-by", "project")
+	if v.GroupBy != "project" || len(v.Rows) != 1 || v.Rows[0].Project != project || v.Rows[0].Turns != 2 || v.Rows[0].Breakdown.Output == 0 {
+		t.Fatal(v)
+	}
+	v = report("--group-by", "session")
+	if len(v.Rows) != 2 || v.Rows[0].Session != "plain" || v.Rows[1].Session != "tree" || v.Rows[1].Project != project {
+		t.Fatal(v)
+	}
+	if v = report("--group-by", "session", "tree"); len(v.Rows) != 1 || v.Rows[0].Session != "tree" {
+		t.Fatal(v)
+	}
+	if out := invoke(t, 0, "usage", "--group-by", "project"); !strings.Contains(out, "\n"+project+"\n  codex/test") {
+		t.Fatal(out)
+	}
+}

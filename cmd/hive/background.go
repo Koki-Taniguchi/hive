@@ -12,6 +12,7 @@ import (
 
 	"github.com/Koki-Taniguchi/hive/internal/domain/tx"
 	"github.com/Koki-Taniguchi/hive/internal/host"
+	managedinfra "github.com/Koki-Taniguchi/hive/internal/infra/managed"
 )
 
 // Reserve a child exit code for a known bind failure before any client
@@ -39,9 +40,17 @@ func background(dir string) (<-chan error, error) {
 }
 
 func launchServer(exe, dir string) (<-chan error, error) {
+	policyPath, err := managedPolicyPath()
+	if err != nil {
+		return nil, errors.New("cannot resolve managed policy path")
+	}
 	cmd := exec.Command(exe, "serve", "--idle-timeout", "30m")
 	cmd.Args[0] = "hive"
 	cmd.Dir = dir
+	// Resolve the policy before switching to the server working directory.
+	if policyPath != "" {
+		cmd.Env = append(cmd.Environ(), managedinfra.EnvPolicyPath+"="+policyPath)
+	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := cmd.Start(); err != nil {
 		return nil, err
@@ -183,7 +192,7 @@ func (b bootstrap) open(ctx context.Context) (host.Executor, error) {
 func (c persistentClient) Call(ctx context.Context, q host.Request, h host.Events) (host.Response, error) {
 	// A timer must never relaunch a stopped server or recycle a different
 	// build. An explicit command can still bring the server back as usual.
-	if q.Op == host.CheckModels && !q.Refresh {
+	if q.Op == host.CheckModels && !q.Refresh || q.Op == host.Usage && q.Background {
 		peer, err := c.connect(c.dir)
 		if err != nil || peer == nil {
 			return host.Response{}, err

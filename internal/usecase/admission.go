@@ -20,6 +20,7 @@ import (
 // dispatch contains values read at one snapshot. It never contains a live
 // transaction, cursor or reference into a repository's mutable state.
 type dispatch struct {
+	planner         func(context.Context, domain.Settings, domain.Thread, string) goalDraft
 	settings        domain.Settings
 	settingsWarning bool
 	contextLoader   WorkspaceContext
@@ -35,6 +36,8 @@ type dispatch struct {
 	notes, global   map[string]string
 	past            []domain.Turn
 	window          int
+	goal            uint64
+	reminder        string
 }
 
 func (s *Service) admit(ctx context.Context, r tx.ReadOnlyTx, want domain.Receipt, busy bool) (Outcome, error) {
@@ -76,6 +79,9 @@ func (s *Service) prepare(ctx context.Context, r tx.ReadOnlyTx, c Submit, held b
 			return domain.ErrConflict
 		}
 		thread = domain.Thread{ID: id, Project: c.Project, Epoch: 1, Title: catalog.Title(c.Text)}
+		if c.InitialGoal != "" || c.InitialGoalCleared {
+			thread.PinGoal(c.InitialGoal)
+		}
 		if c.Parent != "" {
 			if d.origin.Key != "" {
 				d.parent, err = childWorkspace(ctx, r, s.Threads, &thread, c, d.origin)
@@ -146,9 +152,17 @@ func (s *Service) prepare(ctx context.Context, r tx.ReadOnlyTx, c Submit, held b
 			return err
 		}
 	}
-	route, window := c.selectRoute(at, prev, conn.Resumable, thread.CompactedThrough != "")
+	// A native session keeps the reminders of its earlier turns. Leave it once
+	// the goal changed, was cleared or no longer applies.
+	d.goal = thread.ShadowGoal(c.Shadow)
+	sized := c
+	if d.goal != 0 {
+		d.reminder = alignmentReminder(thread.Goal)
+		sized.Text = d.reminder + c.Text
+	}
+	route, window := sized.selectRoute(at, prev, conn.Resumable && thread.GoalDelivered == d.goal, thread.CompactedThrough != "")
 	d.window = window
-	d.outcome.Turn = domain.Turn{Plan: plan, Queued: d.server != "", Key: c.Key, At: at, Route: route, Prompt: c.Text, Status: domain.Running, ToolWarning: tools.warning}
+	d.outcome.Turn = domain.Turn{Shadow: c.Shadow, Plan: plan, Queued: d.server != "", Key: c.Key, At: at, Route: route, Prompt: c.Text, Status: domain.Running, ToolWarning: tools.warning}
 	d.request = agent.Request{Plan: plan, Permission: mode, Effort: c.Effort, Ephemeral: !conn.Resumable, Upstreams: tools.upstreams, Key: c.Key, Dir: thread.Dir(), Model: conn.Target.Model, Prompt: c.Text}
 	if route == policy.Resume {
 		d.request.ResumeID = prev.ID
@@ -225,7 +239,9 @@ func (d *dispatch) buildContext(c Submit) error {
 	}
 	// One-turn attachments must not participate in skill selection, memory
 	// extraction or the persistent user prompt.
-	d.request.Prompt += c.ShellContext
+	// The pinned goal is quoted here too, never in the instructions, and the
+	// saved prompt stays exactly what the user wrote.
+	d.request.Prompt = d.reminder + d.request.Prompt + c.ShellContext
 	if d.request.Plan {
 		d.request.Prompt = agent.PlanGuide + d.request.Prompt
 	}
@@ -348,6 +364,7 @@ func (s *Service) submit(ctx context.Context, w tx.WritableTx, c Submit, d *disp
 	thread.Layout = thread.Layout.Wake()
 	thread.Updated = turn.Started
 	thread.LimitedBy = ""
+	thread.GoalDelivered = d.goal
 	thread.Active = c.Key
 	thread.Head++
 	if err := s.Threads.SaveThread(ctx, w, thread); err != nil {

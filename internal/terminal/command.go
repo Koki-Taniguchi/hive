@@ -32,7 +32,8 @@ hive exec [resume] [options] [prompt]      Non-interactive execution
   -C, --cd <path>  -m, --model <name>  --provider codex|claude|agy|pi
   --permission-mode <mode>            plan, default, workspace-write, acceptEdits, auto, bypassPermissions
   --auto                              Start in Auto mode (automatic review)
-  --persistent                        Start with Persistent Guardian shadow reviewer
+  --no-persistent                     Disable shadow review and task checks (on by default)
+  --persistent                        Also let Guardian decide approval requests
   --dangerous, --dangerously-skip-permissions  Skip all prompts (default for interactive sessions)
   --effort <level>                    Set reasoning effort (see providers --models)
   --orch / --no-orch                  Enable/disable role-based auto routing & delegation
@@ -101,7 +102,8 @@ hive queue now <id> <request-id>           Move queued turn to front and run
 hive queue pause <id> | resume <id>        Pause or resume queue execution
 hive usage [id]                            Show recent token usage and quota
 hive usage --refresh [--provider <name> | --all]  Refresh quota without starting a turn
-hive usage --since 24h|7d|30d|90d [--model <name>] [id]  Usage report over period
+hive usage --since 24h|7d|30d|90d|all [--model <name>] [id]  Usage by provider and model
+hive usage --group-by project|session [--since <period>] [--model <name>] [id]
 hive memory list | show <name> | search <query>
 hive memory set <name> <text> | remove <name> | undo
 hive memory auto on|off                    Toggle automatic project memory updates (default on)
@@ -133,15 +135,16 @@ List states: active, running, pinned, settled, snoozed, archived, all.
 // ReloadState carries the live interactive session state needed to seamlessly
 // exec an updated hive binary at a safe idle boundary.
 type ReloadState struct {
-	Dir        string
-	ThreadID   string
-	Provider   string
-	Model      string
-	Effort     policy.Effort
-	Orch       bool
-	Dangerous  bool
-	Plan       bool
-	Permission policy.Permission
+	Dir          string
+	ThreadID     string
+	Provider     string
+	Model        string
+	Effort       policy.Effort
+	Orch         bool
+	NoPersistent bool
+	Dangerous    bool
+	Plan         bool
+	Permission   policy.Permission
 }
 
 // Projects resolves paths in the caller's workspace. IsDir recognizes the
@@ -156,6 +159,7 @@ type Client struct {
 	modelWatch                 *host.ModelWatch
 	now                        func() time.Time
 	AutoModels                 bool
+	AutoLimits                 func(project, provider string) bool
 	Projects                   Projects
 	Branch                     func(dir string) string
 	Files                      mention.Reader

@@ -81,7 +81,7 @@ func TestImportOnlyAppendsAndNeverExecutes(t *testing.T) {
 	if u, err := s.Usage(ctx, id); err != nil || len(u) != 0 {
 		t.Fatal(u, err)
 	}
-	if x, err := s.Report(ctx, "", "7d", ""); err != nil || len(x.Rows) != 0 {
+	if x, err := s.Report(ctx, "", "7d", "", ""); err != nil || len(x.Rows) != 0 {
 		t.Fatal(x, err)
 	}
 	raw := fixture.Records(t)

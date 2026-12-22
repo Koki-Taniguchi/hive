@@ -126,6 +126,7 @@ func (s *Service) Clear(ctx context.Context, id string) error {
 		t.Prefix = ""
 		t.CompactedThrough = ""
 		t.CompactionSummary = ""
+		t.DropGoal()
 		t.Epoch++
 		return nil
 	})

@@ -6,6 +6,7 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"errors"
+	"maps"
 	"slices"
 	"unicode/utf8"
 
@@ -158,14 +159,22 @@ func (s *Service) CallTool(ctx context.Context, g agent.Grant, tool string, a ag
 		if !ok {
 			return nil, ErrToolDenied
 		}
-		// Only relay when delegation is active on this turn; mcpdir only
-		// starts its file-backed relay goroutine when d.request.Delegate is
-		// bound (turn.At.Tools.Targets != "").
-		if s.Relay != nil && access.Targets != "" {
-			_, _ = s.Relay(ctx, agent.ToolInput{Op: "steps", Steps: steps})
+		var alignment map[string]any
+		if turn.Shadow {
+			if alignment, err = s.alignSteps(ctx, g, steps); err != nil {
+				return nil, err
+			}
 		}
 		done, total, active := activity.StepSummary(steps)
-		return map[string]any{"ok": true, "done": done, "total": total, "active": active}, nil
+		result := map[string]any{"ok": true, "done": done, "total": total, "active": active}
+		if s.Relay != nil && hasStepRelay(turn) {
+			notice, err := s.Relay(ctx, agent.ToolInput{Op: "steps", Steps: steps})
+			if err == nil && turn.Shadow && notice.Text != "" {
+				result["plan_warning"] = notice.Text
+			}
+		}
+		maps.Copy(result, alignment)
+		return result, nil
 	}
 	if tool == "memory_write" {
 		if memory.Sensitive(a.Name) || memory.Sensitive(a.Text) {

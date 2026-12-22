@@ -109,6 +109,7 @@ func (a ancestry) planRewind(t domain.Thread, key string, opts Rewind, home stri
 		t.Prefix = prefix
 	}
 	t.Permission, t.CompactedThrough, t.CompactionSummary, t.LimitedBy = "", "", "", ""
+	t.DropGoal()
 	t.Head = 0
 	t.Epoch++
 	if opts.Files {

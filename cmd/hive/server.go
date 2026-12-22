@@ -10,10 +10,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/Koki-Taniguchi/hive/internal/host"
 	"github.com/Koki-Taniguchi/hive/internal/infra/ipc"
+	managedinfra "github.com/Koki-Taniguchi/hive/internal/infra/managed"
 )
 
 type serveFlags struct {
@@ -72,12 +74,33 @@ func parseServeFlags(args []string) (serveFlags, error) {
 	return sf, nil
 }
 
+func managedPolicyPath() (string, error) {
+	path := strings.TrimSpace(os.Getenv(managedinfra.EnvPolicyPath))
+	if path == "" || filepath.IsAbs(path) {
+		return path, nil
+	}
+	// Leave ".." for the OS to resolve after symlinks, just as LoadFile does.
+	// Cleaning the path could select a different policy in the child.
+	dir, err := os.Getwd()
+	if err != nil {
+		return "", err
+	}
+	return dir + string(filepath.Separator) + path, nil
+}
+
 // Compare configuration locations only, never send secrets or a client's
 // environment to a server. Credentials can rotate in place without a restart.
 func serverProfile() string {
 	sum := sha256.New()
 	for _, key := range []string{"HOME", "CODEX_HOME", "CLAUDE_CONFIG_DIR", "PI_CODING_AGENT_DIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME"} {
 		fmt.Fprintf(sum, "%s=%s\x00", key, os.Getenv(key))
+	}
+	policyPath, err := managedPolicyPath()
+	if err != nil {
+		return ""
+	}
+	if policyPath != "" {
+		fmt.Fprintf(sum, "%s=%s\x00", managedinfra.EnvPolicyPath, policyPath)
 	}
 	return hex.EncodeToString(sum.Sum(nil))
 }
@@ -134,8 +157,8 @@ func inspectProfile(ctx context.Context, server host.Executor) (*host.ServerInfo
 	if err != nil {
 		return nil, err
 	}
-	if v.Profile != serverProfile() {
-		return nil, errors.New("サーバーと CLI の設定先が異なります。HIVE_HOME を分けるか、作業終了後に hive serve stop で停止してください")
+	if profile := serverProfile(); profile == "" || v.Profile != profile {
+		return nil, errors.New("server and CLI configuration paths differ. Use a separate HIVE_HOME or run hive serve stop when idle")
 	}
 	return v, nil
 }
@@ -162,8 +185,8 @@ func controlServer(ctx context.Context, server host.Executor, op host.Op, out io
 	if v.IdleSeconds > 0 {
 		fmt.Fprintf(out, "自動停止までの待機時間  %s\n", time.Duration(v.IdleSeconds)*time.Second)
 	}
-	if v.Profile != serverProfile() {
-		fmt.Fprintln(out, "この端末とは CLI の設定先が異なります")
+	if profile := serverProfile(); profile == "" || v.Profile != profile {
+		fmt.Fprintln(out, "Server and CLI configuration paths differ.")
 	} else if v.Build != "" && v.Build != serverBuild() {
 		fmt.Fprintln(out, "サーバーのバイナリがこの CLI と異なります（hive serve stop で再起動できます）")
 	}

@@ -13,9 +13,14 @@ import (
 // persistentGuardian manages a long-lived Guardian shadow reviewer for the
 // interactive session, modeled on Codex's guardian-v3 persistent mode.
 type persistentGuardian struct {
-	enabled  bool
-	reviewer *guardian.PersistentReviewer
-	seq      atomic.Uint64
+	enabled      bool
+	advisory     bool
+	goal, prompt string
+	goalCleared  bool
+	shownGoal    goalNotice
+	rules        []string // Explicit approval rules live for the interactive session.
+	reviewer     *guardian.PersistentReviewer
+	seq          atomic.Uint64
 }
 
 func newPersistentGuardian(enabled bool) *persistentGuardian {
@@ -26,10 +31,18 @@ func newPersistentGuardian(enabled bool) *persistentGuardian {
 	return pg
 }
 
-func (pg *persistentGuardian) enable() {
-	if pg.reviewer == nil {
-		pg.reviewer = guardian.NewPersistentReviewer(guardian.NewHeuristicSession(), guardian.NewBoard(), guardian.DefaultThresholds())
+func (pg *persistentGuardian) initReviewer() {
+	if pg.reviewer != nil {
+		return
 	}
+	pg.reviewer = guardian.NewPersistentReviewer(guardian.NewHeuristicSession(), guardian.NewBoard(), guardian.DefaultThresholds())
+	for _, rule := range pg.rules {
+		pg.reviewer.PostPolicyRule(rule)
+	}
+}
+
+func (pg *persistentGuardian) enable() {
+	pg.initReviewer()
 	pg.enabled = true
 }
 
@@ -55,10 +68,8 @@ func (pg *persistentGuardian) addRule(rule string) {
 	if pg == nil {
 		return
 	}
-	if pg.reviewer == nil {
-		pg.enable()
-	}
-	pg.reviewer.PostPolicyRule(rule)
+	pg.initReviewer()
+	pg.rules = append(pg.rules, pg.reviewer.PostPolicyRule(rule).Body)
 }
 
 func (c Client) evaluatePersistentApproval(ctx context.Context, pg *persistentGuardian, threadID string, a agent.Approval) (agent.Decision, bool) {
@@ -73,6 +84,12 @@ func (c Client) evaluatePersistentApproval(ctx context.Context, pg *persistentGu
 		Details:  a.Details,
 		Thread:   threadID,
 	})
+	// Default shadow review never grants permission. Explicit --persistent
+	// retains the existing opt-in behavior for automatic approval decisions.
+	if pg.advisory {
+		fmt.Fprintf(c.Err, "  %s %s\n", st.dim("Guardian suggests "+string(res.Decision)), st.dim(field(res.Reason)))
+		return agent.Decision{}, false
+	}
 	switch res.Decision {
 	case guardian.DecisionAllow:
 		fmt.Fprintf(c.Err, "  %s %s\n", st.green("🛡"), st.dim(fmt.Sprintf("Guardian allowed (risk %d/100) · %s", res.Risk, field(res.Reason))))
@@ -113,6 +130,9 @@ func (c Client) handlePersistent(pg *persistentGuardian, arg string) {
 			fmt.Fprintf(c.Out, "Persistent Guardian  %s  (not initialized)\n", st.cyan(state))
 			return
 		}
+		if pg.advisory {
+			fmt.Fprintln(c.Out, "Shadow review only. No change to approval permissions.")
+		}
 		warm := "cold"
 		if pg.reviewer.HasPriorContext() {
 			warm = "warm"
@@ -128,6 +148,10 @@ func (c Client) handlePersistent(pg *persistentGuardian, arg string) {
 			return
 		}
 		pg.addRule(rest)
+		if !pg.enabled {
+			fmt.Fprintf(c.Out, "%s %s %s\n", st.green("🛡 Recorded persistent rule:"), field(rest), st.dim("(off; run /persistent on to enable)"))
+			return
+		}
 		fmt.Fprintf(c.Out, "%s %s\n", st.green("🛡 Recorded persistent rule:"), field(rest))
 	default:
 		fmt.Fprintln(c.Err, "/persistent [on|off|status|rule <text>]")

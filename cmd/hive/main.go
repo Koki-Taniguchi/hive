@@ -127,6 +127,27 @@ func allowDefaultDangerous(p managed.Policy) bool {
 	return err == nil
 }
 
+// Pin an explicit managed policy path to its startup absolute path before
+// computing the server profile or loading policy so later reloads follow the
+// same location even if the startup directory is renamed or replaced.
+func pinManagedPolicyPath() error {
+	return pinManagedPolicyPathWith(managedPolicyPath, os.Setenv)
+}
+
+func pinManagedPolicyPathWith(resolve func() (string, error), setenv func(string, string) error) error {
+	policyPath, err := resolve()
+	if err != nil {
+		return errors.New("cannot resolve managed policy path")
+	}
+	if policyPath == "" {
+		return nil
+	}
+	if err := setenv(managedinfra.EnvPolicyPath, policyPath); err != nil {
+		return errors.New("cannot set managed policy path")
+	}
+	return nil
+}
+
 func (e endpoints) run(ctx context.Context, args []string, in *os.File, out, stderr io.Writer) int {
 	fail := func(err error) int {
 		fmt.Fprintln(stderr, "hive:", terminal.Safe(err.Error()))
@@ -222,12 +243,18 @@ func (e endpoints) run(ctx context.Context, args []string, in *os.File, out, std
 			}
 			upPublicURL = *publicURL
 			sf = serveFlags{
-				IPC:           ipc.Settings{Profile: serverProfile(), Build: serverBuild(), Version: hiveVersion},
+				IPC:           ipc.Settings{Build: serverBuild(), Version: hiveVersion},
 				RemoteListen:  *listen,
 				WebhookListen: *webhookAddr,
 			}
 			serve = true
 		}
+	}
+	if serve {
+		if err := pinManagedPolicyPath(); err != nil {
+			return fail(err)
+		}
+		sf.IPC.Profile = serverProfile()
 	}
 	management := sf.Op
 	cfg := sf.IPC
@@ -622,6 +649,15 @@ func (e endpoints) run(ctx context.Context, args []string, in *os.File, out, std
 	ui.OnREPL = e.onREPL
 	ui.DefaultOrch = true
 	ui.AutoModels = os.Getenv("HIVE_MODEL_AUTO_REFRESH") != "0"
+	if os.Getenv("HIVE_LIMITS_AUTO_REFRESH") != "0" {
+		ui.AutoLimits = func(project, provider string) bool {
+			if checkProvider(dir, provider) != nil {
+				return false
+			}
+			cfg, err := readSettings(dir)
+			return err == nil && !cfg.Choose(project, provider).Disabled
+		}
+	}
 	ui.DefaultAutoMemory = true
 	ui.DefaultAutoCompact = true
 	ui.DefaultDangerousPermission = allowDefaultDangerous(activePolicy)
@@ -657,21 +693,26 @@ func (e endpoints) run(ctx context.Context, args []string, in *os.File, out, std
 	return ui.Run(ctx, args)
 }
 
+// Check every automatic provider selection against the current policy,
+// including fallback models on a long-running server.
+func checkProvider(dir, name string) error {
+	policy, _, active, err := managedinfra.Load(dir)
+	if err != nil || !active {
+		return err
+	}
+	return policy.CheckProvider(name)
+}
+
 func localService(db *journal.DB, dir, exe string) *usecase.Service {
 	registry := provider.New(stdio.Process{PrivateDir: dir}, os.Environ())
 	service := &usecase.Service{}
 	registry.Tools = mcpdir.Binder{Home: dir, Executable: exe, Resolve: resolveExecutable, Own: ownTools(service)}
 	*service = usecase.Service{
-		ModelCache: modelcache.Cache{Dir: filepath.Join(dir, "models")},
+		ModelCache:    modelcache.Cache{Dir: filepath.Join(dir, "models")},
+		CheckProvider: func(name string) error { return checkProvider(dir, name) },
 		ModelRevision: func(name string) (string, error) {
-			policy, _, active, err := managedinfra.Load(dir)
-			if err != nil {
+			if err := checkProvider(dir, name); err != nil {
 				return "", err
-			}
-			if active {
-				if err := policy.CheckProvider(name); err != nil {
-					return "", err
-				}
 			}
 			return modelcache.Revision(name)
 		},

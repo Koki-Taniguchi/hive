@@ -63,7 +63,7 @@ func responseMatches(q host.Request, r host.Response) bool {
 
 func matchesUsage(q host.Request, r host.Response) bool {
 	if q.Period != "" {
-		return r.Report != nil && r.Report.Period == q.Period && len(r.Usage) == 0
+		return r.Report != nil && r.Report.Period == q.Period && r.Report.GroupBy == q.GroupBy && len(r.Usage) == 0
 	}
 	if r.Report != nil {
 		return false

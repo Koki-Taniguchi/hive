@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -9,8 +10,8 @@ import (
 
 func TestDefaultTeamAndOverrides(t *testing.T) {
 	team := DefaultTeam()
-	if len(team) != 7 {
-		t.Fatalf("expected 7 default roles, got %d", len(team))
+	if len(team) != 8 {
+		t.Fatalf("expected 8 default roles, got %d", len(team))
 	}
 	for _, r := range team {
 		if !r.Valid() {
@@ -22,8 +23,15 @@ func TestDefaultTeamAndOverrides(t *testing.T) {
 		t.Fatalf("orchestrator = %+v", orch)
 	}
 	comp, ok := RoleByID(team, "compactor")
-	if !ok || comp.Primary != orch.Primary {
+	if !ok || comp.Primary != orch.Primary || !slices.Equal(comp.Fallback, orch.Fallback) {
 		t.Fatalf("compactor default should match orchestrator: comp=%+v orch=%+v", comp, orch)
+	}
+	plan, ok := RoleByID(team, "planner")
+	if !ok || !plan.ReadOnly || plan.Primary != orch.Primary || !slices.Equal(plan.Fallback, orch.Fallback) {
+		t.Fatalf("planner default should match orchestrator and be read-only: plan=%+v orch=%+v", plan, orch)
+	}
+	if !IsInternalRole("compactor") || !IsInternalRole("planner") || IsInternalRole("orchestrator") || IsInternalRole("coding") {
+		t.Fatal("IsInternalRole classification mismatch")
 	}
 	coding, ok := RoleByID(team, "coding")
 	if !ok || coding.Primary.Provider != "agy" || coding.Primary.Model != "gemini-4-neon" || coding.Primary.Effort != policy.EffortHigh {
@@ -99,22 +107,89 @@ func TestDefaultTeamAndOverrides(t *testing.T) {
 		t.Fatal("invalid role should be skipped")
 	}
 
-	// Overriding orchestrator inherits into compactor unless compactor is explicitly overridden.
+	// Overriding orchestrator inherits into compactor and planner unless independently overridden.
+	orchFallback := []MemberSpec{{Provider: "pi", Model: "deepseek/deepseek-chat", Effort: policy.EffortMedium}}
 	orchOverride := Settings{
 		Defaults: Preferences{
 			Team: TeamConfig{Roles: map[string]RoleSpec{
-				"orchestrator": {Primary: MemberSpec{Provider: "claude", Model: "opus", Effort: policy.EffortHigh}},
+				"orchestrator": {
+					Primary:  MemberSpec{Provider: "claude", Model: "opus", Effort: policy.EffortHigh},
+					Fallback: orchFallback,
+				},
 			}},
 		},
 	}
+	if !orchOverride.HasRoleOverride("", "orchestrator") || orchOverride.HasRoleOverride("", "planner") || orchOverride.HasRoleOverride("", "compactor") {
+		t.Fatal("unexpected HasRoleOverride before helper overrides")
+	}
 	cInherited, _ := RoleByID(orchOverride.Team(""), "compactor")
-	if cInherited.Primary.Provider != "claude" || cInherited.Primary.Model != "opus" {
+	if cInherited.Primary.Provider != "claude" || cInherited.Primary.Model != "opus" || cInherited.Primary.Effort != policy.EffortHigh || !slices.Equal(cInherited.Fallback, orchFallback) {
 		t.Fatalf("compactor should inherit orchestrator override: %+v", cInherited)
 	}
+	pInherited, _ := RoleByID(orchOverride.Team(""), "planner")
+	if !pInherited.ReadOnly || pInherited.Primary != cInherited.Primary || !slices.Equal(pInherited.Fallback, orchFallback) {
+		t.Fatalf("planner should inherit orchestrator override and remain read-only: %+v", pInherited)
+	}
+	// Invalid planner override is ignored and still inherits from orchestrator.
+	orchOverride.Defaults.Team.Roles["planner"] = RoleSpec{Primary: MemberSpec{Provider: "bad"}}
+	if orchOverride.HasRoleOverride("", "planner") {
+		t.Fatal("invalid planner override must not report HasRoleOverride")
+	}
+	if pInvalid, _ := RoleByID(orchOverride.Team(""), "planner"); pInvalid.Primary != cInherited.Primary {
+		t.Fatalf("invalid planner override should inherit orchestrator: %+v", pInvalid)
+	}
+	// Explicit planner primary override keeps its own primary/effort, remains read-only,
+	// and inherits orchestrator fallback unless planner also overrides fallback.
 	orchOverride.Defaults.Team.Roles["compactor"] = RoleSpec{Primary: MemberSpec{Provider: "agy", Model: "gemini-4-hydrogen-low", Effort: policy.EffortLow}}
+	orchOverride.Defaults.Team.Roles["planner"] = RoleSpec{Primary: MemberSpec{Provider: "agy", Model: "gemini-4-hydrogen-low", Effort: policy.EffortLow}}
+	if !orchOverride.HasRoleOverride("", "planner") {
+		t.Fatal("expected HasRoleOverride true for explicit planner")
+	}
 	cExplicit, _ := RoleByID(orchOverride.Team(""), "compactor")
 	if cExplicit.Primary.Provider != "agy" || cExplicit.Primary.Model != "gemini-4-hydrogen" {
 		t.Fatalf("explicit compactor override ignored: %+v", cExplicit)
+	}
+	pExplicit, _ := RoleByID(orchOverride.Team(""), "planner")
+	if !pExplicit.ReadOnly || pExplicit.Primary.Provider != "agy" || pExplicit.Primary.Model != "gemini-4-hydrogen" || pExplicit.Primary.Effort != policy.EffortLow || !slices.Equal(pExplicit.Fallback, orchFallback) {
+		t.Fatalf("explicit planner override mismatch: %+v", pExplicit)
+	}
+	// Explicit planner fallback overrides inherited orchestrator fallback too.
+	planFallback := []MemberSpec{{Provider: "codex", Model: "gpt-6-luna", Effort: policy.EffortLow}}
+	orchOverride.Defaults.Team.Roles["planner"] = RoleSpec{
+		Primary:  MemberSpec{Provider: "agy", Model: "gemini-4-hydrogen", Effort: policy.EffortLow},
+		Fallback: planFallback,
+	}
+	pExplicitFB, _ := RoleByID(orchOverride.Team(""), "planner")
+	if !pExplicitFB.ReadOnly || !slices.Equal(pExplicitFB.Fallback, planFallback) {
+		t.Fatalf("explicit planner fallback ignored: %+v", pExplicitFB)
+	}
+	// Project-level orchestrator override inherits into planner when planner is not overridden,
+	// and preserves explicit planner even if planner was explicitly set to the default orchestrator primary.
+	projOrch := Settings{
+		Projects: map[string]Preferences{
+			"/work/repo": {
+				Team: TeamConfig{Roles: map[string]RoleSpec{
+					"orchestrator": {
+						Primary:  MemberSpec{Provider: "claude", Model: "claude-opus-5-6", Effort: policy.EffortMedium},
+						Fallback: orchFallback,
+					},
+				}},
+			},
+		},
+	}
+	if !projOrch.HasRoleOverride("/work/repo", "orchestrator") || projOrch.HasRoleOverride("/other", "orchestrator") {
+		t.Fatal("project HasRoleOverride mismatch")
+	}
+	pProjInherited, _ := RoleByID(projOrch.Team("/work/repo"), "planner")
+	if !pProjInherited.ReadOnly || pProjInherited.Primary.Model != "claude-opus-5-6" || pProjInherited.Primary.Effort != policy.EffortMedium || !slices.Equal(pProjInherited.Fallback, orchFallback) {
+		t.Fatalf("planner should inherit project orchestrator override: %+v", pProjInherited)
+	}
+	projOrch.Defaults.Team.Roles = map[string]RoleSpec{
+		"planner": {Primary: orch.Primary},
+	}
+	pPinnedSame, _ := RoleByID(projOrch.Team("/work/repo"), "planner")
+	if !pPinnedSame.ReadOnly || pPinnedSame.Primary != orch.Primary || !slices.Equal(pPinnedSame.Fallback, orchFallback) {
+		t.Fatalf("explicit planner pinned to default orchestrator primary should not follow project orchestrator: %+v", pPinnedSame)
 	}
 }
 
@@ -209,6 +284,8 @@ func TestClassifyRoleSupervisorDefault(t *testing.T) {
 		{"すすめて", "coding", true, "coding", "continuing coding"},
 		{"すすめて", "fast", true, "orchestrator", "supervisor"},
 		{"すすめて", "search", true, "orchestrator", "supervisor"},
+		{"すすめて", "planner", true, "orchestrator", "supervisor"},
+		{"すすめて", "compactor", true, "orchestrator", "supervisor"},
 		{"すすめて", "", true, "orchestrator", "supervisor"},
 		{"すすめて", "", false, "orchestrator", "supervisor"},
 		{"1", "fast", true, "orchestrator", "supervisor"},
@@ -231,8 +308,11 @@ func TestClassifyRoleSupervisorDefault(t *testing.T) {
 		}
 	}
 
-	// Custom roles without matching primary model/provider fall back cleanly.
-	minimal := []RoleSpec{{ID: "compactor", Primary: MemberSpec{Provider: "codex", Model: "gpt-6.3-astra"}}}
+	// Custom roles without matching primary model/provider fall back cleanly, skipping internal helpers.
+	minimal := []RoleSpec{
+		{ID: "compactor", Primary: MemberSpec{Provider: "codex", Model: "gpt-6.3-astra"}},
+		{ID: "planner", ReadOnly: true, Primary: MemberSpec{Provider: "codex", Model: "gpt-6.3-astra"}},
+	}
 	if got, _ := ClassifyRoleInContext(minimal, "Astraに任せて", false, "", false); got != "orchestrator" {
 		t.Fatalf("fallback model role = %q, want orchestrator", got)
 	}
@@ -269,6 +349,8 @@ func TestClassifyRoleWithModeDirect(t *testing.T) {
 		{"hello", false, "", false, OrchDirect, "fast", "quick chat"},
 		{"ありがとう。", false, "fast", true, OrchDirect, "fast", "quick chat"},
 		{"すすめて", false, "coding", true, OrchDirect, "coding", "continuing coding"},
+		{"すすめて", false, "planner", true, OrchDirect, "orchestrator", "orchestration"},
+		{"すすめて", false, "compactor", true, OrchDirect, "orchestrator", "orchestration"},
 		{"プロジェクト全体の構成を把握しつつ、今後のロードマップとアーキテクチャ方針を整理したいです", false, "", false, OrchDirect, "orchestrator", "orchestration"},
 		// Unknown or empty mode falls back to supervisor mode.
 		{"auth.go を実装してテスト追加", false, "", false, "", "orchestrator", "supervisor"},
@@ -323,6 +405,22 @@ func TestDelegationRosterByRole(t *testing.T) {
 	if strings.Contains(orchGuide, `- review (Review / Audit): target="codex/gpt-6.3-astra" [current]`) {
 		t.Errorf("review role should not be marked [current] when self is orchestrator:\n%s", orchGuide)
 	}
+	if strings.Contains(orchGuide, "- compactor") || strings.Contains(orchGuide, "- planner") {
+		t.Errorf("internal helper roles must not appear in delegation guide:\n%s", orchGuide)
+	}
+
+	// Internal helper roles must not contribute unique targets to the delegation allowlist or guide.
+	customPlannerRoles := slices.Clone(roles)
+	for i := range customPlannerRoles {
+		if customPlannerRoles[i].ID == "planner" {
+			customPlannerRoles[i].Primary = MemberSpec{Provider: "pi", Model: "planner-only-primary"}
+			customPlannerRoles[i].Fallback = []MemberSpec{{Provider: "pi", Model: "planner-only-fallback"}}
+		}
+	}
+	planTargets, planGuide := DelegationRoster(customPlannerRoles, MemberSpec{Provider: "codex", Model: "gpt-6.3-astra"}, "")
+	if strings.Contains(planTargets, "planner-only-primary") || strings.Contains(planTargets, "planner-only-fallback") || strings.Contains(planGuide, "planner") {
+		t.Fatalf("planner leaked into delegation roster: targets=%q guide=%s", planTargets, planGuide)
+	}
 
 	// 2. Fast role escalation instructions.
 	_, fastGuide := DelegationRoster(roles, MemberSpec{Provider: "claude", Model: "claude-haiku-5-5"}, "")
@@ -370,6 +468,7 @@ func TestDelegationRosterByRole(t *testing.T) {
 	// 4. Custom order & fallback role detection edge cases.
 	reordered := []RoleSpec{
 		{ID: "compactor", Primary: MemberSpec{Provider: "codex", Model: "gpt-6.3-astra"}},
+		{ID: "planner", ReadOnly: true, Primary: MemberSpec{Provider: "codex", Model: "gpt-6.3-astra"}, Fallback: []MemberSpec{{Provider: "pi", Model: "deepseek/deepseek-chat"}}},
 		{ID: "review", Label: "Review", Primary: MemberSpec{Provider: "codex", Model: "gpt-6.3-astra"}, Fallback: []MemberSpec{{Provider: "claude", Model: "opus"}}},
 		{ID: "orchestrator", Label: "Orch", Primary: MemberSpec{Provider: "codex", Model: "gpt-6.3-astra"}, Fallback: []MemberSpec{{Provider: "claude", Model: "opus"}}},
 		{ID: "search", Label: "Search", Primary: MemberSpec{Provider: "agy", Model: "gemini-4-hydrogen-low"}, Fallback: []MemberSpec{{Provider: "pi", Model: "deepseek/deepseek-chat"}}},

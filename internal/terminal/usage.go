@@ -24,12 +24,17 @@ func usageRequest(args []string, id string, interactive bool, current string) (h
 	}
 	f.StringVar(&q.Period, "since", "", "")
 	f.StringVar(&q.Model, "model", "", "")
-	if f.Parse(args) != nil || f.NArg() > 1 || interactive && f.NArg() != 0 || q.Model != "" && q.Period == "" || all && q.Provider != "" || !interactive && all && !q.Refresh {
-		return q, machine, errors.New("usage [--since 24h|7d|30d|90d [--model NAME]] [ID] / usage --refresh [--provider NAME | --all]")
+	f.StringVar(&q.GroupBy, "group-by", "", "")
+	err := f.Parse(args)
+	if q.GroupBy != "" && q.Period == "" {
+		q.Period = "all"
+	}
+	if err != nil || f.NArg() > 1 || interactive && f.NArg() != 0 || q.Model != "" && q.Period == "" || all && q.Provider != "" || !interactive && all && !q.Refresh {
+		return q, machine, errors.New("usage [--since 24h|7d|30d|90d|all] [--group-by project|session] [--model NAME] [ID] / usage --refresh [--provider NAME | --all]")
 	}
 	if q.Refresh || q.Provider != "" {
 		if f.NArg() != 0 || q.Period != "" {
-			return q, machine, errors.New("cannot specify thread ID or --since with --refresh")
+			return q, machine, errors.New("cannot specify thread ID, --since or --group-by with --refresh or --provider")
 		}
 		q.Thread = ""
 		if q.Provider == "" && !all {
@@ -45,6 +50,9 @@ func usageRequest(args []string, id string, interactive bool, current string) (h
 			return q, machine, err
 		}
 	}
+	if err := meter.ValidateGroup(q.GroupBy); err != nil {
+		return q, machine, err
+	}
 	if all || !interactive {
 		q.Thread = f.Arg(0)
 	}
@@ -52,13 +60,25 @@ func usageRequest(args []string, id string, interactive bool, current string) (h
 }
 
 func renderReport(w io.Writer, v meter.Report) {
-	fmt.Fprintf(w, "%s  %s .. %s\n", field(v.Period), v.From.Local().Format(time.RFC3339), v.Until.Local().Format(time.RFC3339))
+	until := v.Until.Local().Format(time.RFC3339)
+	if v.Period == "all" {
+		fmt.Fprintf(w, "all  until %s\n", until)
+	} else {
+		fmt.Fprintf(w, "%s  %s .. %s\n", field(v.Period), v.From.Local().Format(time.RFC3339), until)
+	}
 	if len(v.Rows) == 0 {
 		fmt.Fprintln(w, "No usage records in this period")
 		return
 	}
 	var priced bool
-	for _, g := range v.Rows {
+	indent := ""
+	if v.GroupBy != "" {
+		indent = "  "
+	}
+	for i, g := range v.Rows {
+		if v.GroupBy != "" && (i == 0 || g.Project != v.Rows[i-1].Project || g.Session != v.Rows[i-1].Session) {
+			renderReportGroup(w, g)
+		}
 		model := g.Model
 		if model == "" {
 			model = "default"
@@ -67,21 +87,39 @@ func renderReport(w io.Writer, v meter.Report) {
 		if g.Measured > 0 {
 			tokens = number(&g.Tokens)
 		}
-		fmt.Fprintf(w, "%s/%s  [%s]  %s tokens  measured %d/%d turns\n", field(g.Provider), field(model), field(g.Profile[:min(len(g.Profile), 8)]), tokens, g.Measured, g.Turns)
+		fmt.Fprintf(w, "%s%s/%s  [%s]  %s tokens  measured %d/%d turns\n", indent, field(g.Provider), field(model), field(g.Profile[:min(len(g.Profile), 8)]), tokens, g.Measured, g.Turns)
 		if g.Detailed > 0 {
 			x := g.Breakdown
-			fmt.Fprintf(w, "  breakdown %d  in %d  out %d  cache-read %d  cache-write %d", g.Detailed, x.Input, x.Output, x.Read, x.Write)
+			fmt.Fprintf(w, "%s  breakdown %d  in %d  out %d  cache-read %d  cache-write %d", indent, g.Detailed, x.Input, x.Output, x.Read, x.Write)
 			if g.CachePercent != nil {
 				fmt.Fprintf(w, "  hit %.1f%%", *g.CachePercent)
 			}
 			fmt.Fprintln(w)
+		} else if v.GroupBy != "" {
+			fmt.Fprintf(w, "%s  in ?  out ?\n", indent)
 		}
 		if g.APIUSD != nil {
-			fmt.Fprintf(w, "  est. API $%.6f\n", *g.APIUSD)
+			fmt.Fprintf(w, "%s  est. API $%.6f\n", indent, *g.APIUSD)
 			priced = true
 		}
 	}
 	if priced {
 		fmt.Fprintln(w, "Estimated API cost is based on configured prices and may differ from your plan billing.")
 	}
+}
+
+func renderReportGroup(w io.Writer, g meter.Group) {
+	project := g.Project
+	if project == "" {
+		project = "unknown project"
+	}
+	if g.Session == "" {
+		fmt.Fprintln(w, field(project))
+		return
+	}
+	title := ""
+	if g.Title != "" {
+		title = field(g.Title) + "  "
+	}
+	fmt.Fprintf(w, "[%s]  %s%s\n", field(g.Session), title, field(project))
 }

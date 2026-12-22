@@ -114,7 +114,7 @@ func TestEffortAndOrchFlagsAndCommands(t *testing.T) {
 	out.Reset()
 	errOut.Reset()
 	c.handleTeam(ctx, &orch, &d, "")
-	if !strings.Contains(out.String(), "orchestrator") || !strings.Contains(out.String(), "writer") || !strings.Contains(out.String(), "search") {
+	if !strings.Contains(out.String(), "orchestrator") || !strings.Contains(out.String(), "planner") || !strings.Contains(out.String(), "writer") || !strings.Contains(out.String(), "search") {
 		t.Fatalf("team list = %q", out.String())
 	}
 	c.handleTeam(ctx, &orch, &d, "set coding agy/gemini-4-neon-xhigh xhigh")
@@ -453,5 +453,106 @@ func TestOrchestratedContinuationStaysOnRoleAndHonorsExplicitModelRequest(t *tes
 	role, _, _ = c.routeOrchestrated(context.Background(), &d, &orch, "Astraに任せて")
 	if role.ID != "orchestrator" || d.provider != "codex" || d.model != "gpt-6.3-astra" {
 		t.Fatalf("explicit Astra request routed to (%s, %s/%s)", role.ID, d.provider, d.model)
+	}
+}
+
+func TestPlannerTeamConfigSyncOverridesResetAndExclusions(t *testing.T) {
+	var out, errOut bytes.Buffer
+	var saved []string
+	c := Client{
+		Out: &out,
+		Err: &errOut,
+		SaveRole: func(_ context.Context, roleID string, spec *domain.MemberSpec) error {
+			if spec == nil {
+				saved = append(saved, "reset:"+roleID)
+			} else {
+				saved = append(saved, roleID+"="+spec.String())
+			}
+			return nil
+		},
+	}
+	ctx := context.Background()
+	d := dialogue{dir: "/repo", provider: "codex"}
+	orch := newOrchestratorState(domain.DefaultTeam(), true)
+
+	// 1. /team list includes planner and default planner matches orchestrator + ReadOnly.
+	c.handleTeam(ctx, &orch, &d, "list")
+	if !strings.Contains(out.String(), "planner") {
+		t.Fatalf("expected planner in /team list output: %q", out.String())
+	}
+	planRole, _ := domain.RoleByID(orch.roles, "planner")
+	orchRole, _ := domain.RoleByID(orch.roles, "orchestrator")
+	if !planRole.ReadOnly || planRole.Primary != orchRole.Primary {
+		t.Fatalf("default planner mismatch: plan=%+v orch=%+v", planRole, orchRole)
+	}
+
+	// 2. Changing orchestrator syncs planner (and compactor) when not independently configured.
+	c.handleTeam(ctx, &orch, &d, "set orchestrator claude/opus high")
+	planRole, _ = domain.RoleByID(orch.roles, "planner")
+	compRole := c.resolveCompactorRole(&orch, d.dir)
+	wantOrch := domain.MemberSpec{Provider: "claude", Model: "opus", Effort: policy.EffortHigh}
+	if !planRole.ReadOnly || planRole.Primary != wantOrch || compRole.Primary != wantOrch {
+		t.Fatalf("helpers did not follow orchestrator: plan=%+v comp=%+v", planRole, compRole)
+	}
+
+	// 3. Explicitly setting planner to the SAME primary as orchestrator marks it independent;
+	// subsequent orchestrator changes must NOT overwrite planner.
+	c.handleTeam(ctx, &orch, &d, "set planner claude/opus high")
+	c.handleTeam(ctx, &orch, &d, "set orchestrator agy/gemini-4-neon medium")
+	planRole, _ = domain.RoleByID(orch.roles, "planner")
+	compRole = c.resolveCompactorRole(&orch, d.dir)
+	if !planRole.ReadOnly || planRole.Primary != wantOrch {
+		t.Fatalf("explicitly configured planner (same primary) was overwritten by orchestrator change: %+v", planRole)
+	}
+	if compRole.Primary != (domain.MemberSpec{Provider: "agy", Model: "gemini-4-neon", Effort: policy.EffortMedium}) {
+		t.Fatalf("unconfigured compactor should still follow orchestrator: %+v", compRole)
+	}
+
+	// 4. /team reset restores defaults and re-enables orchestrator -> planner inheritance.
+	c.handleTeam(ctx, &orch, &d, "reset")
+	c.handleTeam(ctx, &orch, &d, "set orchestrator claude/opus medium")
+	planRole, _ = domain.RoleByID(orch.roles, "planner")
+	if !planRole.ReadOnly || planRole.Primary != (domain.MemberSpec{Provider: "claude", Model: "opus", Effort: policy.EffortMedium}) {
+		t.Fatalf("planner did not resume inheriting after /team reset: %+v", planRole)
+	}
+	if len(saved) < 2 || saved[len(saved)-2] != "reset:" {
+		t.Fatalf("unexpected SaveRole history: %v", saved)
+	}
+
+	// 5. Settings-loaded explicit planner override (even matching default orchestrator primary)
+	// stays independent when orchestrator is later changed via /team set.
+	defaultOrch := domain.DefaultTeam()[0]
+	customFB := []domain.MemberSpec{{Provider: "pi", Model: "deepseek/deepseek-chat", Effort: policy.EffortLow}}
+	cSettings := Client{
+		Out: &out,
+		Err: &errOut,
+		Settings: func() (domain.Settings, error) {
+			return domain.Settings{
+				Defaults: domain.Preferences{
+					Team: domain.TeamConfig{Roles: map[string]domain.RoleSpec{
+						"planner": {Primary: defaultOrch.Primary, Fallback: customFB},
+					}},
+				},
+			}, nil
+		},
+	}
+	orchFromSettings := newOrchestratorState(domain.DefaultTeam(), true)
+	cSettings.handleTeam(ctx, &orchFromSettings, &d, "set orchestrator claude/opus high")
+	planLoaded, _ := domain.RoleByID(orchFromSettings.roles, "planner")
+	if !planLoaded.ReadOnly || planLoaded.Primary != defaultOrch.Primary || len(planLoaded.Fallback) != 1 || planLoaded.Fallback[0] != customFB[0] {
+		t.Fatalf("settings-configured planner pinned to default orchestrator primary was overwritten: %+v", planLoaded)
+	}
+
+	// quotaBlocks.roster excludes planner even when planner has a unique available provider/model.
+	off := false
+	cfgOnlyPi := domain.Settings{Defaults: domain.Preferences{Providers: map[string]domain.ProviderPreferences{
+		"codex": {Enabled: &off}, "claude": {Enabled: &off}, "agy": {Enabled: &off},
+	}}}
+	onlyPlannerAvail := []domain.RoleSpec{
+		{ID: "orchestrator", Primary: defaultOrch.Primary},
+		{ID: "planner", ReadOnly: true, Primary: domain.MemberSpec{Provider: "pi", Model: "planner-unique"}},
+	}
+	if tg, gd := (quotaBlocks{}).roster(onlyPlannerAvail, &d, cfgOnlyPi, "orchestrator"); tg != "" || gd != "" {
+		t.Fatalf("planner should not produce a delegation roster: targets=%q guide=%q", tg, gd)
 	}
 }

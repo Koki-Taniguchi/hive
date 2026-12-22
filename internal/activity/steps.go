@@ -2,6 +2,7 @@ package activity
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -102,4 +103,18 @@ func StepSummary(steps []Step) (done, total int, active string) {
 		}
 	}
 	return done, total, active
+}
+
+// StepGap flags a plan update which silently dropped unfinished work.
+// A completed, failed or explicitly skipped step retires its old title.
+func StepGap(previous, next []Step) string {
+	for _, old := range previous {
+		if old.Status != StepPending && old.Status != StepInProgress {
+			continue
+		}
+		if !slices.ContainsFunc(next, func(s Step) bool { return s.Title == old.Title }) {
+			return "Unfinished steps disappeared. Check for missed work or intentional plan changes."
+		}
+	}
+	return ""
 }

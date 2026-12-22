@@ -124,6 +124,48 @@ func (m misplaced) Exchange(_ context.Context, _ Launch, fn func(Wire) error) er
 	return fn(struct{ Wire }{m.replay})
 }
 
+func TestReadOnlyWithoutProject(t *testing.T) {
+	r := agent.Request{ReadOnly: true, Ephemeral: true, Prompt: "draft a goal"}
+	for name, raw := range map[string]string{
+		"codex":  readOnlyIntro + `{"id":4,"result":{"turn":{"id":"t"}}}` + planEnd,
+		"agy":    `{"id":1,"result":{"protocolVersion":1}}{"id":2,"result":{"sessionId":"s"}}{"id":3,"result":{"stopReason":"end_turn"}}`,
+		"claude": `{"type":"control_response","response":{"request_id":"init","subtype":"success"}}{"type":"result","subtype":"success","result":"goal"}`,
+		"pi":     `{"type":"response","id":"state","command":"get_state","success":true,"data":{"sessionId":"tmp","messageCount":0,"pendingMessageCount":0}}{"type":"response","id":"turn","success":true}{"type":"agent_settled"}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := script(raw)
+			conn, _ := New(misplaced{f}, nil).Resolve(name, "")
+			if _, err := conn.Driver.Run(t.Context(), r, neverApprove(t)); err == nil || len(f.sent) != 0 {
+				t.Fatal("started without an isolated workspace", err, f.sent)
+			}
+			if _, err := f.run(t, name, r, neverApprove(t)); err != nil || !f.launch.EmptyDir || f.launch.Dir != "" {
+				t.Fatal(err, f.launch)
+			}
+			args := f.launch.Args
+			switch name {
+			case "codex":
+				for _, msg := range f.sent[2:4] { // config/read and thread/start
+					if msg["params"].(object)["cwd"] != "/empty" {
+						t.Fatal(msg)
+					}
+				}
+			case "agy":
+				if !f.launch.TemporaryAgy || f.sent[1]["params"].(object)["cwd"] != "/empty" {
+					t.Fatal(f.launch, f.sent)
+				}
+			case "claude":
+				if i := slices.Index(args, "--tools"); i < 0 || args[i+1] != "" || !slices.Contains(args, "--strict-mcp-config") {
+					t.Fatal(args)
+				}
+			case "pi":
+				if !slices.Contains(args, "--no-tools") || !slices.Contains(args, "--no-mcp") {
+					t.Fatal(args)
+				}
+			}
+		})
+	}
+}
+
 func TestOtherReadOnlyRunsDeclineEveryTool(t *testing.T) {
 	f := script(`{"id":1,"result":{"protocolVersion":1}}{"id":2,"result":{"sessionId":"s"}}
  {"id":0,"method":"session/request_permission","params":{"sessionId":"s","toolCall":{"title":"run","rawInput":{"cmd":"a"}},"options":[{"kind":"allow_once","optionId":"yes"},{"kind":"reject_once","optionId":"no"}]}}

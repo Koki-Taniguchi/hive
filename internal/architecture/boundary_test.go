@@ -39,7 +39,7 @@ func TestDependencyDirection(t *testing.T) {
 		"workflow": nil, "acpclient": {"policy"}, "memimport": {"memory"}, "skills": nil,
 		"agent": {"policy", "meter", "activity", "models"}, "domain": {"agent", "policy", "catalog", "history", "models", "mention"},
 		"domain/repository": {"domain", "domain/tx", "policy", "queue"},
-		"usecase":           {"activity", "domain", "domain/repository", "domain/tx", "agent", "policy", "history", "queue", "catalog", "memory", "meter", "models", "skills", "transcript", "mention"},
+		"usecase":           {"activity", "domain", "domain/repository", "domain/tx", "agent", "guardian", "policy", "history", "queue", "catalog", "memory", "meter", "models", "skills", "transcript", "mention"},
 		"provider":          {"agent", "policy", "meter", "activity", "models"},
 		"mcp":               {"agent", "policy", "domain"},
 		"host":              {"activity", "agent", "domain", "usecase", "catalog", "meter", "models"},

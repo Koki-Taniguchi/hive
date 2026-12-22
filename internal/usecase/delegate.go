@@ -134,6 +134,10 @@ func (s *Service) bindDelegationWithCleanup(ctx context.Context, d *dispatch, h 
 	hooks := serializeHooks(h, ioGate)
 	turn, thread := d.outcome.Turn, d.before
 	pool := newSubagentPool()
+	// Keep only the last validated checklist for this invocation, independent
+	// of the provider context. Relay requests may arrive concurrently.
+	var stepsMu sync.Mutex
+	var previous []activity.Step
 	deliver := agent.Delegate(func(call context.Context, a agent.ToolInput) (agent.Child, error) {
 		run, cancel := context.WithCancel(ctx)
 		defer cancel()
@@ -142,9 +146,44 @@ func (s *Service) bindDelegationWithCleanup(ctx context.Context, d *dispatch, h 
 		if call.Err() != nil {
 			return agent.Child{}, call.Err()
 		}
+		// Shadow checks need a live checklist even on MCP-only turns. Their
+		// relay has no authority to create or control child agents.
+		if turn.At.Tools.Targets == "" && a.Op != "steps" {
+			return agent.Child{}, ErrToolDenied
+		}
 		switch a.Op {
 		case "steps":
-			return emitStepsActivity(run, hooks, a.Steps)
+			current, ok := activity.ValidateSteps(a.Steps)
+			if !ok {
+				return agent.Child{}, ErrToolDenied
+			}
+			stepsMu.Lock()
+			defer stepsMu.Unlock()
+			var gap string
+			var warnings []string
+			if turn.Shadow {
+				goal := thread.Goal
+				if goal == "" {
+					goal = turn.Prompt
+				}
+				warnings = stepWarnings(boundGoal(goal), current)
+				gap = activity.StepGap(previous, current)
+				if gap != "" {
+					warnings = append(warnings, gap)
+				}
+				previous = current
+			}
+			if run.Err() != nil {
+				return agent.Child{}, ErrToolDenied
+			}
+			if hooks.Activity != nil {
+				hooks.Activity(activity.Event{
+					Item: activity.Item{Number: stepsActivityNumber, Kind: activity.Other, State: activity.Running},
+					Tool: "update_steps", Delta: true, Output: activity.EncodeSteps(current),
+					StepWarnings: strings.Join(warnings, "\n"),
+				})
+			}
+			return agent.Child{Status: "ok", Text: gap}, nil
 		case "spawn":
 			return s.spawnSubagent(ctx, run, pool, turn, thread, hooks, a)
 		case "wait":
@@ -178,7 +217,7 @@ func (s *Service) resolveChildRole(ctx context.Context, parent domain.Turn, t do
 	settings, _ := s.settings()
 	roles := settings.Team(t.Project)
 	role, ok := domain.RoleByID(roles, a.Role)
-	if !ok || role.ID == "compactor" {
+	if !ok || domain.IsInternalRole(role.ID) {
 		return nil, domain.RoleSpec{}, ErrToolDenied
 	}
 	if a.Target != "" {
@@ -447,25 +486,6 @@ func delegateSummary(a agent.ToolInput) string {
 }
 
 const stepsActivityNumber = 9999
-
-func emitStepsActivity(ctx context.Context, h agent.Hooks, raw []activity.Step) (agent.Child, error) {
-	if ctx.Err() != nil {
-		return agent.Child{}, ErrToolDenied
-	}
-	steps, ok := activity.ValidateSteps(raw)
-	if !ok {
-		return agent.Child{}, ErrToolDenied
-	}
-	if h.Activity != nil {
-		h.Activity(activity.Event{
-			Item:   activity.Item{Number: stepsActivityNumber, Kind: activity.Other, State: activity.Running},
-			Tool:   "update_steps",
-			Delta:  true,
-			Output: activity.EncodeSteps(steps),
-		})
-	}
-	return agent.Child{Status: "ok"}, nil
-}
 
 func emitDelegateActivity(h agent.Hooks, num int, state activity.State, summary string) {
 	emitDelegateActivityWithOutput(h, num, state, summary, "")

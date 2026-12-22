@@ -175,18 +175,29 @@ func piModels(w Wire) ([]models.Option, error) {
 	if err := w.Send(object{"type": command, "id": "models"}); err != nil {
 		return nil, err
 	}
-	var m struct {
-		Type, ID, Command string
-		Success           bool
-		Data              struct {
+	type reply struct {
+		Type, ID, Command, Method string
+		Success                   bool
+		Data                      struct {
 			Models modelRows[struct {
 				Provider, ID, Name string
 				Reasoning          *bool
 			}]
 		}
 	}
-	if err := w.Receive(&m); err != nil {
-		return nil, err
+	var m reply
+	for {
+		m = reply{}
+		if err := w.Receive(&m); err != nil {
+			return nil, err
+		}
+		if m.Type != "extension_ui_request" {
+			break
+		}
+		// Pi reports its startup state this way before it answers.
+		if err := piCancel(w, m.Method, m.ID); err != nil {
+			return nil, err
+		}
 	}
 	if m.Type != "response" || m.ID != "models" || m.Command != command || !m.Success || m.Data.Models == nil {
 		return nil, errModelList

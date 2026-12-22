@@ -150,6 +150,68 @@ func TestSetupFailures(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestEmptyWorkspace(t *testing.T) {
+	p := Process{PrivateDir: t.TempDir()}
+	c := launch(t, "wait")
+	c.EmptyDir, c.Dir = true, ""
+	for _, want := range []error{nil, io.ErrClosedPipe} {
+		err := p.Exchange(t.Context(), c, func(w provider.Wire) error {
+			var ready struct{ Dir string }
+			if err := w.Receive(&ready); err != nil {
+				return err
+			}
+			dir := w.(interface{ Dir() string }).Dir()
+			if actual, err := filepath.EvalSymlinks(dir); err != nil || actual != ready.Dir || filepath.Dir(dir) != p.PrivateDir {
+				t.Fatal(dir, ready.Dir, err)
+			}
+			if files, err := os.ReadDir(dir); err != nil || len(files) != 0 {
+				t.Fatal(files, err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "written"), nil, 0600); err != nil {
+				return err
+			}
+			return want
+		})
+		if !errors.Is(err, want) {
+			t.Fatal(err)
+		}
+		if files, err := os.ReadDir(p.PrivateDir); err != nil || len(files) != 0 {
+			t.Fatal(files, err)
+		}
+	}
+	for _, dir := range []string{"relative", filepath.Join(p.PrivateDir, "absent")} {
+		if err := (Process{PrivateDir: dir}).Exchange(t.Context(), c, func(provider.Wire) error {
+			t.Fatal("ran without a private workspace")
+			return nil
+		}); err == nil {
+			t.Fatal(dir)
+		}
+	}
+}
+
+func TestEmptyWorkspacePreservesPiModelChecks(t *testing.T) {
+	p, c, base := fakePi(t, "ok")
+	c.EmptyDir, c.Dir = true, ""
+	if got, err := piList(t, p, c); err != nil || !slices.Contains(got, "local/test/demo") {
+		t.Fatal(got, err)
+	}
+	c.Args = []string{"--model", "local/test/demo"}
+	err := p.Exchange(t.Context(), c, func(w provider.Wire) error {
+		if dir := w.(interface{ Dir() string }).Dir(); filepath.Dir(dir) != p.PrivateDir {
+			t.Fatal(dir)
+		}
+		if w.Send(map[string]any{"type": "prompt"}) == nil {
+			t.Fatal("sent prompt before verifying the model")
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	unchangedPi(t, p, base)
+}
+
 func TestSingleTextDocument(t *testing.T) {
 	for _, mode := range []string{"plain", "plain-fail"} {
 		cfg := launch(t, mode)

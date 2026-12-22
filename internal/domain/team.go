@@ -96,32 +96,39 @@ type TeamConfig struct {
 }
 
 // DefaultTeam returns the bundled role roster matching current model strengths:
-//   - orchestrator / review / compactor: Codex Astra 6.3 (xhigh)
+//   - orchestrator / review / compactor / planner: Codex Astra 6.3 (xhigh)
 //   - coding:                Antigravity Neon 4 (high) -> fallback Claude Opus 5.6 (high) / Codex Astra 6.3
 //   - writer:                Antigravity Hydrogen 4 (medium) -> fallback Claude Opus 5.6 (medium) / Antigravity Neon 4
 //   - search / research:     Antigravity Hydrogen 4 (low) -> Claude Haiku 5.5 / Codex Luna 6 / Pi DeepSeek
 //   - fast:                  Claude Haiku 5.5 (low) -> Antigravity Hydrogen 4 (low) / Pi DeepSeek
 func DefaultTeam() []RoleSpec {
+	orchPrimary := MemberSpec{Provider: "codex", Model: "gpt-6.3-astra", Effort: policy.EffortXHigh}
+	orchFallback := []MemberSpec{
+		{Provider: "claude", Model: "claude-opus-5-6", Effort: policy.EffortXHigh},
+		{Provider: "agy", Model: "gemini-4-neon", Effort: policy.EffortXHigh},
+	}
 	return []RoleSpec{
 		{
-			ID:      "orchestrator",
-			Label:   "Orchestrator / Supervisor",
-			Summary: "Planning, task decomposition, specialist delegation, and final synthesis",
-			Primary: MemberSpec{Provider: "codex", Model: "gpt-6.3-astra", Effort: policy.EffortXHigh},
-			Fallback: []MemberSpec{
-				{Provider: "claude", Model: "claude-opus-5-6", Effort: policy.EffortXHigh},
-				{Provider: "agy", Model: "gemini-4-neon", Effort: policy.EffortXHigh},
-			},
+			ID:       "orchestrator",
+			Label:    "Orchestrator / Supervisor",
+			Summary:  "Planning, task decomposition, specialist delegation, and final synthesis",
+			Primary:  orchPrimary,
+			Fallback: slices.Clone(orchFallback),
 		},
 		{
-			ID:      "compactor",
-			Label:   "Context Compaction",
-			Summary: "Compacts long conversation history into a structured continuation summary",
-			Primary: MemberSpec{Provider: "codex", Model: "gpt-6.3-astra", Effort: policy.EffortXHigh},
-			Fallback: []MemberSpec{
-				{Provider: "claude", Model: "claude-opus-5-6", Effort: policy.EffortXHigh},
-				{Provider: "agy", Model: "gemini-4-neon", Effort: policy.EffortXHigh},
-			},
+			ID:       "compactor",
+			Label:    "Context Compaction",
+			Summary:  "Compacts long conversation history into a structured continuation summary",
+			Primary:  orchPrimary,
+			Fallback: slices.Clone(orchFallback),
+		},
+		{
+			ID:       "planner",
+			Label:    "Goal Formulation",
+			Summary:  "Drafts conversation goals and proposes revisions when the request changes",
+			ReadOnly: true,
+			Primary:  orchPrimary,
+			Fallback: slices.Clone(orchFallback),
 		},
 		{
 			ID:           "coding",
@@ -185,6 +192,32 @@ func DefaultTeam() []RoleSpec {
 	}
 }
 
+// IsInternalRole reports whether id is a dedicated internal helper role
+// (compactor or planner) excluded from normal turn routing and delegation.
+func IsInternalRole(id string) bool {
+	return id == "compactor" || id == "planner"
+}
+
+// HasRoleOverride reports whether roleID has a valid explicit override in
+// either user defaults or the given project's team configuration.
+func (s Settings) HasRoleOverride(project, roleID string) bool {
+	hasValid := func(cfg TeamConfig) bool {
+		r, ok := cfg.Roles[roleID]
+		if !ok {
+			return false
+		}
+		r.ID = roleID
+		return r.Valid()
+	}
+	if hasValid(s.Defaults.Team) {
+		return true
+	}
+	if local, ok := s.Projects[project]; ok && hasValid(local.Team) {
+		return true
+	}
+	return false
+}
+
 // Team merges user/project overrides onto the bundled default team in stable order.
 func (s Settings) Team(project string) []RoleSpec {
 	base := DefaultTeam()
@@ -192,8 +225,7 @@ func (s Settings) Team(project string) []RoleSpec {
 	for i, r := range base {
 		byID[r.ID] = i
 	}
-	orchOverridden := false
-	compactorOverridden := false
+	var plannerFallback bool
 	apply := func(cfg TeamConfig) {
 		for id, override := range cfg.Roles {
 			override.ID = id
@@ -205,11 +237,8 @@ func (s Settings) Team(project string) []RoleSpec {
 			for i, fb := range override.Fallback {
 				override.Fallback[i] = fb.normalized()
 			}
-			if id == "orchestrator" {
-				orchOverridden = true
-			}
-			if id == "compactor" {
-				compactorOverridden = true
+			if id == "planner" && len(override.Fallback) > 0 {
+				plannerFallback = true
 			}
 			if idx, ok := byID[id]; ok {
 				if override.Label == "" {
@@ -238,13 +267,17 @@ func (s Settings) Team(project string) []RoleSpec {
 	if local, ok := s.Projects[project]; ok {
 		apply(local.Team)
 	}
-	// Keep compactor aligned with orchestrator unless explicitly overridden.
-	if orchOverridden && !compactorOverridden {
-		if oi, ok := byID["orchestrator"]; ok {
-			if ci, ok := byID["compactor"]; ok {
-				base[ci].Primary = base[oi].Primary
-				base[ci].Fallback = slices.Clone(base[oi].Fallback)
-			}
+	// Apply inheritance after both scopes so map iteration order cannot
+	// influence a helper's primary or its chain of fallback models.
+	lead := base[byID["orchestrator"]]
+	for _, id := range []string{"compactor", "planner"} {
+		role := &base[byID[id]]
+		custom := s.HasRoleOverride(project, id)
+		if !custom {
+			role.Primary = lead.Primary
+		}
+		if !custom || id == "planner" && !plannerFallback {
+			role.Fallback = slices.Clone(lead.Fallback)
 		}
 	}
 	return base
@@ -328,7 +361,7 @@ func classifySupervisor(trimmed, lower, prevRole string, continuing bool) (roleI
 	if isSimpleWebLookup(trimmed, lower) && (!continuing || prevRole == "search" || prevRole == "fast") {
 		return "search", "research & web"
 	}
-	if continuing && prevRole != "" && prevRole != "fast" && prevRole != "search" {
+	if continuing && prevRole != "" && prevRole != "fast" && prevRole != "search" && !IsInternalRole(prevRole) {
 		return prevRole, "continuing " + prevRole
 	}
 	return "orchestrator", "supervisor"
@@ -350,7 +383,7 @@ func classifyDirect(lower, prevRole string, continuing bool) (roleID, reason str
 	if isTrivialFastPrompt(lower) && (!continuing || prevRole == "fast") {
 		return "fast", "quick chat"
 	}
-	if continuing && prevRole != "" && prevRole != "fast" {
+	if continuing && prevRole != "" && prevRole != "fast" && !IsInternalRole(prevRole) {
 		return prevRole, "continuing " + prevRole
 	}
 	return "orchestrator", "orchestration"
@@ -422,7 +455,7 @@ func hasDelegationCue(lower string) bool {
 
 func findRoleByModel(roles []RoleSpec, needle, fallbackRole string) string {
 	for _, r := range roles {
-		if r.ID == "compactor" {
+		if IsInternalRole(r.ID) {
 			continue
 		}
 		if strings.Contains(strings.ToLower(r.Primary.Model), needle) {
@@ -434,7 +467,7 @@ func findRoleByModel(roles []RoleSpec, needle, fallbackRole string) string {
 
 func findRoleByProvider(roles []RoleSpec, provider, fallbackRole string) string {
 	for _, r := range roles {
-		if r.ID == "compactor" || r.ID == "fast" {
+		if IsInternalRole(r.ID) || r.ID == "fast" {
 			continue
 		}
 		if policy.CanonicalProvider(r.Primary.Provider) == provider {
@@ -522,7 +555,7 @@ func RoleByID(roles []RoleSpec, id string) (RoleSpec, bool) {
 func detectSelfRole(roles []RoleSpec, self string, effort policy.Effort) string {
 	first, exact := "", ""
 	for _, r := range roles {
-		if r.ID == "compactor" {
+		if IsInternalRole(r.ID) {
 			continue
 		}
 		if r.Primary.Target() == self {
@@ -544,7 +577,7 @@ func detectSelfRole(roles []RoleSpec, self string, effort policy.Effort) string 
 		return first
 	}
 	for _, r := range roles {
-		if r.ID == "compactor" {
+		if IsInternalRole(r.ID) {
 			continue
 		}
 		for _, fb := range r.Fallback {
@@ -590,7 +623,7 @@ func DelegationRoster(roles []RoleSpec, member MemberSpec, selfRole string) (tar
 		lines = append(lines, fmt.Sprintf("You are operating as the %s specialist in hive orchestration mode. Available team roles:", selfRole))
 	}
 	for _, r := range roles {
-		if r.ID == "compactor" {
+		if IsInternalRole(r.ID) {
 			continue
 		}
 		t := r.Primary.Target()

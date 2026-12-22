@@ -6,6 +6,7 @@ import (
 	"io"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // KeyKind identifies a decoded terminal keystroke.
@@ -67,6 +68,9 @@ type KeyDecoder struct {
 	OnResize func()
 	// Background results are consumed on the input goroutine. Never redraw
 	// from a worker or start a second read on the terminal.
+	Redraw   <-chan struct{}
+	tick     <-chan time.Time
+	OnRedraw func()
 	Updates  <-chan struct{}
 	OnUpdate func()
 }
@@ -102,6 +106,14 @@ func (d *KeyDecoder) readRune(ctx context.Context) (rune, error) {
 				d.Resize = nil
 			} else if d.OnResize != nil {
 				d.OnResize()
+			}
+		case <-d.tick:
+			d.OnRedraw()
+		case _, ok := <-d.Redraw:
+			if !ok {
+				d.Redraw = nil
+			} else if d.OnRedraw != nil {
+				d.OnRedraw()
 			}
 		case _, ok := <-d.Updates:
 			if !ok {

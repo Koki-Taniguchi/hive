@@ -16,7 +16,7 @@
 
 **hive は会話・セッション・メモリの正本を一元管理**し、裏側でインストール済みの各 CLI を自在にオーケストレーションします。
 
-- **ロール別オーケストレーション（デフォルト ON）** — 依頼内容に応じて最適なロール（`orchestrator`, `coding`, `review`, `writer`, `search`, `fast`, `compactor`）へ自動ルーティングし、自律的なサブエージェント並列委任・推論 effort 設定・利用枠枯渇時の自動フォールバックを行います。
+- **ロール別オーケストレーション（デフォルト ON）** — 依頼内容に応じて最適なロール（`orchestrator`, `coding`, `review`, `writer`, `search`, `fast`）へ自動ルーティングし、自律的なサブエージェント並列委任・推論 effort 設定・利用枠枯渇時の自動フォールバックを行います。
 - **セッション統一管理 ＆ コンテキスト圧縮** — 同じスレッドのまま途中で別 CLI へ切り替え可能。終了時に再開コマンド（`hive --resume <id>`）を表示し、`/compact` では `compactor` ロール（デフォルトは `orchestrator` と連動）による構造化要約を保存します。
 - **実行中の追加指示とローカルコマンド** — 応答中は追加の指示を送れます。待機中は `! <command>` で手元のコマンドを実行し、結果を次の質問に添付できます。
 - **共有プロジェクトメモリ ＆ 4 CLI 裏どりインポート** — フォルダごとの自動メモリがデフォルト ON（不要なフォルダは `/memory auto off` で恒久無効化）。Claude Code / Codex / Antigravity / Pi のメモリ・セッション・指示ファイル（`CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `.pi/*.md`）をフォルダ単位で収集し、**1 層目（実ファイル・Makefile・シンボル照合）＋ 2 層目（LLM によるコード突合）**で裏どり済みの事実だけを取り込めます。
@@ -31,7 +31,9 @@
 
 ## セットアップ
 
-**macOS** および **Linux** に対応しています。利用したい CLI（`claude`, `codex`, `agy`, `pi`）は個別にインストール・サインインしておきます。
+**macOS** および **Linux** に対応しています。
+使用する CLI（`claude`、`codex`、`agy`、`pi`）をインストールし、認証が必要な場合はサインインしてください。
+Pi では[認証不要のローカルモデル](docs/usage.md#pi-で認証不要のローカルモデルを使う)も使えます。
 
 ### Homebrew（おすすめ）
 
@@ -85,6 +87,8 @@ hive -c                             # このフォルダの直近スレッドを
 hive --resume <thread-id>           # スレッド ID を指定して復帰
 hive --permission-mode default      # 承認プロンプトありで起動（DANGEROUS を無効化）
 hive --auto                         # Auto 権限モードで起動
+hive --no-persistent                # 方針チェックと承認の助言を無効化
+hive --persistent                   # 明確な承認要求の許可・拒否も Guardian に任せる
 hive -p --dangerous 'テストを実行して' # 非対話の単発実行で承認プロンプトをスキップ
 ```
 
@@ -109,6 +113,7 @@ hive --resume <thread-id>
 | --- | --- | --- | --- |
 | `orchestrator` | `codex/gpt-6.3-astra` | `xhigh` | 計画立案・タスク分解・専門モデルへの委任・最終統合 |
 | `compactor` | *（`orchestrator` を自動継承）* | `xhigh` | `/compact` 時のコンテキスト要約生成 |
+| `planner` | *（`orchestrator` を自動継承）* | `xhigh` | 会話の方針を作成し、修正を提案（読み取り専用） |
 | `coding` | `agy/gemini-4-neon` | `high` | 機能実装・リファクタリング・デバッグ・テスト作成 |
 | `review` | `codex/gpt-6.3-astra` | `xhigh` | 差分レビュー・バグ検出・セキュリティ／設計監査 |
 | `writer` | `agy/gemini-4-hydrogen` | `medium` | README・設計書・報告書・日本語／英語ドキュメント |
@@ -118,14 +123,24 @@ hive --resume <thread-id>
 ```text
 /team                                      # ロール一覧とフォールバックを確認
 /team set coding claude/opus high          # ロールのモデルと effort を変更・保存
-/team set orchestrator claude/opus xhigh   # 個別未設定なら compactor も自動追従
+/team set orchestrator claude/opus xhigh   # 個別未設定なら compactor と planner も自動追従
 /team set compactor claude/haiku low       # 圧縮専用モデルを個別に設定
+/team set planner claude/haiku low         # 方針を作るモデルを個別に設定
 /compact                                   # compactor ロールで履歴を要約圧縮
 /compact --boundary                        # LLM を使わない境界圧縮のみ実行
 /compact auto on|off [50-99]               # 自動圧縮の ON/OFF・しきい値設定（既定 ON・80%）
 /orch on | off                             # 自動ルーティング＆委任の ON/OFF
 /effort                                    # 対応する推論レベルから選択
 ```
+
+対話モードでは、最初の依頼から Persistent Guardian が作業の方針を作ります。
+後から作業範囲が変わると、理由を添えて方針の修正を提案することがあります。
+`/goal` で内容を確認し、待機中に `/goal accept` で採用するか、`/goal reject` で見送れます。
+
+読み取り専用の `planner` は、依頼文と現在の方針を受け取ります。
+`/orch off` でも別途モデルを呼び出すため、追加のトークンを消費します。
+作業を担当するモデルとプロバイダが異なる場合もあります。
+この会話での自動策定を止めるには `/goal clear`、起動時から自動点検を無効にするには `--no-persistent` を使います。
 
 ---
 
@@ -140,6 +155,8 @@ hive --resume <thread-id>
 | `/clear` · `/new` · `/worktree` | 新しい会話や専用 Git worktree ブランチを開始 |
 | `/mention path[#Lstart-Lend]` | ファイルまたは指定行範囲を次の依頼に添付 |
 | `/permissions` · `/auto` · `/dangerous` | 権限モード変更（`Shift+Tab` で順番に切替） |
+| `/persistent [on\|off\|status\|rule <text>]` | 方針チェックと承認の助言を切り替える（既定は有効）。自動判定は起動時に `--persistent` を指定した場合のみ |
+| `/goal [status\|accept\|reject\|set <方針>\|check\|clear]` | 会話の方針を確認、変更し、修正案を採用するかどうかを選ぶ |
 | `/plan [text]` | 読み取り専用の計画モードへ切替 |
 | `/memory [list\|auto on\|off\|import\|undo]` | プロジェクトメモリの確認・設定・裏どり取り込み・取り消し |
 | `/skills [list\|show\|check\|agents]` · `/skill <name>` | `AGENTS.md`・Agent Skills の確認・呼び出し（`$name`） |
@@ -152,6 +169,13 @@ hive --resume <thread-id>
 | `/btw <質問>` | 実行中の作業を止めずに、会話や進み具合について質問 |
 | `/schedule` · `/pr` · `/webhook` | 予約タスク・PR 監視・Webhook の管理 |
 | `/help [all]` · `/exit` | コマンド一覧の表示・終了 |
+
+リセット時刻が分かる利用枠は、画面の幅に応じてステータスバーに残り時間を表示します。
+`/usage` ではリセット時刻と残り時間の両方を確認できます。
+Antigravity の利用枠の自動取得を止める場合は `HIVE_LIMITS_AUTO_REFRESH=0` を指定します。
+
+`hive usage --since all` で CLI・モデル・設定別のトークン数を集計できます。
+プロジェクト別には `--group-by project`、会話別には `--group-by session`、JSON 出力には `--json` を指定します。
 
 応答中に `Enter` を押すと、約 1 秒後に実行中の Codex や Pi に追加指示を送ります。
 追加指示に対応していない CLI や、`/busy queue` を指定した場合は、次のターンにまとめて送ります。

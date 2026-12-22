@@ -33,6 +33,8 @@ const (
 	Show         Op = "show"
 	Compact      Op = "compact"
 	Clear        Op = "clear"
+	SetGoal      Op = "set_goal"
+	ResolveGoal  Op = "resolve_goal"
 	Configure    Op = "configure"
 	Stop         Op = "stop"
 	Steer        Op = "steer"
@@ -49,10 +51,14 @@ const (
 )
 
 type Request struct {
+	// Background marks timer-driven quota checks for the client. They must
+	// never start or recycle a server.
+	Background      bool                 `json:"-"`
 	Choices         []string             `json:"choices,omitempty"`
 	Refresh         bool                 `json:"refresh,omitempty"`
 	CurrentProfiles bool                 `json:"current_profiles,omitempty"`
 	Period          string               `json:"period,omitempty"`
+	GroupBy         string               `json:"group_by,omitempty"`
 	Rewind          usecase.Rewind       `json:"rewind,omitzero"`
 	Inspection      domain.Inspection    `json:"inspection,omitzero"`
 	Query           catalog.Query        `json:"query,omitzero"`
@@ -68,6 +74,7 @@ type Request struct {
 	Value           *string              `json:"value,omitempty"`
 	Match           string               `json:"match,omitempty"`
 	Expected        *uint64              `json:"expected,omitempty"`
+	Accept          *bool                `json:"accept,omitempty"`
 	Undo            bool                 `json:"undo,omitempty"`
 	Enable          bool                 `json:"enable,omitempty"`
 	Provider        string               `json:"provider,omitempty"`
@@ -125,6 +132,7 @@ type Events struct {
 	Details  bool
 	Activity func(activity.Event)
 	Started  func(thread, key string)
+	Goal     func(notice, reason string, revision uint64)
 	Text     func(string)
 	Thinking func(string)
 	Confirm  func(context.Context, agent.Approval) agent.Decision
@@ -317,6 +325,16 @@ func (l *Local) Call(ctx context.Context, q Request, events Events) (r Response,
 		r.Compacted, err = l.s.Compact(ctx, q.Thread)
 	case Clear:
 		err = l.s.Clear(ctx, q.Thread)
+	case SetGoal:
+		if q.Value == nil || q.Expected == nil {
+			return Response{}, errors.New("goal and revision are required")
+		}
+		err = l.s.SetGoal(ctx, q.Thread, *q.Value, *q.Expected)
+	case ResolveGoal:
+		if q.Accept == nil || q.Expected == nil {
+			return Response{}, errors.New("goal decision and revision are required")
+		}
+		err = l.s.ResolveGoal(ctx, q.Thread, *q.Accept, *q.Expected)
 	case Configure:
 		err = l.s.Configure(ctx, q.Thread, q.Provider, q.Model)
 	case Notes:
@@ -343,12 +361,12 @@ func (l *Local) Call(ctx context.Context, q Request, events Events) (r Response,
 		r.Models = &v
 	case Usage:
 		if q.Refresh || q.Provider != "" || q.CurrentProfiles {
-			if q.Period != "" || q.Thread != "" || q.Model != "" {
-				return Response{}, errors.New("account usage cannot be scoped to a period, model or thread")
+			if q.Period != "" || q.GroupBy != "" || q.Thread != "" || q.Model != "" {
+				return Response{}, errors.New("account usage cannot be grouped or scoped to a period, model or thread")
 			}
 			r.Usage, err = l.s.CheckUsage(ctx, q.Provider, q.Refresh)
-		} else if q.Period != "" {
-			report, e := l.s.Report(ctx, q.Thread, q.Period, q.Model)
+		} else if q.Period != "" || q.GroupBy != "" {
+			report, e := l.s.Report(ctx, q.Thread, q.Period, q.Model, q.GroupBy)
 			r.Report, err = &report, e
 		} else {
 			r.Usage, err = l.s.Usage(ctx, q.Thread)
@@ -384,6 +402,7 @@ func (l *Local) execute(ctx context.Context, events Events, attempt func(context
 		}
 	}
 	hooks := agent.Hooks{
+		Goal:    events.Goal,
 		Details: events.Details && events.Activity != nil,
 		Activity: func(e activity.Event) {
 			live.observe(e)
