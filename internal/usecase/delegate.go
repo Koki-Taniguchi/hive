@@ -304,7 +304,7 @@ func childHooksFor(h agent.Hooks, approval agent.Approval, parentNum int, target
 			hooks.Text = func(string) { relay.flush() }
 		}
 		hooks.Activity = func(e activity.Event) {
-			if e.Delta {
+			if e.Delta && !e.Reconnecting() {
 				return
 			}
 			if relay != nil {

@@ -15,6 +15,8 @@ import (
 	"github.com/Koki-Taniguchi/hive/internal/agent"
 )
 
+func allowAll(context.Context) error { return nil }
+
 func TestExternalStreams(t *testing.T) {
 	ctx, stop := context.WithTimeout(t.Context(), 4*time.Second)
 	defer stop()
@@ -63,7 +65,7 @@ func TestFIFOBoundary(t *testing.T) {
 	if _, _, err := b.Bind(ctx, r, "codex", nil); err == nil {
 		t.Fatal("bad name")
 	}
-	if _, err := startStreams(ctx, filepath.Join(b.Home, "absent"), map[string]agent.Upstream{"hi": func(context.Context, io.ReadCloser, io.WriteCloser) error { return nil }}); err == nil {
+	if _, err := startStreams(ctx, filepath.Join(b.Home, "absent"), map[string]agent.Upstream{"hi": func(context.Context, io.ReadCloser, io.WriteCloser) error { return nil }}, nil); err == nil {
 		t.Fatal("no directory")
 	}
 	if err := Proxy(ctx, b.Home, "../x", nil, nil); err == nil {
@@ -115,7 +117,7 @@ func TestStreamingCancellation(t *testing.T) {
 			close(linked)
 			<-ctx.Done()
 			return ctx.Err()
-		}})
+		}}, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -155,12 +157,12 @@ func TestPeerLostDuringHandshake(t *testing.T) {
 	defer cancel()
 	handler := func(context.Context, io.ReadCloser, io.WriteCloser) error { t.Error("unexpected"); return nil }
 	id := ticket{1}
-	acceptStream(ctx, dir, id, handler)
+	acceptStream(ctx, dir, id, allowAll, handler)
 	req, _ := id.paths(dir)
 	if err := syscall.Mkfifo(req, 0600); err != nil {
 		t.Fatal(err)
 	}
-	acceptStream(ctx, dir, id, handler)
+	acceptStream(ctx, dir, id, allowAll, handler)
 	f, err := openPipe(req, os.O_RDONLY)
 	if err != nil {
 		t.Fatal(err)
@@ -203,7 +205,7 @@ func TestAbandonedConnection(t *testing.T) {
 	defer reader.Close()
 	timed, stop := context.WithCancel(ctx)
 	stop()
-	acceptStream(timed, dir, ticketID, func(context.Context, io.ReadCloser, io.WriteCloser) error { t.Fatal("canceled"); return nil })
+	acceptStream(timed, dir, ticketID, allowAll, func(context.Context, io.ReadCloser, io.WriteCloser) error { t.Fatal("canceled"); return nil })
 	ctl, err := preparePipe(path)
 	if err != nil {
 		t.Fatal(err)
@@ -245,7 +247,7 @@ func TestFullGatewayCancelsPendingHandshake(t *testing.T) {
 	dir := t.TempDir()
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()
-	stop, err := startStreams(ctx, dir, map[string]agent.Upstream{"slow": func(context.Context, io.ReadCloser, io.WriteCloser) error { t.Error("no ack"); return nil }})
+	stop, err := startStreams(ctx, dir, map[string]agent.Upstream{"slow": func(context.Context, io.ReadCloser, io.WriteCloser) error { t.Error("no ack"); return nil }}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -6,6 +6,7 @@ import (
 	"io"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"github.com/Koki-Taniguchi/hive/internal/lineinput"
 )
@@ -37,6 +38,7 @@ type busyComposer struct {
 	status         string
 	lastStatus     string
 	stepLine       string
+	unfinished     string
 	workerLines    []string
 	lines          []busyLine
 	stdout, stderr *busyOutput
@@ -112,6 +114,31 @@ func (b *busyComposer) setStepLine(line string) {
 	b.mu.Unlock()
 }
 
+// lineTail prepares the end of an unfinished line for display.
+func lineTail(s string) string {
+	const limit = 4096 // wider than any screen
+	if cut := len(s) - limit; cut > 0 {
+		for !utf8.RuneStart(s[cut]) {
+			cut++
+		}
+		s = s[cut:]
+	}
+	return strings.ReplaceAll(Safe(s), "\t", "    ")
+}
+
+// setUnfinished shows the end of a reply line that has no newline yet.
+func (b *busyComposer) setUnfinished(line string) {
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	if b.unfinished != line {
+		b.unfinished = line
+		b.dirty = true
+	}
+	b.mu.Unlock()
+}
+
 func (b *busyComposer) setWorkerLines(lines []string) {
 	b.mu.Lock()
 	b.workerLines = lines
@@ -154,7 +181,11 @@ func (b *busyComposer) draw() {
 		footer = strings.Join(b.workerLines, "\n") + "\n" + footer
 	}
 	b.lastStatus = b.status
-	b.form.Draw(b.out, width, footer)
+	unfinished := b.unfinished
+	if !b.st.on && b.stdout != nil {
+		unfinished = lineTail(string(b.stdout.partial)) // unstyled text has no Markdown buffer
+	}
+	b.form.DrawUnder(b.out, width, b.st.dim(tailCells(unfinished, width)), footer)
 }
 
 func (b *busyComposer) suspend() {
@@ -287,5 +318,6 @@ func (w *busyOutput) Write(p []byte) (int, error) {
 		w.partial = w.partial[:0]
 	}
 	w.partial = append(w.partial, p[end:]...)
+	b.dirty = b.dirty || !b.st.on
 	return n, nil
 }

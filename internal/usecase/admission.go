@@ -187,18 +187,19 @@ func (d *dispatch) buildContext(c Submit) error {
 		d.request.Grant = g
 		d.outcome.Turn.GrantHash = grantHash(g)
 	}
-	if d.outcome.Turn.At.Tools.Write {
-		d.request.Prompt = agent.MemoryGuide + d.request.Prompt
+	var guides string
+	if c.RoleInstructions != "" {
+		guides += c.RoleInstructions + "\n\n"
 	}
 	if names := d.outcome.Turn.At.Tools.Targets; names != "" {
 		if c.TeamGuide != "" {
-			d.request.Prompt = c.TeamGuide + "\n\n" + d.request.Prompt
+			guides += c.TeamGuide + "\n\n"
 		} else {
-			d.request.Prompt = fmt.Sprintf(agent.DelegationGuide, names) + d.request.Prompt
+			guides += fmt.Sprintf(agent.DelegationGuide, names)
 		}
 	}
-	if c.RoleInstructions != "" {
-		d.request.Prompt = c.RoleInstructions + "\n\n" + d.request.Prompt
+	if d.outcome.Turn.At.Tools.Write {
+		guides += agent.MemoryGuide
 	}
 	user, project := d.settings.Instructions(d.before.Project)
 	d.outcome.Turn.UserInstructions, d.outcome.Turn.ProjectInstructions = user != "", project != ""
@@ -206,7 +207,7 @@ func (d *dispatch) buildContext(c Submit) error {
 	combinedProject := project
 	if d.contextLoader != nil && !d.before.Workspace.Scratch && d.before.Project != "" {
 		agentsDoc, avail := d.contextLoader.LoadWorkspace(d.before.Project)
-		activated := skills.ResolveMentions(d.request.Prompt, avail)
+		activated := skills.ResolveMentions(guides+d.request.Prompt, avail)
 		var parts []string
 		if combinedProject != "" {
 			parts = append(parts, combinedProject)
@@ -218,7 +219,7 @@ func (d *dispatch) buildContext(c Submit) error {
 			parts = append(parts, cat)
 		}
 		if act := skills.RenderActivated(activated); act != "" {
-			parts = append(parts, act)
+			guides += act + "\n\n"
 		}
 		combinedProject = strings.Join(parts, "\n\n")
 	}
@@ -228,7 +229,7 @@ func (d *dispatch) buildContext(c Submit) error {
 	if d.request.Plan {
 		d.request.Prompt = agent.PlanGuide + d.request.Prompt
 	}
-	d.request.Prompt = agent.WithInstructions(d.request.Prompt, user, combinedProject)
+	d.request.Instructions = agent.Instructions(user, combinedProject) + guides
 	if d.request.ResumeID != "" {
 		return nil
 	}
@@ -251,7 +252,7 @@ func (d *dispatch) buildContext(c Submit) error {
 		c.HistoryBudget = d.settings.Choose(d.before.Project, d.connection.Target.Provider).HistoryBudget
 	}
 	d.outcome.Turn.Files = c.Files.References()
-	in := history.Input{Files: c.Files, Prompt: d.request.Prompt, Turns: exchanges, Notes: d.notes, Global: d.global, Window: d.window, Limit: c.HistoryBudget, Automatic: d.outcome.Turn.At.Tools.AutoSince != 0}
+	in := history.Input{Files: c.Files, Prompt: d.request.Instructions + d.request.Prompt, Turns: exchanges, Notes: d.notes, Global: d.global, Window: d.window, Limit: c.HistoryBudget, Automatic: d.outcome.Turn.At.Tools.AutoSince != 0}
 	if key := d.before.CompactedThrough; key != "" {
 		in.Compacted = indexOf(d.past, key) + 1
 		if in.Compacted == 0 {

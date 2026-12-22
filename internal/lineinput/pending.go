@@ -50,7 +50,7 @@ func (p *Pending) Recalling() bool { return p.st.savedDraft != nil }
 func (st *editState) swapDraft(next editState) {
 	next.prompt, next.placeholder = st.prompt, st.placeholder
 	next.ansi, next.chrome = st.ansi, st.chrome
-	next.width, next.cursorRow, next.footer = st.width, st.cursorRow, st.footer
+	next.width, next.cursorRow, next.header, next.footer = st.width, st.cursorRow, st.header, st.footer
 	next.frame = st.frame
 	*st = next
 }
@@ -84,8 +84,13 @@ func (p *Pending) Reflow(width int) {
 }
 
 func (p *Pending) Draw(w io.Writer, width int, footer string) {
+	p.DrawUnder(w, width, "", footer)
+}
+
+// DrawUnder also shows a row above the input. The caller fits it to the width.
+func (p *Pending) DrawUnder(w io.Writer, width int, header, footer string) {
 	p.Reflow(width)
-	p.st.footer = footer
+	p.st.header, p.st.footer = header, footer
 	p.st.renderFrame(w, p.cleared)
 	p.cleared = false
 }

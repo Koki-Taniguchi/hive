@@ -24,6 +24,9 @@ const (
 type binaryWatcher struct {
 	launchPath string
 	startHash  string
+	// The last hashed file. An unchanged one is not read again.
+	seen     os.FileInfo
+	seenHash string
 }
 
 func newBinaryWatcher() *binaryWatcher {
@@ -70,6 +73,22 @@ func fileSHA256(path string) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
+func (w *binaryWatcher) hash(path string) (string, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return "", err
+	}
+	if w.seen != nil && os.SameFile(w.seen, info) && w.seen.Size() == info.Size() && w.seen.ModTime().Equal(info.ModTime()) && w.seen.Mode() == info.Mode() {
+		return w.seenHash, nil
+	}
+	h, err := fileSHA256(path)
+	if err != nil {
+		return "", err
+	}
+	w.seen, w.seenHash = info, h
+	return h, nil
+}
+
 // Updated returns the executable path and its new SHA-256 when a different,
 // executable binary is installed at the launch path (or PATH "hive").
 func (w *binaryWatcher) Updated() (path, hash string, ok bool) {
@@ -84,7 +103,7 @@ func (w *binaryWatcher) Updated() (path, hash string, ok bool) {
 	if err != nil {
 		return "", "", false
 	}
-	h, err := fileSHA256(resolved)
+	h, err := w.hash(resolved)
 	if err != nil || h == "" || h == w.startHash {
 		return "", "", false
 	}

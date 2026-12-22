@@ -406,7 +406,7 @@ func styleProviderLabel(st style, provider, label string) string {
 	}
 	switch provider {
 	case "codex":
-		return st.green(label)
+		return st.yellow(label)
 	case "claude":
 		return st.magenta(label)
 	default:

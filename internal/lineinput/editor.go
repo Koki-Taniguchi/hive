@@ -115,7 +115,7 @@ func (e *Editor) EditWithInitial(ctx context.Context, prompt, initial string) (s
 	st.frame = editFrame{}
 	st.ansi, st.chrome = e.ANSI, e.Chrome
 	st.width, st.histIdx = TerminalWidth(e.Width), len(e.history)
-	st.footer = e.footerText(st.width)
+	st.header, st.footer = "", e.footerText(st.width)
 	if initial != "" {
 		// A failed send may return a queued message for editing while
 		// the user already has an unfinished draft.
@@ -536,6 +536,7 @@ type editState struct {
 	ansi           bool
 	chrome         bool
 	placeholder    string
+	header         string
 	footer         string
 	hints          []string
 	popup          Popup
@@ -716,12 +717,33 @@ func wrappedRows(visualWidth, termWidth int) int {
 	return max(1, (visualWidth+termWidth-1)/termWidth)
 }
 
+// textRows also counts the cell that a wide character leaves empty at the
+// right margin.
+func textRows(s string, width int) int {
+	row, col, escape := 1, 0, false
+	for _, r := range s {
+		if escape || r == '\x1b' {
+			escape = !(r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z')
+			continue
+		}
+		cells := RuneWidth(r)
+		if col > 0 && col+cells > width {
+			row, col = row+1, 0
+		}
+		col += cells
+	}
+	return row
+}
+
 // inputLayout uses the prompt and rule lengths from the frame being measured.
 // On resize the terminal has reflowed the old frame, before we draw new rules.
 func (s *editState) inputLayout(width int) (cursorRow, cursorCol, endRow int) {
 	row, col := 0, 0
+	if s.header != "" {
+		row = textRows(s.header, width)
+	}
 	if s.chrome {
-		row = wrappedRows(s.width, width)
+		row += wrappedRows(s.width, width)
 	}
 	addPrefix := func(cells int) {
 		rows := wrappedRows(cells, width)
@@ -784,6 +806,10 @@ func (s *editState) renderFrame(w io.Writer, cleared bool) {
 	}
 
 	start := b.Len()
+	if s.header != "" {
+		b.WriteString(s.header)
+		b.WriteString("\r\n")
+	}
 	if s.chrome {
 		s.writeRule(&b)
 		b.WriteString("\r\n")

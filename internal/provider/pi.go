@@ -3,6 +3,7 @@ package provider
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"math"
 	"path/filepath"
@@ -99,8 +100,9 @@ func piRun(w Wire, r agent.Request, h agent.Hooks, out *answer) error {
 		return object{"type": "steer", "id": id, "message": text}
 	}}
 	defer control.close()
-	var failed, incomplete, limited bool
+	var failed, incomplete, limited, lost bool
 	var start int
+	var partial string // streamed before the connection was lost
 	editDiffs := map[string]string{}
 	for !accepted || !settled {
 		var m piPacket
@@ -190,6 +192,7 @@ func piRun(w Wire, r agent.Request, h agent.Hooks, out *answer) error {
 			}
 			failed = m.Message.StopReason == "error" || m.Message.StopReason == "aborted"
 			limited = m.Message.StopReason == "error" && http429(m.Message.ErrorMessage)
+			lost = m.Message.StopReason == "error" && piLost(m.Message.ErrorMessage)
 			var blocks []struct{ Type, Text string }
 			if m.Message.Content != nil {
 				if err := decode(m.Message.Content, &blocks); err != nil {
@@ -206,6 +209,10 @@ func piRun(w Wire, r agent.Request, h agent.Hooks, out *answer) error {
 				}
 				if out.body.Len() == start {
 					h.Write(final.String())
+				}
+				partial = ""
+				if lost && final.Len() == 0 {
+					partial = string(out.body.Bytes()[start:])
 				}
 				out.body.Truncate(start)
 				out.body.WriteString(final.String())
@@ -236,6 +243,10 @@ func piRun(w Wire, r agent.Request, h agent.Hooks, out *answer) error {
 			}
 			if limited && !m.Aborted {
 				return out.limited(agent.RateLimit, nil)
+			}
+			if lost && !m.Aborted {
+				out.body.WriteString(partial)
+				return fmt.Errorf("pi: %w", agent.ErrConnectionLost)
 			}
 			if m.Aborted || failed {
 				return errors.New("pi turn aborted or failed")

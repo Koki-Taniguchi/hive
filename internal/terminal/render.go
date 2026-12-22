@@ -84,6 +84,10 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 	// The call whose line is the latest output, so its result can hang under it.
 	var last int
 	panel := c.composer()
+	flushText := func() {
+		md.Flush()
+		panel.setUnfinished("")
+	}
 	emitDivider := func() {
 		if !needDivider || !c.style().on {
 			return
@@ -284,6 +288,30 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 					}
 					return
 				}
+				if e.Reconnecting() {
+					workers.observe(e)
+					syncWorkersDock()
+					msg := field(e.Output)
+					if e.Parent != 0 {
+						msg = field(e.Agent) + ": " + msg
+					}
+					if e.Output != "" {
+						if thoughts.flush(spin.pause) {
+							needDivider = true
+						}
+						spin.pause()
+						fmt.Fprintf(c.Err, "  %s %s\n", st.yellow("↻"), st.yellow(msg))
+					}
+					switch {
+					case e.Parent != 0:
+						spin.resume("")
+					case e.Output != "":
+						spin.setPhase("Reconnecting", "")
+					default:
+						spin.setPhase("Thinking", "")
+					}
+					return
+				}
 				if e.Parent != 0 && e.Tool == "thinking" && e.Delta {
 					workers.observe(e)
 					syncWorkersDock()
@@ -334,7 +362,7 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 				thoughts.resetBlock()
 				spin.pause()
 				if st.on && streamed.Len() != 0 {
-					md.Flush()
+					flushText()
 				}
 				progress = true
 				tagTarget := e.Parent
@@ -410,6 +438,7 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 				spin.addOutputBytes(len(text))
 				streamed.WriteString(text)
 				md.Write(text)
+				panel.setUnfinished(lineTail(md.buf.String()))
 				if st.on {
 					spin.setPhase("Responding", "")
 				}
@@ -490,7 +519,7 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 		needDivider = true
 	}
 	if streamed.Len() != 0 {
-		md.Flush()
+		flushText()
 	}
 	if err != nil {
 		if !machine && (q.Op == host.Send && !q.Detach || q.Op == host.Follow) {

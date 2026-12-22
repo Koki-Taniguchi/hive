@@ -56,7 +56,7 @@ func TestToolSummariesSurviveProviderSwitchAndExcerpts(t *testing.T) {
 		m.Provider = "codex"
 		send(t, s, m)
 		next := temporaryDriver{func(ctx context.Context, r agent.Request, h agent.Hooks) (agent.Result, error) {
-			if len(r.Context) > 1024 || strings.Contains(r.Prompt, "command") || strings.Contains(r.Context, "latest_activity") != (size > 1024) {
+			if len(r.Context) > 1024 || strings.Contains(r.Instructions+r.Prompt, "command") || strings.Contains(r.Context, "latest_activity") != (size > 1024) {
 				t.Fatal(r.Context)
 			}
 			page, err := s.CallTool(ctx, r.Grant, "thread_read", agent.ToolInput{})

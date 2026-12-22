@@ -1,6 +1,7 @@
 package terminal
 
 import (
+	"cmp"
 	"fmt"
 	"path"
 	"strings"
@@ -13,7 +14,8 @@ import (
 )
 
 type statusSummary struct {
-	branch     string
+	branch     string // recorded for the thread's own worktree
+	gitBranch  string // checked out in the current directory
 	used       int64
 	capacity   int64
 	hasCtx     bool
@@ -25,6 +27,15 @@ type statusSummary struct {
 	stepsTotal int
 	showLimits bool
 	limits     map[string]usecase.Observation
+}
+
+// lookupBranch runs git, so call it once per prompt and turn, never from a
+// redraw.
+func (c Client) lookupBranch(d dialogue, info *statusSummary) {
+	info.gitBranch = ""
+	if wd := d.workDir(); info.branch == "" && c.Branch != nil && wd != "" {
+		info.gitBranch = c.Branch(wd)
+	}
 }
 
 func (s *statusSummary) resetThread() {
@@ -160,13 +171,7 @@ func (c Client) composerFooterAt(d dialogue, info statusSummary, orch orchestrat
 	if d.dir != "" {
 		line1 = append(line1, st.dim(field(path.Base(d.dir))))
 	}
-	branch := info.branch
-	if branch == "" && c.Branch != nil {
-		if wd := d.workDir(); wd != "" {
-			branch = c.Branch(wd)
-		}
-	}
-	if branch != "" {
+	if branch := cmp.Or(info.branch, info.gitBranch); branch != "" {
 		line1 = append(line1, st.dim("⎇ "+field(branch)))
 	}
 	if d.id != "" {
@@ -300,13 +305,7 @@ func (c Client) busyContextRow(d dialogue, info statusSummary, orch orchestrator
 	if d.dir != "" {
 		parts = append(parts, st.dim(field(path.Base(d.dir))))
 	}
-	branch := info.branch
-	if branch == "" && c.Branch != nil {
-		if wd := d.workDir(); wd != "" {
-			branch = c.Branch(wd)
-		}
-	}
-	if branch != "" {
+	if branch := cmp.Or(info.branch, info.gitBranch); branch != "" {
 		parts = append(parts, st.dim("⎇ "+field(branch)))
 	}
 	if info.hasCtx && info.capacity > 0 {

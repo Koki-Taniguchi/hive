@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -174,4 +175,31 @@ func TestAbsentSteeringReceiverIsNotAdvertisedToDriver(t *testing.T) {
 		return agent.Result{}, nil
 	})
 	send(t, s, first("root"))
+}
+
+func TestLostConnectionKeepsTheTurnRunning(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		runs, withdrawn := 0, 0
+		s := open(t, newStore(t), func(_ context.Context, r agent.Request, h agent.Hooks) (agent.Result, error) {
+			runs++
+			if runs == 1 {
+				h.Steering(func(context.Context, string, string) (agent.Delivery, error) { return agent.Accepted, nil })
+				return agent.Result{}, agent.ErrConnectionLost
+			}
+			if !strings.Contains(r.Prompt, "working:\nextra") {
+				t.Error("lost the steering text", r.Prompt)
+			}
+			return agent.Result{Text: "done"}, nil
+		})
+		v, err := s.Send(t.Context(), first("root"), agent.Hooks{Steering: func(send agent.SteerFunc) {
+			if send == nil {
+				withdrawn++
+			} else if _, err := send(t.Context(), "ask", "extra"); err != nil {
+				t.Error(err)
+			}
+		}})
+		if err != nil || runs != 2 || withdrawn != 1 || v.Turn.Status != domain.Completed || v.Turn.Reply.Text != "done" {
+			t.Fatalf("%+v %v %d", v.Turn, err, runs)
+		}
+	})
 }

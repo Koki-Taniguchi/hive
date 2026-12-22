@@ -21,6 +21,7 @@ import (
 // Route delegation through the short-lived owner-only directory so the parent
 // process retains control of the approval UI, context, and child lifetime.
 // No listener, shell, provider credentials, or journal polling is required.
+// Only MCP processes older than their owner still use these files.
 const (
 	pollInterval        = 25 * time.Millisecond
 	maxRelayConcurrency = 8

@@ -14,11 +14,21 @@ import (
 
 	"github.com/Koki-Taniguchi/hive/internal/agent"
 	"github.com/Koki-Taniguchi/hive/internal/infra/private"
+	"github.com/Koki-Taniguchi/hive/internal/mcpconfig"
 )
+
+// Owner answers one session's tool requests in the process running its turn.
+// Authorize checks the grant before a connection to the named server opens.
+type Owner struct {
+	Tools     agent.Upstream
+	Authorize func(ctx context.Context, server string) error
+}
 
 type Binder struct {
 	Home, Executable string
 	Resolve          func(string) string
+	// Without an owner, each MCP process opens the journal itself.
+	Own func(agent.Grant, *agent.Delegate) Owner
 }
 
 func (b Binder) Bind(ctx context.Context, r agent.Request, binary string, env []string) (*agent.ToolSet, func(), error) {
@@ -44,17 +54,43 @@ func (b Binder) Bind(ctx context.Context, r agent.Request, binary string, env []
 	release := func() { _ = private.ReleaseRun(dir, lease) }
 	server := agent.ToolCommand{Command: exe, Args: []string{"mcp", "serve", "--session", dir}}
 	set := &agent.ToolSet{Servers: map[string]agent.ToolCommand{"hive": server}}
-	if r.Upstreams != nil && len(r.Upstreams.Servers) > 0 {
-		stop, err := startStreams(ctx, dir, r.Upstreams.Servers)
+	streams := map[string]agent.Upstream{}
+	var owner Owner
+	if b.Own != nil {
+		owner = b.Own(r.Grant, r.Delegate)
+		// The MCP process trusts an owner's stream and skips its own check.
+		if owner.Tools == nil || owner.Authorize == nil {
+			release()
+			return nil, nil, errUnavailable
+		}
+		streams[ownServer] = whileConnected(owner.Tools)
+		authorize := owner.Authorize
+		owner.Authorize = func(ctx context.Context, server string) error {
+			// Losing the grant file ends the session, as it does without an owner.
+			if _, g, err := Read(dir); err != nil || g != r.Grant {
+				return errUnavailable
+			}
+			return authorize(ctx, server)
+		}
+	}
+	if r.Upstreams != nil {
+		for name, handler := range r.Upstreams.Servers {
+			if !mcpconfig.ValidName(name) {
+				release()
+				return nil, nil, errUnavailable
+			}
+			streams[name] = handler
+			set.Servers[name] = agent.ToolCommand{Command: exe, Args: []string{"mcp", "proxy", "--session", dir, "--server", name}}
+		}
+	}
+	if len(streams) > 0 {
+		stop, err := startStreams(ctx, dir, streams, owner.Authorize)
 		if err != nil {
 			release()
 			return nil, nil, err
 		}
 		clean := release
 		release = func() { stop(); clean() }
-		for name := range r.Upstreams.Servers {
-			set.Servers[name] = agent.ToolCommand{Command: exe, Args: []string{"mcp", "proxy", "--session", dir, "--server", name}}
-		}
 	}
 	data, _ := json.Marshal(r.Grant)
 	err = os.WriteFile(filepath.Join(dir, "grant.json"), data, 0600)

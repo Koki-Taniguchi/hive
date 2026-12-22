@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -34,13 +35,22 @@ func (s *Service) invoke(ctx context.Context, d *dispatch, h agent.Hooks, turn *
 		h, stopChildren = s.bindDelegationWithCleanup(live, d, h, new(sync.Mutex))
 	}
 	driver, request := d.connection.Driver, d.request
-	publish := h.Steering
-	if publish == nil {
-		return driver.Run(live, request, h)
-	}
 	// The gate guards the journaled snapshot across steering calls.
 	var gate sync.Mutex
+	steers := func() []domain.Steer {
+		gate.Lock()
+		defer gate.Unlock()
+		return slices.Clone(turn.Steers)
+	}
+	publish := h.Steering
+	if publish == nil {
+		return runConnected(live, driver, request, h, steers)
+	}
 	h.Steering = func(send agent.SteerFunc) {
+		if send == nil {
+			publish(nil) // no provider is running
+			return
+		}
 		publish(func(call context.Context, key, text string) (agent.Delivery, error) {
 			if !gate.TryLock() {
 				return "", ErrSteerBusy
@@ -58,7 +68,7 @@ func (s *Service) invoke(ctx context.Context, d *dispatch, h agent.Hooks, turn *
 			return s.steer(limited, turn, key, text, send)
 		})
 	}
-	result, err := driver.Run(live, request, h)
+	result, err := runConnected(live, driver, request, h, steers)
 	stop()
 	// The driver closes its control channel on exit. Join the outstanding
 	// acknowledgement before finish can replace the running turn.

@@ -554,3 +554,67 @@ func TestWithoutVerbatimKeepsTheOriginalAndDerivedRecord(t *testing.T) {
 		t.Fatalf("original changed: %+v", log)
 	}
 }
+
+func TestAppendContinuesNumbersWithinTheLimits(t *testing.T) {
+	first := Log{
+		Items:    []Item{{Number: 1, Kind: Command, State: Interrupted}},
+		Headings: map[int]Heading{1: {Tool: "Bash"}},
+		Scripts:  map[int]string{1: "ls"},
+		Thoughts: []Thought{{After: 0, Text: "plan"}},
+	}
+	next := Log{
+		Items:    []Item{{Number: 1, Kind: Command, State: Completed}, {Number: 2, Kind: Read, State: Completed}},
+		Headings: map[int]Heading{1: {Tool: "Bash"}, 2: {Tool: "Read"}},
+		Scripts:  map[int]string{1: "pwd"},
+		Thoughts: []Thought{{After: 1, Text: "check"}},
+	}
+	got := first.Append(next)
+	if len(got.Items) != 3 || got.Items[2].Number != 3 || got.Headings[3].Tool != "Read" || got.Scripts[2] != "pwd" || got.Thoughts[1] != (Thought{After: 2, Text: "check"}) || got.Limited || got.Clipped {
+		t.Fatalf("%+v", got)
+	}
+	if len(first.Items) != 1 || len(first.Scripts) != 1 || next.Items[0].Number != 1 {
+		t.Fatal("changed an input", first, next)
+	}
+	if got := (Log{}).Append(next); got.Items[0].Number != 1 || got.Scripts[1] != "pwd" || got.Headings[2].Tool != "Read" {
+		t.Fatalf("%+v", got)
+	}
+
+	var full Log
+	for i := range MaxCalls - 1 {
+		full.Items = append(full.Items, Item{Number: i + 1, Kind: Read, State: Completed})
+	}
+	full.Scripts = map[int]string{1: strings.Repeat("x", MaxHistory-4)}
+	got = full.Append(next)
+	if len(got.Items) != MaxCalls || !got.Limited || !got.Clipped || got.Scripts[MaxCalls] != "" {
+		t.Fatal(len(got.Items), got.Limited, got.Clipped, got.Scripts[MaxCalls])
+	}
+}
+
+func TestAppendBudgetsOnlyWhatItStores(t *testing.T) {
+	script := strings.Repeat("x", MaxHistory-2)
+	prev := Log{Items: []Item{{Number: 1, Kind: Read, State: Completed}}}
+	next := Log{Items: []Item{{Number: 1, Kind: Read, State: Completed}, {Number: 2, Kind: Command, State: Completed}}, Scripts: map[int]string{2: script}}
+	if got := prev.Append(next); got.Scripts[3] != script || got.Clipped {
+		t.Fatal("charged calls without a script", len(got.Scripts[3]), got.Clipped)
+	}
+	var many Log
+	for range MaxHistory / 40 {
+		many.Thoughts = append(many.Thoughts, Thought{Text: "abcdef"})
+	}
+	got := many.Append(many).Append(many)
+	data, err := json.Marshal(got.Thoughts)
+	if err != nil || !got.Clipped || len(data) > MaxHistory+4096 {
+		t.Fatal(len(data), got.Clipped, err)
+	}
+}
+
+func TestReconnectingIsOnlyTheLiveNotice(t *testing.T) {
+	if !Reconnecting("").Reconnecting() {
+		t.Fatal("not recognized")
+	}
+	for _, e := range []Event{{Tool: "reconnect", Item: Item{Kind: Other}}, {Tool: "reconnect", Delta: true, Item: Item{Kind: MCP}}, {Delta: true, Item: Item{Kind: Other}}} {
+		if e.Reconnecting() {
+			t.Fatal(e)
+		}
+	}
+}

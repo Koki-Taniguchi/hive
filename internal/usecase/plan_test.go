@@ -37,7 +37,7 @@ func TestPlanningIsReadOnlyIncludingAutomaticMemory(t *testing.T) {
 	count := 0
 	s.Agents = planningDriver{func(ctx context.Context, r agent.Request, h agent.Hooks) (agent.Result, error) {
 		count++
-		if !r.Plan || !r.Ephemeral || r.ResumeID != "" || r.Permission != "" || r.Delegate != nil || r.Upstreams != nil || !strings.HasPrefix(r.Prompt, agent.PlanGuide) || strings.Contains(r.Prompt, "memory_write") || h.Ask(r.Key, "test", "test") {
+		if !r.Plan || !r.Ephemeral || r.ResumeID != "" || r.Permission != "" || r.Delegate != nil || r.Upstreams != nil || !strings.HasPrefix(r.Prompt, agent.PlanGuide) || strings.Contains(r.Instructions+r.Prompt, "memory_write") || h.Ask(r.Key, "test", "test") {
 			t.Fatal(r)
 		}
 		if count == 1 && (r.Model != "chosen" || h.Input == nil) {

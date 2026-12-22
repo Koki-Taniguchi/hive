@@ -30,7 +30,7 @@ func TestAutomaticMemoryAcrossAgents(t *testing.T) {
 			}
 			return agent.Result{}, nil
 		}
-		if r.Grant.Secret == "" || r.Grant.Run != r.Key || !strings.Contains(r.Prompt, "memory_write") {
+		if r.Grant.Secret == "" || r.Grant.Run != r.Key || !strings.Contains(r.Instructions, "memory_write") {
 			t.Fatal("missing project memory")
 		}
 		denied(last)
@@ -126,7 +126,7 @@ func TestEscapedMemoryCannotBlockAutomaticProject(t *testing.T) {
 			t.Fatal("expected on-demand index", r.Context)
 		}
 		got, err := client.CallTool(ctx, r.Grant, "memory_read", agent.ToolInput{Name: "x"})
-		if err != nil || got.(domain.Memory).Notes["x"] != body || !strings.Contains(r.Prompt, "memory_read") {
+		if err != nil || got.(domain.Memory).Notes["x"] != body || !strings.Contains(r.Instructions, "memory_read") {
 			t.Fatal("cannot load deferred text", err)
 		}
 		return agent.Result{}, nil

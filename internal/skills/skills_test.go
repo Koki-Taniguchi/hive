@@ -86,6 +86,16 @@ func TestExtractAndResolveMentionsAndRendering(t *testing.T) {
 	if !strings.Contains(cat, "<available_skills>") || !strings.Contains(cat, "&lt;rex&gt;") {
 		t.Fatalf("unexpected catalog:\n%s", cat)
 	}
+	long := RenderCatalog([]Skill{
+		{Name: "words", Description: strings.Repeat("word ", 100)},
+		{Name: "kana", Description: strings.Repeat("あ", 500)},
+	})
+	if !strings.Contains(long, ">"+strings.Repeat("word ", 31)+"word…<") || !strings.Contains(long, ">"+strings.Repeat("あ", catalogRunes)+"…<") {
+		t.Fatalf("long descriptions were not shortened:\n%s", long)
+	}
+	if got := RenderCatalog([]Skill{{Name: "x", Description: "a\x1b[2J\u202eb"}}); !strings.Contains(got, ">a [2J b<") {
+		t.Fatalf("control characters in the catalog: %q", got)
+	}
 	if RenderCatalog(nil) != "" {
 		t.Fatal("expected empty catalog for nil skills")
 	}

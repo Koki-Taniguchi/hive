@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -301,6 +302,20 @@ func TestBootstrapRecyclesIdleStaleBuildAndKeepsBusyDaemon(t *testing.T) {
 	}
 	if peer, err := bBusy.ready(ctx); err != nil || busyStarts != 0 || peer == nil {
 		t.Fatalf("busy stale daemon should be reused safely: err=%v starts=%d", err, busyStarts)
+	}
+
+	// Opening a session reports the stale server once, later calls stay silent.
+	var stale []int
+	bBusy.stale = func(v host.ServerInfo) { stale = append(stale, v.PID) }
+	peer, err = bBusy.open(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := peer.Call(ctx, host.Request{Op: host.List}, host.Events{}); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(stale, []int{30}) {
+		t.Fatalf("stale server reports: %v", stale)
 	}
 }
 

@@ -58,11 +58,11 @@ func TestStyleColorsAndDiff(t *testing.T) {
 	for _, tc := range []struct {
 		in, wantCode string
 	}{
-		{"codex/gpt-5", "\033[32m"},
+		{"codex/gpt-5", "\033[33m"},
 		{"claude/sonnet", "\033[35m"},
 		{"agy/pro", "\033[36m"},
 		{"antigravity", "\033[36m"},
-		{"pi/model", "\033[33m"},
+		{"pi/model", "\033[34m"},
 		{"other", "\033[34m"},
 	} {
 		if got := st.provider(tc.in); !strings.Contains(got, tc.wantCode) || !strings.Contains(got, tc.in) {

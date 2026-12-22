@@ -174,6 +174,9 @@ func TestBusyContextRowApprovalsNotificationsAndReloadNotice(t *testing.T) {
 	}
 	var info statusSummary
 	info.observeTurn(domain.Turn{Reply: agent.Result{Usage: agent.Usage{Context: new(int64(90)), Capacity: new(int64(100))}}})
+	c.lookupBranch(dialogue{dir: "/work/hive"}, &info)
+	// Every redraw formats this row, so it must not run git again.
+	c.Branch = func(string) string { t.Error("redraw looked up the branch"); return "" }
 
 	// High ctx + dangerous + orch.
 	row := withoutSGR(c.busyContextRow(dialogue{dir: "/work/hive", access: permissionChoice{dangerous: true}}, info, orchestratorState{enabled: true, lastRole: "orchestrator"}, 120))

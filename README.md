@@ -155,6 +155,8 @@ Inspect or customize the specialist roster with `/team`:
 Press `Enter` during a response to queue a follow-up. After about a second, Hive sends it to the active Codex or Pi turn when supported. Other CLIs receive it on the next turn. Use `/busy queue` to always wait for the next turn. Hive avoids automatic retries when delivery is uncertain.
 Press `↑` to edit the last queued message, then `Enter` to requeue or `Esc` to discard. `Ctrl+C` stops the current turn and sends the remaining messages together.
 
+If Claude, Codex or Pi loses its network connection, Hive keeps the turn running and reconnects. It waits 2 seconds, doubles the wait up to 5 minutes, and gives up after 2 hours without progress. A retry after partial work starts a new CLI session with a record of what was already done. Press `Ctrl+C` to stop waiting.
+
 While idle, type `! git status --short` to run a local command without starting a model turn. Hive uses non-interactive `/bin/sh` in the current workspace. Press `Ctrl+C` to cancel, or let the two-minute timeout expire. Hive attaches bounded stdout, stderr and the exit code to your next prompt once. Secret masking is best effort. Inspect the attachment with `/shell --show 1` or discard it with `/shell --clear`.
 
 Type `!` yourself before pasting a command. Hive asks for confirmation for pasted commands and outside DANGEROUS mode. Hive blocks local execution from the queue, in plan mode, or when managed policy forbids it. Use `\!` to send a literal leading exclamation mark.

@@ -53,7 +53,7 @@ func TestOutboundRequests(t *testing.T) {
 		{"claude", `{"type":"control_response","response":{"request_id":"init","subtype":"success"}}`, `
    {"type":"control_request","request_id":"init","request":{"subtype":"initialize","hooks":null}}
    {"type":"user","message":{"role":"user","content":"offline probe"}}
-  `, []string{"-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--permission-prompt-tool", "stdio", "--permission-mode", "default", "--thinking-display", "summarized"}},
+  `, []string{"-p", "--input-format", "stream-json", "--output-format", "stream-json", "--include-partial-messages", "--verbose", "--permission-prompt-tool", "stdio", "--permission-mode", "default", "--thinking-display", "summarized"}},
 		{"pi", `{"type":"response","id":"state","success":true}`, `
    {"id":"state","type":"get_state"}
    {"type":"prompt","id":"turn","message":"offline probe"}

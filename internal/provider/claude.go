@@ -3,6 +3,7 @@ package provider
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -20,7 +21,7 @@ func claudeArgs(r agent.Request) []string {
 	if r.Plan {
 		mode = "plan"
 	}
-	args := []string{"-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--permission-prompt-tool", "stdio", "--permission-mode", mode, "--thinking-display", "summarized"}
+	args := []string{"-p", "--input-format", "stream-json", "--output-format", "stream-json", "--include-partial-messages", "--verbose", "--permission-prompt-tool", "stdio", "--permission-mode", mode, "--thinking-display", "summarized"}
 	if r.Plan {
 		args = append(args, "--tools", "Read,Grep,Glob,AskUserQuestion", "--strict-mcp-config", "--setting-sources", "", "--settings", `{"disableAllHooks":true}`)
 	}
@@ -60,6 +61,7 @@ type claudeEnvelope struct {
 		Payload   json.RawMessage `json:"response"`
 	}
 	Message json.RawMessage
+	Event   json.RawMessage // other message types use a plain string
 	Rate    struct {
 		Status         string
 		RateLimitType  string
@@ -76,11 +78,29 @@ type claudeEnvelope struct {
 		Read     int64  `json:"cache_read_input_tokens"`
 		Creation int64  `json:"cache_creation_input_tokens"`
 	}
-	Result  string
-	IsError bool `json:"is_error"`
+	Result    string
+	IsError   bool   `json:"is_error"`
+	APIError  string `json:"api_error"`
+	APIStatus *int   `json:"api_error_status"`
 }
 
-func claudeRun(w Wire, r agent.Request, h agent.Hooks, out *answer) error {
+// unreachable reports that the CLI never got a usable response. The reason is
+// the assistant message's error field, which ordinary replies do not have.
+func (m claudeEnvelope) unreachable(reason, text string) bool {
+	if m.APIStatus != nil {
+		return false
+	}
+	switch m.APIError {
+	case "connection_failed", "request_timeout":
+		return true
+	case "":
+		// Some transport codes, such as EPROTO, have no typed kind.
+		return reason != "" && strings.HasPrefix(text, "API Error: Unable to connect to API (")
+	}
+	return false
+}
+
+func claudeRun(w Wire, r agent.Request, h agent.Hooks, out *answer) (err error) {
 	if err := w.Send(object{"type": "control_request", "request_id": "init", "request": object{"subtype": "initialize", "hooks": nil}}); err != nil {
 		return err
 	}
@@ -88,6 +108,12 @@ func claudeRun(w Wire, r agent.Request, h agent.Hooks, out *answer) error {
 	var rejected *agent.LimitWindow
 	var assistantError string
 	editDiffs := map[string]string{}
+	stream := claudeStream{out: out, hooks: h}
+	defer func() {
+		if err != nil {
+			stream.keep()
+		}
+	}()
 	for {
 		var m claudeEnvelope
 		if err := w.Receive(&m); err != nil {
@@ -142,6 +168,12 @@ func claudeRun(w Wire, r agent.Request, h agent.Hooks, out *answer) error {
 			if sent && m.Parent == "" {
 				claudeResultsWithDiffs(&out.trace, m.Message, editDiffs)
 			}
+		case "stream_event":
+			if sent && m.Parent == "" {
+				if err := stream.event(m.Event); err != nil {
+					return err
+				}
+			}
 		case "assistant":
 			if !sent || m.Parent != "" {
 				continue
@@ -158,19 +190,18 @@ func claudeRun(w Wire, r agent.Request, h agent.Hooks, out *answer) error {
 			}
 			assistantError = ""
 			_ = json.Unmarshal(m.Error, &assistantError)
-			if assistantError == "rate_limit" {
+			if assistantError == "rate_limit" || len(msg.Content) > 0 && m.unreachable(assistantError, msg.Content[0].Text) {
 				continue
 			} // do not replay failure diagnostics as model output
+			if assistantError != "" {
+				stream.keep() // a diagnostic does not replace partial text
+			}
 			if msg.Model != "" {
 				out.Usage.Model = msg.Model
 			}
 			for _, chunk := range msg.Content {
 				if chunk.Type == "thinking" && chunk.Thinking != "" {
-					text := chunk.Thinking
-					if !strings.HasSuffix(text, "\n") {
-						text += "\n"
-					}
-					h.Think(text)
+					stream.completeThought(chunk.Thinking)
 				}
 				if chunk.Type == "tool_use" {
 					startTool(&out.trace, chunk.ID, chunk.Name, chunk.Input)
@@ -181,7 +212,7 @@ func claudeRun(w Wire, r agent.Request, h agent.Hooks, out *answer) error {
 					}
 				}
 				if chunk.Type == "text" {
-					if err := appendText(out, h, chunk.Text); err != nil {
+					if err := stream.complete(chunk.Text); err != nil {
 						return err
 					}
 				}
@@ -211,10 +242,16 @@ func claudeRun(w Wire, r agent.Request, h agent.Hooks, out *answer) error {
 				if assistantError == "rate_limit" || assistantError == "" && rejected != nil {
 					return out.limited(agent.RateLimit, rejected)
 				}
+				if m.unreachable(assistantError, m.Result) {
+					return fmt.Errorf("claude: %w", agent.ErrConnectionLost)
+				}
+				if m.APIStatus == nil && (m.APIError == "tls_untrusted_ca" || m.APIError == "tls_cert_invalid") {
+					return errors.New("claude: the API server's TLS certificate is not trusted; check the proxy and CA settings")
+				}
 				return errors.New("claude turn failed; check login and limits")
 			}
-			if out.body.Len() == 0 && strings.TrimSpace(m.Result) != "" {
-				return appendText(out, h, m.Result)
+			if err := stream.finish(m.Result); err != nil {
+				return err
 			}
 			out.final(m.Result)
 			return nil

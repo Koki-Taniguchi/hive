@@ -18,6 +18,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Koki-Taniguchi/hive/internal/agent"
 	"github.com/Koki-Taniguchi/hive/internal/domain"
 	"github.com/Koki-Taniguchi/hive/internal/domain/tx"
 	"github.com/Koki-Taniguchi/hive/internal/host"
@@ -629,7 +630,9 @@ func (e endpoints) run(ctx context.Context, args []string, in *os.File, out, std
 			return e.connect(dir)
 		}
 		if os.Getenv("HIVE_NO_SERVER") != "1" {
-			b := bootstrap{dir: dir, locks: db, connect: ipc.Connect, start: background, build: serverBuild()}
+			b := bootstrap{dir: dir, locks: db, connect: ipc.Connect, start: background, build: serverBuild(), stale: func(v host.ServerInfo) {
+				fmt.Fprintf(stderr, "hive: the background server still runs a different build (PID %d, busy). It restarts once idle; newer features may be unavailable until then.\n", v.PID)
+			}}
 			if persistent {
 				peer, err := b.open(ctx)
 				if !errors.Is(err, errNoSocket) {
@@ -656,8 +659,9 @@ func (e endpoints) run(ctx context.Context, args []string, in *os.File, out, std
 
 func localService(db *journal.DB, dir, exe string) *usecase.Service {
 	registry := provider.New(stdio.Process{PrivateDir: dir}, os.Environ())
-	registry.Tools = mcpdir.Binder{Home: dir, Executable: exe, Resolve: resolveExecutable}
-	return &usecase.Service{
+	service := &usecase.Service{}
+	registry.Tools = mcpdir.Binder{Home: dir, Executable: exe, Resolve: resolveExecutable, Own: ownTools(service)}
+	*service = usecase.Service{
 		ModelCache: modelcache.Cache{Dir: filepath.Join(dir, "models")},
 		ModelRevision: func(name string) (string, error) {
 			policy, _, active, err := managedinfra.Load(dir)
@@ -687,6 +691,30 @@ func localService(db *journal.DB, dir, exe string) *usecase.Service {
 		PRTools:   prToolAdapter{home: dir, client: scm.GitHub{}},
 		Agents:    registry, Now: time.Now, Home: dir, Workspaces: gitwork.Repository{Home: dir},
 	}
+	return service
+}
+
+// Each turn gets its own copy, so concurrent turns never share a delegate.
+func ownTools(service *usecase.Service) func(agent.Grant, *agent.Delegate) mcpdir.Owner {
+	return func(g agent.Grant, delegate *agent.Delegate) mcpdir.Owner {
+		own := *service
+		own.Relay = nil
+		if delegate != nil {
+			own.Relay = *delegate
+		}
+		return mcpdir.Owner{
+			Tools: func(ctx context.Context, in io.ReadCloser, out io.WriteCloser) error {
+				return (mcp.Server{API: &own, Grant: g}).Serve(ctx, in, out)
+			},
+			Authorize: func(ctx context.Context, server string) error {
+				access, err := own.ToolAccess(ctx, g)
+				if err == nil && server != "hive" && access.UpstreamID == "" {
+					err = usecase.ErrToolDenied
+				}
+				return err
+			},
+		}
+	}
 }
 
 func serveTools(ctx context.Context, args []string, in io.Reader, out io.Writer) error {
@@ -697,6 +725,13 @@ func serveTools(ctx context.Context, args []string, in io.Reader, out io.Writer)
 	dir, g, err := mcpdir.Read(args[2])
 	if err != nil {
 		return err
+	}
+	// The owner already has the journal loaded and checks the grant itself.
+	if mcpdir.Owned(args[2]) {
+		if proxy {
+			return mcpdir.Proxy(ctx, args[2], args[4], in, out)
+		}
+		return mcpdir.ProxyTools(ctx, args[2], in, out)
 	}
 	db, err := journal.Open(dir)
 	if err != nil {

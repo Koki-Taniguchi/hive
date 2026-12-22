@@ -75,6 +75,65 @@ func (l Log) Clone() Log {
 	return l
 }
 
+// Append adds the record of a restarted run. Its calls continue the numbering,
+// and the limits of a single run apply to the combined record.
+func (l Log) Append(next Log) Log {
+	if len(l.Items) == 0 && len(l.Thoughts) == 0 {
+		return next
+	}
+	const thoughtFields = 32 // the JSON around each text
+	l = l.Clone()
+	base := len(l.Items)
+	l.Limited, l.Clipped = l.Limited || next.Limited, l.Clipped || next.Clipped
+	scripts, thoughts := 0, 0
+	fit := func(text string, used *int) string {
+		kept, n, clipped := fitJSON(text, MaxHistory-*used)
+		*used += n
+		if clipped {
+			l.Clipped, *used = true, MaxHistory
+		}
+		return kept
+	}
+	for _, text := range l.Scripts {
+		fit(text, &scripts)
+	}
+	for _, v := range l.Thoughts {
+		fit(v.Text, &thoughts)
+		thoughts += thoughtFields
+	}
+	for _, v := range next.Items {
+		old := v.Number
+		if base+old > MaxCalls {
+			l.Limited = true
+			break
+		}
+		v = v.Clone()
+		v.Number = base + old
+		l.Items = append(l.Items, v)
+		if h, ok := next.Headings[old]; ok {
+			if l.Headings == nil {
+				l.Headings = make(map[int]Heading)
+			}
+			l.Headings[v.Number] = h
+		}
+		if script, ok := next.Scripts[old]; ok {
+			if l.Scripts == nil {
+				l.Scripts = make(map[int]string)
+			}
+			if text := fit(script, &scripts); text != "" {
+				l.Scripts[v.Number] = text
+			}
+		}
+	}
+	for _, v := range next.Thoughts {
+		if text := fit(v.Text, &thoughts); text != "" {
+			l.Thoughts = append(l.Thoughts, Thought{After: min(base+v.After, len(l.Items)), Text: text})
+			thoughts += thoughtFields
+		}
+	}
+	return l
+}
+
 // WithoutVerbatim keeps the derived record and drops full commands and
 // reasoning, which can hold secrets, for readers outside this machine.
 func (l Log) WithoutVerbatim() Log {
@@ -96,6 +155,18 @@ type Event struct {
 	Output    string `json:"output,omitempty"`
 	Delta     bool   `json:"delta,omitempty"`
 	Truncated bool   `json:"truncated,omitempty"`
+}
+
+const reconnectTool = "reconnect"
+
+// Reconnecting is a live notice about a lost provider connection. An empty
+// message means that the run starts again.
+func Reconnecting(message string) Event {
+	return Event{Item: Item{Kind: Other, State: Running}, Tool: reconnectTool, Delta: true, Output: message}
+}
+
+func (e Event) Reconnecting() bool {
+	return e.Delta && e.Tool == reconnectTool && e.Item.Kind == Other
 }
 
 const (

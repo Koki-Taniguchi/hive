@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sync"
@@ -18,28 +19,46 @@ import (
 
 // A provider sees only the proxy command and a private FIFO pair. The owner
 // starts the upstream only when the proxy connects. Tokens stay in the owner.
-// Darwin does not register FIFOs with the Go network poller. Use short
-// nonblocking retries on EAGAIN. A Close during cancellation interrupts
-// both directions on Darwin and Linux.
-type pipe struct{ file *os.File }
+// Darwin does not register FIFOs with the Go network poller. Retry on EAGAIN
+// at an interval that grows with the time already waited: short handshakes
+// lose little, a turn idle for hours polls rarely. Close interrupts both
+// directions on Darwin and Linux.
+type pipe struct {
+	file   *os.File
+	closed chan struct{}
+	once   sync.Once
+}
 
-func (p *pipe) Close() error { return p.file.Close() }
+func (p *pipe) Close() error {
+	p.once.Do(func() { close(p.closed) })
+	return p.file.Close()
+}
+
+func (p *pipe) pause(since time.Time) {
+	select {
+	case <-p.closed:
+	case <-time.After(min(100*time.Millisecond, max(time.Millisecond, time.Since(since)/40))):
+	}
+}
 func (p *pipe) Read(buf []byte) (int, error) {
-	for delay := time.Millisecond; ; delay = min(25*time.Millisecond, delay*2) {
+	for start := time.Now(); ; {
 		n, err := p.file.Read(buf)
 		if !errors.Is(err, syscall.EAGAIN) {
 			return n, err
 		}
-		time.Sleep(delay)
+		p.pause(start)
 	}
 }
 func (p *pipe) Write(data []byte) (int, error) {
-	n := 0
+	n, start := 0, time.Now()
 	for n < len(data) {
 		written, err := p.file.Write(data[n:])
 		n += written
 		if errors.Is(err, syscall.EAGAIN) {
-			time.Sleep(time.Millisecond)
+			if written > 0 {
+				start = time.Now()
+			}
+			p.pause(start)
 			continue
 		}
 		if err != nil && !(written > 0 && errors.Is(err, io.ErrShortWrite)) {
@@ -58,7 +77,7 @@ func openPipe(path string, mode int) (*pipe, error) {
 		f.Close()
 		return nil, errUnavailable
 	}
-	return &pipe{f}, nil
+	return &pipe{file: f, closed: make(chan struct{})}, nil
 }
 
 // Hold a temporary writer during rendezvous so the read side waits for the
@@ -93,20 +112,36 @@ func (p pending) accept(ctx context.Context) error {
 // smaller than PIPE_BUF. Tool discovery and a later call may overlap.
 func controlPath(dir, name string) string { return filepath.Join(dir, "connect-"+name) }
 
+// The hive tools use the one name that mcpconfig.ValidName reserves.
+const ownServer = "hive"
+
+// Owned reports whether the process running the turn serves the hive tools and
+// authorizes every connection. Owners from older versions do neither.
+func Owned(dir string) bool {
+	_, err := os.Lstat(controlPath(dir, ownServer))
+	return !errors.Is(err, fs.ErrNotExist)
+}
+
 type ticket [16]byte
 
 func (id ticket) paths(dir string) (string, string) {
 	prefix := filepath.Join(dir, "channel-"+hex.EncodeToString(id[:]))
 	return prefix + ".in", prefix + ".out"
 }
-func startStreams(ctx context.Context, dir string, servers map[string]agent.Upstream) (func(), error) {
+func startStreams(ctx context.Context, dir string, servers map[string]agent.Upstream, authorize func(context.Context, string) error) (func(), error) {
 	run, cancel := context.WithCancel(ctx)
 	var group sync.WaitGroup
 	closeAll := func() { cancel(); group.Wait() }
 	for name, handler := range servers {
-		if !mcpconfig.ValidName(name) || handler == nil {
+		if handler == nil {
 			closeAll()
 			return nil, errUnavailable
+		}
+		allow := func(ctx context.Context) error {
+			if authorize == nil {
+				return nil
+			}
+			return authorize(ctx, name)
 		}
 		ctrl := controlPath(dir, name)
 		if err := syscall.Mkfifo(ctrl, 0600); err != nil {
@@ -133,7 +168,7 @@ func startStreams(ctx context.Context, dir string, servers map[string]agent.Upst
 				case slots <- struct{}{}:
 					group.Go(func() {
 						defer func() { <-slots }()
-						acceptStream(run, dir, id, handler)
+						acceptStream(run, dir, id, allow, handler)
 					})
 				case <-run.Done():
 					return
@@ -144,7 +179,7 @@ func startStreams(ctx context.Context, dir string, servers map[string]agent.Upst
 	return closeAll, nil
 }
 
-func acceptStream(ctx context.Context, dir string, id ticket, handler agent.Upstream) {
+func acceptStream(ctx context.Context, dir string, id ticket, allow func(context.Context) error, handler agent.Upstream) {
 	in, out := id.paths(dir)
 	p, err := preparePipe(in)
 	if err != nil {
@@ -161,6 +196,11 @@ func acceptStream(ctx context.Context, dir string, id ticket, handler agent.Upst
 	defer stop()
 	ready, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
+	if allow(ready) != nil {
+		// Any other greeting makes the client fail at once.
+		_, _ = w.Write([]byte{0})
+		return
+	}
 	if _, err = w.Write([]byte{1}); err != nil || p.accept(ready) != nil {
 		return
 	}
@@ -168,8 +208,55 @@ func acceptStream(ctx context.Context, dir string, id ticket, handler agent.Upst
 	_ = handler(ctx, p.reader, w)
 }
 
+const probeInterval = 500 * time.Millisecond
+
+// A client may close its requests and still wait for the last reply, so EOF
+// does not mean that it left. Cancel a running call once nobody can read the
+// reply. Opening a FIFO for writing fails without a reader.
+func whileConnected(serve agent.Upstream) agent.Upstream {
+	return func(ctx context.Context, in io.ReadCloser, out io.WriteCloser) error {
+		run, cancel := context.WithCancel(ctx)
+		path := out.(*pipe).file.Name()
+		var probe sync.WaitGroup
+		probe.Go(func() {
+			ticker := time.NewTicker(probeInterval)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-run.Done():
+					return
+				case <-ticker.C:
+					f, err := os.OpenFile(path, os.O_WRONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+					if err == nil {
+						f.Close()
+					} else if errors.Is(err, syscall.ENXIO) || errors.Is(err, fs.ErrNotExist) {
+						cancel()
+						return
+					}
+				}
+			}
+		})
+		defer probe.Wait()
+		defer cancel()
+		return serve(run, in, out)
+	}
+}
+
+// Proxy connects to one upstream server of the session.
 func Proxy(ctx context.Context, dir, name string, in io.Reader, out io.Writer) error {
-	if !mcpconfig.ValidName(name) || ctx.Err() != nil {
+	if !mcpconfig.ValidName(name) {
+		return errUnavailable
+	}
+	return connect(ctx, dir, name, in, out)
+}
+
+// ProxyTools connects to the hive tools served by the owner.
+func ProxyTools(ctx context.Context, dir string, in io.Reader, out io.Writer) error {
+	return connect(ctx, dir, ownServer, in, out)
+}
+
+func connect(ctx context.Context, dir, name string, in io.Reader, out io.Writer) error {
+	if ctx.Err() != nil {
 		return errUnavailable
 	}
 	control, err := openPipe(controlPath(dir, name), os.O_WRONLY)
@@ -216,7 +303,16 @@ func Proxy(ctx context.Context, dir, name string, in io.Reader, out io.Writer) e
 		w.Close()
 		sent <- err
 	}()
-	_, err = io.Copy(out, p.reader)
+	received := make(chan error, 1)
+	go func() {
+		_, err := io.Copy(out, p.reader)
+		received <- err
+	}()
+	// The client may have stopped reading, so do not wait for its side.
+	select {
+	case <-ctx.Done():
+	case err = <-received:
+	}
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}

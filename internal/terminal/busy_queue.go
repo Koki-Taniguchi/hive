@@ -52,6 +52,7 @@ type busyQueueOptions struct {
 	planMode   bool
 	dangerous  bool
 	allowSteer bool
+	pending    []string // queued before this turn started
 	onSteered  func(text string)
 }
 
@@ -221,8 +222,28 @@ func (b *busyQueue) flushNotices(w io.Writer) {
 	}
 }
 
+// isCommand reports a line naming a slash command. No command name contains a
+// second slash, so an absolute file path starts an ordinary message.
+func isCommand(line string) bool {
+	rest, ok := strings.CutPrefix(line, "/")
+	if i := strings.IndexAny(rest, " \t\r\n"); i >= 0 {
+		rest = rest[:i]
+	}
+	return ok && !strings.Contains(rest, "/")
+}
+
+// nextQueued takes the messages up to the next slash command as one prompt.
+// A command runs by itself and never becomes part of a message.
+func nextQueued(queued []string) (string, []string) {
+	n := 1
+	for !isCommand(queued[0]) && n < len(queued) && !isCommand(queued[n]) {
+		n++
+	}
+	return strings.Join(queued[:n], "\n"), queued[n:]
+}
+
 func canAutoSteerText(text string) bool {
-	return text != "" && !strings.HasPrefix(text, "/") && !strings.HasPrefix(text, "!") && !strings.HasPrefix(text, `\!`) && domain.ValidatePrompt(text) == nil
+	return text != "" && !isCommand(text) && !strings.HasPrefix(text, "//") && !strings.HasPrefix(text, "!") && !strings.HasPrefix(text, `\!`) && domain.ValidatePrompt(text) == nil
 }
 
 func (b *busyQueue) peekCandidate(now time.Time) (thread, run string, item busyItem, ok bool) {
@@ -342,7 +363,7 @@ func (c Client) startBusyQueue(ctx context.Context, in lineReader, base host.Eve
 func (c Client) startBusyQueueWithOptions(ctx context.Context, in lineReader, base host.Events, onQueued func(count int, text string), opts busyQueueOptions) (host.Events, busyQueueControl) {
 	noop := busyQueueControl{
 		stopSteer: func() {},
-		stop:      func() []string { return nil },
+		stop:      func() []string { return opts.pending },
 		steered:   func() []string { return nil },
 	}
 	if c.HasInput == nil || in == nil {
@@ -354,6 +375,14 @@ func (c Client) startBusyQueueWithOptions(ctx context.Context, in lineReader, ba
 		run:    opts.run,
 		grace:  busySteerGrace,
 		wake:   make(chan struct{}, 1),
+	}
+	for _, text := range opts.pending {
+		bq.push(text)
+	}
+	if bq.panel != nil && len(opts.pending) > 0 {
+		bq.panel.mu.Lock()
+		bq.panel.syncQueueLocked(len(opts.pending), bq.latest())
+		bq.panel.mu.Unlock()
 	}
 	wrapped := base
 	origStarted := base.Started

@@ -3,6 +3,8 @@ package host
 import (
 	"context"
 	"errors"
+	"maps"
+	"slices"
 	"strings"
 	"sync"
 
@@ -19,6 +21,7 @@ type stream struct {
 	body    strings.Builder
 	changed chan struct{}
 	full    bool
+	notices map[int]*activity.Event // the latest one of each run, by parent
 }
 
 const maxStream = 1 << 20
@@ -35,6 +38,22 @@ func (s *stream) append(text string) {
 	}
 	s.body.WriteString(text)
 	s.wake()
+}
+
+func (s *stream) notify(e activity.Event) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.notices == nil {
+		s.notices = make(map[int]*activity.Event)
+	}
+	s.notices[e.Parent] = &e
+	s.wake()
+}
+
+func (s *stream) latestNotices() map[int]*activity.Event {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return maps.Clone(s.notices)
 }
 
 type marker struct {
@@ -91,6 +110,7 @@ func (s *stream) snapshot() (string, []marker, <-chan struct{}) {
 
 func (s *stream) read(ctx context.Context, done <-chan struct{}, h Events) error {
 	offset, index := 0, 0
+	var shown map[int]*activity.Event
 	flush := func() <-chan struct{} {
 		body, markers, changed := s.snapshot()
 		write := func(end int) {
@@ -105,6 +125,13 @@ func (s *stream) read(ctx context.Context, done <-chan struct{}, h Events) error
 		}
 		index = len(markers)
 		write(len(body))
+		notices := s.latestNotices()
+		for _, parent := range slices.Sorted(maps.Keys(notices)) {
+			if v := notices[parent]; v != shown[parent] {
+				h.Report(*v)
+			}
+		}
+		shown = notices
 		return changed
 	}
 	for {

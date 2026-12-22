@@ -134,7 +134,7 @@ func (h Events) Report(e activity.Event) {
 	if h.Activity == nil {
 		return
 	}
-	if !h.Details {
+	if !h.Details && !e.Reconnecting() {
 		if e.Delta {
 			return
 		}
@@ -380,7 +380,9 @@ func (l *Local) execute(ctx context.Context, events Events, attempt func(context
 	hooks := agent.Hooks{
 		Details: events.Details && events.Activity != nil,
 		Activity: func(e activity.Event) {
-			if !e.Delta {
+			if e.Reconnecting() {
+				live.notify(e)
+			} else if !e.Delta {
 				live.record(e.Item)
 			}
 			events.Report(e)

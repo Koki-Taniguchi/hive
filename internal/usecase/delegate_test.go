@@ -51,7 +51,7 @@ func TestDelegateToAnotherCLI(t *testing.T) {
 					}
 					return agent.Result{Text: strings.Repeat("漢", 13000), Session: "native"}, nil
 				}
-				if r.Delegate == nil || !strings.Contains(r.Prompt, "delegate_task") || r.Grant.Secret == "" {
+				if r.Delegate == nil || !strings.Contains(r.Instructions, "delegate_task") || r.Grant.Secret == "" {
 					t.Fatal("no delegation configured")
 				}
 				late = *r.Delegate
@@ -487,12 +487,12 @@ func TestRoleDelegationReadOnlyCapAndQuotaFallback(t *testing.T) {
 		t.Fatalf("expected 4 child calls (review + coding primary/fallback + spawned fallback skipping cached pause), got %d", len(calls))
 	}
 	// First call: review child.
-	if calls[0].Permission != "" || confirmAvailable[0] || !strings.Contains(calls[0].Prompt, "Role: review (read-only)") {
-		t.Fatalf("review child not read-only capped: perm=%q confirm=%v prompt=%q", calls[0].Permission, confirmAvailable[0], calls[0].Prompt)
+	if calls[0].Permission != "" || confirmAvailable[0] || !strings.Contains(calls[0].Instructions, "Role: review (read-only)") {
+		t.Fatalf("review child not read-only capped: perm=%q confirm=%v prompt=%q", calls[0].Permission, confirmAvailable[0], calls[0].Instructions)
 	}
 	// Coding fallback call receives parent Bypass permission and coding role instructions.
-	if calls[2].Model != "claude-opus-5-6" || calls[2].Permission != policy.Bypass || !strings.Contains(calls[2].Prompt, "Role: coding") {
-		t.Fatalf("coding fallback mismatch: model=%q perm=%q prompt=%q", calls[2].Model, calls[2].Permission, calls[2].Prompt)
+	if calls[2].Model != "claude-opus-5-6" || calls[2].Permission != policy.Bypass || !strings.Contains(calls[2].Instructions, "Role: coding") {
+		t.Fatalf("coding fallback mismatch: model=%q perm=%q prompt=%q", calls[2].Model, calls[2].Permission, calls[2].Instructions)
 	}
 	// Spawned coding child skips the quota-paused primary and goes straight to fallback opus.
 	if calls[3].Model != "claude-opus-5-6" || calls[3].Permission != policy.Bypass {

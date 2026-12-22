@@ -221,6 +221,7 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 	var drafts draftBox
 	var queued []string
 	var nextInitial string
+	var held []string // queued behind a failed message that waits for an edit
 	var ed *lineinput.Editor
 	if reader, ok := in.(*lineinput.Reader); ok && c.Raw != nil {
 		var cachedDir string
@@ -282,6 +283,7 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 			snapshot := info.limitSummaries(c.currentTime())
 			limitsFn = func(width int) string { return formatLimitsRow(st, snapshot, width) }
 		}
+		c.lookupBranch(d, &info)
 		dSnap, infoSnap, orchSnap := d, info, orch
 		contextFn := func(width int) string { return c.busyContextRow(dSnap, infoSnap, orchSnap, width) }
 		turn := c.withComposerChrome(ed, contextFn, limitsFn)
@@ -291,6 +293,8 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 			events.Started(thread, key)
 		}
 		opts.onSteered = pg.recordUserPrompt
+		// Keep one queue, so that a new message cannot overtake older ones.
+		opts.pending, queued = queued, nil
 		ev, ctrl := turn.startBusyQueueWithOptions(ctx, in, base, turn.announceQueued, opts)
 		return turn, ev, ctrl
 	}
@@ -319,8 +323,11 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 			return true
 		}
 		if len(queued) > 0 {
-			if err != nil {
-				nextInitial = strings.Join(queued, "\n")
+			if err != nil && ed == nil {
+				fmt.Fprintf(c.Err, "Not sent:\n%s\n", Safe(strings.Join(queued, "\n")))
+				queued = nil
+			} else if err != nil {
+				nextInitial, held = nextQueued(queued)
 				queued = nil
 			} else {
 				fmt.Fprintln(c.Err, st.cyan(fmt.Sprintf("↳ Sending %d queued message(s)...", len(queued))))
@@ -456,8 +463,7 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 		var shellSource shellInput
 		if len(queued) > 0 {
 			checks.stopRepair()
-			line = strings.Join(queued, "\n")
-			queued = nil
+			line, queued = nextQueued(queued)
 			if st.on {
 				fmt.Fprint(c.Out, st.userTurn(line))
 			}
@@ -467,8 +473,10 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 			fmt.Fprintln(c.Out, st.dim(fmt.Sprintf("↻ Repairing %s (%d/%d)...", field(label), attempt, check.MaxRepairs)))
 		} else if ed != nil {
 			hadPrefill := nextInitial != ""
+			c.lookupBranch(d, &info)
 			line, err = ed.EditWithInitial(ctx, c.composerPrompt(d, info), nextInitial)
 			nextInitial = ""
+			queued, held = held, nil
 			if !hadPrefill {
 				if !ed.LastPasted() {
 					shellSource = shellTyped
@@ -873,7 +881,7 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 				line = line[1:]
 			case strings.HasPrefix(line, `\!`):
 				line = line[1:]
-			case strings.HasPrefix(line, "/"):
+			case isCommand(line):
 				fmt.Fprintln(c.Err, "Unknown command (see /help)")
 				continue
 			}

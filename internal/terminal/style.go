@@ -51,13 +51,11 @@ func (s style) provider(text string) string {
 	name, _, _ := strings.Cut(text, "/")
 	switch name {
 	case "codex":
-		return s.green(text)
+		return s.yellow(text)
 	case "claude":
 		return s.magenta(text)
 	case "agy", "antigravity":
 		return s.cyan(text)
-	case "pi":
-		return s.yellow(text)
 	default:
 		return s.blue(text)
 	}

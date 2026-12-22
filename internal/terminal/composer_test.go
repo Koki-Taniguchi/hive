@@ -69,7 +69,10 @@ func TestComposerPromptAndFooter(t *testing.T) {
 		}
 		return ""
 	}}
-	withBranch := withoutSGR(cBranch.composerFooter(dialogue{id: "th1", dir: "/work/hive", provider: "codex", busy: "reject"}, statusSummary{}, orchestratorState{}, 0, 120))
+	hive := dialogue{id: "th1", dir: "/work/hive", provider: "codex", busy: "reject"}
+	var current statusSummary
+	cBranch.lookupBranch(hive, &current)
+	withBranch := withoutSGR(cBranch.composerFooter(hive, current, orchestratorState{}, 0, 120))
 	if row1, _, _ := strings.Cut(withBranch, "\n"); !strings.Contains(row1, "hive · ⎇ main · th1") {
 		t.Fatalf("expected dir and branch always in footer, got %q", row1)
 	}

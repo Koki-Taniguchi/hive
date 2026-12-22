@@ -2,6 +2,7 @@ package provider
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -46,7 +47,7 @@ func (out *answer) limited(kind agent.LimitKind, rejected *agent.LimitWindow) er
 	return stop
 }
 
-type codexFailure struct{ CodexErrorInfo json.RawMessage }
+type codexFailure struct{ CodexErrorInfo, Message json.RawMessage }
 
 func (v codexFailure) kind() agent.LimitKind {
 	var name string
@@ -75,6 +76,45 @@ func (v codexFailure) kind() agent.LimitKind {
 		}
 	}
 	return ""
+}
+
+// An HTTP status means that the server was reached. Once its retries run out,
+// codex reports a transport failure as "other" and only its own message tells
+// it apart from an error event sent by the server.
+func (v codexFailure) lost() bool {
+	var name string
+	if json.Unmarshal(v.CodexErrorInfo, &name) == nil {
+		var text string
+		_ = json.Unmarshal(v.Message, &text)
+		cause, ok := strings.CutPrefix(text, "stream disconnected before completion: ")
+		return name == "other" && ok && slices.ContainsFunc([]string{
+			"error sending request", "Transport error: ", "idle timeout waiting for ", "stream closed before response.completed",
+		}, func(known string) bool { return strings.HasPrefix(cause, known) })
+	}
+	var detail map[string]struct{ HTTPStatusCode *int }
+	if json.Unmarshal(v.CodexErrorInfo, &detail) == nil && len(detail) == 1 {
+		for method, cause := range detail {
+			switch method {
+			case "httpConnectionFailed", "responseStreamConnectionFailed", "responseStreamDisconnected", "responseTooManyFailedAttempts":
+				return cause.HTTPStatusCode == nil
+			}
+		}
+	}
+	return false
+}
+
+// Pi has no error codes, but its own error field starts with a fixed phrase
+// from the SDK or fetch when no response arrived. HTTP errors start with
+// their status.
+func piLost(raw json.RawMessage) bool {
+	var text string
+	_ = json.Unmarshal(raw, &text)
+	for _, known := range []string{"Connection error.", "fetch failed", "terminated"} {
+		if rest, ok := strings.CutPrefix(text, known); ok && (rest == "" || strings.HasPrefix(rest, ": ")) {
+			return true
+		}
+	}
+	return false
 }
 
 // Only inspect the provider's error field. Assistant replies and tool

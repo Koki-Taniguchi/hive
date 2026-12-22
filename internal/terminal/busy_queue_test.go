@@ -734,3 +734,87 @@ func TestBusyQueueAutoSteerFallbacksAndGuards(t *testing.T) {
 		})
 	})
 }
+
+func TestQueuedMessageStartingWithFilePathIsSent(t *testing.T) {
+	const image = "/var/folders/t2/T/rex-clipboard-89A6.png use yellow"
+	for _, tc := range []struct {
+		name   string
+		queued []string
+		want   []string
+		stderr string
+	}{
+		{name: "path first", queued: []string{image, "add reconnect"}, want: []string{image + "\nadd reconnect"}},
+		{name: "path last", queued: []string{"add reconnect", image}, want: []string{"add reconnect\n" + image}},
+		{name: "command runs alone", queued: []string{"one", "/steps", "two", "three"}, want: []string{"one", "two\nthree"}},
+		{name: "unknown command keeps the rest", queued: []string{"/nope", "two"}, want: []string{"two"}, stderr: "Unknown command"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reader := newChanLineReader()
+			started, release := make(chan struct{}), make(chan struct{})
+			sent := make(chan string, 4)
+			var calls atomic.Int32
+			api := fakeAPI(func(ctx context.Context, q host.Request, h host.Events) (host.Response, error) {
+				if q.Op != host.Send {
+					return host.Response{}, nil
+				}
+				if calls.Add(1) == 1 {
+					close(started)
+					<-release
+				} else {
+					sent <- q.Submit.Text
+				}
+				return answerFor(q, domain.Turn{Status: domain.Completed, Reply: agent.Result{Text: "ok"}}), nil
+			})
+			var out, errBuf bytes.Buffer
+			c := Client{API: api, Out: &out, Err: &errBuf, HasInput: reader.hasInput}
+			done := make(chan error, 1)
+			go func() { done <- c.repl(t.Context(), launch{dir: testProject, prompt: "slow turn"}, reader) }()
+			<-started
+			for _, line := range tc.queued {
+				reader.push(line)
+			}
+			for deadline := time.Now().Add(2 * time.Second); reader.hasInput() && time.Now().Before(deadline); {
+				time.Sleep(5 * time.Millisecond)
+			}
+			close(release)
+			for _, want := range tc.want {
+				select {
+				case got := <-sent:
+					if got != want {
+						t.Errorf("sent %q, want %q", got, want)
+					}
+				case <-time.After(2 * time.Second):
+					t.Errorf("queued message %q was not sent", want)
+				}
+			}
+			reader.push("/quit")
+			if err := <-done; err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(errBuf.String(), tc.stderr) || tc.stderr == "" && strings.Contains(errBuf.String(), "Unknown command") {
+				t.Fatalf("stderr: %s", errBuf.String())
+			}
+		})
+	}
+}
+
+func TestPathPromptIsNotACommand(t *testing.T) {
+	for line, want := range map[string]bool{
+		"/help":               true,
+		"/model claude/opus":  true,
+		"/plan\nnext":         true,
+		"/tmp":                true,
+		"/tmp/a.png":          false,
+		"/tmp/a.png\nexplain": false,
+		"//literal":           false,
+		"text /help":          false,
+		"":                    false,
+	} {
+		if got := isCommand(line); got != want {
+			t.Errorf("isCommand(%q) = %v", line, got)
+		}
+	}
+	if !canAutoSteerText("/tmp/a.png explain") || canAutoSteerText("/help") || canAutoSteerText("//literal") {
+		t.Fatal("only messages can be steered into a running turn")
+	}
+}

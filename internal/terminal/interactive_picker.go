@@ -7,6 +7,7 @@ import (
 	"io"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/Koki-Taniguchi/hive/internal/lineinput"
 )
@@ -169,6 +170,22 @@ func filterPickerItems(items []pickerItem, query string) []int {
 		}
 	}
 	return out
+}
+
+// tailCells keeps the end of s, which is where new text arrives.
+func tailCells(s string, maxWidth int) string {
+	if lineinput.VisibleWidth(s) <= maxWidth {
+		return s
+	}
+	start, w := len(s), 1
+	for start > 0 {
+		r, n := utf8.DecodeLastRuneInString(s[:start])
+		if w += lineinput.RuneWidth(r); w > maxWidth {
+			break
+		}
+		start -= n
+	}
+	return "…" + s[start:]
 }
 
 func truncateCells(s string, maxWidth int) string {

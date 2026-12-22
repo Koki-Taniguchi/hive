@@ -1,9 +1,6 @@
 package agent
 
-import (
-	"strings"
-	"testing"
-)
+import "testing"
 
 func TestGuidancePreservesCurrentUserMessage(t *testing.T) {
 	for _, tt := range []struct{ user, project, want string }{
@@ -12,13 +9,14 @@ func TestGuidancePreservesCurrentUserMessage(t *testing.T) {
 		{"", "y", "User instructions for this project:\ny\n\nCurrent user message:\nnow"},
 		{"x", "y", "User instructions for all projects:\nx\n\nUser instructions for this project:\ny\n\nCurrent user message:\nnow"},
 	} {
-		got := WithInstructions("now", tt.user, tt.project)
-		if got != tt.want {
+		r := Request{Instructions: Instructions(tt.user, tt.project), Prompt: "now"}
+		if got := r.Text(); got != tt.want {
 			t.Fatal(got)
 		}
-		text := (Request{Prompt: got, Context: "quoted history"}).Text()
-		if !strings.HasPrefix(text, ContextLabel) || !strings.HasSuffix(text, tt.want) {
-			t.Fatal(text)
+		// Only the text after the instructions differs between turns.
+		r.Context = "quoted history"
+		if got, want := r.Text(), r.Instructions+ContextLabel+"quoted history\n\nCurrent user message:\nnow"; got != want {
+			t.Fatal(got)
 		}
 	}
 }

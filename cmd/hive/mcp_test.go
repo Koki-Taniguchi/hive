@@ -50,7 +50,7 @@ func TestLiveMemoryAcrossProcesses(t *testing.T) {
 	var release func()
 	var args []string
 	s.Agents = toolDriver(func(ctx context.Context, r agent.Request, h agent.Hooks) (agent.Result, error) {
-		if !strings.Contains(r.Prompt, "memory_write") {
+		if !strings.Contains(r.Instructions, "memory_write") {
 			t.Fatal("automatic update was not requested")
 		}
 		set, cleanup, err := (mcpdir.Binder{Home: dir, Executable: binary}).Bind(ctx, r, "codex", nil)

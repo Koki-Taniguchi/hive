@@ -114,6 +114,10 @@ func (t *workerTracker) observe(e activity.Event) {
 		if !ok {
 			return
 		}
+		if e.Reconnecting() {
+			w.detail = field(e.Output)
+			return
+		}
 		if e.Tool == "thinking" && e.Delta {
 			if e.Output != "" {
 				w.detail = field(e.Output)

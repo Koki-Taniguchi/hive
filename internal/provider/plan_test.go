@@ -142,7 +142,7 @@ func TestClaudePlanOnlyAllowsQuestions(t *testing.T) {
 	if err != nil || out.Text != "proposal" || count != 2 {
 		t.Fatal(out, err, count)
 	}
-	if !slices.Equal(f.launch.Args, []string{"-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--permission-prompt-tool", "stdio", "--permission-mode", "plan", "--thinking-display", "summarized", "--tools", "Read,Grep,Glob,AskUserQuestion", "--strict-mcp-config", "--setting-sources", "", "--settings", `{"disableAllHooks":true}`, "--no-session-persistence"}) {
+	if !slices.Equal(f.launch.Args, []string{"-p", "--input-format", "stream-json", "--output-format", "stream-json", "--include-partial-messages", "--verbose", "--permission-prompt-tool", "stdio", "--permission-mode", "plan", "--thinking-display", "summarized", "--tools", "Read,Grep,Glob,AskUserQuestion", "--strict-mcp-config", "--setting-sources", "", "--settings", `{"disableAllHooks":true}`, "--no-session-persistence"}) {
 		t.Fatal(f.launch.Args)
 	}
 	for i, want := range []string{"deny", "allow"} {

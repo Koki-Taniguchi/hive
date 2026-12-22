@@ -6,10 +6,7 @@ const PlanGuide = "Plan mode. Inspect only and present your proposed plan inline
 
 // User-written instructions stay at user priority. They never occupy a
 // command line or overwrite a provider's existing system instructions.
-func WithInstructions(prompt, global, project string) string {
-	if global == "" && project == "" {
-		return prompt
-	}
+func Instructions(global, project string) string {
 	var b strings.Builder
 	if global != "" {
 		b.WriteString("User instructions for all projects:\n")
@@ -21,7 +18,5 @@ func WithInstructions(prompt, global, project string) string {
 		b.WriteString(project)
 		b.WriteString("\n\n")
 	}
-	b.WriteString("Current user message:\n")
-	b.WriteString(prompt)
 	return b.String()
 }

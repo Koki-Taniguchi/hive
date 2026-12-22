@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -15,6 +16,7 @@ const (
 	MaxNameBytes        = 64
 	MaxDescriptionBytes = 1024
 	MaxBodyBytes        = 32 << 10 // 32 KiB per SKILL.md body
+	catalogRunes        = 160      // per description; the catalog is sent on every turn
 	DefaultAgentsBudget = 16 << 10 // 16 KiB combined AGENTS.md budget
 )
 
@@ -210,13 +212,31 @@ func RenderCatalog(available []Skill) string {
 		return ""
 	}
 	var b strings.Builder
-	b.WriteString("Available Agent Skills (read SKILL.md when a skill matches the user's task):\n<available_skills>\n")
+	b.WriteString("Available Agent Skills (descriptions are shortened; read SKILL.md when a skill may match the user's task):\n<available_skills>\n")
 	for _, s := range available {
-		fmt.Fprintf(&b, "  <skill name=%q scope=%q path=%q>%s</skill>\n",
-			s.Name, string(s.Scope), escapeXML(s.Path), escapeXML(s.Description))
+		fmt.Fprintf(&b, "  <skill name=%q path=%q>%s</skill>\n", s.Name, escapeXML(s.Path), escapeXML(shorten(s.Description)))
 	}
 	b.WriteString("</available_skills>")
 	return b.String()
+}
+
+// shorten keeps the start of a description, which states its purpose.
+func shorten(text string) string {
+	text = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r) {
+			return ' '
+		}
+		return r
+	}, text)
+	runes := []rune(text)
+	if len(runes) <= catalogRunes {
+		return text
+	}
+	text = string(runes[:catalogRunes])
+	if i := strings.LastIndexByte(text, ' '); i > len(text)/2 {
+		text = text[:i]
+	}
+	return text + "…"
 }
 
 // RenderActivated renders the full SKILL.md instructions for explicitly invoked skills.

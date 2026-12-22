@@ -46,6 +46,7 @@ type codexTurn struct {
 	turn        string
 	status      string
 	failedBy    agent.LimitKind
+	lost        bool
 	streamed    map[string]bool
 	outputSent  map[string]bool
 	thoughtLine bool
@@ -117,7 +118,11 @@ func codexRun(w Wire, req agent.Request, h agent.Hooks, out *answer) error {
 	if id == "" || (req.ResumeID != "" && req.ResumeID != id) {
 		return errors.New("codex returned a different thread")
 	}
-	start := object{"threadId": id, "input": []object{{"type": "text", "text": req.Prompt}}, "summary": "auto"}
+	prompt := req.Text()
+	if req.Context != "" {
+		prompt = req.Prompt // the rest is injected below
+	}
+	start := object{"threadId": id, "input": []object{{"type": "text", "text": prompt}}, "summary": "auto"}
 	if req.Effort != "" {
 		start["effort"] = string(req.Effort)
 	}
@@ -142,7 +147,11 @@ func codexRun(w Wire, req agent.Request, h agent.Hooks, out *answer) error {
 	if req.Context != "" {
 		// Never override the user's developerInstructions. Historical input
 		// is a quoted user message. A transport error has ambiguous delivery.
-		item := object{"type": "message", "role": "user", "content": []object{{"type": "input_text", "text": agent.ContextLabel + req.Context}}}
+		content := []object{{"type": "input_text", "text": agent.ContextLabel + req.Context}}
+		if req.Instructions != "" {
+			content = slices.Insert(content, 0, object{"type": "input_text", "text": req.Instructions})
+		}
+		item := object{"type": "message", "role": "user", "content": content}
 		if err := c.call("thread/inject_items", object{"threadId": id, "items": []object{item}}, nil); err != nil {
 			return err
 		}
@@ -177,6 +186,9 @@ func codexRun(w Wire, req agent.Request, h agent.Hooks, out *answer) error {
 	}
 	if s.status == "failed" && s.failedBy != "" {
 		return out.limited(s.failedBy, nil)
+	}
+	if s.status == "failed" && s.lost {
+		return fmt.Errorf("codex: %w", agent.ErrConnectionLost)
 	}
 	if s.status != "completed" {
 		return fmt.Errorf("codex turn ended with status %q", s.status)
@@ -275,7 +287,7 @@ func (s *codexTurn) notice(p packet) error {
 			}
 			s.status = n.Turn.Status
 			if n.Turn.Error != nil {
-				s.failedBy = n.Turn.Error.kind()
+				s.failedBy, s.lost = n.Turn.Error.kind(), n.Turn.Error.lost()
 			}
 		}
 		return nil
@@ -286,7 +298,7 @@ func (s *codexTurn) notice(p packet) error {
 	switch p.Method {
 	case "error":
 		if n.WillRetry != nil && !*n.WillRetry {
-			s.failedBy = n.Error.kind()
+			s.failedBy, s.lost = n.Error.kind(), n.Error.lost()
 		}
 	case "item/commandExecution/outputDelta":
 		if s.out.trace.Delta(n.ItemID, n.Delta) {

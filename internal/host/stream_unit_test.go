@@ -37,6 +37,10 @@ func TestActivityDetailRequiresAnOptedInObserver(t *testing.T) {
 	if len(delGot) != 2 || delGot[0].Input != "claude/opus · task" || delGot[1].Parent != 10001 || delGot[1].Agent != "claude/opus" || delGot[1].Input != "" {
 		t.Fatalf("delegate filter = %+v", delGot)
 	}
+	notice := activity.Reconnecting("Connection lost")
+	if dh.Report(notice); len(delGot) != 3 || delGot[2] != notice {
+		t.Fatalf("lost the reconnect notice: %+v", delGot)
+	}
 }
 
 func TestOnlyNonemptyStreamChangesWakeReaders(t *testing.T) {
@@ -296,4 +300,35 @@ func TestOnlySummariesReachFollowers(t *testing.T) {
 			t.Fatal(err, got, count)
 		}
 	}
+}
+
+func TestFollowersSeeTheCurrentReconnectNotice(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var s stream
+		s.append("text")
+		s.notify(activity.Reconnecting("Retry 1"))
+		s.notify(activity.Reconnecting("Retry 2"))
+		child := activity.Reconnecting("Child")
+		child.Parent = 10001
+		s.notify(child)
+		var got []string
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan error, 1)
+		go func() {
+			done <- s.read(ctx, nil, Events{
+				Text:     func(v string) { got = append(got, v) },
+				Activity: func(e activity.Event) { got = append(got, e.Output) },
+			})
+		}()
+		synctest.Wait()
+		s.append("more")
+		synctest.Wait()
+		s.notify(activity.Reconnecting(""))
+		synctest.Wait()
+		cancel()
+		<-done
+		if strings.Join(got, "|") != "text|Retry 2|Child|more|" {
+			t.Fatalf("%q", got)
+		}
+	})
 }

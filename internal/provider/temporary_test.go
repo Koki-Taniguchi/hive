@@ -54,6 +54,7 @@ func TestTemporaryByDefault(t *testing.T) {
 			}
 			r.ResumeID = ""
 			r.Context = "history from hive"
+			r.Instructions = "fixed guide"
 			v, err := conn.Driver.Run(t.Context(), r, agent.Hooks{})
 			if err != nil || v.Session != "" || v.Text != tc.reply {
 				t.Fatal(v, err)
@@ -77,6 +78,12 @@ func TestTemporaryByDefault(t *testing.T) {
 			case "codex":
 				if !slices.Equal(f.launch.Args, temporaryCodexArgs()) || f.sent[2]["params"].(object)["ephemeral"] != true || f.sent[3]["method"] != "thread/inject_items" {
 					t.Fatal(f.sent)
+				}
+				// The fixed part comes first so that the prompt cache can keep it.
+				item := f.sent[3]["params"].(object)["items"].([]any)[0].(object)
+				content := item["content"].([]any)
+				if len(content) != 2 || content[0].(object)["text"] != "fixed guide" || content[1].(object)["text"] != agent.ContextLabel+"history from hive" {
+					t.Fatal(content)
 				}
 			case "agy":
 				if f.sent[1]["method"] != "session/new" {

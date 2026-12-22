@@ -95,29 +95,35 @@ func (r Repository) snapshotWorktreeTree(ctx context.Context, wtDir string) (str
 // Summarize returns the list of changed files and compact diff --stat for a
 // managed child worktree relative to its starting base commit.
 func (r Repository) Summarize(ctx context.Context, child domain.Thread) (WorktreeSummary, error) {
+	summary, _, _, err := r.summarize(ctx, child)
+	return summary, err
+}
+
+// summarize also returns the compared base commit and snapshot tree.
+func (r Repository) summarize(ctx context.Context, child domain.Thread) (summary WorktreeSummary, baseCommit, tree string, err error) {
 	ws := child.Workspace
 	if ws.Directory == "" || ws.Branch == "" {
-		return WorktreeSummary{}, nil
+		return WorktreeSummary{}, "", "", nil
 	}
 	parent := filepath.Join(r.Home, "worktrees")
 	if !filepath.IsAbs(r.Home) || filepath.Clean(ws.Directory) != ws.Directory || filepath.Dir(ws.Directory) != parent {
-		return WorktreeSummary{}, errors.New("invalid managed worktree path")
+		return WorktreeSummary{}, "", "", errors.New("invalid managed worktree path")
 	}
 	baseRef := ws.Base
 	if baseRef == "" {
 		baseRef = "HEAD"
 	}
-	baseCommit, err := head(ctx, ws.Directory, baseRef)
+	baseCommit, err = head(ctx, ws.Directory, baseRef)
 	if err != nil {
-		return WorktreeSummary{}, err
+		return WorktreeSummary{}, "", "", err
 	}
-	tree, err := r.snapshotWorktreeTree(ctx, ws.Directory)
+	tree, err = r.snapshotWorktreeTree(ctx, ws.Directory)
 	if err != nil {
-		return WorktreeSummary{}, err
+		return WorktreeSummary{}, "", "", err
 	}
 	rawNames, err := git(ctx, ws.Directory, "", "diff-tree", "-r", "--name-only", "-z", baseCommit, tree)
 	if err != nil {
-		return WorktreeSummary{}, err
+		return WorktreeSummary{}, "", "", err
 	}
 	var files []string
 	for part := range strings.SplitSeq(rawNames, "\x00") {
@@ -134,7 +140,7 @@ func (r Repository) Summarize(ctx context.Context, child domain.Thread) (Worktre
 		Worktree:     ws.Directory,
 		ChangedFiles: files,
 		DiffStat:     strings.TrimSpace(stat),
-	}, nil
+	}, baseCommit, tree, nil
 }
 
 // Merge applies all changes from a managed child worktree (tracked edits,
@@ -149,24 +155,12 @@ func (r Repository) Merge(ctx context.Context, targetDir string, child domain.Th
 	if err := top(ctx, targetDir); err != nil {
 		return MergeResult{}, err
 	}
-	summary, err := r.Summarize(ctx, child)
+	summary, baseCommit, tree, err := r.summarize(ctx, child)
 	if err != nil {
 		return MergeResult{}, err
 	}
 	if len(summary.ChangedFiles) == 0 {
 		return MergeResult{}, nil
-	}
-	baseRef := child.Workspace.Base
-	if baseRef == "" {
-		baseRef = "HEAD"
-	}
-	baseCommit, err := head(ctx, child.Workspace.Directory, baseRef)
-	if err != nil {
-		return MergeResult{}, err
-	}
-	tree, err := r.snapshotWorktreeTree(ctx, child.Workspace.Directory)
-	if err != nil {
-		return MergeResult{}, err
 	}
 	patch, err := git(ctx, child.Workspace.Directory, "", "diff", "--binary", "--full-index", baseCommit, tree)
 	if err != nil {

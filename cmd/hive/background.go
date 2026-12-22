@@ -57,6 +57,8 @@ type bootstrap struct {
 	connect func(string) (host.Executor, error)
 	start   func(string) (<-chan error, error)
 	build   string
+	// stale reports a server that is too busy to be replaced by this build.
+	stale func(host.ServerInfo)
 }
 
 const startupRetry = 25 * time.Millisecond
@@ -120,6 +122,9 @@ func (b bootstrap) acquire(ctx context.Context) (host.Executor, error) {
 						}
 						continue
 					}
+					if b.stale != nil {
+						b.stale(*info)
+					}
 				}
 				return server, nil
 			}
@@ -171,6 +176,7 @@ func (b bootstrap) open(ctx context.Context) (host.Executor, error) {
 	if _, err := b.ready(ctx); err != nil {
 		return nil, err
 	}
+	b.stale = nil // later calls run while the composer owns the screen
 	return persistentClient{b}, nil
 }
 
