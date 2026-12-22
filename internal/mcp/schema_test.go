@@ -45,7 +45,7 @@ func TestToolVisibilityForEveryGrant(t *testing.T) {
 				want = append(want, "memory_write")
 			}
 			if p.Targets != "" {
-				want = append(want, "delegate_task", "spawn_agent", "wait_agents")
+				want = append(want, "delegate_task", "spawn_agent", "wait_agents", "merge_agent")
 			}
 			if p.PR {
 				want = append(want, "pr_read")
@@ -111,16 +111,23 @@ func TestPublishedToolArguments(t *testing.T) {
 			"role":   {"type": "string", "enum": []string{"orchestrator", "coding", "review", "writer", "search", "fast"}},
 			"target": {"type": "string", "enum": []string{"agy", "claude/opus"}},
 			"task":   {"type": "string", "minLength": 1, "maxLength": 16384}, "worktree": {"type": "boolean"},
+			"paths":  {"type": "array", "items": str, "minItems": 1, "maxItems": 16},
 			"effort": {"type": "string", "enum": []string{"low", "medium", "high", "xhigh", "max"}},
 		}},
 		{"spawn_agent", []string{"task"}, map[string]object{
 			"role":   {"type": "string", "enum": []string{"orchestrator", "coding", "review", "writer", "search", "fast"}},
 			"target": {"type": "string", "enum": []string{"agy", "claude/opus"}},
 			"task":   {"type": "string", "minLength": 1, "maxLength": 16384}, "worktree": {"type": "boolean"},
+			"paths":  {"type": "array", "items": str, "minItems": 1, "maxItems": 16},
 			"effort": {"type": "string", "enum": []string{"low", "medium", "high", "xhigh", "max"}},
 		}},
 		{"wait_agents", []string{"threads"}, map[string]object{
 			"threads": {"type": "array", "items": str, "minItems": 1, "maxItems": 8},
+			"mode":    {"type": "string", "enum": []string{"all", "any"}},
+		}},
+		{"merge_agent", []string{"thread"}, map[string]object{
+			"thread":  str,
+			"cleanup": {"type": "boolean"},
 		}},
 		{"thread_list", nil, map[string]object{}},
 		{"thread_read", nil, map[string]object{
@@ -194,6 +201,7 @@ func TestRequiredAndNullableFieldsCannotReachBackend(t *testing.T) {
 		{"delegate_task", object{"target": "pi", "task": "analyze"}},
 		{"spawn_agent", object{"target": "pi", "task": "analyze"}},
 		{"wait_agents", object{"threads": []string{"child-1"}}},
+		{"merge_agent", object{"thread": "child-" + strings.Repeat("0", 32)}},
 		{"update_steps", object{"steps": []object{{"title": "Plan", "status": "in_progress"}}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -231,9 +239,14 @@ func TestInvalidCallReturnsNoSelectedTool(t *testing.T) {
 		`{"name":"memory_read","arguments":{"name":""}}`, `{"name":"delegate_task","arguments":{"task":"task","target":"codex"}}`,
 		`{"name":"delegate_task","arguments":{"task":"task","target":"pi","effort":"bogus"}}`,
 		`{"name":"spawn_agent","arguments":{"task":"task","target":"pi","effort":"bogus"}}`,
+		`{"name":"spawn_agent","arguments":{"task":"task","target":"pi","paths":["../escape"]}}`,
+		`{"name":"spawn_agent","arguments":{"task":"task","target":"pi","paths":[]}}`,
 		`{"name":"wait_agents","arguments":{"threads":[]}}`,
 		`{"name":"wait_agents","arguments":{"threads":[""]}}`,
 		`{"name":"wait_agents","arguments":{"threads":["a","b","c","d","e","f","g","h","i"]}}`,
+		`{"name":"wait_agents","arguments":{"threads":["child-1"],"mode":"first"}}`,
+		`{"name":"merge_agent","arguments":{"thread":""}}`,
+		`{"name":"merge_agent","arguments":{"thread":"   "}}`,
 		`{"name":"thread_read","arguments":{"role":"user"}}`, `{"name":"thread_read","arguments":{"offset":0,"request":"r","role":"user"}}`,
 		`{"name":"thread_read","arguments":{"offset":-1}}`,
 		`{"name":"update_steps","arguments":{"steps":[]}}`,

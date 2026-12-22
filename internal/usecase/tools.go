@@ -146,6 +146,12 @@ func (s *Service) CallTool(ctx context.Context, g agent.Grant, tool string, a ag
 		}
 		a.Op = "wait"
 		return s.Relay(ctx, a)
+	case "merge_agent":
+		if s.Relay == nil || access.Targets == "" || !a.CanMerge() {
+			return nil, ErrToolDenied
+		}
+		a.Op = "merge"
+		return s.Relay(ctx, a)
 	case "update_steps":
 		steps, ok := activity.ValidateSteps(a.Steps)
 		if !ok {

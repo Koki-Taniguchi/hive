@@ -54,7 +54,7 @@ func TestDependencyDirection(t *testing.T) {
 		"infra/tty":         nil,
 		"infra/ipc":         {"activity", "agent", "domain", "domain/tx", "host"},
 		"gitview":           {"domain"},
-		"infra/gitwork":     {"domain", "gitview", "infra/private"},
+		"infra/gitwork":     {"domain", "gitview", "infra/private", "usecase"},
 		"infra/mcpdir":      {"agent", "mcpconfig", "infra/private"},
 		"infra/stdio":       {"provider", "agent", "infra/private"},
 		"infra/journal":     {"domain", "domain/repository", "domain/tx", "policy", "queue"},

@@ -119,7 +119,7 @@ race: verify-go
 
 spec:
 	@set -eu; cd spec; lake build --wfail; \
-	temp=$$(mktemp -d); trap 'rm -f "$$temp/window" "$$temp/completion" "$$temp/steering" "$$temp/decisions" "$$temp/leases" "$$temp/queue" "$$temp/permissions"; rmdir "$$temp"' EXIT; \
+	temp=$$(mktemp -d); trap 'rm -f "$$temp/window" "$$temp/completion" "$$temp/steering" "$$temp/decisions" "$$temp/leases" "$$temp/queue" "$$temp/permissions" "$$temp/ownership"; rmdir "$$temp"' EXIT; \
 	lake env lean --run ExportWindow.lean > "$$temp/window"; \
 	cmp ../internal/history/testdata/window.txt "$$temp/window"; \
 	lake env lean --run ExportCompletion.lean > "$$temp/completion"; \
@@ -133,7 +133,9 @@ spec:
 	lake env lean --run ExportQueue.lean > "$$temp/queue"; \
 	cmp ../internal/queue/testdata/queue.txt "$$temp/queue"; \
 	lake env lean --run ExportPermissions.lean > "$$temp/permissions"; \
-	cmp ../internal/policy/testdata/permissions.txt "$$temp/permissions"
+	cmp ../internal/policy/testdata/permissions.txt "$$temp/permissions"; \
+	lake env lean --run ExportOwnership.lean > "$$temp/ownership"; \
+	cmp ../internal/agent/testdata/ownership.txt "$$temp/ownership"
 
 fuzz: verify-go
 	go test -run='^$$' -fuzz=FuzzBuild -fuzztime=20s -parallel=2 ./internal/history

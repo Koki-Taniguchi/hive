@@ -172,7 +172,7 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 					spin.addThought(delta)
 				}
 			}
-			var activeAgents int
+			var activeAgents, doneAgents int
 			runningTools := map[int]activity.Kind{}
 			// End events carry no input, so remember it from the start.
 			toolInputs := map[int]string{}
@@ -260,6 +260,11 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 						activeAgents++
 					} else if activeAgents > 0 {
 						activeAgents--
+						if activeAgents > 0 {
+							doneAgents++
+						} else {
+							doneAgents = 0
+						}
 					}
 				}
 				if e.Item.State == activity.Running {
@@ -271,10 +276,8 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 					delete(shownInputs, e.Item.Number)
 				}
 				switch {
-				case activeAgents == 1:
-					spin.setPhase("Delegating", "1 agent")
-				case activeAgents > 1:
-					spin.setPhase("Delegating", fmt.Sprintf("%d agents", activeAgents))
+				case activeAgents > 0:
+					spin.setPhase("Delegating", parallelAgentDetail(activeAgents, doneAgents))
 				case e.Item.State == activity.Running:
 					verb := phaseVerb(e.Item.Kind)
 					if e.Tool != "" && (e.Item.Kind == activity.Other || e.Item.Kind == activity.MCP) {
@@ -464,6 +467,17 @@ func target(v policy.Target) string {
 		return field(v.Provider)
 	}
 	return field(v.Provider) + "/" + field(v.Model)
+}
+
+func parallelAgentDetail(active, done int) string {
+	label := fmt.Sprintf("%d agents", active)
+	if active == 1 {
+		label = "1 agent"
+	}
+	if done > 0 {
+		return fmt.Sprintf("%s · %d done", label, done)
+	}
+	return label
 }
 
 func (c Client) render(op host.Op, r host.Response, streamed string) {

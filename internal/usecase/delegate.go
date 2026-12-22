@@ -75,24 +75,49 @@ func serializeHooks(h agent.Hooks, ioGate sync.Locker) agent.Hooks {
 const maxParallelSubagents = 8
 
 type spawnedChild struct {
-	done   chan struct{}
-	result agent.Child
-	err    error
+	done         chan struct{}
+	result       agent.Child
+	err          error
+	ownedPaths   []string
+	active       bool
+	actualThread string
 }
 
 type subagentPool struct {
-	mu   sync.Mutex
-	jobs map[string]*spawnedChild
-	sem  chan struct{}
-	wg   sync.WaitGroup
-	seq  atomic.Int32
+	mu      sync.Mutex
+	mergeMu sync.Mutex
+	jobs    map[string]*spawnedChild
+	sem     chan struct{}
+	wg      sync.WaitGroup
+	seq     atomic.Int32
+	notify  chan struct{}
 }
 
 func newSubagentPool() *subagentPool {
 	return &subagentPool{
-		jobs: make(map[string]*spawnedChild),
-		sem:  make(chan struct{}, maxParallelSubagents),
+		jobs:   make(map[string]*spawnedChild),
+		sem:    make(chan struct{}, maxParallelSubagents),
+		notify: make(chan struct{}, 1),
 	}
+}
+
+func (p *subagentPool) signalDone() {
+	select {
+	case p.notify <- struct{}{}:
+	default:
+	}
+}
+
+func (p *subagentPool) hasOverlapLocked(paths []string) bool {
+	if len(paths) == 0 {
+		return false
+	}
+	for _, job := range p.jobs {
+		if job.active && agent.PathSetsOverlap(job.ownedPaths, paths) {
+			return true
+		}
+	}
+	return false
 }
 
 func (p *subagentPool) nextActivityNumber() int {
@@ -122,9 +147,11 @@ func (s *Service) bindDelegationWithCleanup(ctx context.Context, d *dispatch, h 
 		case "spawn":
 			return s.spawnSubagent(ctx, run, pool, turn, thread, hooks, a)
 		case "wait":
-			return pool.waitSubagents(run, a.Threads)
+			return pool.waitSubagentsWithMode(run, a.Threads, a.Mode)
+		case "merge":
+			return s.mergeSubagent(run, pool, turn, thread, a)
 		default:
-			return s.delegateWithSeq(run, pool.nextActivityNumber(), turn, thread, hooks, a)
+			return s.delegateWithSeq(run, pool, pool.nextActivityNumber(), turn, thread, hooks, a)
 		}
 	})
 	d.request.Delegate = &deliver
@@ -208,14 +235,19 @@ func planChildWithRole(parent domain.Turn, t domain.Thread, a agent.ToolInput, r
 	if isolated && t.Workspace.Scratch {
 		return Submit{}, agent.Approval{}, errors.New("scratch cannot be forked as a Git worktree")
 	}
+	normPaths, _ := agent.NormalizeOwnedPaths(a.Paths)
 	// Identical tool retries in the same parent run use the same receipt.
 	var digest [32]byte
+	pathSuffix := ""
+	if len(normPaths) > 0 {
+		pathSuffix = "\x00" + strings.Join(normPaths, ",")
+	}
 	if a.Effort == "" && role.ID == "" {
-		digest = sha256.Sum256(fmt.Appendf(nil, "%s\x00%s\x00%t\x00%s", parent.Key, a.Target, isolated, a.Task))
+		digest = sha256.Sum256(fmt.Appendf(nil, "%s\x00%s\x00%t\x00%s%s", parent.Key, a.Target, isolated, a.Task, pathSuffix))
 	} else if role.ID == "" {
-		digest = sha256.Sum256(fmt.Appendf(nil, "%s\x00%s\x00%t\x00%s\x00%s", parent.Key, a.Target, isolated, a.Task, a.Effort))
+		digest = sha256.Sum256(fmt.Appendf(nil, "%s\x00%s\x00%t\x00%s\x00%s%s", parent.Key, a.Target, isolated, a.Task, a.Effort, pathSuffix))
 	} else {
-		digest = sha256.Sum256(fmt.Appendf(nil, "%s\x00%s\x00%s\x00%t\x00%s\x00%s", parent.Key, role.ID, a.Target, isolated, a.Task, a.Effort))
+		digest = sha256.Sum256(fmt.Appendf(nil, "%s\x00%s\x00%s\x00%t\x00%s\x00%s%s", parent.Key, role.ID, a.Target, isolated, a.Task, a.Effort, pathSuffix))
 	}
 	id := "child-" + hex.EncodeToString(digest[:16])
 	dir := t.Dir()
@@ -226,6 +258,10 @@ func planChildWithRole(parent domain.Turn, t domain.Thread, a agent.ToolInput, r
 	}
 	action := fmt.Sprintf("delegate_task %s [%s]", a.Target, id)
 	perm := policy.CapChildPermission(parent.At.Tools.AutoDelegate, parent.At.Permission, provider, role.ReadOnly)
+	taskText := a.Task
+	if len(normPaths) > 0 {
+		taskText = fmt.Sprintf("Owned paths (modify only files within these paths): %s\n\n%s", strings.Join(normPaths, ", "), taskText)
+	}
 	child := Submit{
 		Parent:           t.ID,
 		Key:              id,
@@ -235,7 +271,7 @@ func planChildWithRole(parent domain.Turn, t domain.Thread, a agent.ToolInput, r
 		Permission:       perm,
 		ReadOnly:         role.ReadOnly,
 		RoleInstructions: role.Instructions,
-		Text:             a.Task,
+		Text:             taskText,
 		SkipMemory:       true,
 		Worktree:         isolated,
 		Base:             base,
@@ -450,7 +486,7 @@ func (s *Service) authorizeChild(ctx context.Context, parent domain.Turn, t doma
 }
 
 func (s *Service) delegate(ctx context.Context, parent domain.Turn, t domain.Thread, h agent.Hooks, a agent.ToolInput) (agent.Child, error) {
-	return s.delegateWithSeq(ctx, 10001, parent, t, h, a)
+	return s.delegateWithSeq(ctx, nil, 10001, parent, t, h, a)
 }
 
 func shouldFallbackChild(result Outcome, err error) bool {
@@ -464,6 +500,97 @@ func shouldFallbackChild(result Outcome, err error) bool {
 	return result.Turn.Status != domain.Completed && result.Turn.Reply.Usage.Limit != nil
 }
 
+func (s *Service) attachWorktreeMeta(ctx context.Context, childThreadID string, ownedPaths []string, res *agent.Child) {
+	if s.Workspaces == nil || childThreadID == "" {
+		return
+	}
+	integrator, ok := s.Workspaces.(WorkspaceIntegrator)
+	if !ok {
+		return
+	}
+	var childThread domain.Thread
+	var found bool
+	if err := s.Tx.RunReadOnly(ctx, func(r tx.ReadOnlyTx) error {
+		var err error
+		childThread, found, err = s.Threads.Thread(ctx, r, childThreadID)
+		return err
+	}); err != nil || !found || childThread.Workspace.Branch == "" {
+		return
+	}
+	sum, err := integrator.SummarizeWorktree(ctx, childThread)
+	if err != nil {
+		return
+	}
+	res.Worktree = sum.Worktree
+	res.ChangedFiles = sum.ChangedFiles
+	res.DiffStat = sum.DiffStat
+	res.OutOfScope = agent.OutOfScopePaths(ownedPaths, sum.ChangedFiles)
+}
+
+func (s *Service) mergeSubagent(ctx context.Context, pool *subagentPool, parent domain.Turn, t domain.Thread, a agent.ToolInput) (agent.Child, error) {
+	if !a.CanMerge() || s.Workspaces == nil {
+		return agent.Child{}, ErrToolDenied
+	}
+	integrator, ok := s.Workspaces.(WorkspaceIntegrator)
+	if !ok {
+		return agent.Child{}, ErrToolDenied
+	}
+	targetThreadID := a.Thread
+	pool.mu.Lock()
+	if job, ok := pool.jobs[a.Thread]; ok && job.actualThread != "" {
+		targetThreadID = job.actualThread
+	}
+	pool.mu.Unlock()
+	// Ensure the child thread belongs to this parent turn and is no longer running.
+	var childThread domain.Thread
+	var found bool
+	if err := s.Tx.RunReadOnly(ctx, func(r tx.ReadOnlyTx) error {
+		var err error
+		childThread, found, err = s.Threads.Thread(ctx, r, targetThreadID)
+		return err
+	}); err != nil {
+		return agent.Child{}, err
+	}
+	if !found || childThread.Parent != parent.At.Thread || childThread.DelegatedBy != parent.Key || childThread.Active != "" {
+		return agent.Child{}, ErrToolDenied
+	}
+	if childThread.Workspace.Branch == "" || childThread.Workspace.Directory == "" {
+		return agent.Child{}, ErrToolDenied
+	}
+	pool.mergeMu.Lock()
+	defer pool.mergeMu.Unlock()
+
+	res, err := integrator.MergeWorktree(ctx, t.Dir(), childThread)
+	if err != nil {
+		if len(res.Conflicts) > 0 {
+			return agent.Child{
+				Thread:    a.Thread,
+				Status:    "conflict",
+				Worktree:  childThread.Workspace.Directory,
+				Conflicts: res.Conflicts,
+				DiffStat:  res.DiffStat,
+			}, nil
+		}
+		return agent.Child{}, err
+	}
+	cleaned := false
+	if a.Cleanup {
+		if remover, ok := s.Workspaces.(WorkspaceRemover); ok {
+			if remover.Remove(ctx, childThread) == nil {
+				cleaned = true
+			}
+		}
+	}
+	return agent.Child{
+		Thread:      a.Thread,
+		Status:      "merged",
+		Worktree:    childThread.Workspace.Directory,
+		MergedFiles: res.MergedFiles,
+		DiffStat:    res.DiffStat,
+		CleanedUp:   cleaned,
+	}, nil
+}
+
 func (s *Service) runChildWithFallback(ctx context.Context, num int, parent domain.Turn, t domain.Thread, h agent.Hooks, candidates []agent.ToolInput, role domain.RoleSpec) (agent.Child, error) {
 	var lastResult agent.Child
 	var hasLast bool
@@ -473,6 +600,7 @@ func (s *Service) runChildWithFallback(ctx context.Context, num int, parent doma
 		if err != nil {
 			return agent.Child{}, err
 		}
+		owned, _ := agent.NormalizeOwnedPaths(cand.Paths)
 		summary := delegateSummary(cand)
 		emitDelegateActivity(h, num, activity.Running, summary)
 		hooks := childHooksFor(h, approval, num, cand.Target)
@@ -484,7 +612,9 @@ func (s *Service) runChildWithFallback(ctx context.Context, num int, parent doma
 		flushChildThoughts(hooks)
 		if runErr == nil && !shouldFallbackChild(result, nil) {
 			emitDelegateActivity(h, num, turnActivityState(result.Turn.Status), summary)
-			return childResult(result.Turn), nil
+			out := childResult(result.Turn)
+			s.attachWorktreeMeta(ctx, out.Thread, owned, &out)
+			return out, nil
 		}
 		emitDelegateActivity(h, num, activity.Failed, summary)
 		if runErr == nil {
@@ -508,15 +638,31 @@ func (s *Service) runChildWithFallback(ctx context.Context, num int, parent doma
 	return agent.Child{}, lastErr
 }
 
-func (s *Service) delegateWithSeq(ctx context.Context, num int, parent domain.Turn, t domain.Thread, h agent.Hooks, a agent.ToolInput) (agent.Child, error) {
+func (s *Service) delegateWithSeq(ctx context.Context, pool *subagentPool, num int, parent domain.Turn, t domain.Thread, h agent.Hooks, a agent.ToolInput) (agent.Child, error) {
+	owned, ok := agent.NormalizeOwnedPaths(a.Paths)
+	if !ok {
+		return agent.Child{}, ErrToolDenied
+	}
 	candidates, role, err := s.resolveChildRole(ctx, parent, t, a)
 	if err != nil {
 		return agent.Child{}, err
+	}
+	if pool != nil && !role.ReadOnly && len(owned) > 0 {
+		pool.mu.Lock()
+		overlap := pool.hasOverlapLocked(owned)
+		pool.mu.Unlock()
+		if overlap {
+			return agent.Child{}, ErrToolDenied
+		}
 	}
 	return s.runChildWithFallback(ctx, num, parent, t, h, candidates, role)
 }
 
 func (s *Service) spawnSubagent(parentCtx, callCtx context.Context, pool *subagentPool, parent domain.Turn, t domain.Thread, h agent.Hooks, a agent.ToolInput) (agent.Child, error) {
+	owned, ok := agent.NormalizeOwnedPaths(a.Paths)
+	if !ok {
+		return agent.Child{}, ErrToolDenied
+	}
 	candidates, role, err := s.resolveChildRole(callCtx, parent, t, a)
 	if err != nil {
 		return agent.Child{}, err
@@ -538,13 +684,17 @@ func (s *Service) spawnSubagent(parentCtx, callCtx context.Context, pool *subage
 			return agent.Child{Thread: child.Key, Status: "running"}, nil
 		}
 	}
+	if !role.ReadOnly && pool.hasOverlapLocked(owned) {
+		pool.mu.Unlock()
+		return agent.Child{}, ErrToolDenied
+	}
 	select {
 	case pool.sem <- struct{}{}:
 	default:
 		pool.mu.Unlock()
 		return agent.Child{}, ErrToolDenied
 	}
-	job := &spawnedChild{done: make(chan struct{})}
+	job := &spawnedChild{done: make(chan struct{}), ownedPaths: owned, active: !role.ReadOnly && len(owned) > 0, actualThread: child.Key}
 	pool.jobs[child.Key] = job
 	num := pool.nextActivityNumber()
 	summary := delegateSummary(candidates[0])
@@ -554,7 +704,13 @@ func (s *Service) spawnSubagent(parentCtx, callCtx context.Context, pool *subage
 	emitDelegateActivity(h, num, activity.Running, summary)
 	go func() {
 		defer pool.wg.Done()
-		defer close(job.done)
+		defer func() {
+			pool.mu.Lock()
+			job.active = false
+			pool.mu.Unlock()
+			close(job.done)
+			pool.signalDone()
+		}()
 		// A waiter may immediately use the slot released by this child.
 		defer func() { <-pool.sem }()
 		hooks := childHooksFor(h, approval, num, candidates[0].Target)
@@ -564,7 +720,9 @@ func (s *Service) spawnSubagent(parentCtx, callCtx context.Context, pool *subage
 		result, runErr := s.send(parentCtx, child, hooks, "", domain.Effect{Thread: t.ID, Key: parent.Key})
 		flushChildThoughts(hooks)
 		if runErr == nil && !shouldFallbackChild(result, nil) {
-			job.result = childResult(result.Turn)
+			out := childResult(result.Turn)
+			s.attachWorktreeMeta(parentCtx, out.Thread, owned, &out)
+			job.result = out
 			emitDelegateActivity(h, num, turnActivityState(result.Turn.Status), summary)
 			return
 		}
@@ -574,6 +732,11 @@ func (s *Service) spawnSubagent(parentCtx, callCtx context.Context, pool *subage
 			if fbErr != nil {
 				job.err = fbErr
 			} else {
+				pool.mu.Lock()
+				if fbRes.Thread != "" {
+					job.actualThread = fbRes.Thread
+				}
+				pool.mu.Unlock()
 				fbRes.Thread = child.Key
 				job.result = fbRes
 			}
@@ -598,7 +761,15 @@ func (p *subagentPool) waitSubagents(ctx context.Context, threads []string) (age
 	return p.waitSubagentsFor(ctx, threads, subagentWaitTimeout)
 }
 
+func (p *subagentPool) waitSubagentsWithMode(ctx context.Context, threads []string, mode string) (agent.Child, error) {
+	return p.waitSubagentsForMode(ctx, threads, subagentWaitTimeout, mode)
+}
+
 func (p *subagentPool) waitSubagentsFor(ctx context.Context, threads []string, limit time.Duration) (agent.Child, error) {
+	return p.waitSubagentsForMode(ctx, threads, limit, "all")
+}
+
+func (p *subagentPool) waitSubagentsForMode(ctx context.Context, threads []string, limit time.Duration, mode string) (agent.Child, error) {
 	jobs := make([]*spawnedChild, len(threads))
 	p.mu.Lock()
 	for i, id := range threads {
@@ -619,6 +790,27 @@ func (p *subagentPool) waitSubagentsFor(ctx context.Context, threads []string, l
 		defer timer.Stop()
 		timeout = timer.C
 	}
+	if mode == "any" {
+		for {
+			if ctx.Err() != nil {
+				return agent.Child{}, ctx.Err()
+			}
+			for _, job := range jobs {
+				select {
+				case <-job.done:
+					goto collect
+				default:
+				}
+			}
+			select {
+			case <-p.notify:
+			case <-ctx.Done():
+				return agent.Child{}, ctx.Err()
+			case <-timeout:
+				goto collect
+			}
+		}
+	}
 wait:
 	for _, job := range jobs {
 		select {
@@ -629,6 +821,7 @@ wait:
 			break wait
 		}
 	}
+collect:
 	if err := ctx.Err(); err != nil {
 		return agent.Child{}, err
 	}

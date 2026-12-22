@@ -407,7 +407,7 @@ func TestSubagentDelegateTreeAndSpinnerCount(t *testing.T) {
 		"  ├─ ● claude/opus · Command(go test)  failed · exit 1",
 		"  ⎿ done",
 		"2 agents",
-		"1 agent",
+		"1 agent · 1 done",
 		"Running command",
 		"Delegating",
 		"Thinking",

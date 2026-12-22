@@ -283,4 +283,74 @@ theorem steer_limit_monotone (count used added next size extra : Nat)
   simp [steer] at h ⊢
   omega
 
+-- Parallel worker path ownership over normalized non-empty path segments.
+-- An owner covers a target iff the owner is a segment-wise prefix of target.
+def pathCovers : List String → List String → Bool
+  | [], _ => false
+  | [x], y :: _ => x == y
+  | x :: xs, y :: ys => (x == y) && pathCovers xs ys
+  | _ :: _, [] => false
+
+def pathsOverlap (a b : List String) : Bool :=
+  pathCovers a b || pathCovers b a
+
+theorem path_covers_refl : ∀ xs : List String, xs ≠ [] → pathCovers xs xs = true
+  | [], h => absurd rfl h
+  | [_], _ => by simp [pathCovers]
+  | x :: y :: rest, _ => by
+    simp only [pathCovers, beq_self_eq_true, Bool.true_and]
+    exact path_covers_refl (y :: rest) (by simp)
+
+theorem paths_overlap_symm (a b : List String) :
+    pathsOverlap a b = pathsOverlap b a := by
+  simp [pathsOverlap, Bool.or_comm]
+
+theorem paths_overlap_refl (a : List String) (h : a ≠ []) :
+    pathsOverlap a a = true := by
+  simp [pathsOverlap, path_covers_refl a h]
+
+-- Disjoint ownership sets cannot both cover the same file path.
+theorem disjoint_owners_separate_file (a b f : List String)
+    (ha : pathCovers a f = true) (hb : pathCovers b f = true) :
+    pathsOverlap a b = true := by
+  induction a generalizing b f with
+  | nil => simp [pathCovers] at ha
+  | cons x xs ih =>
+    cases f with
+    | nil => cases xs <;> simp [pathCovers] at ha
+    | cons z zs =>
+      cases b with
+      | nil => simp [pathCovers] at hb
+      | cons y ys =>
+        cases xs with
+        | nil =>
+          simp only [pathCovers, beq_iff_eq] at ha
+          cases ys with
+          | nil =>
+            simp only [pathCovers, beq_iff_eq] at hb
+            subst ha; subst hb
+            simp [pathsOverlap, pathCovers]
+          | cons y2 ys2 =>
+            simp only [pathCovers, Bool.and_eq_true, beq_iff_eq] at hb
+            rcases hb with ⟨hy, _⟩
+            subst ha; subst hy
+            simp [pathsOverlap, pathCovers]
+        | cons x2 xs2 =>
+          simp only [pathCovers, Bool.and_eq_true, beq_iff_eq] at ha
+          rcases ha with ⟨hx, ha'⟩
+          cases ys with
+          | nil =>
+            simp only [pathCovers, beq_iff_eq] at hb
+            subst hx; subst hb
+            simp [pathsOverlap, pathCovers]
+          | cons y2 ys2 =>
+            simp only [pathCovers, Bool.and_eq_true, beq_iff_eq] at hb
+            rcases hb with ⟨hy, hb'⟩
+            subst hx; subst hy
+            have hsub := ih (y2 :: ys2) zs ha' hb'
+            simp only [pathsOverlap, Bool.or_eq_true] at hsub ⊢
+            rcases hsub with h1 | h2
+            · left; simp [pathCovers, h1]
+            · right; simp [pathCovers, h2]
+
 end Hive

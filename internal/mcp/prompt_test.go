@@ -20,7 +20,9 @@ func TestPromptExamplesMatchToolSchemas(t *testing.T) {
 		{agent.MemoryGuide, "memory_read"},
 		{agent.MemoryGuide, "memory_write"},
 		{guide, "delegate_task"},
+		{guide, "spawn_agent"},
 		{guide, "wait_agents"},
+		{guide, "merge_agent"},
 		{guide, "report_quota"},
 		{guide, "update_steps"},
 	} {

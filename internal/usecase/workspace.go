@@ -24,6 +24,27 @@ type WorkspaceRemover interface {
 	Remove(context.Context, domain.Thread) error
 }
 
+// WorktreeSummary reports changed files and diff stats for a child worktree.
+type WorktreeSummary struct {
+	Worktree     string
+	ChangedFiles []string
+	DiffStat     string
+}
+
+// WorktreeMergeResult reports the outcome of integrating a child worktree.
+type WorktreeMergeResult struct {
+	MergedFiles []string
+	Conflicts   []string
+	DiffStat    string
+}
+
+// WorkspaceIntegrator is an optional extension implemented by Workspaces
+// adapters that can inspect and 3-way merge managed child worktrees.
+type WorkspaceIntegrator interface {
+	SummarizeWorktree(context.Context, domain.Thread) (WorktreeSummary, error)
+	MergeWorktree(context.Context, string, domain.Thread) (WorktreeMergeResult, error)
+}
+
 var ErrWorkspaceBusy = errors.New("workspace in use by another operation")
 
 func (s *Service) planWorkspace(t *domain.Thread, c Submit) error {

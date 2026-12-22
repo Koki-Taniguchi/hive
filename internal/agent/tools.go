@@ -37,6 +37,9 @@ type ToolInput struct {
 	Target     string        `json:"target,omitempty"`
 	Task       string        `json:"task,omitempty"`
 	Worktree   bool          `json:"worktree,omitempty"`
+	Paths      []string      `json:"paths,omitempty"`
+	Mode       string        `json:"mode,omitempty"`
+	Cleanup    bool          `json:"cleanup,omitempty"`
 	Effort     policy.Effort `json:"effort,omitempty"`
 	Threads    []string      `json:"threads,omitempty"`
 	Name       string        `json:"name,omitempty"`
