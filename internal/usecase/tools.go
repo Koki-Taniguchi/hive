@@ -6,6 +6,7 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"errors"
+	"slices"
 	"unicode/utf8"
 
 	"github.com/Koki-Taniguchi/hive/internal/activity"
@@ -174,10 +175,8 @@ func (s *Service) CallTool(ctx context.Context, g agent.Grant, tool string, a ag
 			if !a.ValidReplaces() {
 				return nil, ErrToolDenied
 			}
-			for _, old := range a.Replaces {
-				if memory.Sensitive(old) {
-					return nil, ErrToolDenied
-				}
+			if slices.ContainsFunc(a.Replaces, memory.Sensitive) {
+				return nil, ErrToolDenied
 			}
 		}
 		err := s.Tx.RunWritable(ctx, func(w tx.WritableTx) error {

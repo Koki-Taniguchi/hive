@@ -269,18 +269,19 @@ func (c Client) composerFooterAt(d dialogue, info statusSummary, orch orchestrat
 			mode = "DANGEROUS"
 		}
 	}
-	modeRow := paint(truncateCells(mode, width))
+	var modeRow strings.Builder
+	modeRow.WriteString(paint(truncateCells(mode, width)))
 	for _, hint := range []string{" (shift+tab to cycle)", " (shift+tab)"} {
 		if lineinput.VisibleWidth(mode)+len(hint) <= width {
-			modeRow += st.dim(hint)
+			modeRow.WriteString(st.dim(hint))
 			break
 		}
 	}
 	if info.showLimits {
 		limitsRow := formatLimitsRow(st, info.limitSummaries(now), width)
-		return row1 + "\n" + limitsRow + "\n" + modeRow
+		return row1 + "\n" + limitsRow + "\n" + modeRow.String()
 	}
-	return row1 + "\n" + modeRow
+	return row1 + "\n" + modeRow.String()
 }
 
 // busyContextRow renders a compact single-line context bar for busyComposer so
