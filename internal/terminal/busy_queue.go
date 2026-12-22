@@ -54,6 +54,8 @@ type busyQueueOptions struct {
 	allowSteer bool
 	pending    []string // queued before this turn started
 	onSteered  func(text string)
+	asides     *asides
+	budget     int // for the history of side questions
 }
 
 type busyQueueControl struct {
@@ -85,6 +87,8 @@ type busyQueue struct {
 	noSteerRun string
 	grace      time.Duration
 	wake       chan struct{}
+	asides     *asides
+	ask        func(thread, question string) string
 }
 
 func (b *busyQueue) pause() {
@@ -126,6 +130,18 @@ func (b *busyQueue) setRun(thread, run string) {
 	if changed {
 		b.notifyWake()
 	}
+}
+
+// intercept handles the input that must not wait for the end of the turn.
+func (b *busyQueue) intercept(line string) bool {
+	if cmd, question := split(line); cmd == "/btw" && b.ask != nil {
+		b.mu.Lock()
+		thread := b.thread
+		b.mu.Unlock()
+		b.addNotice(b.ask(thread, question))
+		return true
+	}
+	return b.rejectShell(line)
 }
 
 // Refuse shell input before batching. A rejected command must not be
@@ -217,6 +233,7 @@ func (b *busyQueue) flushNotices(w io.Writer) {
 	pending := b.notices
 	b.notices = nil
 	b.mu.Unlock()
+	pending = append(pending, b.asides.take()...)
 	for _, msg := range pending {
 		_, _ = io.WriteString(w, msg)
 	}
@@ -375,6 +392,15 @@ func (c Client) startBusyQueueWithOptions(ctx context.Context, in lineReader, ba
 		run:    opts.run,
 		grace:  busySteerGrace,
 		wake:   make(chan struct{}, 1),
+		asides: opts.asides,
+	}
+	if opts.asides != nil {
+		bq.ask = func(thread, question string) string {
+			if refusal := c.askAside(ctx, opts.asides, usecase.Submit{Thread: thread, Text: question, HistoryBudget: opts.budget}); refusal != "" {
+				return c.overSpinner(refusal)
+			}
+			return c.overSpinner(c.style().cyan("  ? btw: "+previewBusyText(question)) + "\n")
+		}
 	}
 	for _, text := range opts.pending {
 		bq.push(text)
@@ -455,7 +481,7 @@ func (c Client) startBusyQueueWithOptions(ctx context.Context, in lineReader, ba
 					return
 				}
 				trimmed := strings.TrimSpace(line)
-				if trimmed == "" || bq.rejectShell(trimmed) {
+				if trimmed == "" || bq.intercept(trimmed) {
 					continue
 				}
 				n := bq.push(trimmed)

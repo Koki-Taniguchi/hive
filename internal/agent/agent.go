@@ -22,7 +22,9 @@ type Grant struct {
 }
 
 type Request struct {
-	Plan       bool
+	Plan bool
+	// ReadOnly keeps the workspace unchanged and declines every approval.
+	ReadOnly   bool
 	Permission policy.Permission
 	Effort     policy.Effort
 	// Ephemeral is enforced by the adapter, independently of prompt content.

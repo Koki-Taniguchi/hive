@@ -25,11 +25,11 @@ func planConfig(c *rpc, r agent.Request) (object, error) {
 	}
 	for _, key := range planFeatures {
 		if set := current.Config.Features[key]; set == nil || *set {
-			return nil, errors.New("codex did not disable extensions for plan mode")
+			return nil, errors.New("codex did not disable extensions for a read-only run")
 		}
 	}
 	if current.Config.Servers == nil {
-		return nil, errors.New("codex did not report its MCP configuration for plan mode")
+		return nil, errors.New("codex did not report its MCP configuration for a read-only run")
 	}
 	servers := object{}
 	for name := range current.Config.Servers {

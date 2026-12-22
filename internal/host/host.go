@@ -21,6 +21,7 @@ const (
 	ServerStatus Op = "server_status"
 	Shutdown     Op = "server_shutdown"
 	Send         Op = "send"
+	Ask          Op = "ask"
 	Compare      Op = "compare"
 	Follow       Op = "follow"
 	List         Op = "list"
@@ -103,6 +104,7 @@ type Response struct {
 	Steered    *SteerResult           `json:"steered,omitempty"`
 	Accepted   *domain.Effect         `json:"accepted,omitempty"`
 	Outcome    *usecase.Outcome       `json:"outcome,omitempty"`
+	Aside      *usecase.Aside         `json:"aside,omitempty"`
 	Threads    []domain.Thread        `json:"threads,omitempty"`
 	Timeline   *usecase.Timeline      `json:"timeline,omitempty"`
 	Memory     *domain.Memory         `json:"memory,omitempty"`
@@ -226,6 +228,9 @@ func (l *Local) Call(ctx context.Context, q Request, events Events) (r Response,
 		return l.execute(ctx, events, func(run context.Context, h agent.Hooks) (usecase.Outcome, error) {
 			return l.s.Send(run, q.Submit, h)
 		})
+	case Ask:
+		v, e := l.s.Ask(ctx, q.Submit, l.progress(q.Submit.Thread))
+		r.Aside, err = &v, e
 	case Enqueue:
 		v, e := l.s.Enqueue(ctx, q.Submit, l.server)
 		r.Enqueued, err = &v, e
@@ -381,6 +386,7 @@ func (l *Local) execute(ctx context.Context, events Events, attempt func(context
 	hooks := agent.Hooks{
 		Details: events.Details && events.Activity != nil,
 		Activity: func(e activity.Event) {
+			live.observe(e)
 			if e.Reconnecting() {
 				live.notify(e)
 			} else if !e.Delta {

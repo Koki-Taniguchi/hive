@@ -28,6 +28,10 @@ func (f *replay) Exchange(_ context.Context, l Launch, fn func(Wire) error) erro
 	f.launch = l
 	return fn(f)
 }
+
+// Dir is the empty directory that a transport provides on request.
+func (f *replay) Dir() string { return "/empty" }
+
 func (f *replay) Send(msg any) error {
 	b, err := json.Marshal(msg)
 	if err != nil {

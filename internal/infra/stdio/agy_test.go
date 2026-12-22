@@ -240,6 +240,36 @@ func TestProcessOwnsTemporaryProfile(t *testing.T) {
 		}
 	}
 }
+
+func TestReadOnlyAgyRunsInAnEmptyDirectory(t *testing.T) {
+	home, root, _ := agyFixture(t)
+	c := launch(t, "agyWait")
+	c.TemporaryAgy, c.EmptyDir = true, true
+	c.Env = append(c.Env, "HOME="+home)
+	c.Args = append(c.Args, "--")
+	err := (Process{PrivateDir: root}).Exchange(t.Context(), c, func(w provider.Wire) error {
+		var ready struct{ Dir string }
+		if err := w.Receive(&ready); err != nil {
+			return err
+		}
+		dir := w.(interface{ Dir() string }).Dir()
+		entries, err := os.ReadDir(dir)
+		if err != nil || len(entries) != 0 || !strings.HasPrefix(dir, root) {
+			t.Fatal(dir, entries, err)
+		}
+		if actual, err := filepath.EvalSymlinks(dir); err != nil || actual != ready.Dir {
+			t.Fatal(actual, ready.Dir, err)
+		}
+		return os.WriteFile(filepath.Join(dir, "written"), nil, 0600)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dirs, err := os.ReadDir(root); err != nil || len(dirs) != 0 {
+		t.Fatal(dirs, err)
+	}
+}
+
 func TestAgyLeasePublication(t *testing.T) {
 	home, root, _ := agyFixture(t)
 	for _, bad := range []string{root, filepath.Join(root, "agy-run-missing")} {

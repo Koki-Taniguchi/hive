@@ -59,6 +59,11 @@ func TestToolActivityAcrossCLIs(t *testing.T) {
 			case "pi":
 				want[0].Tool, want[1].Tool, want[2].Tool, want[3].Tool = "bash", "read", "bash", "read"
 			}
+			label, file := activity.Heading{Subject: "pwd"}, activity.Heading{Subject: "README.md"}
+			if want[0].Tool != "" {
+				label.Tool = "Bash"
+			}
+			want[0].Heading, want[1].Heading, want[2].Heading, want[3].Heading = label, file, label, file
 			if details {
 				want[0].Input = "pwd"
 				want[1].Input = "README.md"

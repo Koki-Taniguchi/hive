@@ -47,6 +47,9 @@ func (p *Pending) Recall(message string) bool {
 
 func (p *Pending) Recalling() bool { return p.st.savedDraft != nil }
 
+// Typing reports an unsent draft, whose next keys can still arrive.
+func (p *Pending) Typing() bool { return p.st.pasting || len(p.st.buf) > 0 }
+
 func (st *editState) swapDraft(next editState) {
 	next.prompt, next.placeholder = st.prompt, st.placeholder
 	next.ansi, next.chrome = st.ansi, st.chrome

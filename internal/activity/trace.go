@@ -155,6 +155,9 @@ type Event struct {
 	Output    string `json:"output,omitempty"`
 	Delta     bool   `json:"delta,omitempty"`
 	Truncated bool   `json:"truncated,omitempty"`
+	// Heading is the label in the saved record. It is present without details
+	// and stays inside the host.
+	Heading Heading `json:"-"`
 }
 
 const reconnectTool = "reconnect"
@@ -482,7 +485,7 @@ func (t *Trace) emit(i int, input, output string, delta bool) {
 	if t.Observe == nil {
 		return
 	}
-	e := Event{Item: t.log.Items[i].Clone(), Tool: t.names[i], Delta: delta}
+	e := Event{Item: t.log.Items[i].Clone(), Tool: t.names[i], Delta: delta, Heading: t.log.Headings[t.log.Items[i].Number]}
 	if t.Details {
 		var a, b bool
 		if e.Item.Kind == Command {

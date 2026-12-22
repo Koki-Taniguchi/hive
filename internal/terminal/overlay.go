@@ -32,6 +32,8 @@ func (c Client) chooseOverlay(ctx context.Context, w io.Writer, in lineReader, t
 
 	st := c.style()
 	cursor := 0
+	// Keys of a message in progress or a slash command must not pick a choice.
+	typing := c.composer().isTyping()
 
 	menu := c.showMenu(reader, w, func(maxW int) []string {
 		var rows []string
@@ -55,6 +57,9 @@ func (c Client) chooseOverlay(ctx context.Context, w io.Writer, in lineReader, t
 			}
 			rows = append(rows, row)
 		}
+		if typing {
+			rows = append(rows, st.dim("│ ")+st.yellow("Typing is ignored here. Press Enter first to choose."))
+		}
 		rows = append(rows, st.dim("╰"+strings.Repeat("─", maxW-1)))
 		return rows
 	})
@@ -74,8 +79,20 @@ func (c Client) chooseOverlay(ctx context.Context, w io.Writer, in lineReader, t
 			cursor = (cursor + 1) % len(choices)
 			menu.render()
 		case lineinput.KeyEnter:
+			if typing {
+				typing = false
+				menu.render()
+				continue
+			}
 			return cursor, true
 		case lineinput.KeyRune:
+			if typing || k.Rune == '/' {
+				if !typing {
+					typing = true
+					menu.render()
+				}
+				continue
+			}
 			for i, ch := range choices {
 				if ch.key != 0 && (k.Rune == ch.key || k.Rune == ch.key-'a'+'A') {
 					return i, true

@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"sync"
 	"syscall"
 	"time"
@@ -123,6 +124,12 @@ func (p Process) Exchange(ctx context.Context, c provider.Launch, f func(provide
 				result = errors.Join(result, errors.New("failed to remove temporary agy profile"))
 			}
 		}()
+		if c.EmptyDir {
+			cmd.Dir = filepath.Join(profile.dir, "workspace")
+			if err := os.Mkdir(cmd.Dir, 0700); err != nil {
+				return err
+			}
+		}
 	}
 	// Never persist raw stderr: some CLIs include credential-bearing URLs.
 	cmd.Stderr = nil
@@ -162,7 +169,7 @@ func (p Process) Exchange(ctx context.Context, c provider.Launch, f func(provide
 	} else {
 		var w provider.Wire = NewLines(out, in)
 		if profile != nil {
-			w = &agyStartup{Wire: w, dir: profile.dir}
+			w = &agyStartup{Wire: w, dir: profile.dir, work: cmd.Dir}
 		}
 		err = f(w)
 	}

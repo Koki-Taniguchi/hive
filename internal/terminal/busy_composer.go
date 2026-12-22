@@ -93,6 +93,15 @@ func (b *busyComposer) isRecalling() bool {
 	return b.form.Recalling()
 }
 
+func (b *busyComposer) isTyping() bool {
+	if b == nil {
+		return false
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.form.Typing()
+}
+
 func (b *busyComposer) syncQueueLocked(count int, preview string) {
 	b.queued = count
 	b.preview = preview
@@ -249,7 +258,7 @@ func (b *busyComposer) poll(ready func() bool, resize bool, q *busyQueue) {
 			}
 			break
 		}
-		if text := strings.TrimSpace(line); text != "" && !q.rejectShell(text) {
+		if text := strings.TrimSpace(line); text != "" && !q.intercept(text) {
 			b.queued = q.push(text)
 			b.preview = q.latest()
 		}

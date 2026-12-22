@@ -15,6 +15,7 @@ import (
 // workers can be exercised without the transaction runner or the CLI drivers.
 type Turns interface {
 	Send(context.Context, usecase.Submit, agent.Hooks) (usecase.Outcome, error)
+	Ask(context.Context, usecase.Submit, usecase.Progress) (usecase.Aside, error)
 	PrepareComparison(context.Context, usecase.Submit, []string) (usecase.Comparison, error)
 	ObservedTurn(context.Context, domain.Effect) (domain.Turn, error)
 	PriorSteer(ctx context.Context, thread, run, key, text string) (agent.Delivery, error)

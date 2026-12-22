@@ -10,7 +10,7 @@ import (
 )
 
 var slashCommands = []string{
-	"/archive", "/auto", "/bg", "/busy", "/check", "/clear", "/compact", "/context", "/dangerous", "/diff", "/draft", "/effort", "/exit",
+	"/archive", "/auto", "/bg", "/btw", "/busy", "/check", "/clear", "/compact", "/context", "/dangerous", "/diff", "/draft", "/effort", "/exit",
 	"/follow", "/fork", "/git", "/global-memory", "/help", "/history", "/memory", "/mention",
 	"/model", "/new", "/orch", "/permissions", "/persistent", "/pin", "/plan", "/pr", "/queue", "/rename",
 	"/restore", "/resume", "/retitle", "/rewind", "/schedule", "/scratch", "/search", "/settle", "/shell",

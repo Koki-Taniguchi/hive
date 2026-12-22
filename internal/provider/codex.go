@@ -20,7 +20,7 @@ func codexArgs(r agent.Request) []string {
 		// leave project instructions and the user's on-disk config intact.
 		args = append(args, "-c", "features.memories=false", "-c", "memories.generate_memories=false", "-c", "memories.use_memories=false", "-c", `history.persistence="none"`)
 	}
-	if r.Plan {
+	if r.Plan || r.ReadOnly {
 		for _, key := range planFeatures {
 			args = append(args, "-c", "features."+key+"=false")
 		}
@@ -81,7 +81,7 @@ func codexRun(w Wire, req agent.Request, h agent.Hooks, out *answer) error {
 		params["ephemeral"] = true
 		params["approvalsReviewer"] = access.reviewer
 	}
-	if req.Plan {
+	if req.Plan || req.ReadOnly {
 		config, err := planConfig(&c, req)
 		if err != nil {
 			return err

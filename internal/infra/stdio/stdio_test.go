@@ -48,7 +48,8 @@ func TestProcessHelper(t *testing.T) {
 		}
 		fallthrough
 	case "wait":
-		fmt.Fprintln(os.Stdout, `{"ready":true}`)
+		dir, _ := os.Getwd()
+		fmt.Fprintf(os.Stdout, "{\"ready\":true,\"dir\":%q}\n", dir)
 		_, _ = io.Copy(io.Discard, os.Stdin)
 	case "exit":
 		fmt.Fprintln(os.Stderr, "hidden-value")

@@ -24,10 +24,13 @@ type PlainText string
 type Launch struct {
 	SingleDocument bool
 	TemporaryAgy   bool
-	Binary         string
-	Args           []string
-	Dir            string
-	Env            []string
+	// EmptyDir replaces Dir with an empty directory inside the temporary agy
+	// profile. The Wire then reports it as Dir() string.
+	EmptyDir bool
+	Binary   string
+	Args     []string
+	Dir      string
+	Env      []string
 }
 
 // Wire is newline-delimited JSON. The adapter, not the transport, understands
@@ -144,6 +147,13 @@ func (a adapter) Run(ctx context.Context, r agent.Request, h agent.Hooks) (agent
 		h.Confirm = nil
 		r.Ephemeral = true
 	}
+	if r.ReadOnly {
+		if r.Plan || r.Permission != "" || r.Grant.Secret != "" || r.Delegate != nil || r.Upstreams != nil || r.Servers != nil {
+			return agent.Result{}, errors.New("a read-only run takes no permission, plan or tools")
+		}
+		h.Confirm, h.Input = nil, nil
+		r.Ephemeral = true
+	}
 	r.Ephemeral = a.ephemeral || r.Ephemeral
 	if r.Ephemeral && r.ResumeID != "" {
 		return agent.Result{}, errors.New("cannot attach a saved session to a temporary turn")
@@ -185,7 +195,18 @@ func (a adapter) Run(ctx context.Context, r agent.Request, h agent.Hooks) (agent
 	if r.Ephemeral && a.binary == "claude" {
 		cfg.Env = claudeTemporaryEnv(cfg.Env)
 	}
-	err := a.transport.Exchange(ctx, cfg, func(w Wire) error { return a.run(w, r, h, &out) })
+	// agy allows writes inside its workspace without asking.
+	cfg.EmptyDir = r.ReadOnly && a.binary == "agy"
+	err := a.transport.Exchange(ctx, cfg, func(w Wire) error {
+		if cfg.EmptyDir {
+			placed, ok := w.(interface{ Dir() string })
+			if !ok {
+				return errors.New("agy needs an empty directory for a read-only run")
+			}
+			r.Dir = placed.Dir()
+		}
+		return a.run(w, r, h, &out)
+	})
 	if r.Ephemeral {
 		// Provider IDs are only useful to correlate messages on this wire.
 		// Never return them to the journal, even on error or interruption.

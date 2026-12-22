@@ -26,8 +26,12 @@ func (p *agyProfile) release() error { return private.ReleaseRun(p.dir, p.lease)
 // flag cannot proceed to session/new or receive any user conversation.
 type agyStartup struct {
 	provider.Wire
-	dir string
+	dir  string
+	work string
 }
+
+// Dir is the directory that the child runs in.
+func (w *agyStartup) Dir() string { return w.work }
 
 func (w *agyStartup) Receive(msg any) error {
 	if err := w.Wire.Receive(msg); err != nil {

@@ -22,8 +22,12 @@ func claudeArgs(r agent.Request) []string {
 		mode = "plan"
 	}
 	args := []string{"-p", "--input-format", "stream-json", "--output-format", "stream-json", "--include-partial-messages", "--verbose", "--permission-prompt-tool", "stdio", "--permission-mode", mode, "--thinking-display", "summarized"}
-	if r.Plan {
-		args = append(args, "--tools", "Read,Grep,Glob,AskUserQuestion", "--strict-mcp-config", "--setting-sources", "", "--settings", `{"disableAllHooks":true}`)
+	if r.Plan || r.ReadOnly {
+		tools := "Read,Grep,Glob"
+		if r.Plan {
+			tools += ",AskUserQuestion"
+		}
+		args = append(args, "--tools", tools, "--strict-mcp-config", "--setting-sources", "", "--settings", `{"disableAllHooks":true}`)
 	}
 	if r.Ephemeral {
 		args = append(args, "--no-session-persistence")

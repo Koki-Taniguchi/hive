@@ -1,6 +1,7 @@
 package terminal
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -37,6 +38,7 @@ const commands = `/resume [id|title]   Resume a conversation (--all for other pr
 /usage               Token usage and rate limits (--refresh, --all, --since 7d)
 /memory              Show project memory notes
 /skills [agents]     List Agent Skills (SKILL.md) and AGENTS.md (/skill <name>)
+/btw <question>      Ask about this conversation without stopping or steering it
 /diff [run-id]       Show workspace diff (--path, --search)
 /check [on|off]      Configure post-turn hk/command checks
 !<command>           Run a local shell command and attach output (/shell)
@@ -218,6 +220,8 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 		}
 		return true
 	}
+	side := newAsides()
+	defer side.close()
 	var drafts draftBox
 	var queued []string
 	var nextInitial string
@@ -293,6 +297,8 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 			events.Started(thread, key)
 		}
 		opts.onSteered = pg.recordUserPrompt
+		opts.thread = cmp.Or(opts.thread, d.id) // until the turn is accepted
+		opts.asides, opts.budget = side, initial.budget
 		// Keep one queue, so that a new message cannot overtake older ones.
 		opts.pending, queued = queued, nil
 		ev, ctrl := turn.startBusyQueueWithOptions(ctx, in, base, turn.announceQueued, opts)
@@ -426,6 +432,9 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 		}
 	}
 	for ctx.Err() == nil {
+		if len(queued) == 0 && checks.repair == "" {
+			c.finishAsides(ctx, side)
+		}
 		if c.ReloadIfUpdated != nil && len(queued) == 0 && nextInitial == "" && checks.attempts == 0 &&
 			info.activeRun == "" && d.shells.Empty() && d.files.Empty() && !d.scratch && !d.worktree {
 			state := ReloadState{
@@ -744,6 +753,9 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 			default:
 				fmt.Fprintln(c.Err, "/busy reject|queue|steer")
 			}
+			continue
+		case "/btw":
+			fmt.Fprint(c.Err, c.askAside(ctx, side, usecase.Submit{Thread: d.id, Text: arg, Provider: d.provider, Model: d.model, HistoryBudget: initial.budget}))
 			continue
 		case "/steer", "/queue":
 			if cmd == "/steer" {

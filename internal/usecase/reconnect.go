@@ -138,6 +138,18 @@ func joinResults(prev, next agent.Result) agent.Result {
 	return next
 }
 
+// textTail keeps the end of a reply, where the latest state is.
+func textTail(s string, limit int) string {
+	cut := len(s) - limit
+	if cut <= 0 {
+		return s
+	}
+	for !utf8.RuneStart(s[cut]) {
+		cut++
+	}
+	return "…" + s[cut:]
+}
+
 // interruptedNote tells the new session what the lost one already did. The
 // model must inspect the current state, because a call without a recorded
 // result may still have taken effect.
@@ -150,13 +162,7 @@ func interruptedNote(done agent.Result, added []string) string {
 	record := struct {
 		Reply   string   `json:"reply,omitempty"`
 		Actions []string `json:"actions,omitempty"`
-	}{Reply: done.Text}
-	if cut := len(record.Reply) - maxReply; cut > 0 {
-		for !utf8.RuneStart(record.Reply[cut]) {
-			cut++
-		}
-		record.Reply = "…" + record.Reply[cut:]
-	}
+	}{Reply: textTail(done.Text, maxReply)}
 	items := done.Activity.Items
 	for _, v := range items[max(0, len(items)-maxActions):] {
 		name := done.Activity.Headings[v.Number]

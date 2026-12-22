@@ -64,6 +64,7 @@ var popupCommands = []commandDoc{
 	{"/schedule", "Manage scheduled tasks (cron/interval/once)", true},
 	{"/webhook", "Manage HMAC-verified webhooks", true},
 	{"/queue", "View or edit pending turn queue", true},
+	{"/btw", "Ask about this conversation without stopping it", false},
 	{"/steer", "Send steering guidance to active turn", false},
 	{"/busy", "Set behavior for input while busy", false},
 	{"/bg", "Send prompt in background", false},

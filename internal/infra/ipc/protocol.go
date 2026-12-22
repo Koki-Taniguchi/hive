@@ -174,9 +174,10 @@ func (s *Server) handle(ctx context.Context, c net.Conn) {
 			}
 		}
 	}
-	// Followers and background catalog checks have no responses to send.
-	// Disconnecting releases their work without interrupting admitted turns.
-	if cmd.Request.Op == host.Follow || cmd.Request.Op == host.CheckModels {
+	// Followers, side questions and background catalog checks have no
+	// responses to send. Disconnecting releases their work without
+	// interrupting admitted turns.
+	if cmd.Request.Op == host.Follow || cmd.Request.Op == host.Ask || cmd.Request.Op == host.CheckModels {
 		client, cancel := context.WithCancel(ctx)
 		defer cancel()
 		go func() { scanner.Scan(); cancel() }()

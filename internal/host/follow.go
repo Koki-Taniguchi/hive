@@ -22,6 +22,8 @@ type stream struct {
 	changed chan struct{}
 	full    bool
 	notices map[int]*activity.Event // the latest one of each run, by parent
+	steps   []activity.Step
+	actions []action // the latest calls, oldest first
 }
 
 const maxStream = 1 << 20
