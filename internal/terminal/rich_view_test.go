@@ -271,11 +271,11 @@ func TestTurnSummaryIsOneQuietLine(t *testing.T) {
 			v.Started, v.Ended = start, start.Add(59*time.Second)
 			v.Reply.Usage.Tokens = new(int64(177_300))
 		}, false, "● pi/claude-opus-4-7 · 59s · 177.3k tokens"},
-		// An explicitly chosen model (often an alias) stays as chosen.
-		{"chosen model wins", func(v *domain.Turn) {
+		// Resolved full model ID reported by provider replaces short alias so exact version is visible.
+		{"resolved full model wins over alias", func(v *domain.Turn) {
 			v.At.Target.Model = "opus"
 			v.Reply.Usage.Model = "claude-opus-4-7"
-		}, false, "● pi/opus"},
+		}, false, "● pi/claude-opus-4-7"},
 		{"notes", func(v *domain.Turn) {
 			v.Status, v.Plan, v.At.Permission = domain.Failed, true, policy.Auto
 			v.Started, v.Ended = start, start.Add(125*time.Second)

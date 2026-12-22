@@ -453,9 +453,9 @@ func TestRoleDelegationReadOnlyCapAndQuotaFallback(t *testing.T) {
 		if err != nil || rev.Status != "completed" {
 			t.Fatalf("review child = (%+v, %v)", rev, err)
 		}
-		// 2. Coding role with primary quota-limited automatically falls back to claude/opus.
+		// 2. Coding role with primary quota-limited automatically falls back to claude/claude-opus-5-6.
 		cod, err := (*r.Delegate)(run, agent.ToolInput{Role: "coding", Task: "implement feature"})
-		if err != nil || cod.Status != "completed" || cod.Text != "handled by opus" {
+		if err != nil || cod.Status != "completed" || cod.Text != "handled by claude-opus-5-6" {
 			t.Fatalf("coding fallback child = (%+v, %v)", cod, err)
 		}
 		// 3. Spawned coding role also auto-falls back cleanly.
@@ -464,7 +464,7 @@ func TestRoleDelegationReadOnlyCapAndQuotaFallback(t *testing.T) {
 			t.Fatalf("spawn coding = (%+v, %v)", sp, err)
 		}
 		w, err := (*r.Delegate)(run, agent.ToolInput{Op: "wait", Threads: []string{sp.Thread}})
-		if err != nil || len(w.Children) != 1 || w.Children[0].Text != "handled by opus" {
+		if err != nil || len(w.Children) != 1 || w.Children[0].Text != "handled by claude-opus-5-6" {
 			t.Fatalf("wait fallback child = (%+v, %v)", w, err)
 		}
 		// 4. Invalid / compactor role is rejected.
@@ -478,7 +478,7 @@ func TestRoleDelegationReadOnlyCapAndQuotaFallback(t *testing.T) {
 	in.Provider = "codex"
 	in.Permission = policy.Bypass
 	in.Delegate, in.AutoDelegate = true, true
-	in.DelegateTargets = "codex/gpt-6.3-astra,agy/gemini-4-neon,claude/opus"
+	in.DelegateTargets = "codex/gpt-6.3-astra,agy/gemini-4-neon,claude/claude-opus-5-6"
 	if _, err := s.Send(ctx, in, agent.Hooks{Confirm: func(agent.Approval) agent.Decision { return agent.Decision{Allow: true} }}); err != nil {
 		t.Fatal(err)
 	}
@@ -491,11 +491,11 @@ func TestRoleDelegationReadOnlyCapAndQuotaFallback(t *testing.T) {
 		t.Fatalf("review child not read-only capped: perm=%q confirm=%v prompt=%q", calls[0].Permission, confirmAvailable[0], calls[0].Prompt)
 	}
 	// Coding fallback call receives parent Bypass permission and coding role instructions.
-	if calls[2].Model != "opus" || calls[2].Permission != policy.Bypass || !strings.Contains(calls[2].Prompt, "Role: coding") {
+	if calls[2].Model != "claude-opus-5-6" || calls[2].Permission != policy.Bypass || !strings.Contains(calls[2].Prompt, "Role: coding") {
 		t.Fatalf("coding fallback mismatch: model=%q perm=%q prompt=%q", calls[2].Model, calls[2].Permission, calls[2].Prompt)
 	}
 	// Spawned coding child skips the quota-paused primary and goes straight to fallback opus.
-	if calls[3].Model != "opus" || calls[3].Permission != policy.Bypass {
+	if calls[3].Model != "claude-opus-5-6" || calls[3].Permission != policy.Bypass {
 		t.Fatalf("spawned coding fallback mismatch: model=%q perm=%q", calls[3].Model, calls[3].Permission)
 	}
 }

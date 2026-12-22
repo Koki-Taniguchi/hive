@@ -14,7 +14,7 @@ import (
 func TestBundledChoices(t *testing.T) {
 	for provider, choices := range map[string][]Option{
 		"codex":  {{ID: "gpt-6.3-astra", Label: "GPT-6.3-Astra"}, {ID: "gpt-6.0-luna", Label: "GPT-6.0-Luna"}, {ID: "gpt-6.2-sol", Label: "GPT-6.2-Sol"}, {ID: "gpt-6.2-astra", Label: "GPT-6.2-Astra"}},
-		"claude": {{ID: "opus", Label: "Opus"}, {ID: "fable", Label: "Fable"}, {ID: "sonnet", Label: "Sonnet"}, {ID: "haiku", Label: "Haiku"}},
+		"claude": {{ID: "claude-opus-5-6", Label: "Opus 5.6"}, {ID: "claude-fable-5-2", Label: "Fable 5.2"}, {ID: "claude-sonnet-5-6", Label: "Sonnet 5.6"}, {ID: "claude-haiku-5-5", Label: "Haiku 5.5"}},
 		"agy": {
 			{ID: "gemini-4-neon", Label: "Gemini 4 Neon", Efforts: []string{"low", "medium", "high", "xhigh"}},
 			{ID: "gemini-4-carbon", Label: "Gemini 4 Carbon", Efforts: []string{"low", "medium", "high"}},

@@ -89,9 +89,10 @@ func (c Client) turnSummary(t domain.Turn, replayed bool) {
 	if n := t.Reply.Usage.Tokens; n != nil {
 		notes = append(notes, tokenCount(*n)+" tokens")
 	}
-	// Name the model that actually ran when the turn used the provider default.
+	// Prefer the resolved full model ID reported by the provider so aliases
+	// like "opus" display as the exact version that ran (e.g. claude-opus-5-6).
 	who := t.At.Target
-	if who.Model == "" {
+	if t.Reply.Usage.Model != "" {
 		who.Model = t.Reply.Usage.Model
 	}
 	var line strings.Builder

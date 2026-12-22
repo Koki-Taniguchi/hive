@@ -187,20 +187,14 @@ func TestStyledRenderingViews(t *testing.T) {
 		t.Fatal(ans, errOut.String())
 	}
 
-	// shortTarget compacts long model IDs cleanly while preserving custom names.
+	// shortTarget preserves full provider/model IDs so exact versions remain unambiguous.
 	for _, tc := range []struct{ in, want string }{
 		{"codex", "codex"},
-		{"codex/gpt-6.3-astra", "codex/astra"},
-		{"codex/gpt-6.0-luna", "codex/luna"},
-		{"agy/gemini-4-neon-high", "agy/neon"},
-		{"agy/gemini-4-neon-xhigh", "agy/neon-xh"},
-		{"agy/gemini-4-hydrogen-medium", "agy/hydrogen"},
-		{"agy/gemini-4-hydrogen-low", "agy/hydrogen-lo"},
-		{"pi/deepseek/deepseek-chat", "pi/deepseek"},
-		{"claude/claude-opus-5-5", "claude/opus-5-5"},
-		{"agy/gemini-4-pro", "agy/pro"},
-		{"codex/gpt-5.4", "codex/5.4"},
-		{"claude/opus", "claude/opus"},
+		{"codex/gpt-6.3-astra", "codex/gpt-6.3-astra"},
+		{"agy/gemini-4-neon-high", "agy/gemini-4-neon-high"},
+		{"claude/claude-opus-5-6", "claude/claude-opus-5-6"},
+		{"claude/claude-opus-5-5", "claude/claude-opus-5-5"},
+		{"pi/deepseek/deepseek-chat", "pi/deepseek/deepseek-chat"},
 	} {
 		if got := shortTarget(tc.in); got != tc.want {
 			t.Errorf("shortTarget(%q) = %q, want %q", tc.in, got, tc.want)

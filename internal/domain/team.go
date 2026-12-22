@@ -97,8 +97,8 @@ type TeamConfig struct {
 
 // DefaultTeam returns the bundled role roster matching current model strengths:
 //   - orchestrator / review / compactor: Codex Astra 6.3 (xhigh)
-//   - coding:                Antigravity Neon 4 (high) -> fallback Claude Opus 5.5 (high) / Codex Astra 6.3
-//   - writer:                Antigravity Hydrogen 4 (medium) -> fallback Claude Opus 5.5 (medium) / Antigravity Neon 4
+//   - coding:                Antigravity Neon 4 (high) -> fallback Claude Opus 5.6 (high) / Codex Astra 6.3
+//   - writer:                Antigravity Hydrogen 4 (medium) -> fallback Claude Opus 5.6 (medium) / Antigravity Neon 4
 //   - search / research:     Antigravity Hydrogen 4 (low) -> Claude Haiku 5.5 / Codex Luna 6 / Pi DeepSeek
 //   - fast:                  Claude Haiku 5.5 (low) -> Antigravity Hydrogen 4 (low) / Pi DeepSeek
 func DefaultTeam() []RoleSpec {
@@ -109,7 +109,7 @@ func DefaultTeam() []RoleSpec {
 			Summary: "Planning, task decomposition, specialist delegation, and final synthesis",
 			Primary: MemberSpec{Provider: "codex", Model: "gpt-6.3-astra", Effort: policy.EffortXHigh},
 			Fallback: []MemberSpec{
-				{Provider: "claude", Model: "opus", Effort: policy.EffortXHigh},
+				{Provider: "claude", Model: "claude-opus-5-6", Effort: policy.EffortXHigh},
 				{Provider: "agy", Model: "gemini-4-neon", Effort: policy.EffortXHigh},
 			},
 		},
@@ -119,7 +119,7 @@ func DefaultTeam() []RoleSpec {
 			Summary: "Compacts long conversation history into a structured continuation summary",
 			Primary: MemberSpec{Provider: "codex", Model: "gpt-6.3-astra", Effort: policy.EffortXHigh},
 			Fallback: []MemberSpec{
-				{Provider: "claude", Model: "opus", Effort: policy.EffortXHigh},
+				{Provider: "claude", Model: "claude-opus-5-6", Effort: policy.EffortXHigh},
 				{Provider: "agy", Model: "gemini-4-neon", Effort: policy.EffortXHigh},
 			},
 		},
@@ -130,7 +130,7 @@ func DefaultTeam() []RoleSpec {
 			Instructions: "Role: coding. Implement only the assigned scope, run targeted verification, and do not commit, push, or refactor unrelated code. Report changed paths, worktree path, verification results, and any unverified gaps.",
 			Primary:      MemberSpec{Provider: "agy", Model: "gemini-4-neon", Effort: policy.EffortHigh},
 			Fallback: []MemberSpec{
-				{Provider: "claude", Model: "opus", Effort: policy.EffortHigh},
+				{Provider: "claude", Model: "claude-opus-5-6", Effort: policy.EffortHigh},
 				{Provider: "codex", Model: "gpt-6.3-astra", Effort: policy.EffortHigh},
 			},
 		},
@@ -142,7 +142,7 @@ func DefaultTeam() []RoleSpec {
 			Instructions: "Role: review (read-only). Do not modify repository files, commit, or push. Start with APPROVE or BLOCK, then list only evidence-backed Blocking / Should Fix / Minor findings with file:line, concrete failure scenario, and minimal fix.",
 			Primary:      MemberSpec{Provider: "codex", Model: "gpt-6.3-astra", Effort: policy.EffortXHigh},
 			Fallback: []MemberSpec{
-				{Provider: "claude", Model: "opus", Effort: policy.EffortHigh},
+				{Provider: "claude", Model: "claude-opus-5-6", Effort: policy.EffortHigh},
 				{Provider: "agy", Model: "gemini-4-neon", Effort: policy.EffortHigh},
 			},
 		},
@@ -153,7 +153,7 @@ func DefaultTeam() []RoleSpec {
 			Instructions: "Role: writer. Match verified code behavior and existing language/style. Update only the requested documentation paths without committing or pushing.",
 			Primary:      MemberSpec{Provider: "agy", Model: "gemini-4-hydrogen", Effort: policy.EffortMedium},
 			Fallback: []MemberSpec{
-				{Provider: "claude", Model: "opus", Effort: policy.EffortMedium},
+				{Provider: "claude", Model: "claude-opus-5-6", Effort: policy.EffortMedium},
 				{Provider: "agy", Model: "gemini-4-neon", Effort: policy.EffortMedium},
 				{Provider: "codex", Model: "gpt-6.3-astra", Effort: policy.EffortMedium},
 			},
@@ -166,7 +166,7 @@ func DefaultTeam() []RoleSpec {
 			Instructions: "Role: search (read-only). Do not edit files. Return concise facts with sources/paths and clearly separate verified observations from assumptions.",
 			Primary:      MemberSpec{Provider: "agy", Model: "gemini-4-hydrogen", Effort: policy.EffortLow},
 			Fallback: []MemberSpec{
-				{Provider: "claude", Model: "haiku", Effort: policy.EffortLow},
+				{Provider: "claude", Model: "claude-haiku-5-5", Effort: policy.EffortLow},
 				{Provider: "codex", Model: "gpt-6.0-luna", Effort: policy.EffortLow},
 				{Provider: "pi", Model: "deepseek/deepseek-chat", Effort: policy.EffortLow},
 			},
@@ -175,7 +175,7 @@ func DefaultTeam() []RoleSpec {
 			ID:      "fast",
 			Label:   "Fast / Quick Tasks",
 			Summary: "Short questions, quick summaries, and simple transformations (low latency)",
-			Primary: MemberSpec{Provider: "claude", Model: "haiku", Effort: policy.EffortLow},
+			Primary: MemberSpec{Provider: "claude", Model: "claude-haiku-5-5", Effort: policy.EffortLow},
 			Fallback: []MemberSpec{
 				{Provider: "agy", Model: "gemini-4-hydrogen", Effort: policy.EffortLow},
 				{Provider: "codex", Model: "gpt-6.0-luna", Effort: policy.EffortLow},

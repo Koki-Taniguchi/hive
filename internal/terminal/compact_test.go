@@ -89,7 +89,7 @@ func TestRunCompactionUsesCompactorRoleAndFallback(t *testing.T) {
 	d := dialogue{id: "th-1", dir: testProject}
 
 	c.runCompaction(context.Background(), d, &orch, "")
-	if len(sentProviders) != 2 || sentProviders[0] != "codex/gpt-6.3-astra" || sentProviders[1] != "claude/opus" {
+	if len(sentProviders) != 2 || sentProviders[0] != "codex/gpt-6.3-astra" || sentProviders[1] != "claude/claude-opus-5-6" {
 		t.Fatalf("unexpected compactor attempts: %v", sentProviders)
 	}
 	if !archivedTemp {
@@ -98,7 +98,7 @@ func TestRunCompactionUsesCompactorRoleAndFallback(t *testing.T) {
 	if !strings.Contains(savedSummary, "Goal: feature X") {
 		t.Fatalf("unexpected saved summary: %q", savedSummary)
 	}
-	if !strings.Contains(out.String(), "Compacted 2 turn(s) via claude/opus") {
+	if !strings.Contains(out.String(), "Compacted 2 turn(s) via claude/claude-opus-5-6") {
 		t.Fatalf("unexpected output: %q", out.String())
 	}
 

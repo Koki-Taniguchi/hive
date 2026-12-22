@@ -32,7 +32,7 @@ func TestQuotaPauseChangesEntryAndDelegatedRolesTogether(t *testing.T) {
 	orch := newOrchestratorState(domain.DefaultTeam(), true)
 	orch.mode = domain.OrchDirect
 	role, targets, guide := c.routeOrchestrated(ctx, &d, &orch, "auth.go を実装してテスト追加")
-	if calls != 1 || role.ID != "coding" || d.provider != "claude" || d.model != "opus" || strings.Contains(targets, primary) || strings.Contains(guide, primary) || !strings.Contains(targets, "agy/gemini-4-hydrogen") || !strings.Contains(guide, "report_quota") || !strings.Contains(guide, "If unavailable, try") {
+	if calls != 1 || role.ID != "coding" || d.provider != "claude" || d.model != "claude-opus-5-6" || strings.Contains(targets, primary) || strings.Contains(guide, primary) || !strings.Contains(targets, "agy/gemini-4-hydrogen") || !strings.Contains(guide, "report_quota") || !strings.Contains(guide, "If unavailable, try") {
 		t.Fatal(calls, d, targets, guide)
 	}
 	renderUsage(&out, rows[0], now)

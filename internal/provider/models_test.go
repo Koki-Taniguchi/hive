@@ -50,8 +50,8 @@ const piList = `{"type":"response","id":"models","command":"get_available_models
 
 func TestClaudeModelsOnlyNeedInitialization(t *testing.T) {
 	w := modelProbe(t, "claude", `{"type":"system"}{"type":"control_response","response":{"request_id":"other","subtype":"error"}}`+
-		modelInit+`{"models":[{"value":"default","displayName":"CLI"},{"value":"Default","displayName":"CLI"},{"value":"s","displayName":"Sonnet"}]}}}`,
-		models.Option{ID: "s", Label: "Sonnet"})
+		modelInit+`{"models":[{"value":"default","resolvedModel":"claude-opus-5-6","displayName":"CLI"},{"value":"Default","displayName":"CLI"},{"value":"opus","resolvedModel":"claude-opus-5-6","displayName":"Opus"},{"value":"s","displayName":"Sonnet"}]}}}`,
+		models.Option{ID: "claude-opus-5-6", Label: "Opus"}, models.Option{ID: "s", Label: "Sonnet"})
 	checkWire(t, w.sent, `{"type":"control_request","request_id":"init","request":{"subtype":"initialize","hooks":null}}`)
 	for _, flag := range []string{"--strict-mcp-config", "--no-session-persistence", "--setting-sources", "--settings", `{"disableAllHooks":true}`} {
 		if !slices.Contains(w.launch.Args, flag) {

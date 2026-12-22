@@ -227,12 +227,12 @@ func TestOrchestratedRoutingQuotaFallbackAndREPLFlow(t *testing.T) {
 	if len(calls) != 3 {
 		t.Fatalf("expected 3 routed calls, got %d", len(calls))
 	}
-	// 1st: search fell back from saturated agy to claude/haiku (low).
-	if calls[0].Provider != "claude" || calls[0].Model != "haiku" || calls[0].Effort != policy.EffortLow || !calls[0].Delegate || calls[0].DelegateTargets == "" || calls[0].TeamGuide == "" {
+	// 1st: search fell back from saturated agy to claude/claude-haiku-5-5 (low).
+	if calls[0].Provider != "claude" || calls[0].Model != "claude-haiku-5-5" || calls[0].Effort != policy.EffortLow || !calls[0].Delegate || calls[0].DelegateTargets == "" || calls[0].TeamGuide == "" {
 		t.Fatalf("search routing = %+v", calls[0])
 	}
-	// 2nd: coding routed to claude/opus (high).
-	if calls[1].Provider != "claude" || calls[1].Model != "opus" || calls[1].Effort != policy.EffortHigh {
+	// 2nd: coding routed to claude/claude-opus-5-6 (high).
+	if calls[1].Provider != "claude" || calls[1].Model != "claude-opus-5-6" || calls[1].Effort != policy.EffortHigh {
 		t.Fatalf("coding routing = %+v", calls[1])
 	}
 	// 3rd: review routed to codex/gpt-6.3-astra (xhigh).
@@ -289,12 +289,12 @@ func TestDefaultOrchAutoEnableModelPauseAndRuntimeFallback(t *testing.T) {
 			case "agy":
 				return host.Response{}, agent.ErrNotInstalled
 			case "claude":
-				if q.Submit.Model == "haiku" {
+				if q.Submit.Model == "claude-haiku-5-5" {
 					return host.Response{Outcome: &usecase.Outcome{
 						Turn: domain.Turn{
 							Key:    q.Submit.Key,
 							Status: domain.Failed,
-							At:     policy.Anchor{Thread: q.Submit.ThreadID(), Target: policy.Target{Provider: "claude", Model: "haiku"}},
+							At:     policy.Anchor{Thread: q.Submit.ThreadID(), Target: policy.Target{Provider: "claude", Model: "claude-haiku-5-5"}},
 							Reply:  agent.Result{Usage: agent.Usage{Limit: &agent.StopLimit{Kind: agent.RateLimit}}},
 						},
 					}}, nil
@@ -337,7 +337,7 @@ func TestDefaultOrchAutoEnableModelPauseAndRuntimeFallback(t *testing.T) {
 	if err := c.repl(context.Background(), launch{dir: "/repo"}, in); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"agy/gemini-4-hydrogen", "claude/haiku", "codex/gpt-6.0-luna", "agy/gemini-4-hydrogen", "claude/opus", "codex/gpt-6.3-astra"}
+	want := []string{"agy/gemini-4-hydrogen", "claude/claude-haiku-5-5", "codex/gpt-6.0-luna", "agy/gemini-4-hydrogen", "claude/claude-opus-5-6", "codex/gpt-6.3-astra"}
 	if strings.Join(seen, ",") != strings.Join(want, ",") {
 		t.Fatalf("seen=%v want=%v err=%s", seen, want, errOut.String())
 	}

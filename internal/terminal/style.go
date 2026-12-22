@@ -227,47 +227,9 @@ func (s style) errorLine(msg string) string {
 	return s.boldRed("hive:") + " " + s.red(Safe(msg))
 }
 
-// shortTarget compacts verbose provider/model IDs for high-density UI chrome
-// (tool activity lines, turn summaries, routing headers, footer) while keeping
-// every model distinguishable.
+// shortTarget displays provider/model with the full model ID preserved so
+// exact versions (e.g. claude-opus-5-6 vs claude-opus-5-5, gpt-6.3-astra)
+// remain unambiguous across UI chrome.
 func shortTarget(raw string) string {
-	prov, model, hasModel := strings.Cut(raw, "/")
-	if !hasModel || model == "" {
-		return raw
-	}
-	return prov + "/" + shortModelName(prov, model)
-}
-
-func shortModelName(prov, model string) string {
-	switch model {
-	case "gpt-6.3-astra":
-		return "astra"
-	case "gpt-6.0-luna":
-		return "luna"
-	case "gemini-4-neon-xhigh":
-		return "neon-xh"
-	case "gemini-4-neon-high":
-		return "neon"
-	case "gemini-4-hydrogen-medium":
-		return "hydrogen"
-	case "gemini-4-hydrogen-low":
-		return "hydrogen-lo"
-	case "deepseek/deepseek-chat":
-		return "deepseek"
-	}
-	switch prov {
-	case "claude":
-		if rest, ok := strings.CutPrefix(model, "claude-"); ok && rest != "" {
-			return rest
-		}
-	case "agy":
-		if rest, ok := strings.CutPrefix(model, "gemini-4-"); ok && rest != "" {
-			return rest
-		}
-	case "codex":
-		if rest, ok := strings.CutPrefix(model, "gpt-"); ok && rest != "" {
-			return rest
-		}
-	}
-	return model
+	return raw
 }

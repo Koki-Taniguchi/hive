@@ -136,7 +136,7 @@ func TestActivityDeduplicatesRedundantToolInput(t *testing.T) {
 	if strings.Contains(got, "memory_write(memory_write)") {
 		t.Fatalf("redundant tool(tool) should be suppressed: %q", got)
 	}
-	if !strings.Contains(got, "● memory_write · codex/astra") {
+	if !strings.Contains(got, "● memory_write · codex/gpt-6.3-astra") {
 		t.Fatalf("unexpected tool line: %q", got)
 	}
 }

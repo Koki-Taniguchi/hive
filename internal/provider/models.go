@@ -137,25 +137,35 @@ func claudeModels(w Wire) ([]models.Option, error) {
 	}
 	var data struct {
 		Models modelRows[struct {
-			Value, DisplayName    string
-			SupportsEffort        *bool
-			SupportedEffortLevels *modelRows[string]
+			Value, ResolvedModel, DisplayName string
+			SupportsEffort                    *bool
+			SupportedEffortLevels             *modelRows[string]
 		}]
 	}
 	if decode(m.Response.Payload, &data) != nil || data.Models == nil {
 		return nil, errModelList
 	}
 	var out []models.Option
+	seen := make(map[string]bool)
 	for _, v := range data.Models {
-		if !strings.EqualFold(v.Value, models.Default) {
-			o := models.Option{ID: v.Value, Label: v.DisplayName}
-			if v.SupportsEffort != nil && !*v.SupportsEffort {
-				o.Efforts = []string{}
-			} else if v.SupportedEffortLevels != nil {
-				o.Efforts = *v.SupportedEffortLevels
-			}
-			out = append(out, o)
+		if strings.EqualFold(v.Value, models.Default) {
+			continue
 		}
+		id := v.Value
+		if v.ResolvedModel != "" && models.ValidID(v.ResolvedModel) {
+			id = v.ResolvedModel
+		}
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		o := models.Option{ID: id, Label: v.DisplayName}
+		if v.SupportsEffort != nil && !*v.SupportsEffort {
+			o.Efforts = []string{}
+		} else if v.SupportedEffortLevels != nil {
+			o.Efforts = *v.SupportedEffortLevels
+		}
+		out = append(out, o)
 	}
 	return out, nil
 }

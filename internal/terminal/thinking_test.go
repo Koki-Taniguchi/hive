@@ -51,7 +51,7 @@ func TestThoughtPrinterWrapsResetsAndFlushes(t *testing.T) {
 	}
 
 	got := withoutSGR(b.String())
-	if !strings.Contains(got, "💭 codex/astra · thinking\n") {
+	if !strings.Contains(got, "💭 codex/gpt-6.3-astra · thinking\n") {
 		t.Fatalf("missing header:\n%s", got)
 	}
 	if !strings.Contains(got, "  │ Checking render.go\n") {
@@ -66,7 +66,7 @@ func TestThoughtPrinterWrapsResetsAndFlushes(t *testing.T) {
 	if strings.Contains(b.String(), "\x1b[31m") {
 		t.Fatalf("raw escape leaked in thought: %q", b.String())
 	}
-	if strings.Count(got, "💭 codex/astra · thinking") != 2 || !strings.Contains(got, "  │ after tool call\n") {
+	if strings.Count(got, "💭 codex/gpt-6.3-astra · thinking") != 2 || !strings.Contains(got, "  │ after tool call\n") {
 		t.Fatalf("expected reset block to re-emit header and line:\n%s", got)
 	}
 	if pauses == 0 {
@@ -104,7 +104,7 @@ func TestThoughtPrinterWrapsResetsAndFlushes(t *testing.T) {
 func TestChildThoughtWrapsWithoutOverflow(t *testing.T) {
 	// Normal narrow width wraps onto "  │ " continuation rows and keeps Japanese intact.
 	var b strings.Builder
-	const narrow = 26
+	const narrow = 34
 	if !writeChildThought(&b, style{on: true}, "agy/gemini-4-neon", "日本語のサブエージェント思考を最後まで表示する\x1b[31m!", narrow) {
 		t.Fatal("expected child thought to print")
 	}
@@ -116,11 +116,11 @@ func TestChildThoughtWrapsWithoutOverflow(t *testing.T) {
 	if len(rows) < 3 {
 		t.Fatalf("expected wrapped child thought rows:\n%s", got)
 	}
-	if !strings.HasPrefix(rows[0], "  ├─ 💭 agy/neon · ") {
+	if !strings.HasPrefix(rows[0], "  ├─ 💭 agy/gemini-4-neon · ") {
 		t.Fatalf("unexpected first row: %q", rows[0])
 	}
 	var rejoined strings.Builder
-	rejoined.WriteString(strings.TrimPrefix(rows[0], "  ├─ 💭 agy/neon · "))
+	rejoined.WriteString(strings.TrimPrefix(rows[0], "  ├─ 💭 agy/gemini-4-neon · "))
 	for _, row := range rows {
 		if w := lineinput.VisibleWidth(row); w > narrow {
 			t.Fatalf("child thought row overflowed width %d (%d cells): %q", narrow, w, row)
@@ -263,13 +263,13 @@ func TestCallRendersThinkingSubagentThoughtsAndInlineEditDiffs(t *testing.T) {
 
 	gotErr := withoutSGR(logs.String())
 	for _, want := range []string{
-		"💭 codex/astra · thinking",
+		"💭 codex/gpt-6.3-astra · thinking",
 		"  │ Reviewing main.go",
 		"  │ Will patch greeting",
-		"● Edit(main.go) · codex/astra",
+		"● Edit(main.go) · codex/gpt-6.3-astra",
 		"  │ -old",
 		"  │ +new",
-		"  ├─ 💭 agy/neon · Checking test assertions",
+		"  ├─ 💭 agy/gemini-4-neon · Checking test assertions",
 		"  ├─ ● Edit(main_test.go)",
 		"  │  │ -wantA",
 		"  │  │ +wantB",
