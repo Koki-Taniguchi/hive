@@ -57,7 +57,8 @@ func startTool(trace *activity.Trace, id, name string, raw json.RawMessage) {
 				}
 			}
 		}
-		if detail == "" {
+		// A command without its text must not save the tool name as a script.
+		if detail == "" && k != activity.Command {
 			detail = name
 		}
 	}
@@ -165,7 +166,11 @@ func (m piPacket) toolEventWithDiffs(trace *activity.Trace, editDiffs map[string
 			out = editDiffs[m.ToolCallID]
 		}
 		delete(editDiffs, m.ToolCallID)
-		trace.EndNamed(m.ToolCallID, k, m.ToolName, s, nil, m.ToolName, out)
+		label := m.ToolName
+		if k == activity.Command {
+			label = ""
+		}
+		trace.EndNamed(m.ToolCallID, k, m.ToolName, s, nil, label, out)
 	}
 }
 

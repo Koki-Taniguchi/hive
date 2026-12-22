@@ -38,16 +38,17 @@ func codexArgs(r agent.Request) []string {
 }
 
 type codexTurn struct {
-	patches    patchPreviews
-	req        agent.Request
-	hooks      agent.Hooks
-	out        *answer
-	thread     string
-	turn       string
-	status     string
-	failedBy   agent.LimitKind
-	streamed   map[string]bool
-	outputSent map[string]bool
+	patches     patchPreviews
+	req         agent.Request
+	hooks       agent.Hooks
+	out         *answer
+	thread      string
+	turn        string
+	status      string
+	failedBy    agent.LimitKind
+	streamed    map[string]bool
+	outputSent  map[string]bool
+	thoughtLine bool
 }
 
 func initializeCodex(c *rpc, experimental bool) error {
@@ -116,7 +117,7 @@ func codexRun(w Wire, req agent.Request, h agent.Hooks, out *answer) error {
 	if id == "" || (req.ResumeID != "" && req.ResumeID != id) {
 		return errors.New("codex returned a different thread")
 	}
-	start := object{"threadId": id, "input": []object{{"type": "text", "text": req.Prompt}}}
+	start := object{"threadId": id, "input": []object{{"type": "text", "text": req.Prompt}}, "summary": "auto"}
 	if req.Effort != "" {
 		start["effort"] = string(req.Effort)
 	}
@@ -230,7 +231,7 @@ func (s *codexTurn) notice(p packet) error {
 		return nil
 	}
 	switch p.Method {
-	case "error", "turn/started", "turn/completed", "item/started", "item/commandExecution/outputDelta", "item/fileChange/patchUpdated", "item/agentMessage/delta", "item/reasoning/summaryTextDelta", "item/reasoning/textDelta", "item/completed", "thread/tokenUsage/updated":
+	case "error", "turn/started", "turn/completed", "item/started", "item/commandExecution/outputDelta", "item/fileChange/patchUpdated", "item/agentMessage/delta", "item/reasoning/summaryTextDelta", "item/reasoning/summaryPartAdded", "item/reasoning/textDelta", "item/completed", "thread/tokenUsage/updated":
 	default:
 		return nil
 	}
@@ -302,8 +303,26 @@ func (s *codexTurn) notice(p packet) error {
 		s.streamed[n.ItemID] = true
 		return appendText(s.out, s.hooks, n.Delta)
 	case "item/reasoning/summaryTextDelta", "item/reasoning/textDelta":
-		s.hooks.Think(n.Delta)
+		if n.Delta != "" {
+			s.hooks.Think(n.Delta)
+			if strings.HasSuffix(n.Delta, "\n") {
+				s.thoughtLine = false
+			} else if strings.TrimSpace(n.Delta) != "" {
+				s.thoughtLine = true
+			}
+		}
+	case "item/reasoning/summaryPartAdded":
+		// Separate reasoning summary parts so consecutive parts do not run together.
+		if s.thoughtLine {
+			s.hooks.Think("\n")
+			s.thoughtLine = false
+		}
 	case "item/completed":
+		if n.Item.Type == "reasoning" && s.thoughtLine {
+			// Separate consecutive reasoning items without emitting a blank thought.
+			s.hooks.Think("\n")
+			s.thoughtLine = false
+		}
 		s.activityItem(n.Item, true)
 		s.patches.take(n.Item.ID)
 		if n.Item.Type == "plan" && s.req.Plan {

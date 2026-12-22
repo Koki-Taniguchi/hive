@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Koki-Taniguchi/hive/internal/activity"
 	"github.com/Koki-Taniguchi/hive/internal/agent"
 	"github.com/Koki-Taniguchi/hive/internal/policy"
 )
@@ -243,14 +244,21 @@ func TestRegistryAndTransportBounds(t *testing.T) {
 	}
 }
 
-func TestThinkingStreamIsTransientAcrossAllCLIs(t *testing.T) {
-	cases := map[string]string{
-		"claude": `
+func TestThinkingCapturedAcrossAllCLIs(t *testing.T) {
+	cases := map[string]struct {
+		stream string
+		want   string
+	}{
+		"claude": {
+			stream: `
 {"type":"control_response","response":{"request_id":"init","subtype":"success"}}
 {"type":"assistant","message":{"content":[{"type":"thinking","thinking":"Checking news"},{"type":"text","text":"OK"}]}}
 {"type":"result","subtype":"success","result":"OK"}
 `,
-		"codex": `
+			want: "Checking news\n",
+		},
+		"codex": {
+			stream: `
 {"id":1,"result":{}}
 {"id":2,"result":{"thread":{"id":"n"}}}
 {"id":3,"result":{"turn":{"id":"T"}}}
@@ -260,14 +268,20 @@ func TestThinkingStreamIsTransientAcrossAllCLIs(t *testing.T) {
 {"method":"item/agentMessage/delta","params":{"threadId":"n","turnId":"T","itemId":"m","delta":"OK"}}
 {"method":"turn/completed","params":{"threadId":"n","turn":{"id":"T","status":"completed"}}}
 `,
-		"agy": `
+			want: "Checking news",
+		},
+		"agy": {
+			stream: `
 {"id":1,"result":{"protocolVersion":1}}
 {"id":2,"result":{"sessionId":"s"}}
 {"method":"session/update","params":{"sessionId":"s","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"Checking news"}}}}
 {"method":"session/update","params":{"sessionId":"s","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"OK"}}}}
 {"id":3,"result":{"stopReason":"end_turn"}}
 `,
-		"pi": `
+			want: "Checking news",
+		},
+		"pi": {
+			stream: `
 {"type":"response","id":"state","success":true,"data":{"sessionId":"s","messageCount":0,"pendingMessageCount":0,"isStreaming":false}}
 {"type":"message_start","message":{"role":"assistant"}}
 {"type":"message_update","assistantMessageEvent":{"type":"thinking_delta","delta":"Checking news"}}
@@ -276,12 +290,23 @@ func TestThinkingStreamIsTransientAcrossAllCLIs(t *testing.T) {
 {"type":"agent_settled","aborted":false}
 {"type":"response","id":"turn","success":true}
 `,
+			want: "Checking news",
+		},
 	}
-	for name, stream := range cases {
+	for name, tc := range cases {
+		// With a Thinking hook: forwards live AND records in Result.Activity.Thoughts.
 		var thought strings.Builder
-		out, err := script(stream).run(t, name, request(), agent.Hooks{Thinking: func(s string) { thought.WriteString(s) }})
-		if err != nil || out.Text != "OK" || thought.String() != "Checking news" {
-			t.Fatalf("%s: err=%v text=%q thought=%q", name, err, out.Text, thought.String())
+		out, err := script(tc.stream).run(t, name, request(), agent.Hooks{Thinking: func(s string) { thought.WriteString(s) }})
+		if err != nil || out.Text != "OK" || thought.String() != tc.want {
+			t.Fatalf("%s with hook: err=%v text=%q thought=%q", name, err, out.Text, thought.String())
+		}
+		if len(out.Activity.Thoughts) != 1 || out.Activity.Thoughts[0] != (activity.Thought{After: 0, Text: tc.want}) {
+			t.Fatalf("%s with hook thoughts = %#v", name, out.Activity.Thoughts)
+		}
+		// Without a Thinking hook (print/queue/background/children): still records in Result.Activity.Thoughts.
+		outNoHook, err := script(tc.stream).run(t, name, request(), agent.Hooks{})
+		if err != nil || outNoHook.Text != "OK" || len(outNoHook.Activity.Thoughts) != 1 || outNoHook.Activity.Thoughts[0] != (activity.Thought{After: 0, Text: tc.want}) {
+			t.Fatalf("%s without hook: err=%v thoughts=%#v", name, err, outNoHook.Activity.Thoughts)
 		}
 	}
 	badAgy := `
@@ -292,5 +317,85 @@ func TestThinkingStreamIsTransientAcrossAllCLIs(t *testing.T) {
 `
 	if _, err := script(badAgy).run(t, "agy", request(), agent.Hooks{}); err == nil {
 		t.Fatal("expected decode error for malformed agent_thought_chunk")
+	}
+}
+
+func TestClaudeThinkingBlocksSeparatedByNewline(t *testing.T) {
+	stream := `
+{"type":"control_response","response":{"request_id":"init","subtype":"success"}}
+{"type":"assistant","message":{"content":[{"type":"thinking","thinking":""},{"type":"thinking","thinking":"First block"},{"type":"thinking","thinking":"Second block\n"},{"type":"thinking","thinking":"Third block"},{"type":"text","text":"OK"}]}}
+{"type":"result","subtype":"success","result":"OK"}
+`
+	var live strings.Builder
+	out, err := script(stream).run(t, "claude", request(), agent.Hooks{Thinking: func(s string) { live.WriteString(s) }})
+	want := "First block\nSecond block\nThird block\n"
+	if err != nil || live.String() != want || len(out.Activity.Thoughts) != 1 || out.Activity.Thoughts[0].Text != want {
+		t.Fatalf("err=%v live=%q thoughts=%#v", err, live.String(), out.Activity.Thoughts)
+	}
+}
+
+func TestCodexReasoningSummaryPartsAndItemsSeparated(t *testing.T) {
+	stream := `
+{"id":1,"result":{}}
+{"id":2,"result":{"thread":{"id":"n"}}}
+{"id":3,"result":{"turn":{"id":"T"}}}
+{"method":"item/reasoning/summaryPartAdded","params":{"threadId":"other","turnId":"T","itemId":"r1","summaryIndex":0}}
+{"method":"item/reasoning/summaryPartAdded","params":{"threadId":"n","turnId":"old","itemId":"r1","summaryIndex":0}}
+{"method":"item/reasoning/summaryPartAdded","params":{"threadId":"n","turnId":"T","itemId":"r1","summaryIndex":0}}
+{"method":"item/reasoning/summaryTextDelta","params":{"threadId":"n","turnId":"T","itemId":"r1","delta":"**A**"}}
+{"method":"item/reasoning/summaryPartAdded","params":{"threadId":"n","turnId":"T","itemId":"r1","summaryIndex":1}}
+{"method":"item/reasoning/summaryTextDelta","params":{"threadId":"n","turnId":"T","itemId":"r1","delta":"**B**"}}
+{"method":"item/completed","params":{"threadId":"n","turnId":"T","item":{"type":"reasoning","id":"r1"}}}
+{"method":"item/completed","params":{"threadId":"n","turnId":"T","item":{"type":"reasoning","id":"r-empty"}}}
+{"method":"item/reasoning/summaryPartAdded","params":{"threadId":"n","turnId":"T","itemId":"r2","summaryIndex":0}}
+{"method":"item/reasoning/summaryTextDelta","params":{"threadId":"n","turnId":"T","itemId":"r2","delta":"**C**\n"}}
+{"method":"item/completed","params":{"threadId":"n","turnId":"T","item":{"type":"reasoning","id":"r2"}}}
+{"method":"item/started","params":{"threadId":"n","turnId":"T","item":{"type":"commandExecution","id":"c1","command":"echo hi"}}}
+{"method":"item/completed","params":{"threadId":"n","turnId":"T","item":{"type":"commandExecution","id":"c1","status":"completed","exitCode":0}}}
+{"method":"item/completed","params":{"threadId":"n","turnId":"T","item":{"type":"reasoning","id":"r-empty-2"}}}
+{"method":"turn/completed","params":{"threadId":"n","turn":{"id":"T","status":"completed"}}}
+`
+	var live strings.Builder
+	out, err := script(stream).run(t, "codex", request(), agent.Hooks{Thinking: func(s string) { live.WriteString(s) }})
+	want := "**A**\n**B**\n**C**\n"
+	if err != nil || live.String() != want {
+		t.Fatalf("err=%v live=%q want=%q", err, live.String(), want)
+	}
+	if len(out.Activity.Thoughts) != 1 || out.Activity.Thoughts[0] != (activity.Thought{After: 0, Text: want}) {
+		t.Fatalf("thoughts = %#v", out.Activity.Thoughts)
+	}
+
+	// Empty reasoning item alone never emits a newline-only thought.
+	emptyOnly := `
+{"id":1,"result":{}}
+{"id":2,"result":{"thread":{"id":"n"}}}
+{"id":3,"result":{"turn":{"id":"T"}}}
+{"method":"item/started","params":{"threadId":"n","turnId":"T","item":{"type":"reasoning","id":"r0"}}}
+{"method":"item/reasoning/summaryPartAdded","params":{"threadId":"n","turnId":"T","itemId":"r0","summaryIndex":0}}
+{"method":"item/completed","params":{"threadId":"n","turnId":"T","item":{"type":"reasoning","id":"r0"}}}
+{"method":"turn/completed","params":{"threadId":"n","turn":{"id":"T","status":"completed"}}}
+`
+	var emptyLive strings.Builder
+	outEmpty, err := script(emptyOnly).run(t, "codex", request(), agent.Hooks{Thinking: func(s string) { emptyLive.WriteString(s) }})
+	if err != nil || emptyLive.Len() != 0 || len(outEmpty.Activity.Thoughts) != 0 {
+		t.Fatalf("empty reasoning emitted: err=%v live=%q thoughts=%#v", err, emptyLive.String(), outEmpty.Activity.Thoughts)
+	}
+}
+
+func TestCodexReasoningPartsStaySeparateAroundParallelTools(t *testing.T) {
+	stream := `
+{"id":1,"result":{}}
+{"id":2,"result":{"thread":{"id":"n"}}}
+{"id":3,"result":{"turn":{"id":"T"}}}
+{"method":"item/started","params":{"threadId":"n","turnId":"T","item":{"type":"commandExecution","id":"c1","command":"sleep 1"}}}
+{"method":"item/reasoning/summaryTextDelta","params":{"threadId":"n","turnId":"T","itemId":"r1","delta":"A"}}
+{"method":"item/completed","params":{"threadId":"n","turnId":"T","item":{"type":"commandExecution","id":"c1","status":"completed","exitCode":0}}}
+{"method":"item/reasoning/summaryPartAdded","params":{"threadId":"n","turnId":"T","itemId":"r1","summaryIndex":1}}
+{"method":"item/reasoning/summaryTextDelta","params":{"threadId":"n","turnId":"T","itemId":"r1","delta":"B"}}
+{"method":"turn/completed","params":{"threadId":"n","turn":{"id":"T","status":"completed"}}}
+`
+	out, err := script(stream).run(t, "codex", request(), agent.Hooks{})
+	if err != nil || len(out.Activity.Thoughts) != 1 || out.Activity.Thoughts[0] != (activity.Thought{After: 1, Text: "A\nB"}) {
+		t.Fatalf("err=%v thoughts=%#v", err, out.Activity.Thoughts)
 	}
 }

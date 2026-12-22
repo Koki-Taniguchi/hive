@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -352,5 +353,47 @@ func TestSpawnAgentConcurrencyLimitAndParentCleanup(t *testing.T) {
 	in.Delegate, in.AutoDelegate, in.DelegateTargets = true, true, "claude/opus"
 	if v, err := s.Send(ctx, in, agent.Hooks{}); err != nil || v.Turn.Status != domain.Completed {
 		t.Fatalf("send = (%+v, %v)", v, err)
+	}
+}
+
+func TestInterruptedChildRelaysUnterminatedReasoning(t *testing.T) {
+	for _, spawn := range []bool{false, true} {
+		var mu sync.Mutex
+		var got []string
+		s := open(t, newStore(t), func(run context.Context, r agent.Request, h agent.Hooks) (agent.Result, error) {
+			if r.Key != "root" {
+				h.Think("first line\nlast words")
+				return agent.Result{}, errors.New("stopped")
+			}
+			op := ""
+			if spawn {
+				op = "spawn"
+			}
+			child, err := (*r.Delegate)(run, agent.ToolInput{Op: op, Target: "codex", Task: "review"})
+			if spawn && err == nil {
+				_, err = (*r.Delegate)(run, agent.ToolInput{Op: "wait", Threads: []string{child.Thread}})
+			}
+			return agent.Result{}, err
+		})
+		in := first("root")
+		in.Text, in.Delegate = "please @codex", true
+		if _, err := s.Send(t.Context(), in, agent.Hooks{
+			Details: true,
+			Confirm: func(agent.Approval) agent.Decision { return agent.Decision{Allow: true} },
+			Activity: func(e activity.Event) {
+				mu.Lock()
+				defer mu.Unlock()
+				if e.Tool == "thinking" {
+					got = append(got, e.Output)
+				} else if e.Item.Kind == activity.Delegate && e.Item.State != activity.Running {
+					got = append(got, "end")
+				}
+			},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if want := []string{"first line", "last words", "end"}; !slices.Equal(got, want) {
+			t.Fatalf("spawn=%v got %q, want %q", spawn, got, want)
+		}
 	}
 }

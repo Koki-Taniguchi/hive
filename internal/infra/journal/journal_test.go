@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Koki-Taniguchi/hive/internal/activity"
 	"github.com/Koki-Taniguchi/hive/internal/agent"
 	"github.com/Koki-Taniguchi/hive/internal/domain"
 	"github.com/Koki-Taniguchi/hive/internal/domain/tx"
@@ -334,6 +335,71 @@ func TestLargeRecords(t *testing.T) {
 			t.Fatal("short large message")
 		}
 		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestTurnActivityScriptsAndThoughtsRoundTrip(t *testing.T) {
+	dir := testHome(t)
+	db := openTest(t, dir)
+	want := activity.Log{
+		Items: []activity.Item{
+			{Number: 1, Kind: activity.Command, State: activity.Completed, ExitCode: new(0)},
+			{Number: 2, Kind: activity.Read, State: activity.Completed},
+		},
+		Headings: map[int]activity.Heading{
+			1: {Tool: "Bash", Subject: "git diff"},
+			2: {Subject: "main.go"},
+		},
+		Scripts: map[int]string{
+			1: "set -eu\ngit diff -- main.go\necho '<ok>'",
+		},
+		Thoughts: []activity.Thought{
+			{After: 0, Text: "Inspecting diff\n"},
+			{After: 1, Text: "Reading main.go next"},
+		},
+		Clipped: true,
+	}
+	turn := domain.Turn{
+		Key:    "k1",
+		At:     policy.Anchor{Thread: "th", Project: "/work"},
+		Prompt: "check diff",
+		Status: domain.Completed,
+		Reply:  agent.Result{Text: "done", Activity: want.Clone()},
+	}
+	if err := db.RunWritable(t.Context(), func(w tx.WritableTx) error {
+		return db.SaveTurn(t.Context(), w, turn)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Mutating the caller's original Log must not affect stored state.
+	turn.Reply.Activity.Scripts[1] = "mutated"
+	turn.Reply.Activity.Thoughts[0].Text = "mutated"
+
+	reopened := openTest(t, dir)
+	if err := reopened.RunReadOnly(t.Context(), func(r tx.ReadOnlyTx) error {
+		got, ok, err := reopened.Turn(t.Context(), r, "k1")
+		if err != nil || !ok {
+			t.Fatalf("Turn: ok=%v err=%v", ok, err)
+		}
+		wantJSON, _ := json.Marshal(want)
+		gotJSON, _ := json.Marshal(got.Reply.Activity)
+		if string(gotJSON) != string(wantJSON) {
+			t.Fatalf("round-trip mismatch:\ngot:  %s\nwant: %s", gotJSON, wantJSON)
+		}
+		// Mutating the returned copy must not affect subsequent reads.
+		got.Reply.Activity.Scripts[1] = "changed"
+		got.Reply.Activity.Thoughts[0].Text = "changed"
+		hist, err := reopened.History(t.Context(), r, "th")
+		if err != nil || len(hist) != 1 {
+			t.Fatalf("History: len=%d err=%v", len(hist), err)
+		}
+		histJSON, _ := json.Marshal(hist[0].Reply.Activity)
+		if string(histJSON) != string(wantJSON) {
+			t.Fatalf("history mutated:\ngot:  %s\nwant: %s", histJSON, wantJSON)
+		}
+		return nil
 	}); err != nil {
 		t.Fatal(err)
 	}

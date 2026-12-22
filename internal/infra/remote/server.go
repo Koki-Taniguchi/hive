@@ -148,7 +148,33 @@ func (b HostBackend) ShowThread(ctx context.Context, threadID string) (any, erro
 	if err != nil {
 		return nil, err
 	}
-	return res.Timeline, nil
+	return withoutVerbatim(res).Timeline, nil
+}
+
+// withoutVerbatim drops full commands and reasoning from every turn in a
+// response. They can hold secrets, and a paired client may be read-only. They
+// would also push long threads past the client's response size limit.
+func withoutVerbatim(r host.Response) host.Response {
+	if r.Timeline != nil {
+		tl := *r.Timeline
+		tl.Turns = slices.Clone(tl.Turns)
+		for i := range tl.Turns {
+			reply := &tl.Turns[i].Reply
+			reply.Activity = reply.Activity.WithoutVerbatim()
+		}
+		r.Timeline = &tl
+	}
+	if r.Outcome != nil {
+		out := *r.Outcome
+		out.Turn.Reply.Activity = out.Turn.Reply.Activity.WithoutVerbatim()
+		r.Outcome = &out
+	}
+	if r.Pending != nil {
+		turn := *r.Pending
+		turn.Reply.Activity = turn.Reply.Activity.WithoutVerbatim()
+		r.Pending = &turn
+	}
+	return r
 }
 
 func (b HostBackend) ThreadStatus(ctx context.Context, threadID string) (any, error) {
@@ -413,7 +439,7 @@ func (s *Server) handleRPC(w http.ResponseWriter, r *http.Request) {
 	if q.Op == host.Send || q.Op == host.Enqueue {
 		s.events().Publish("rpc_"+string(q.Op), q.Submit.ThreadID(), "Executed via remote RPC", s.now())
 	}
-	writeJSON(w, http.StatusOK, rpcResponse{Result: res})
+	writeJSON(w, http.StatusOK, rpcResponse{Result: withoutVerbatim(res)})
 }
 
 func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {

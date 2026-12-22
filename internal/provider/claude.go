@@ -20,7 +20,7 @@ func claudeArgs(r agent.Request) []string {
 	if r.Plan {
 		mode = "plan"
 	}
-	args := []string{"-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--permission-prompt-tool", "stdio", "--permission-mode", mode}
+	args := []string{"-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--permission-prompt-tool", "stdio", "--permission-mode", mode, "--thinking-display", "summarized"}
 	if r.Plan {
 		args = append(args, "--tools", "Read,Grep,Glob,AskUserQuestion", "--strict-mcp-config", "--setting-sources", "", "--settings", `{"disableAllHooks":true}`)
 	}
@@ -165,8 +165,12 @@ func claudeRun(w Wire, r agent.Request, h agent.Hooks, out *answer) error {
 				out.Usage.Model = msg.Model
 			}
 			for _, chunk := range msg.Content {
-				if chunk.Type == "thinking" {
-					h.Think(chunk.Thinking)
+				if chunk.Type == "thinking" && chunk.Thinking != "" {
+					text := chunk.Thinking
+					if !strings.HasSuffix(text, "\n") {
+						text += "\n"
+					}
+					h.Think(text)
 				}
 				if chunk.Type == "tool_use" {
 					startTool(&out.trace, chunk.ID, chunk.Name, chunk.Input)

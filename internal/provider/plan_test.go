@@ -102,7 +102,7 @@ func TestCodexPlanning(t *testing.T) {
  {"id":2,"method":"collaborationMode/list","params":{}}
  {"id":3,"method":"config/read","params":{"cwd":"/workspace","includeLayers":false}}
  {"id":4,"method":"thread/start","params":{"config":{"mcp_servers":{"abc":{"enabled":false},"hive":{"enabled":false}}},"cwd":"/workspace","ephemeral":true,"approvalPolicy":"on-request","approvalsReviewer":"user","sandbox":"read-only"}}
- {"id":5,"method":"turn/start","params":{"threadId":"n","input":[{"type":"text","text":"offline probe"}],"collaborationMode":{"mode":"plan","settings":{"model":"actual","reasoning_effort":"medium","developer_instructions":null}}}}
+ {"id":5,"method":"turn/start","params":{"threadId":"n","input":[{"type":"text","text":"offline probe"}],"summary":"auto","collaborationMode":{"mode":"plan","settings":{"model":"actual","reasoning_effort":"medium","developer_instructions":null}}}}
  {"id":11,"result":{"decision":"decline"}}
  {"id":12,"result":{"answers":{"k":{"answers":["simple"]}}}}`)
 }
@@ -142,7 +142,7 @@ func TestClaudePlanOnlyAllowsQuestions(t *testing.T) {
 	if err != nil || out.Text != "proposal" || count != 2 {
 		t.Fatal(out, err, count)
 	}
-	if !slices.Equal(f.launch.Args, []string{"-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--permission-prompt-tool", "stdio", "--permission-mode", "plan", "--tools", "Read,Grep,Glob,AskUserQuestion", "--strict-mcp-config", "--setting-sources", "", "--settings", `{"disableAllHooks":true}`, "--no-session-persistence"}) {
+	if !slices.Equal(f.launch.Args, []string{"-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--permission-prompt-tool", "stdio", "--permission-mode", "plan", "--thinking-display", "summarized", "--tools", "Read,Grep,Glob,AskUserQuestion", "--strict-mcp-config", "--setting-sources", "", "--settings", `{"disableAllHooks":true}`, "--no-session-persistence"}) {
 		t.Fatal(f.launch.Args)
 	}
 	for i, want := range []string{"deny", "allow"} {

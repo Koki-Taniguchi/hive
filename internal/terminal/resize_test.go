@@ -115,15 +115,25 @@ func TestToolHeadingsFitCurrentWidth(t *testing.T) {
 		var b strings.Builder
 		cols = 28
 		c.progress(&b, e)
-		got := strings.TrimSuffix(withoutSGR(b.String()), "\n")
-		if !strings.Contains(got, "…)  done") || lineinput.VisibleWidth(got) > cols {
-			t.Fatalf("narrow heading lost status or wrapped: %q", got)
+		lines := strings.Split(strings.TrimSuffix(withoutSGR(b.String()), "\n"), "\n")
+		if len(lines) != 3 {
+			t.Fatalf("parent=%d narrow expected 3 lines (heading, input, result), got:\n%s", parent, withoutSGR(b.String()))
+		}
+		if lineinput.VisibleWidth(lines[0]) > cols || strings.Contains(lines[0], "…") {
+			t.Fatalf("parent=%d narrow heading overflowed or truncated: %q", parent, lines[0])
+		}
+		if !strings.Contains(lines[1], e.Input) {
+			t.Fatalf("parent=%d narrow lost full input: %q", parent, lines[1])
+		}
+		if !strings.Contains(lines[2], "⎿ done") || lineinput.VisibleWidth(lines[2]) > cols {
+			t.Fatalf("parent=%d narrow result not visible: %q", parent, lines[2])
 		}
 		b.Reset()
 		cols = 148
 		c.progress(&b, e)
-		if got := withoutSGR(b.String()); !strings.Contains(got, e.Input) || !strings.Contains(got, e.Agent) {
-			t.Fatalf("wide heading omitted detail: %q", got)
+		got := strings.TrimSuffix(withoutSGR(b.String()), "\n")
+		if strings.Contains(got, "\n") || !strings.Contains(got, e.Input) || !strings.Contains(got, e.Agent) || !strings.Contains(got, "done") {
+			t.Fatalf("parent=%d wide heading should stay one complete line: %q", parent, got)
 		}
 	}
 }

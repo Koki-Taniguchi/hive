@@ -196,3 +196,14 @@ func TestACPCommandCancellationRetainsNoOutput(t *testing.T) {
 		t.Fatal(events)
 	}
 }
+
+func TestToolNameIsNeverSavedAsScript(t *testing.T) {
+	var tr activity.Trace
+	tr.Details = true
+	startTool(&tr, "a", "Bash", []byte(`{}`))
+	failed := false
+	(piPacket{ToolCallID: "b", ToolName: "bash", Type: "tool_execution_end", IsError: &failed}).toolEvent(&tr)
+	if log := tr.Close(); len(log.Items) != 2 || len(log.Scripts) != 0 {
+		t.Fatalf("%+v", log)
+	}
+}

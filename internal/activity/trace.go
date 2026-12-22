@@ -1,10 +1,11 @@
-// Package activity tracks only tool calls. Wire identifiers correlate
-// notifications inside one turn and are never part of a saved record.
+// Package activity tracks tool calls and provider reasoning. Wire identifiers
+// correlate notifications inside one turn and are never part of a saved record.
 package activity
 
 import (
 	"maps"
 	"slices"
+	"strings"
 	"unicode/utf8"
 )
 
@@ -49,10 +50,24 @@ type Log struct {
 	Items    []Item          `json:"items,omitempty"`
 	Limited  bool            `json:"limited,omitempty"`
 	Headings map[int]Heading `json:"headings,omitempty"`
+	// Scripts holds each command in full, keyed by call number.
+	Scripts map[int]string `json:"scripts,omitempty"`
+	// Thoughts holds the reasoning text the provider reported, in order.
+	Thoughts []Thought `json:"thoughts,omitempty"`
+	// Clipped reports that Scripts or Thoughts reached MaxHistory.
+	Clipped bool `json:"clipped,omitempty"`
+}
+
+// After is the number of the last call started before this text. Zero means the text precedes every call.
+type Thought struct {
+	After int    `json:"after,omitempty"`
+	Text  string `json:"text"`
 }
 
 func (l Log) Clone() Log {
 	l.Headings = maps.Clone(l.Headings)
+	l.Scripts = maps.Clone(l.Scripts)
+	l.Thoughts = slices.Clone(l.Thoughts)
 	l.Items = slices.Clone(l.Items)
 	for i := range l.Items {
 		l.Items[i] = l.Items[i].Clone()
@@ -60,7 +75,17 @@ func (l Log) Clone() Log {
 	return l
 }
 
-// Event details are transient. The journal only accepts the smaller Log.
+// WithoutVerbatim keeps the derived record and drops full commands and
+// reasoning, which can hold secrets, for readers outside this machine.
+func (l Log) WithoutVerbatim() Log {
+	l.Scripts, l.Thoughts, l.Clipped = nil, nil, false
+	return l
+}
+
+// Event details such as tool output and non-command inputs are transient.
+// In the journaled Log, Headings remain derived labels while Scripts and
+// Thoughts are the only verbatim fields; tool output, search queries, MCP
+// arguments and child prompts are never stored.
 type Event struct {
 	Item      Item   `json:"item"`
 	Tool      string `json:"tool,omitempty"`
@@ -77,19 +102,31 @@ const (
 	MaxCalls   = 256
 	MaxDetail  = 4096
 	MaxTraffic = 65536
+	MaxHistory = 1 << 20
 	maxDeltas  = 1024
 )
 
 // Trace belongs to a single wire reader. Ignore duplicates, unknown IDs
-// for output, and events after completion. It holds no raw input or output.
+// for output, and events after completion. Headings are derived and never raw;
+// Scripts and Thoughts are the only verbatim fields stored in Log (bounded by
+// MaxHistory each), while tool output, search queries, MCP arguments and child
+// prompts are never stored.
 type Trace struct {
-	Observe      func(Event)
-	Details      bool
-	slots        map[string]int
-	names        []string
-	log          Log
-	used, deltas int
-	closed       bool
+	Observe         func(Event)
+	Details         bool
+	slots           map[string]int
+	names           []string
+	log             Log
+	used, deltas    int
+	scriptsUsed     int
+	scriptsFull     bool
+	thoughtsUsed    int
+	thoughtsFull    bool
+	thought         strings.Builder
+	thoughtJSON     int
+	thoughtHasText  bool
+	thoughtOverflow bool
+	closed          bool
 }
 
 func clipToolName(name string) string {
@@ -104,6 +141,45 @@ func clipToolName(name string) string {
 	return name[:n]
 }
 
+// jsonRuneSize returns the byte count encoding/json writes for one decoded
+// rune (or one invalid UTF-8 byte coerced to U+FFFD) inside a JSON string.
+// Measuring JSON-encoded size keeps saved turns well under the journal's
+// 16 MiB transaction limit even for HTML/control-heavy scripts or reasoning.
+func jsonRuneSize(r rune, width int) int {
+	switch r {
+	case '\\', '"', '\n', '\r', '\t':
+		return 2
+	case '<', '>', '&', '\u2028', '\u2029':
+		return 6
+	}
+	if r < 0x20 {
+		return 6
+	}
+	if r == utf8.RuneError && width == 1 {
+		return 3
+	}
+	return width
+}
+
+// fitJSON keeps the longest UTF-8 rune-boundary prefix of s whose JSON-encoded
+// string size (including quotes) fits within budget bytes.
+func fitJSON(s string, budget int) (string, int, bool) {
+	if budget < 2 {
+		return "", 0, s != ""
+	}
+	used := 2
+	for i := 0; i < len(s); {
+		r, w := utf8.DecodeRuneInString(s[i:])
+		n := jsonRuneSize(r, w)
+		if used+n > budget {
+			return s[:i], used, true
+		}
+		used += n
+		i += w
+	}
+	return s, used, false
+}
+
 func (t *Trace) locate(id string, k Kind) (int, bool) {
 	if t.closed || id == "" || len(id) > 256 {
 		return -1, false
@@ -114,6 +190,9 @@ func (t *Trace) locate(id string, k Kind) (int, bool) {
 	if !k.valid() {
 		return -1, false
 	}
+	// End the thought even for a call past the limit, so that reasoning before
+	// and after it is not joined.
+	t.flushThought()
 	n := len(t.log.Items)
 	if n >= MaxCalls {
 		t.log.Limited = true
@@ -128,6 +207,67 @@ func (t *Trace) locate(id string, k Kind) (int, bool) {
 	return n, true
 }
 
+// Think appends a reasoning delta to the pending thought, merging consecutive
+// deltas until the next call starts or Close is called.
+func (t *Trace) Think(text string) {
+	if t.closed || text == "" || t.thoughtsFull {
+		return
+	}
+	if !t.thoughtHasText && strings.TrimSpace(text) != "" {
+		t.thoughtHasText = true
+	}
+	if t.thoughtOverflow {
+		return
+	}
+	contentBudget := MaxHistory - t.thoughtsUsed - 2
+	if contentBudget < 0 {
+		t.thoughtOverflow = true
+		return
+	}
+	for i := 0; i < len(text); {
+		r, w := utf8.DecodeRuneInString(text[i:])
+		n := jsonRuneSize(r, w)
+		if t.thoughtJSON+n > contentBudget {
+			if i > 0 {
+				t.thought.WriteString(text[:i])
+			}
+			t.thoughtOverflow = true
+			return
+		}
+		t.thoughtJSON += n
+		i += w
+	}
+	t.thought.WriteString(text)
+}
+
+func (t *Trace) flushThought() {
+	if t.thought.Len() == 0 && !t.thoughtOverflow {
+		t.thoughtHasText = false
+		return
+	}
+	text := t.thought.String()
+	used := t.thoughtJSON + 2
+	overflow := t.thoughtOverflow
+	hasText := t.thoughtHasText
+	t.thought.Reset()
+	t.thoughtJSON = 0
+	t.thoughtOverflow = false
+	t.thoughtHasText = false
+	if !hasText {
+		return
+	}
+	if overflow {
+		t.log.Clipped = true
+		t.thoughtsFull = true
+		t.thoughtsUsed = MaxHistory
+	} else {
+		t.thoughtsUsed += used
+	}
+	if strings.TrimSpace(text) != "" {
+		t.log.Thoughts = append(t.log.Thoughts, Thought{After: len(t.log.Items), Text: text})
+	}
+}
+
 func (t *Trace) Start(id string, k Kind, input string) {
 	t.StartNamed(id, k, "", input)
 }
@@ -136,6 +276,9 @@ func (t *Trace) StartNamed(id string, k Kind, tool, input string) {
 	if i, created := t.locate(id, k); created {
 		t.names[i] = clipToolName(tool)
 		t.remember(i, input)
+		if k == Command {
+			t.recordScript(t.log.Items[i].Number, input)
+		}
 		t.emit(i, input, "", false)
 	}
 }
@@ -148,6 +291,31 @@ func (t *Trace) remember(i int, input string) {
 		}
 		t.log.Headings[item.Number] = h
 	}
+}
+
+func (t *Trace) recordScript(num int, input string) {
+	if strings.TrimSpace(input) == "" {
+		return
+	}
+	if t.scriptsFull {
+		t.log.Clipped = true
+		return
+	}
+	prefix, used, clipped := fitJSON(input, MaxHistory-t.scriptsUsed)
+	if clipped {
+		t.log.Clipped = true
+		t.scriptsFull = true
+		t.scriptsUsed = MaxHistory
+	} else {
+		t.scriptsUsed += used
+	}
+	if strings.TrimSpace(prefix) == "" {
+		return
+	}
+	if t.log.Scripts == nil {
+		t.log.Scripts = make(map[int]string)
+	}
+	t.log.Scripts[num] = strings.Clone(prefix)
 }
 
 // A completion can be the first observed event. A mismatched kind cannot
@@ -173,8 +341,13 @@ func (t *Trace) EndNamed(id string, k Kind, tool string, state State, code *int,
 	if created || t.names[i] == "" && tool != "" {
 		t.names[i] = clipToolName(tool)
 	}
-	if _, ok := t.log.Headings[v.Number]; !ok {
+	if _, ok := t.log.Headings[v.Number]; !ok || (v.Kind == Command && t.log.Headings[v.Number].Subject == "" && t.log.Scripts[v.Number] == "" && !t.scriptsFull) {
 		t.remember(i, input)
+	}
+	if v.Kind == Command {
+		if _, ok := t.log.Scripts[v.Number]; !ok {
+			t.recordScript(v.Number, input)
+		}
 	}
 	v.State = state
 	if v.Kind == Command && code != nil {
@@ -207,6 +380,19 @@ func (t *Trace) Delta(id, text string) bool {
 	return false
 }
 
+func clipDetail(text string) (string, bool) {
+	if len(text) <= MaxDetail {
+		return text, false
+	}
+	n := MaxDetail
+	for n > 0 && !utf8.RuneStart(text[n]) {
+		n--
+	}
+	return text[:n], true
+}
+
+// clip bounds live tool output against both MaxDetail and the per-turn
+// MaxTraffic output budget.
 func (t *Trace) clip(text string) (string, bool) {
 	n := min(len(text), MaxDetail, MaxTraffic-t.used)
 	for n > 0 && n < len(text) && !utf8.RuneStart(text[n]) {
@@ -223,10 +409,21 @@ func (t *Trace) emit(i int, input, output string, delta bool) {
 	e := Event{Item: t.log.Items[i].Clone(), Tool: t.names[i], Delta: delta}
 	if t.Details {
 		var a, b bool
-		e.Input, a = t.clip(input)
+		if e.Item.Kind == Command {
+			if strings.TrimSpace(input) != "" {
+				if script, ok := t.log.Scripts[e.Item.Number]; ok {
+					e.Input = script
+					a = len(script) < len(input)
+				} else {
+					a = true
+				}
+			}
+		} else {
+			e.Input, a = clipDetail(input)
+		}
 		if a && len(e.Input) < len(t.log.Headings[e.Item.Number].Subject) {
-			// A noisy early command can exhaust the raw detail allowance.
-			// Keep the same bounded label that replay will display.
+			// When the script budget is spent, keep the same bounded label that
+			// replay will display.
 			e.Subject = t.log.Headings[e.Item.Number].Subject
 		}
 		e.Output, b = t.clip(output)
@@ -238,6 +435,7 @@ func (t *Trace) emit(i int, input, output string, delta bool) {
 // Close never infers success from the outer turn result. A tool without a
 // terminal event may have produced side effects before the stream ended.
 func (t *Trace) Close() Log {
+	t.flushThought()
 	t.closed = true
 	t.slots = nil
 	for i := range t.log.Items {

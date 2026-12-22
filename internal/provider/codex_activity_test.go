@@ -73,6 +73,9 @@ func TestCodexLiveCommand(t *testing.T) {
 		if out.Activity.Headings[1].Subject != "pwd" || out.Activity.Headings[3].Tool != "memory_read" {
 			t.Fatal(out.Activity.Headings)
 		}
+		if out.Activity.Scripts[1] != "pwd" || out.Activity.Scripts[2] != "test" || len(out.Activity.Scripts) != 2 {
+			t.Fatal(out.Activity.Scripts)
+		}
 		for _, value := range []string{"directory", "hidden", "native-id", "error", "patch"} {
 			if strings.Contains(string(a), value) {
 				t.Fatal(string(a))

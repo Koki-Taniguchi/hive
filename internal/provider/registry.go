@@ -172,6 +172,15 @@ func (a adapter) Run(ctx context.Context, r agent.Request, h agent.Hooks) (agent
 	}
 	var out answer
 	out.trace = activity.Trace{Observe: h.Activity, Details: h.Details}
+	// Record provider reasoning into the saved activity log even when the
+	// caller has no live Thinking hook (print mode, queue, background, children).
+	origThinking := h.Thinking
+	h.Thinking = func(text string) {
+		out.trace.Think(text)
+		if origThinking != nil {
+			origThinking(text)
+		}
+	}
 	cfg := Launch{TemporaryAgy: r.Ephemeral && a.binary == "agy", Binary: a.binary, Dir: r.Dir, Args: a.args(r), Env: slices.Clone(a.env)}
 	if r.Ephemeral && a.binary == "claude" {
 		cfg.Env = claudeTemporaryEnv(cfg.Env)

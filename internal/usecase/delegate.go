@@ -6,11 +6,9 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
-	"unicode/utf8"
 
 	"github.com/Koki-Taniguchi/hive/internal/activity"
 	"github.com/Koki-Taniguchi/hive/internal/agent"
@@ -42,7 +40,8 @@ func childWorkspace(ctx context.Context, r tx.ReadOnlyTx, src threadReader, t *d
 }
 
 // MCP requests may arrive while the native CLI is streaming its answer.
-// The text stream and the IPC request/response pair share one lock.
+// The text and reasoning streams and the IPC request/response pair share one
+// lock.
 func serializeHooks(h agent.Hooks, ioGate sync.Locker) agent.Hooks {
 	confirm, write, input := h.Confirm, h.Text, h.Input
 	if input != nil {
@@ -61,6 +60,9 @@ func serializeHooks(h agent.Hooks, ioGate sync.Locker) agent.Hooks {
 	}
 	if write != nil {
 		h.Text = func(msg string) { ioGate.Lock(); defer ioGate.Unlock(); write(msg) }
+	}
+	if think := h.Thinking; think != nil {
+		h.Thinking = func(msg string) { ioGate.Lock(); defer ioGate.Unlock(); think(msg) }
 	}
 	if emit := h.Activity; emit != nil {
 		h.Activity = func(e activity.Event) { ioGate.Lock(); defer ioGate.Unlock(); emit(e) }
@@ -192,87 +194,120 @@ func childHooksFor(h agent.Hooks, approval agent.Approval, parentNum int, target
 		},
 	}
 	if h.Activity != nil && parentNum > 0 {
+		var relay *childThoughtRelay
+		if h.Details {
+			relay = newChildThoughtRelay(parentNum, target, h.Activity)
+			hooks.Thinking = relay.think
+			hooks.Text = func(string) { relay.flush() }
+		}
 		hooks.Activity = func(e activity.Event) {
 			if e.Delta {
 				return
+			}
+			if relay != nil {
+				relay.flush()
 			}
 			e.Parent = parentNum
 			e.Agent = target
 			e.Item.Number = parentNum*1000 + e.Item.Number
 			h.Activity(e)
 		}
-		if h.Details {
-			hooks.Thinking = newChildThoughtRelay(parentNum, target, h.Activity)
-		}
 	}
 	return hooks
 }
 
-// newChildThoughtRelay turns a subagent's streaming thinking deltas into
-// compact, deduplicated transient activity events so the parent terminal can
-// show what each delegated agent is currently reasoning about.
-func newChildThoughtRelay(parentNum int, target string, emit func(activity.Event)) func(string) {
-	var mu sync.Mutex
-	var buf strings.Builder
-	var last string
-	return func(delta string) {
-		if delta == "" {
-			return
-		}
-		mu.Lock()
-		defer mu.Unlock()
-		buf.WriteString(delta)
-		if buf.Len() > 1024 {
-			tail := buf.String()
-			cut := len(tail) - 512
-			for cut < len(tail) && !utf8.RuneStart(tail[cut]) {
-				cut++
-			}
-			buf.Reset()
-			buf.WriteString(tail[cut:])
-		}
-		s := buf.String()
-		idx := strings.LastIndexByte(s, '\n')
-		if idx < 0 && len(s) < 120 {
-			return
-		}
-		chunk := s
-		if idx >= 0 {
-			chunk = s[:idx]
-			buf.Reset()
-			buf.WriteString(s[idx+1:])
-		} else {
-			buf.Reset()
-		}
-		line := cleanThoughtLine(chunk)
-		if line == "" || line == last {
-			return
-		}
-		last = line
-		emit(activity.Event{
-			Item:   activity.Item{Number: parentNum*1000 + 999, Kind: activity.Other, State: activity.Running},
-			Tool:   "thinking",
-			Parent: parentNum,
-			Agent:  target,
-			Delta:  true,
-			Output: textPrefix(line, 160),
-		})
+// flushChildThoughts relays reasoning that an interrupted or failed child left
+// without a final newline. Any text, even empty, ends the pending line.
+func flushChildThoughts(h agent.Hooks) {
+	if h.Text != nil {
+		h.Text("")
 	}
 }
 
-func cleanThoughtLine(raw string) string {
-	lines := strings.Split(raw, "\n")
-	for _, line := range slices.Backward(lines) {
-		s := strings.TrimSpace(line)
-		s = strings.TrimLeft(s, "#>-* ")
-		s = strings.ReplaceAll(s, "**", "")
-		s = strings.ReplaceAll(s, "`", "")
-		s = strings.Join(strings.Fields(s), " ")
-		if s != "" {
-			return s
-		}
+const maxChildThoughtBuffer = 4096
+
+// childThoughtRelay turns a subagent's streaming thinking deltas into ordered,
+// line-oriented transient activity events so the parent terminal can show
+// every reasoning line of each delegated agent in full.
+type childThoughtRelay struct {
+	mu        sync.Mutex
+	parentNum int
+	target    string
+	emit      func(activity.Event)
+	buf       strings.Builder
+	last      string
+}
+
+func newChildThoughtRelay(parentNum int, target string, emit func(activity.Event)) *childThoughtRelay {
+	return &childThoughtRelay{parentNum: parentNum, target: target, emit: emit}
+}
+
+func (r *childThoughtRelay) think(delta string) {
+	if delta == "" {
+		return
 	}
-	return ""
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.buf.WriteString(delta)
+	s := r.buf.String()
+	for {
+		if idx := strings.IndexByte(s, '\n'); idx >= 0 {
+			r.emitLineLocked(s[:idx])
+			s = s[idx+1:]
+			continue
+		}
+		if len(s) >= maxChildThoughtBuffer {
+			chunk := textPrefix(s, maxChildThoughtBuffer)
+			if len(chunk) == 0 {
+				chunk = s[:maxChildThoughtBuffer]
+			}
+			r.emitLineLocked(chunk)
+			s = s[len(chunk):]
+			continue
+		}
+		break
+	}
+	r.buf.Reset()
+	if s != "" {
+		r.buf.WriteString(s)
+	}
+}
+
+func (r *childThoughtRelay) flush() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	s := r.buf.String()
+	r.buf.Reset()
+	r.emitLineLocked(s)
+	// The same words after a tool call are new reasoning, not a repeat.
+	r.last = ""
+}
+
+func (r *childThoughtRelay) emitLineLocked(raw string) {
+	line := cleanThoughtLine(raw)
+	if line == "" || line == r.last {
+		return
+	}
+	r.last = line
+	r.emit(activity.Event{
+		Item:   activity.Item{Number: r.parentNum*1000 + 999, Kind: activity.Other, State: activity.Running},
+		Tool:   "thinking",
+		Parent: r.parentNum,
+		Agent:  r.target,
+		Delta:  true,
+		Output: line,
+	})
+}
+
+func cleanThoughtLine(line string) string {
+	s := strings.TrimSpace(line)
+	// Drop only heading marks. A leading "-" can be a sign or a list item.
+	if t := strings.TrimLeft(s, "#"); t == "" || t[0] == ' ' {
+		s = t
+	}
+	s = strings.ReplaceAll(s, "**", "")
+	s = strings.ReplaceAll(s, "`", "")
+	return strings.Join(strings.Fields(s), " ")
 }
 
 func delegateSummary(a agent.ToolInput) string {
@@ -359,7 +394,9 @@ func (s *Service) delegateWithSeq(ctx context.Context, num int, parent domain.Tu
 	}
 	summary := delegateSummary(a)
 	emitDelegateActivity(h, num, activity.Running, summary)
-	result, err := s.send(ctx, child, childHooksFor(h, approval, num, a.Target), "", domain.Effect{Thread: t.ID, Key: parent.Key})
+	hooks := childHooksFor(h, approval, num, a.Target)
+	result, err := s.send(ctx, child, hooks, "", domain.Effect{Thread: t.ID, Key: parent.Key})
+	flushChildThoughts(hooks)
 	if err != nil {
 		emitDelegateActivity(h, num, activity.Failed, summary)
 		if stop, ok := errors.AsType[*agent.StopLimit](err); ok {
@@ -407,7 +444,9 @@ func (s *Service) spawnSubagent(parentCtx, callCtx context.Context, pool *subage
 		defer pool.wg.Done()
 		defer func() { <-pool.sem }()
 		defer close(job.done)
-		result, runErr := s.send(parentCtx, child, childHooksFor(h, approval, num, a.Target), "", domain.Effect{Thread: t.ID, Key: parent.Key})
+		hooks := childHooksFor(h, approval, num, a.Target)
+		result, runErr := s.send(parentCtx, child, hooks, "", domain.Effect{Thread: t.ID, Key: parent.Key})
+		flushChildThoughts(hooks)
 		if runErr != nil {
 			if stop, ok := errors.AsType[*agent.StopLimit](runErr); ok {
 				job.result = agent.Child{Thread: child.Key, Status: "failed", Limit: stop.Kind}

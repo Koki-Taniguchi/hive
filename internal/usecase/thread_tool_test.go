@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Koki-Taniguchi/hive/internal/activity"
 	"github.com/Koki-Taniguchi/hive/internal/agent"
 	"github.com/Koki-Taniguchi/hive/internal/catalog"
 	"github.com/Koki-Taniguchi/hive/internal/domain"
@@ -126,5 +127,54 @@ func TestToolCallsFailClosedOnStorageError(t *testing.T) {
 	}
 	if _, err := inject(s, "retired", 1).ToolAccess(t.Context(), g); !errors.Is(err, usecase.ErrToolDenied) {
 		t.Fatal(err)
+	}
+}
+
+func TestHandoffAndThreadReadExcludeScriptsAndThoughts(t *testing.T) {
+	fixture := newStore(t)
+	var handoffContext string
+	var readPageJSON []byte
+	var s *usecase.Service
+	s = open(t, fixture, func(run context.Context, r agent.Request, _ agent.Hooks) (agent.Result, error) {
+		if r.Key == "turn-1" {
+			return agent.Result{
+				Text: "first reply",
+				Activity: activity.Log{
+					Items:    []activity.Item{{Number: 1, Kind: activity.Command, State: activity.Completed, ExitCode: new(0)}},
+					Headings: map[int]activity.Heading{1: {Tool: "Bash", Subject: "git status"}},
+					Scripts:  map[int]string{1: "secret-command-script --flag"},
+					Thoughts: []activity.Thought{{After: 0, Text: "secret-reasoning-thought"}},
+					Clipped:  true,
+				},
+			}, nil
+		}
+		handoffContext = r.Context
+		page, err := s.CallTool(run, r.Grant, "thread_read", agent.ToolInput{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		readPageJSON, err = json.Marshal(page)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return agent.Result{Text: "second reply"}, nil
+	})
+
+	start := first("turn-1")
+	start.Text = "run check"
+	send(t, s, start)
+
+	next := usecase.Submit{Key: "turn-2", Thread: "turn-1", Text: "follow up", ForceHandoff: true, MCP: true}
+	send(t, s, next)
+
+	for label, payload := range map[string]string{"handoff": handoffContext, "thread_read": string(readPageJSON)} {
+		if !strings.Contains(payload, "first reply") {
+			t.Fatalf("%s missing expected reply: %s", label, payload)
+		}
+		for _, forbidden := range []string{"secret-command-script", "secret-reasoning-thought", `"scripts"`, `"thoughts"`, `"clipped"`, "git status"} {
+			if strings.Contains(payload, forbidden) {
+				t.Fatalf("%s exposed %q: %s", label, forbidden, payload)
+			}
+		}
 	}
 }

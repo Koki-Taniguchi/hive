@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Koki-Taniguchi/hive/internal/activity"
 	"github.com/Koki-Taniguchi/hive/internal/agent"
 	"github.com/Koki-Taniguchi/hive/internal/domain"
 	"github.com/Koki-Taniguchi/hive/internal/host"
@@ -20,8 +21,9 @@ import (
 )
 
 type fakeHost struct {
-	lastReq host.Request
-	threads []domain.Thread
+	lastReq  host.Request
+	threads  []domain.Thread
+	timeline *usecase.Timeline
 }
 
 func (f *fakeHost) Call(_ context.Context, q host.Request, _ host.Events) (host.Response, error) {
@@ -29,6 +31,8 @@ func (f *fakeHost) Call(_ context.Context, q host.Request, _ host.Events) (host.
 	switch q.Op {
 	case host.List:
 		return host.Response{Threads: f.threads}, nil
+	case host.Show:
+		return host.Response{Timeline: f.timeline}, nil
 	case host.Status:
 		return host.Response{Status: &usecase.ThreadStatus{Thread: domain.Thread{ID: q.Thread}}}, nil
 	case host.Send:
@@ -167,4 +171,84 @@ func TestRemotePairingRPCAndExternalMCP(t *testing.T) {
 	}
 	var dummy json.RawMessage
 	_ = dummy
+}
+
+func TestHostBackendShowThreadStripsScriptsThoughtsAndClipped(t *testing.T) {
+	shared := &usecase.Timeline{
+		Thread: domain.Thread{ID: "thr-1", Title: "Demo"},
+		Turns: []domain.Turn{
+			{
+				Key: "turn-1",
+				Reply: agent.Result{
+					Text: "done",
+					Activity: activity.Log{
+						Items:    []activity.Item{{Number: 1, Kind: activity.Command, State: activity.Completed, ExitCode: new(0)}},
+						Headings: map[int]activity.Heading{1: {Tool: "Bash", Subject: "git diff"}},
+						Scripts:  map[int]string{1: "git diff -- secret.txt"},
+						Thoughts: []activity.Thought{{After: 0, Text: "private reasoning"}},
+						Clipped:  true,
+					},
+				},
+			},
+		},
+	}
+	backend := HostBackend{Host: &fakeHost{timeline: shared}}
+	got, err := backend.ShowThread(context.Background(), "thr-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tl, ok := got.(*usecase.Timeline)
+	if !ok || tl == nil || len(tl.Turns) != 1 {
+		t.Fatalf("unexpected timeline: %#v", got)
+	}
+	act := tl.Turns[0].Reply.Activity
+	if act.Scripts != nil || act.Thoughts != nil || act.Clipped {
+		t.Fatalf("expected Scripts/Thoughts/Clipped stripped, got %#v", act)
+	}
+	if len(act.Items) != 1 || act.Headings[1] != (activity.Heading{Tool: "Bash", Subject: "git diff"}) {
+		t.Fatalf("expected Items and Headings preserved, got %#v", act)
+	}
+	// Shared timeline returned by the host must not be mutated.
+	orig := shared.Turns[0].Reply.Activity
+	if orig.Scripts[1] != "git diff -- secret.txt" || len(orig.Thoughts) != 1 || !orig.Clipped {
+		t.Fatalf("shared timeline was mutated: %#v", orig)
+	}
+	// Nil timeline passes through safely.
+	nilBackend := HostBackend{Host: &fakeHost{timeline: nil}}
+	nilGot, err := nilBackend.ShowThread(context.Background(), "thr-nil")
+	if err != nil || nilGot != (*usecase.Timeline)(nil) {
+		t.Fatalf("nil timeline: got=%#v err=%v", nilGot, err)
+	}
+}
+
+func TestRemoteRPCNeverReturnsScriptsOrReasoning(t *testing.T) {
+	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+	turn := domain.Turn{Key: "k", Reply: agent.Result{Text: "answer", Activity: activity.Log{
+		Items:    []activity.Item{{Number: 1, Kind: activity.Command, State: activity.Completed}},
+		Headings: map[int]activity.Heading{1: {Tool: "Bash", Subject: "git diff"}},
+		Scripts:  map[int]string{1: "verbatim-script"},
+		Thoughts: []activity.Thought{{Text: "verbatim-thought"}}, Clipped: true,
+	}}}
+	store := NewStore(t.TempDir())
+	srv := &Server{Store: store, Host: &fakeHost{timeline: &usecase.Timeline{Turns: []domain.Turn{turn}}}, Now: func() time.Time { return now }}
+	_, token, err := store.CreateSession(t.Context(), "viewer", remote.LevelReadOnly, nil, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/rpc", strings.NewReader(`{"op":"show","thread":"t"}`))
+	req.Header.Set("Authorization", "Bearer "+token)
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if body := rec.Body.String(); rec.Code != http.StatusOK || !strings.Contains(body, "git diff") || strings.Contains(body, "verbatim") || strings.Contains(body, "clipped") {
+		t.Fatal(rec.Code, body)
+	}
+	// Finished runs and live snapshots use other fields of the same response.
+	full := host.Response{Outcome: &usecase.Outcome{Turn: turn}, Pending: &turn}
+	raw, _ := json.Marshal(withoutVerbatim(full))
+	if strings.Contains(string(raw), "verbatim") || strings.Count(string(raw), "git diff") != 2 {
+		t.Fatal(string(raw))
+	}
+	if turn.Reply.Activity.Scripts[1] == "" || full.Outcome.Turn.Reply.Activity.Scripts[1] == "" {
+		t.Fatal("shared turn was changed")
+	}
 }

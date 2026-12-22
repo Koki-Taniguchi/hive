@@ -14,7 +14,7 @@ Please include:
 
 ## Security Design Notes
 
-- **Local storage**: By default, hive stores conversation history, settings, and project memories under `~/.hive` with owner-only permissions (`0700` / `0600`).
+- **Local storage**: By default, hive stores conversation history, settings, and project memories under `~/.hive` with owner-only permissions (`0700` / `0600`). History includes the full text of the shell commands agents ran and their reasoning output, so a secret typed into a command line is stored there unmasked.
 - **Secrets**: Webhook signing secrets and MCP auth tokens are separated from thread history and never committed to memory notes.
 - **Untrusted content**: Imported memories, external skill metadata, and webhook/PR payloads are isolated from prompt instructions.
 - **Managed policy**: Administrator managed policies fail closed when unreadable or invalid.

@@ -29,8 +29,9 @@ func TestDelegatedIOUsesOneGatePerInteraction(t *testing.T) {
 	h := serializeHooks(agent.Hooks{
 		Input:   func(q agent.Question) []string { record(q.Text); return []string{"answer"} },
 		Confirm: func(q agent.Approval) agent.Decision { record(q.Action); return agent.Decision{Allow: true} },
-		Text:    record, Activity: func(e activity.Event) { record(e.Input) },
+		Text:    record, Activity: func(e activity.Event) { record(e.Input) }, Thinking: record,
 	}, gate)
+	h.Think("thought")
 	h.Write("text")
 	h.Activity(activity.Event{Input: "tool"})
 	if !h.Ask("run", "edit", "details") {
@@ -39,7 +40,7 @@ func TestDelegatedIOUsesOneGatePerInteraction(t *testing.T) {
 	if got := h.Input(agent.Question{Text: "query"}); !slices.Equal(got, []string{"answer"}) {
 		t.Fatal(got)
 	}
-	if gate.depth != 0 || !slices.Equal(gate.calls, []string{"text", "tool", "edit", "query"}) {
+	if gate.depth != 0 || !slices.Equal(gate.calls, []string{"thought", "text", "tool", "edit", "query"}) {
 		t.Fatal(gate)
 	}
 }

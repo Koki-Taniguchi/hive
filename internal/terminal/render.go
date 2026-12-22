@@ -162,11 +162,12 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 			if q.Submit.Model != "" {
 				runner += "/" + q.Submit.Model
 			}
-			thoughts = newThoughtPrinter(c.Err, st, runner, c.width, c.Verbose, !c.HideThinking)
-			if st.on {
+			thoughts = newThoughtPrinter(c.Err, st, runner, c.width, !c.HideThinking)
+			if st.on && !c.HideThinking {
 				h.Thinking = func(delta string) {
 					if thoughts.write(delta, spin.pause) {
 						needDivider = true
+						last = 0
 					}
 					spin.addThought(delta)
 				}
@@ -176,6 +177,7 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 			// End events carry no input, so remember it from the start.
 			toolInputs := map[int]string{}
 			toolErrors := map[int]string{}
+			shownInputs := map[int]bool{}
 			h.Activity = func(e activity.Event) {
 				if e.Tool == "update_steps" && e.Delta {
 					if steps, ok := activity.DecodeSteps(e.Output); ok {
@@ -200,15 +202,16 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 					return
 				}
 				if e.Parent != 0 && e.Tool == "thinking" && e.Delta {
-					if e.Output != "" {
-						if st.on && !c.HideThinking {
-							spin.pause()
-							agentLabel := shortTarget(field(e.Agent))
-							row := fmt.Sprintf("  %s %s %s %s", st.dim("├─"), st.dim("💭"), st.provider(agentLabel), st.dim("· "+normalizeThoughtLine(e.Output)))
-							fmt.Fprintln(c.Err, truncateANSI(row, c.width()))
+					if e.Output != "" && st.on && !c.HideThinking {
+						spin.pause()
+						if thoughts.flush(nil) {
 							needDivider = true
-							spin.resume("")
 						}
+						if writeChildThought(c.Err, st, e.Agent, e.Output, c.width()) {
+							needDivider = true
+							last = e.Parent
+						}
+						spin.resume("")
 					}
 					return
 				}
@@ -236,6 +239,7 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 				}
 				if thoughts.flush(spin.pause) {
 					needDivider = true
+					last = 0
 				}
 				thoughts.resetBlock()
 				spin.pause()
@@ -244,7 +248,7 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 				}
 				progress = true
 				var actBuf strings.Builder
-				c.progressAt(&actBuf, e, &last)
+				c.progressWith(&actBuf, e, &last, shownInputs)
 				if actBuf.Len() != 0 {
 					fmt.Fprint(c.Err, actBuf.String())
 					if st.on {
@@ -264,6 +268,7 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 					delete(runningTools, e.Item.Number)
 					delete(toolInputs, e.Item.Number)
 					delete(toolErrors, e.Item.Number)
+					delete(shownInputs, e.Item.Number)
 				}
 				switch {
 				case activeAgents == 1:

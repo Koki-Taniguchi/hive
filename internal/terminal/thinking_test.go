@@ -3,6 +3,7 @@ package terminal
 import (
 	"context"
 	"io"
+	"slices"
 	"strings"
 	"testing"
 
@@ -13,10 +14,13 @@ import (
 	"github.com/Koki-Taniguchi/hive/internal/usecase"
 )
 
-func TestThoughtPrinterCapsResetsAndFlushes(t *testing.T) {
+func TestThoughtPrinterWrapsResetsAndFlushes(t *testing.T) {
 	// Disabled or unstyled returns nil and all methods are safe no-ops.
-	if p := newThoughtPrinter(&strings.Builder{}, style{}, "codex", nil, false, true); p != nil {
+	if p := newThoughtPrinter(&strings.Builder{}, style{}, "codex", nil, true); p != nil {
 		t.Fatal("expected nil for unstyled")
+	}
+	if p := newThoughtPrinter(&strings.Builder{}, style{on: true}, "codex", nil, false); p != nil {
+		t.Fatal("expected nil when disabled")
 	}
 	var nilPrinter *thoughtPrinter
 	if nilPrinter.write("x\n", nil) || nilPrinter.flush(nil) {
@@ -24,17 +28,17 @@ func TestThoughtPrinterCapsResetsAndFlushes(t *testing.T) {
 	}
 	nilPrinter.resetBlock()
 
-	// Normal styled mode caps to 6 lines per block and resets after tool calls.
+	// Normal styled mode shows more than 6 lines without capping and resets after tool calls.
 	var b strings.Builder
 	pauses := 0
 	pause := func() { pauses++ }
-	p := newThoughtPrinter(&b, style{on: true}, "codex/gpt-6.3-astra", func() int { return 80 }, false, true)
+	p := newThoughtPrinter(&b, style{on: true}, "codex/gpt-6.3-astra", func() int { return 80 }, true)
 	if p.write("", pause) {
 		t.Fatal("empty delta should not print")
 	}
-	// Duplicate and blank lines are skipped.
+	// Duplicate and blank lines are skipped; control sequences are neutralised.
 	p.write("## **Checking** `render.go`\n\nChecking render.go\n", pause)
-	for _, line := range []string{"step 2", "step 3", "step 4", "step 5", "step 6", "step 7", "step 8"} {
+	for _, line := range []string{"step 2", "step 3", "step 4", "step 5", "step 6", "step 7", "step 8 \x1b[31mdanger\x1b[0m"} {
 		p.write(line+"\n", pause)
 	}
 	p.resetBlock()
@@ -53,11 +57,14 @@ func TestThoughtPrinterCapsResetsAndFlushes(t *testing.T) {
 	if !strings.Contains(got, "  │ Checking render.go\n") {
 		t.Fatalf("missing normalized line:\n%s", got)
 	}
-	if !strings.Contains(got, "  │ … (thinking continues)\n") {
-		t.Fatalf("missing cap notice:\n%s", got)
+	if strings.Contains(got, "continues") {
+		t.Fatalf("unexpected cap notice:\n%s", got)
 	}
-	if strings.Contains(got, "step 7") {
-		t.Fatalf("expected step 7 to be clipped:\n%s", got)
+	if !strings.Contains(got, "  │ step 7\n") || !strings.Contains(got, "  │ step 8 \ufffd[31mdanger\ufffd[0m\n") {
+		t.Fatalf("expected all lines with neutralised escapes:\n%s", got)
+	}
+	if strings.Contains(b.String(), "\x1b[31m") {
+		t.Fatalf("raw escape leaked in thought: %q", b.String())
 	}
 	if strings.Count(got, "💭 codex/astra · thinking") != 2 || !strings.Contains(got, "  │ after tool call\n") {
 		t.Fatalf("expected reset block to re-emit header and line:\n%s", got)
@@ -66,15 +73,89 @@ func TestThoughtPrinterCapsResetsAndFlushes(t *testing.T) {
 		t.Fatal("expected beforePrint callback to fire")
 	}
 
-	// Empty agent uses "Thinking" header, and verbose mode shows all lines without capping.
+	// Empty agent uses "Thinking" header, and narrow Japanese lines wrap without overflowing.
 	b.Reset()
-	vp := newThoughtPrinter(&b, style{on: true}, "", nil, true, true)
-	for _, line := range []string{"1", "2", "3", "4", "5", "6", "7"} {
-		vp.write(line+"\n", nil)
+	const narrow = 15
+	jp := newThoughtPrinter(&b, style{on: true}, "", func() int { return narrow }, true)
+	jp.write("日本語の長い思考テキストを最後まで折り返して表示する\n", nil)
+	got = withoutSGR(b.String())
+	if !strings.HasPrefix(got, "💭 Thinking\n") {
+		t.Fatalf("expected Thinking header:\n%s", got)
+	}
+	lines := strings.Split(strings.TrimSuffix(got, "\n"), "\n")
+	if len(lines) < 5 {
+		t.Fatalf("expected wrapped rows at width %d:\n%s", narrow, got)
+	}
+	var rejoined strings.Builder
+	for _, row := range lines[1:] {
+		if !strings.HasPrefix(row, "  │ ") {
+			t.Fatalf("missing gutter on wrapped row %q", row)
+		}
+		if w := lineinput.VisibleWidth(row); w > narrow {
+			t.Fatalf("row overflowed width %d (%d cells): %q", narrow, w, row)
+		}
+		rejoined.WriteString(strings.TrimPrefix(row, "  │ "))
+	}
+	if rejoined.String() != "日本語の長い思考テキストを最後まで折り返して表示する" {
+		t.Fatalf("wrapped text lost characters: %q", rejoined.String())
+	}
+}
+
+func TestChildThoughtWrapsWithoutOverflow(t *testing.T) {
+	// Normal narrow width wraps onto "  │ " continuation rows and keeps Japanese intact.
+	var b strings.Builder
+	const narrow = 26
+	if !writeChildThought(&b, style{on: true}, "agy/gemini-4-neon", "日本語のサブエージェント思考を最後まで表示する\x1b[31m!", narrow) {
+		t.Fatal("expected child thought to print")
+	}
+	if strings.Contains(b.String(), "\x1b[31m") {
+		t.Fatalf("raw escape leaked in child thought: %q", b.String())
+	}
+	got := withoutSGR(b.String())
+	rows := strings.Split(strings.TrimSuffix(got, "\n"), "\n")
+	if len(rows) < 3 {
+		t.Fatalf("expected wrapped child thought rows:\n%s", got)
+	}
+	if !strings.HasPrefix(rows[0], "  ├─ 💭 agy/neon · ") {
+		t.Fatalf("unexpected first row: %q", rows[0])
+	}
+	var rejoined strings.Builder
+	rejoined.WriteString(strings.TrimPrefix(rows[0], "  ├─ 💭 agy/neon · "))
+	for _, row := range rows {
+		if w := lineinput.VisibleWidth(row); w > narrow {
+			t.Fatalf("child thought row overflowed width %d (%d cells): %q", narrow, w, row)
+		}
+	}
+	for _, row := range rows[1:] {
+		if !strings.HasPrefix(row, "  │ ") {
+			t.Fatalf("continuation row missing gutter: %q", row)
+		}
+		rejoined.WriteString(strings.TrimPrefix(row, "  │ "))
+	}
+	if rejoined.String() != "日本語のサブエージェント思考を最後まで表示する\ufffd[31m!" {
+		t.Fatalf("child thought lost text: %q", rejoined.String())
+	}
+
+	// Ultra-narrow width where even the first rune cannot sit beside the header puts text on gutter rows.
+	b.Reset()
+	const tiny = 16
+	if !writeChildThought(&b, style{on: true}, "agy/gemini-4-neon", "日本語テスト", tiny) {
+		t.Fatal("expected tiny child thought to print")
 	}
 	got = withoutSGR(b.String())
-	if !strings.Contains(got, "💭 Thinking\n") || !strings.Contains(got, "  │ 7\n") || strings.Contains(got, "continues") {
-		t.Fatalf("verbose thinking unexpected:\n%s", got)
+	rows = strings.Split(strings.TrimSuffix(got, "\n"), "\n")
+	if len(rows) < 2 || !strings.HasPrefix(rows[1], "  │ ") {
+		t.Fatalf("expected gutter continuation on tiny width:\n%s", got)
+	}
+	for _, row := range rows {
+		if w := lineinput.VisibleWidth(row); w > tiny {
+			t.Fatalf("tiny child thought overflowed %d (%d cells): %q", tiny, w, row)
+		}
+	}
+	// Blank input returns false and prints nothing.
+	b.Reset()
+	if writeChildThought(&b, style{on: true}, "agy/neon", "  \n\t ", 40) || b.Len() != 0 {
+		t.Fatalf("blank child thought should print nothing: %q", b.String())
 	}
 }
 
@@ -273,5 +354,87 @@ func TestREPLThinkingCommandAndNonStreamedThoughtFlush(t *testing.T) {
 	}
 	if !strings.Contains(withoutSGR(out.String()), "Final reply") {
 		t.Fatalf("expected final reply in stdout:\n%s", withoutSGR(out.String()))
+	}
+}
+
+func TestWrapProseKeepsWordsAndWideRunesWithinWidth(t *testing.T) {
+	for _, tc := range []struct {
+		text  string
+		width int
+		want  []string
+	}{
+		{"short", 10, []string{"short"}},
+		{"", 10, []string{""}},
+		{"below 10000 is 9973", 10, []string{"below", "10000 is", "9973"}},
+		{"exactly ten chars", 11, []string{"exactly ten", "chars"}},
+		{"a bcdefghijklmnop", 10, []string{"a bcdefghi", "jklmnop"}},
+		{"a 日本語の長い文章", 10, []string{"a 日本語の", "長い文章"}},
+		{"日本", 1, []string{"日", "本"}},
+	} {
+		if got := wrapProse(tc.text, tc.width); !slices.Equal(got, tc.want) {
+			t.Errorf("wrapProse(%q, %d) = %q, want %q", tc.text, tc.width, got, tc.want)
+		}
+	}
+}
+
+func TestThinkingOffAlsoHidesTheSpinnerSnippet(t *testing.T) {
+	for _, hide := range []bool{false, true} {
+		var logs strings.Builder
+		c := Client{ANSI: true, Interactive: true, HideThinking: hide, Out: io.Discard, Err: &logs, Width: func() int { return 120 }, API: fakeAPI(func(_ context.Context, _ host.Request, h host.Events) (host.Response, error) {
+			h.Started("t", "k")
+			if h.Thinking != nil {
+				h.Thinking("HIDDEN_TOKEN\n")
+			}
+			return host.Response{}, context.Canceled
+		})}
+		_, _ = c.call(t.Context(), host.Request{Op: host.Send}, false, nil)
+		if strings.Contains(logs.String(), "HIDDEN_TOKEN") == hide {
+			t.Fatalf("hide=%v: %q", hide, logs.String())
+		}
+	}
+}
+
+func TestResultsDoNotHangUnderReasoning(t *testing.T) {
+	run := func(think func(host.Events)) string {
+		var logs strings.Builder
+		c := Client{ANSI: true, Interactive: true, Out: io.Discard, Err: &logs, Width: func() int { return 100 }, API: fakeAPI(func(_ context.Context, _ host.Request, h host.Events) (host.Response, error) {
+			item := activity.Item{Number: 1, Kind: activity.Command, State: activity.Running}
+			h.Activity(activity.Event{Item: item, Tool: "Bash", Input: "echo first"})
+			think(h)
+			item.State = activity.Completed
+			h.Activity(activity.Event{Item: item, Tool: "Bash"})
+			return host.Response{}, context.Canceled
+		})}
+		_, _ = c.call(t.Context(), host.Request{Op: host.Send}, false, nil)
+		return withoutSGR(logs.String())
+	}
+	child := func(h host.Events) {
+		h.Activity(activity.Event{Item: activity.Item{Number: 10001999, Kind: activity.Other, State: activity.Running}, Tool: "thinking", Parent: 10001, Agent: "pi", Delta: true, Output: "child note"})
+	}
+	for name, think := range map[string]func(host.Events){
+		"line":    func(h host.Events) { h.Thinking("own note\n") },
+		"partial": func(h host.Events) { h.Thinking("own note") },
+		"child":   child,
+	} {
+		if got := run(think); !strings.Contains(got, "● Bash(echo first)  done") || strings.Contains(got, "⎿") {
+			t.Errorf("%s: %s", name, got)
+		}
+	}
+	// A parent line still being written must come before the child's note.
+	got := run(func(h host.Events) { h.Thinking("own note"); child(h) })
+	if own, note := strings.LastIndex(got, "│ own note"), strings.Index(got, "child note"); own < 0 || own > note {
+		t.Error(got)
+	}
+}
+
+func TestReasoningKeepsSignsListsAndRepeatsAfterTools(t *testing.T) {
+	var b strings.Builder
+	p := newThoughtPrinter(&b, style{on: true}, "", nil, true)
+	p.write("## Plan\n##\n-1 is the limit\n- item\n#12 is open\nsame\nsame\n", nil)
+	p.resetBlock()
+	p.write("same\n", nil)
+	want := "💭 Thinking\n  │ Plan\n  │ -1 is the limit\n  │ - item\n  │ #12 is open\n  │ same\n💭 Thinking\n  │ same\n"
+	if got := withoutSGR(b.String()); got != want {
+		t.Fatalf("got\n%s\nwant\n%s", got, want)
 	}
 }

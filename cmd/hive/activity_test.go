@@ -28,22 +28,22 @@ func TestToolOutputSeparatedFromAnswersAndJournal(t *testing.T) {
 			t.Fatal(mode, e, stderr.String())
 		}
 		if mode == "json" {
-			if !json.Valid(out) || !strings.Contains(string(out), `"exit_code":0`) || strings.Contains(string(out), "preview text") || strings.Contains(string(out), "test-private") || stderr.Len() != 0 {
+			if !json.Valid(out) || !strings.Contains(string(out), `"exit_code":0`) || !strings.Contains(string(out), `"scripts":{"1":"test-private\narg"}`) || strings.Contains(string(out), "preview text") || stderr.Len() != 0 {
 				t.Fatal(string(out), stderr.String())
 			}
 		} else if string(out) != "echo tool-preview\n" {
 			t.Fatal(string(out))
 		}
 		log := stderr.String()
-		if strings.Contains(log, "\033") || strings.Contains(log, "\007") || strings.Contains(log, "Bash") != (mode == "verbose" || mode == "all") || strings.Contains(log, "preview text") != (mode == "verbose") || strings.Contains(log, `test-private\narg`) != (mode == "verbose") {
+		if strings.Contains(log, "\033") || strings.Contains(log, "\007") || strings.Contains(log, "Bash") != (mode == "verbose" || mode == "all") || strings.Contains(log, "preview text") != (mode == "verbose") || strings.Contains(log, "  #1 │ test-private\n  #1 │ arg\n") != (mode == "verbose") {
 			t.Fatal(mode, log)
 		}
 	}
 	data, err := os.ReadFile(filepath.Join(w.dir, "store", "transactions.jsonl"))
-	if err != nil || !bytes.Contains(data, []byte(`"exit_code":0`)) {
+	if err != nil || !bytes.Contains(data, []byte(`"exit_code":0`)) || !bytes.Contains(data, []byte(`"scripts":{"1":"test-private\narg"}`)) {
 		t.Fatal(err)
 	}
-	for _, bad := range []string{"command-ephemeral", "test-private", "preview text", "bad-command", "native-"} {
+	for _, bad := range []string{"command-ephemeral", "preview text", "bad-command", "native-"} {
 		if bytes.Contains(data, []byte(bad)) {
 			t.Fatal("transient detail in journal", bad)
 		}

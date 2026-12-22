@@ -6,8 +6,9 @@ import (
 	"strings"
 )
 
-// Only a short, derived heading may enter the journal. Never copy a shell
-// line, a search query, a tool's input object or a provider title verbatim.
+// Headings are always short, derived labels and never raw input. In Log,
+// verbatim storage is restricted to Command Scripts and Thoughts; tool output,
+// search queries, MCP arguments and child prompts are never stored.
 type Heading struct {
 	Tool    string `json:"tool,omitempty"`
 	Subject string `json:"subject,omitempty"`
@@ -18,13 +19,11 @@ func historyHeading(kind Kind, name, input string) Heading {
 	switch kind {
 	case Command:
 		h.Subject = commandHeading(input)
-		if h.Subject != "" {
-			switch strings.ToLower(name) {
-			case "bash":
-				h.Tool = "Bash"
-			case "powershell":
-				h.Tool = "PowerShell"
-			}
+		switch strings.ToLower(name) {
+		case "bash":
+			h.Tool = "Bash"
+		case "powershell":
+			h.Tool = "PowerShell"
 		}
 	case Read, Edit:
 		first, _, _ := strings.Cut(input, ", ")

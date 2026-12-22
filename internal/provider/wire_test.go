@@ -43,7 +43,7 @@ func TestOutboundRequests(t *testing.T) {
    {"id":1,"method":"initialize","params":{"clientInfo":{"name":"hive","version":"0.1.0"},"capabilities":{"experimentalApi":false}}}
    {"method":"initialized","params":{}}
    {"id":2,"method":"thread/start","params":{"cwd":"/workspace","approvalPolicy":"on-request","sandbox":"read-only"}}
-   {"id":3,"method":"turn/start","params":{"threadId":"t","input":[{"type":"text","text":"offline probe"}]}}
+   {"id":3,"method":"turn/start","params":{"threadId":"t","input":[{"type":"text","text":"offline probe"}],"summary":"auto"}}
   `, []string{"app-server", "--stdio"}},
 		{"agy", `{"id":1,"result":{"protocolVersion":1}}{"id":2,"result":{"sessionId":"s"}}`, `
    {"id":1,"jsonrpc":"2.0","method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{},"clientInfo":{"name":"hive","version":"0.1.0"}}}
@@ -53,7 +53,7 @@ func TestOutboundRequests(t *testing.T) {
 		{"claude", `{"type":"control_response","response":{"request_id":"init","subtype":"success"}}`, `
    {"type":"control_request","request_id":"init","request":{"subtype":"initialize","hooks":null}}
    {"type":"user","message":{"role":"user","content":"offline probe"}}
-  `, []string{"-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--permission-prompt-tool", "stdio", "--permission-mode", "default"}},
+  `, []string{"-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--permission-prompt-tool", "stdio", "--permission-mode", "default", "--thinking-display", "summarized"}},
 		{"pi", `{"type":"response","id":"state","success":true}`, `
    {"id":"state","type":"get_state"}
    {"type":"prompt","id":"turn","message":"offline probe"}

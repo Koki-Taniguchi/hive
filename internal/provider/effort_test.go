@@ -15,7 +15,7 @@ func TestCodexPlanUsesSelectedEffort(t *testing.T) {
 	if _, err := w.run(t, "codex", r, agent.Hooks{}); err != nil {
 		t.Fatal(err)
 	}
-	checkWire(t, w.sent[5:], `{"id":5,"method":"turn/start","params":{"threadId":"n","input":[{"type":"text","text":"offline probe"}],"effort":"high","collaborationMode":{"mode":"plan","settings":{"model":"actual","reasoning_effort":"high","developer_instructions":null}}}}`)
+	checkWire(t, w.sent[5:], `{"id":5,"method":"turn/start","params":{"threadId":"n","input":[{"type":"text","text":"offline probe"}],"summary":"auto","effort":"high","collaborationMode":{"mode":"plan","settings":{"model":"actual","reasoning_effort":"high","developer_instructions":null}}}}`)
 }
 
 func TestEffortPropagatesAcrossAllProviders(t *testing.T) {

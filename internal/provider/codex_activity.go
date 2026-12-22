@@ -15,8 +15,9 @@ type codexItem struct {
 	Success                                      *bool
 }
 
-// Keep reasoning, raw MCP arguments, child prompts and native thread IDs
-// out of the display stream, even when a client requests tool details.
+// Keep reasoning items out of tool activity, and keep raw MCP arguments,
+// child prompts and native thread IDs out of the display stream, even when a
+// client requests tool details.
 func (v codexItem) detail() (activity.Kind, string) {
 	switch v.Type {
 	case "commandExecution":
