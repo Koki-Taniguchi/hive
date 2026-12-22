@@ -26,6 +26,7 @@ type busyComposer struct {
 	out            io.Writer
 	st             style
 	width          func() int
+	contextBar     func(int) string
 	limits         func(int) string
 	raw            func() (func(), error)
 	restore        func()
@@ -35,6 +36,8 @@ type busyComposer struct {
 	dirty          bool
 	status         string
 	lastStatus     string
+	stepLine       string
+	workerLines    []string
 	lines          []busyLine
 	stdout, stderr *busyOutput
 }
@@ -42,10 +45,14 @@ type busyComposer struct {
 // withComposer returns a copy. Approval and question callbacks continue to
 // use the original streams while the composer is suspended.
 func (c Client) withComposer(ed *lineinput.Editor) Client {
-	return c.withComposerLimits(ed, nil)
+	return c.withComposerChrome(ed, nil, nil)
 }
 
 func (c Client) withComposerLimits(ed *lineinput.Editor, limits func(int) string) Client {
+	return c.withComposerChrome(ed, nil, limits)
+}
+
+func (c Client) withComposerChrome(ed *lineinput.Editor, contextBar, limits func(int) string) Client {
 	if ed == nil || !c.ANSI || ed.Raw == nil || c.HasInput == nil {
 		return c
 	}
@@ -55,7 +62,7 @@ func (c Client) withComposerLimits(ed *lineinput.Editor, limits func(int) string
 	}
 	b := &busyComposer{
 		form: ed.BeginPending(c.composerPrompt(dialogue{}, statusSummary{activeRun: "busy"}), "Type a follow-up"),
-		keys: ed.KeyDecoder(), out: c.Out, st: c.style(), width: c.width, limits: limits,
+		keys: ed.KeyDecoder(), out: c.Out, st: c.style(), width: c.width, contextBar: contextBar, limits: limits,
 		raw: ed.Raw, restore: restore, interrupt: make(chan struct{}, 1),
 	}
 	b.draw()
@@ -96,6 +103,22 @@ func (b *busyComposer) setStatus(line string) {
 	b.mu.Unlock()
 }
 
+func (b *busyComposer) setStepLine(line string) {
+	b.mu.Lock()
+	if b.stepLine != line {
+		b.stepLine = line
+		b.dirty = true
+	}
+	b.mu.Unlock()
+}
+
+func (b *busyComposer) setWorkerLines(lines []string) {
+	b.mu.Lock()
+	b.workerLines = lines
+	b.dirty = true
+	b.mu.Unlock()
+}
+
 func (b *busyComposer) draw() {
 	width := b.width()
 	hint := "Enter queue · Ctrl+C stop"
@@ -116,8 +139,19 @@ func (b *busyComposer) draw() {
 	if b.limits != nil {
 		footer = b.limits(width) + "\n" + footer
 	}
+	if b.contextBar != nil {
+		if bar := b.contextBar(width); bar != "" {
+			footer = bar + "\n" + footer
+		}
+	}
 	if b.status != "" {
 		footer = truncateANSI(b.status, width) + "\n" + footer
+	}
+	if b.stepLine != "" {
+		footer = truncateANSI(b.stepLine, width) + "\n" + footer
+	}
+	if len(b.workerLines) > 0 {
+		footer = strings.Join(b.workerLines, "\n") + "\n" + footer
 	}
 	b.lastStatus = b.status
 	b.form.Draw(b.out, width, footer)

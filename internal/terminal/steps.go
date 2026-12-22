@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"github.com/Koki-Taniguchi/hive/internal/activity"
+	"github.com/Koki-Taniguchi/hive/internal/lineinput"
 )
 
 type stepTracker struct {
@@ -66,6 +67,70 @@ func renderStepChecklist(w io.Writer, st style, steps []activity.Step, width int
 			line = st.dim(title)
 		}
 		fmt.Fprintln(w, truncateANSI("  "+glyph+" "+line, width))
+	}
+}
+
+func formatStepDockLine(st style, steps []activity.Step, width int) string {
+	if len(steps) == 0 || width <= 0 {
+		return ""
+	}
+	done, total, active := activity.StepSummary(steps)
+	head := fmt.Sprintf("📋 %d/%d", done, total)
+	if st.on {
+		head = st.cyan(head)
+	}
+	if active != "" {
+		prefix := head + " " + st.boldCyan("▸") + " "
+		avail := width - lineinput.VisibleWidth(prefix)
+		if avail > 0 {
+			return truncateANSI(prefix+st.bold(truncateCells(field(active), avail)), width)
+		}
+	}
+	if done == total {
+		return truncateANSI(head+" "+st.green("✓ all steps done"), width)
+	}
+	return truncateANSI(head, width)
+}
+
+func renderStepDelta(w io.Writer, st style, prev, next []activity.Step, width int) {
+	if len(prev) == 0 {
+		renderStepChecklist(w, st, next, width)
+		return
+	}
+	done, total, _ := activity.StepSummary(next)
+	prevByTitle := make(map[string]activity.StepStatus, len(prev))
+	for _, s := range prev {
+		prevByTitle[s.Title] = s.Status
+	}
+	limit := width - 14
+	var printed bool
+	for _, step := range next {
+		if old, ok := prevByTitle[step.Title]; ok && old == step.Status {
+			continue
+		}
+		title := truncateCells(field(step.Title), max(8, limit))
+		var glyph, line string
+		switch step.Status {
+		case activity.StepDone:
+			glyph = st.green("✓")
+			line = st.dim(title)
+		case activity.StepInProgress:
+			glyph = st.boldCyan("▸")
+			line = st.bold(title)
+		case activity.StepFailed:
+			glyph = st.red("✗")
+			line = st.red(title)
+		case activity.StepSkipped:
+			glyph = st.dim("–")
+			line = st.dim(title)
+		default:
+			continue
+		}
+		fmt.Fprintln(w, truncateANSI(fmt.Sprintf("%s %s %s %s", st.cyan("📋"), st.dim(fmt.Sprintf("(%d/%d)", done, total)), glyph, line), width))
+		printed = true
+	}
+	if !printed && done == total && total > 0 {
+		fmt.Fprintln(w, truncateANSI(fmt.Sprintf("%s %s %s", st.cyan("📋"), st.dim(fmt.Sprintf("(%d/%d)", done, total)), st.green("✓ all steps done")), width))
 	}
 }
 

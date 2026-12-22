@@ -183,6 +183,7 @@ type Client struct {
 	HideThinking               bool
 	OnSteps                    func([]activity.Step)
 	ReloadIfUpdated            func(ReloadState) error
+	ReloadNotice               bool
 	Settings                   func() (domain.Settings, error)
 	Connect                    func(context.Context, bool) (host.Executor, error)
 	API                        host.Executor

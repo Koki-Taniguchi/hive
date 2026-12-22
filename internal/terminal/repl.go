@@ -164,6 +164,9 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 		bannerTarget = "✦ orch"
 	}
 	fmt.Fprint(c.Out, st.banner(initial.dir, bannerTarget, c.width()))
+	if c.ReloadNotice {
+		fmt.Fprintln(c.Err, st.green("↻ Reloaded updated hive binary"))
+	}
 	// The banner can omit or truncate the mode, and a first prompt may run
 	// right away, so state it on its own line.
 	if d.access.dangerous {
@@ -251,7 +254,9 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 			snapshot := info.limitSummaries(c.currentTime())
 			limitsFn = func(width int) string { return formatLimitsRow(st, snapshot, width) }
 		}
-		turn := c.withComposerLimits(ed, limitsFn)
+		dSnap, infoSnap, orchSnap := d, info, orch
+		contextFn := func(width int) string { return c.busyContextRow(dSnap, infoSnap, orchSnap, width) }
+		turn := c.withComposerChrome(ed, contextFn, limitsFn)
 		base := events
 		base.Started = func(thread, key string) {
 			admitted.Store(thread)

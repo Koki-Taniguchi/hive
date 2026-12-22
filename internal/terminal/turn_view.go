@@ -12,6 +12,10 @@ import (
 )
 
 func (c Client) renderTurn(result *usecase.Outcome, streamed string) {
+	c.renderTurnWithNote(result, streamed, "")
+}
+
+func (c Client) renderTurnWithNote(result *usecase.Outcome, streamed, workerNote string) {
 	w, t, st := c.Out, result.Turn, c.style()
 	text := t.Reply.Text
 	if c.activityMode() == "final" && t.Status == domain.Completed {
@@ -28,7 +32,7 @@ func (c Client) renderTurn(result *usecase.Outcome, streamed string) {
 		fmt.Fprintln(w, c.renderMarkdown(text))
 	}
 	if st.on {
-		c.turnSummary(t, result.Replayed)
+		c.turnSummaryWithNote(t, result.Replayed, workerNote)
 	} else {
 		label := string(t.Status)
 		if t.Plan {
@@ -69,6 +73,10 @@ func (c Client) renderTurn(result *usecase.Outcome, streamed string) {
 // turnSummary closes a turn with one line: "● claude/opus · 12s · 705 tokens".
 // Thread and request IDs stay available through /status and /context.
 func (c Client) turnSummary(t domain.Turn, replayed bool) {
+	c.turnSummaryWithNote(t, replayed, "")
+}
+
+func (c Client) turnSummaryWithNote(t domain.Turn, replayed bool, workerNote string) {
 	st := c.style()
 	var notes []string
 	if t.Status != domain.Completed {
@@ -88,6 +96,13 @@ func (c Client) turnSummary(t domain.Turn, replayed bool) {
 	}
 	if n := t.Reply.Usage.Tokens; n != nil {
 		notes = append(notes, tokenCount(*n)+" tokens")
+	}
+	if workerNote != "" {
+		if strings.Contains(workerNote, "conflict") || strings.Contains(workerNote, "failed") {
+			notes = append(notes, st.yellow(field(workerNote)))
+		} else {
+			notes = append(notes, field(workerNote))
+		}
 	}
 	// Prefer the resolved full model ID reported by the provider so aliases
 	// like "opus" display as the exact version that ran (e.g. claude-opus-5-6).

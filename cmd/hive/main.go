@@ -549,6 +549,10 @@ func (e endpoints) run(ctx context.Context, args []string, in *os.File, out, std
 		ui.HasInput = term.HasInput
 	}
 	if watcher != nil && ui.Interactive {
+		if os.Getenv(reloadNoticeEnv) == "1" {
+			ui.ReloadNotice = true
+			_ = os.Unsetenv(reloadNoticeEnv)
+		}
 		ui.ReloadIfUpdated = func(state terminal.ReloadState) error {
 			if _, _, ok := watcher.Updated(); !ok {
 				return nil

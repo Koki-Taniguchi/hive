@@ -81,6 +81,7 @@ type spawnedChild struct {
 	ownedPaths   []string
 	active       bool
 	actualThread string
+	activityNum  int
 }
 
 type subagentPool struct {
@@ -149,7 +150,7 @@ func (s *Service) bindDelegationWithCleanup(ctx context.Context, d *dispatch, h 
 		case "wait":
 			return pool.waitSubagentsWithMode(run, a.Threads, a.Mode)
 		case "merge":
-			return s.mergeSubagent(run, pool, turn, thread, a)
+			return s.mergeSubagent(run, pool, turn, thread, hooks, a)
 		default:
 			return s.delegateWithSeq(run, pool, pool.nextActivityNumber(), turn, thread, hooks, a)
 		}
@@ -413,7 +414,25 @@ func cleanThoughtLine(line string) string {
 }
 
 func delegateSummary(a agent.ToolInput) string {
-	label := a.Target
+	var prefix string
+	norm, _ := agent.NormalizeOwnedPaths(a.Paths)
+	switch {
+	case a.Role != "" && len(norm) > 0:
+		p := norm[0]
+		if len(norm) > 1 {
+			p += fmt.Sprintf(",+%d", len(norm)-1)
+		}
+		prefix = "[" + a.Role + ":" + p + "] "
+	case a.Role != "":
+		prefix = "[" + a.Role + "] "
+	case len(norm) > 0:
+		p := norm[0]
+		if len(norm) > 1 {
+			p += fmt.Sprintf(",+%d", len(norm)-1)
+		}
+		prefix = "[" + p + "] "
+	}
+	label := prefix + a.Target
 	if a.Effort != "" {
 		label += " [" + string(a.Effort) + "]"
 	}
@@ -449,13 +468,43 @@ func emitStepsActivity(ctx context.Context, h agent.Hooks, raw []activity.Step) 
 }
 
 func emitDelegateActivity(h agent.Hooks, num int, state activity.State, summary string) {
+	emitDelegateActivityWithOutput(h, num, state, summary, "")
+}
+
+func emitDelegateActivityWithOutput(h agent.Hooks, num int, state activity.State, summary, output string) {
 	if h.Activity == nil {
 		return
 	}
 	h.Activity(activity.Event{
-		Item:  activity.Item{Number: num, Kind: activity.Delegate, State: state},
-		Input: summary,
+		Item:   activity.Item{Number: num, Kind: activity.Delegate, State: state},
+		Input:  summary,
+		Output: output,
 	})
+}
+
+func emitDelegateFallback(h agent.Hooks, num int, fromTarget, toTarget string) {
+	if h.Activity == nil {
+		return
+	}
+	h.Activity(activity.Event{
+		Item:   activity.Item{Number: num, Kind: activity.Delegate, State: activity.Running},
+		Tool:   "delegate_fallback",
+		Delta:  true,
+		Output: fromTarget + " -> " + toTarget,
+	})
+}
+
+func formatWorktreeMetaOutput(c agent.Child) string {
+	var parts []string
+	if len(c.ChangedFiles) == 1 {
+		parts = append(parts, "+1 file")
+	} else if len(c.ChangedFiles) > 1 {
+		parts = append(parts, fmt.Sprintf("+%d files", len(c.ChangedFiles)))
+	}
+	if len(c.OutOfScope) > 0 {
+		parts = append(parts, "out of scope: "+strings.Join(c.OutOfScope, ", "))
+	}
+	return strings.Join(parts, " · ")
 }
 
 func turnActivityState(status domain.Status) activity.State {
@@ -527,7 +576,7 @@ func (s *Service) attachWorktreeMeta(ctx context.Context, childThreadID string, 
 	res.OutOfScope = agent.OutOfScopePaths(ownedPaths, sum.ChangedFiles)
 }
 
-func (s *Service) mergeSubagent(ctx context.Context, pool *subagentPool, parent domain.Turn, t domain.Thread, a agent.ToolInput) (agent.Child, error) {
+func (s *Service) mergeSubagent(ctx context.Context, pool *subagentPool, parent domain.Turn, t domain.Thread, h agent.Hooks, a agent.ToolInput) (agent.Child, error) {
 	if !a.CanMerge() || s.Workspaces == nil {
 		return agent.Child{}, ErrToolDenied
 	}
@@ -536,9 +585,13 @@ func (s *Service) mergeSubagent(ctx context.Context, pool *subagentPool, parent 
 		return agent.Child{}, ErrToolDenied
 	}
 	targetThreadID := a.Thread
+	var workerNum int
 	pool.mu.Lock()
-	if job, ok := pool.jobs[a.Thread]; ok && job.actualThread != "" {
-		targetThreadID = job.actualThread
+	if job, ok := pool.jobs[a.Thread]; ok {
+		if job.actualThread != "" {
+			targetThreadID = job.actualThread
+		}
+		workerNum = job.activityNum
 	}
 	pool.mu.Unlock()
 	// Ensure the child thread belongs to this parent turn and is no longer running.
@@ -560,9 +613,19 @@ func (s *Service) mergeSubagent(ctx context.Context, pool *subagentPool, parent 
 	pool.mergeMu.Lock()
 	defer pool.mergeMu.Unlock()
 
+	mergeNum := pool.nextActivityNumber()
 	res, err := integrator.MergeWorktree(ctx, t.Dir(), childThread)
 	if err != nil {
 		if len(res.Conflicts) > 0 {
+			if h.Activity != nil {
+				h.Activity(activity.Event{
+					Item:   activity.Item{Number: mergeNum, Kind: activity.Other, State: activity.Failed},
+					Tool:   "merge_agent",
+					Parent: workerNum,
+					Input:  a.Thread,
+					Output: "conflict: " + strings.Join(res.Conflicts, ", "),
+				})
+			}
 			return agent.Child{
 				Thread:    a.Thread,
 				Status:    "conflict",
@@ -580,6 +643,22 @@ func (s *Service) mergeSubagent(ctx context.Context, pool *subagentPool, parent 
 				cleaned = true
 			}
 		}
+	}
+	if h.Activity != nil {
+		msg := fmt.Sprintf("merged %d files", len(res.MergedFiles))
+		if len(res.MergedFiles) == 1 {
+			msg = "merged 1 file"
+		}
+		if cleaned {
+			msg += " · cleaned"
+		}
+		h.Activity(activity.Event{
+			Item:   activity.Item{Number: mergeNum, Kind: activity.Other, State: activity.Completed},
+			Tool:   "merge_agent",
+			Parent: workerNum,
+			Input:  a.Thread,
+			Output: msg,
+		})
 	}
 	return agent.Child{
 		Thread:      a.Thread,
@@ -611,10 +690,14 @@ func (s *Service) runChildWithFallback(ctx context.Context, num int, parent doma
 		result, runErr := s.send(ctx, child, hooks, "", domain.Effect{Thread: t.ID, Key: parent.Key})
 		flushChildThoughts(hooks)
 		if runErr == nil && !shouldFallbackChild(result, nil) {
-			emitDelegateActivity(h, num, turnActivityState(result.Turn.Status), summary)
 			out := childResult(result.Turn)
 			s.attachWorktreeMeta(ctx, out.Thread, owned, &out)
+			emitDelegateActivityWithOutput(h, num, turnActivityState(result.Turn.Status), summary, formatWorktreeMetaOutput(out))
 			return out, nil
+		}
+		if i+1 < len(candidates) && shouldFallbackChild(result, runErr) && ctx.Err() == nil {
+			emitDelegateFallback(h, num, cand.Target, candidates[i+1].Target)
+			continue
 		}
 		emitDelegateActivity(h, num, activity.Failed, summary)
 		if runErr == nil {
@@ -623,9 +706,6 @@ func (s *Service) runChildWithFallback(ctx context.Context, num int, parent doma
 			lastResult, hasLast = agent.Child{Thread: child.Key, Status: "failed", Limit: stop.Kind}, true
 		} else {
 			lastErr = runErr
-		}
-		if i+1 < len(candidates) && shouldFallbackChild(result, runErr) && ctx.Err() == nil {
-			continue
 		}
 		if hasLast {
 			return lastResult, nil
@@ -694,9 +774,9 @@ func (s *Service) spawnSubagent(parentCtx, callCtx context.Context, pool *subage
 		pool.mu.Unlock()
 		return agent.Child{}, ErrToolDenied
 	}
-	job := &spawnedChild{done: make(chan struct{}), ownedPaths: owned, active: !role.ReadOnly && len(owned) > 0, actualThread: child.Key}
-	pool.jobs[child.Key] = job
 	num := pool.nextActivityNumber()
+	job := &spawnedChild{done: make(chan struct{}), ownedPaths: owned, active: !role.ReadOnly && len(owned) > 0, actualThread: child.Key, activityNum: num}
+	pool.jobs[child.Key] = job
 	summary := delegateSummary(candidates[0])
 	pool.wg.Add(1)
 	pool.mu.Unlock()
@@ -723,11 +803,11 @@ func (s *Service) spawnSubagent(parentCtx, callCtx context.Context, pool *subage
 			out := childResult(result.Turn)
 			s.attachWorktreeMeta(parentCtx, out.Thread, owned, &out)
 			job.result = out
-			emitDelegateActivity(h, num, turnActivityState(result.Turn.Status), summary)
+			emitDelegateActivityWithOutput(h, num, turnActivityState(result.Turn.Status), summary, formatWorktreeMetaOutput(out))
 			return
 		}
-		emitDelegateActivity(h, num, activity.Failed, summary)
 		if len(candidates) > 1 && shouldFallbackChild(result, runErr) && parentCtx.Err() == nil {
+			emitDelegateFallback(h, num, candidates[0].Target, candidates[1].Target)
 			fbRes, fbErr := s.runChildWithFallback(parentCtx, num, parent, t, h, candidates[1:], role)
 			if fbErr != nil {
 				job.err = fbErr
@@ -742,6 +822,7 @@ func (s *Service) spawnSubagent(parentCtx, callCtx context.Context, pool *subage
 			}
 			return
 		}
+		emitDelegateActivity(h, num, activity.Failed, summary)
 		if runErr == nil {
 			job.result = childResult(result.Turn)
 		} else if stop, ok := errors.AsType[*agent.StopLimit](runErr); ok {

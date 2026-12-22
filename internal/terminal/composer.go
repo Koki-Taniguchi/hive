@@ -181,7 +181,7 @@ func (c Client) composerFooterAt(d dialogue, info statusSummary, orch orchestrat
 		ctxText := fmt.Sprintf("ctx %.0f%%", min(100, max(0, pct)))
 		switch {
 		case pct >= 85:
-			line1 = append(line1, st.red(ctxText))
+			line1 = append(line1, st.red(ctxText+" (/compact)"))
 		case pct >= 65:
 			line1 = append(line1, st.yellow(ctxText))
 		default:
@@ -276,6 +276,71 @@ func (c Client) composerFooterAt(d dialogue, info statusSummary, orch orchestrat
 		return row1 + "\n" + limitsRow + "\n" + modeRow
 	}
 	return row1 + "\n" + modeRow
+}
+
+// busyContextRow renders a compact single-line context bar for busyComposer so
+// dir, git branch, permission mode, and context usage remain visible while a
+// turn is actively running.
+func (c Client) busyContextRow(d dialogue, info statusSummary, orch orchestratorState, width int) string {
+	st := c.style()
+	var parts []string
+	if orch.enabled {
+		badge := "✦ orch"
+		if orch.lastRole != "" {
+			badge += ":" + orch.lastRole
+		}
+		parts = append(parts, st.boldCyan(badge))
+	} else {
+		prov := d.provider
+		if d.model != "" {
+			prov += "/" + d.model
+		}
+		parts = append(parts, st.provider(field(shortTarget(prov))))
+	}
+	if d.dir != "" {
+		parts = append(parts, st.dim(field(path.Base(d.dir))))
+	}
+	branch := info.branch
+	if branch == "" && c.Branch != nil {
+		if wd := d.workDir(); wd != "" {
+			branch = c.Branch(wd)
+		}
+	}
+	if branch != "" {
+		parts = append(parts, st.dim("⎇ "+field(branch)))
+	}
+	if info.hasCtx && info.capacity > 0 {
+		pct := float64(info.used) * 100 / float64(info.capacity)
+		ctxText := fmt.Sprintf("ctx %.0f%%", min(100, max(0, pct)))
+		switch {
+		case pct >= 85:
+			parts = append(parts, st.red(ctxText))
+		case pct >= 65:
+			parts = append(parts, st.yellow(ctxText))
+		default:
+			parts = append(parts, st.dim(ctxText))
+		}
+	}
+	switch {
+	case d.access.dangerous:
+		parts = append(parts, st.boldRed("DANGEROUS"))
+	case d.access.plan:
+		parts = append(parts, st.boldYellow("plan"))
+	case d.access.current() == policy.Auto:
+		parts = append(parts, st.green("auto"))
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	row := parts[0]
+	used := lineinput.VisibleWidth(row)
+	for _, part := range parts[1:] {
+		if cost := 3 + lineinput.VisibleWidth(part); used+cost <= width {
+			row += st.dim(" · ") + part
+			used += cost
+		}
+	}
+	return truncateANSI(row, width)
 }
 
 // shortID trims a 32-hex thread ID to its first 8 characters for the footer;

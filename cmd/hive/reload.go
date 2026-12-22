@@ -13,7 +13,10 @@ import (
 	"github.com/Koki-Taniguchi/hive/internal/terminal"
 )
 
-const reloadGuardEnv = "HIVE_RELOADED_BUILD"
+const (
+	reloadGuardEnv  = "HIVE_RELOADED_BUILD"
+	reloadNoticeEnv = "HIVE_RELOAD_NOTICE"
+)
 
 // binaryWatcher snapshots the executable that started this process and detects
 // when an updated binary replaces it on disk (e.g. brew upgrade or go build).
@@ -130,13 +133,16 @@ func (w *binaryWatcher) reload(s terminal.ReloadState) error {
 		return nil
 	}
 	argv := buildReloadArgs(bin, s)
-	env := make([]string, 0, len(os.Environ())+1)
+	env := make([]string, 0, len(os.Environ())+2)
 	for _, kv := range os.Environ() {
 		if len(kv) > len(reloadGuardEnv)+1 && kv[:len(reloadGuardEnv)+1] == reloadGuardEnv+"=" {
 			continue
 		}
+		if len(kv) > len(reloadNoticeEnv)+1 && kv[:len(reloadNoticeEnv)+1] == reloadNoticeEnv+"=" {
+			continue
+		}
 		env = append(env, kv)
 	}
-	env = append(env, reloadGuardEnv+"="+hash)
+	env = append(env, reloadGuardEnv+"="+hash, reloadNoticeEnv+"=1")
 	return syscall.Exec(bin, argv, env)
 }

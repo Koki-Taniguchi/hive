@@ -64,12 +64,23 @@ func (c Client) reviewWithSession(ctx context.Context, in lineReader, a agent.Ap
 // every other parameter below: an approval must never hide what it releases.
 func (c Client) approvalCard(a agent.Approval) {
 	st := c.style()
-	origin, tool, ok := strings.Cut(a.Action, " ")
+	action := a.Action
+	childOrigin := ""
+	if prefix, inner, ok := strings.Cut(action, " / "); ok {
+		action = inner
+		if rest, ok2 := strings.CutPrefix(prefix, "delegate_task "); ok2 {
+			target, _, _ := strings.Cut(rest, " [")
+			childOrigin = "child " + strings.TrimSpace(target)
+		} else {
+			childOrigin = strings.TrimSpace(prefix)
+		}
+	}
+	origin, tool, ok := strings.Cut(action, " ")
 	if !ok {
-		origin, tool = "", a.Action
+		origin, tool = "", action
 	}
 	name, arg, rows := field(toolLabel(tool)), "", []string(nil)
-	switch a.Action {
+	switch action {
 	case agent.FileChangeAction:
 		name = "Edit"
 		for row := range strings.SplitSeq(a.Details, "\n") {
@@ -94,7 +105,9 @@ func (c Client) approvalCard(a agent.Approval) {
 		head += "(" + arg + ")"
 	}
 	note := "approval required"
-	if origin != "" {
+	if childOrigin != "" {
+		note += " · " + field(childOrigin)
+	} else if origin != "" {
 		note += " · " + field(origin)
 	}
 	fmt.Fprintf(c.Err, "\n%s %s  %s\n", st.yellow("●"), head, st.dim(note))

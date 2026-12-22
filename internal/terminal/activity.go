@@ -66,6 +66,10 @@ func (c Client) progressAt(w io.Writer, e activity.Event, last *int) {
 // progressWith also tracks which calls already printed their full input so a
 // repeated heading for a parallel completion stays on one shortened line.
 func (c Client) progressWith(w io.Writer, e activity.Event, last *int, seen map[int]bool) {
+	c.progressWithTag(w, e, last, seen, "")
+}
+
+func (c Client) progressWithTag(w io.Writer, e activity.Event, last *int, seen map[int]bool, workerTag string) {
 	mode := c.activityMode()
 	v := e.Item
 	st := c.style()
@@ -84,7 +88,7 @@ func (c Client) progressWith(w io.Writer, e activity.Event, last *int, seen map[
 		e.Input = e.Subject
 	}
 	if st.on {
-		c.toolTree(w, e, kind, state, last, seen)
+		c.toolTree(w, e, kind, state, last, seen, workerTag)
 		return
 	}
 	if !e.Delta {
@@ -215,10 +219,10 @@ func writeToolInputRows(w io.Writer, st style, kind activity.Kind, rows []string
 // toolTree draws a call as "● Kind(arg) · agent", its output on a "│" gutter
 // and its result as "⎿ state". Nested subagent tool events (e.Parent != 0) are
 // rendered as indented "├─" tree branches under their parent delegation.
-func (c Client) toolTree(w io.Writer, e activity.Event, kind, state string, last *int, seen map[int]bool) {
+func (c Client) toolTree(w io.Writer, e activity.Event, kind, state string, last *int, seen map[int]bool, workerTag string) {
 	st, v := c.style(), e.Item
 	if e.Parent != 0 {
-		c.nestedToolTree(w, e, kind, state, last, seen)
+		c.nestedToolTree(w, e, kind, state, last, seen, workerTag)
 		return
 	}
 	var by string
@@ -277,6 +281,15 @@ func (c Client) toolTree(w io.Writer, e activity.Event, kind, state string, last
 		if msg := extractErrorSummary(e.Output); msg != "" {
 			result += st.dim(" — ") + st.red(msg)
 		}
+	} else if !c.Verbose && e.Output != "" && (v.Kind == activity.Delegate || e.Tool == "merge_agent") {
+		if strings.Contains(e.Output, "out of scope") {
+			result += st.dim(" · ") + st.yellow(field(e.Output))
+		} else {
+			result += st.dim(" · " + field(e.Output))
+		}
+	}
+	if workerTag != "" {
+		result += " " + workerTag
 	}
 	if open {
 		fmt.Fprintf(w, "  %s %s\n", st.dim("⎿"), result)
@@ -296,7 +309,7 @@ func (c Client) toolTree(w io.Writer, e activity.Event, kind, state string, last
 	}
 }
 
-func (c Client) nestedToolTree(w io.Writer, e activity.Event, kind, state string, last *int, seen map[int]bool) {
+func (c Client) nestedToolTree(w io.Writer, e activity.Event, kind, state string, last *int, seen map[int]bool, workerTag string) {
 	st, v := c.style(), e.Item
 	sameParent := last != nil && (*last == e.Parent || *last/1000 == e.Parent)
 	prefix := "  " + st.dim("├─") + " "
@@ -308,9 +321,13 @@ func (c Client) nestedToolTree(w io.Writer, e activity.Event, kind, state string
 	writeInput := func(rows []string) {
 		writeToolInputRows(w, st, v.Kind, rows, true)
 	}
+	tagSuffix := ""
+	if workerTag != "" {
+		tagSuffix = "  " + workerTag
+	}
 	if v.State == activity.Running {
 		head, inputRows := c.toolHeading(e, kind, prefix+st.cyan("●")+" ", "", by, alreadyShown)
-		fmt.Fprintln(w, head)
+		fmt.Fprintln(w, head+tagSuffix)
 		writeInput(inputRows)
 		if seen != nil && c.showToolInput(e, kind) {
 			seen[v.Number] = true
@@ -328,6 +345,8 @@ func (c Client) nestedToolTree(w io.Writer, e activity.Event, kind, state string
 		if msg := extractErrorSummary(e.Output); msg != "" {
 			result += st.dim(" — ") + st.red(msg)
 		}
+	} else if !c.Verbose && e.Output != "" && e.Tool == "merge_agent" {
+		result += st.dim(" · " + field(e.Output))
 	}
 	hasDiff := (c.Verbose || c.Interactive && st.on) && v.Kind == activity.Edit && e.Output != ""
 	if last != nil && *last == v.Number {
@@ -337,7 +356,7 @@ func (c Client) nestedToolTree(w io.Writer, e activity.Event, kind, state string
 		fmt.Fprintf(w, "  %s  %s %s\n", st.dim("│"), st.dim("⎿"), result)
 	} else {
 		head, inputRows := c.toolHeading(e, kind, prefix+st.tone(state)("●")+" ", "  "+result, by, alreadyShown)
-		fmt.Fprintln(w, head)
+		fmt.Fprintln(w, head+tagSuffix)
 		if len(inputRows) > 0 {
 			writeInput(inputRows)
 			if hasDiff {

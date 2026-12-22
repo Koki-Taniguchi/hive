@@ -78,8 +78,11 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 	var spin *spinner
 	var thoughts *thoughtPrinter
 	var md *markdownStream
+	var workers *workerTracker
+	turnStarted := c.currentTime()
 	// The call whose line is the latest output, so its result can hang under it.
 	var last int
+	panel := c.composer()
 	emitDivider := func() {
 		if !needDivider || !c.style().on {
 			return
@@ -114,6 +117,7 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 					spin.pause()
 					last = 0
 					setWindowTitle(c.Err, c.ANSI, "approval", titleLabel)
+					notifyTerminal(c.Err, c.ANSI && c.Interactive && !c.NoColor, "hive: approval required")
 					d := interactive.Confirm(ctx, a)
 					setWindowTitle(c.Err, c.ANSI, "running", titleLabel)
 					spin.resume("Working")
@@ -128,6 +132,7 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 					spin.pause()
 					last = 0
 					setWindowTitle(c.Err, c.ANSI, "input", titleLabel)
+					notifyTerminal(c.Err, c.ANSI && c.Interactive && !c.NoColor, "hive: input required")
 					ans := interactive.Input(ctx, q)
 					setWindowTitle(c.Err, c.ANSI, "running", titleLabel)
 					spin.resume("Working")
@@ -173,11 +178,18 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 				}
 			}
 			var activeAgents, doneAgents int
+			var lastSteps []activity.Step
+			workers = newWorkerTracker(c.currentTime)
 			runningTools := map[int]activity.Kind{}
 			// End events carry no input, so remember it from the start.
 			toolInputs := map[int]string{}
 			toolErrors := map[int]string{}
 			shownInputs := map[int]bool{}
+			syncWorkersDock := func() {
+				if panel != nil {
+					panel.setWorkerLines(workers.dockLines(st, c.width()))
+				}
+			}
 			h.Activity = func(e activity.Event) {
 				if e.Tool == "update_steps" && e.Delta {
 					if steps, ok := activity.DecodeSteps(e.Output); ok {
@@ -188,7 +200,13 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 							needDivider = true
 						}
 						spin.pause()
-						renderStepChecklist(c.Err, st, steps, c.width())
+						if panel != nil {
+							panel.setStepLine(formatStepDockLine(st, steps, c.width()))
+							renderStepDelta(c.Err, st, lastSteps, steps, c.width())
+						} else {
+							renderStepChecklist(c.Err, st, steps, c.width())
+						}
+						lastSteps = steps
 						if st.on {
 							needDivider = true
 						}
@@ -201,7 +219,22 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 					}
 					return
 				}
+				if e.Tool == "delegate_fallback" && e.Delta {
+					workers.observe(e)
+					syncWorkersDock()
+					if st.on && e.Output != "" {
+						spin.pause()
+						fmt.Fprintf(c.Err, "  %s %s\n", st.yellow("↻"), st.yellow("Fallback: "+field(e.Output)))
+						spin.resume("")
+					}
+					return
+				}
 				if e.Parent != 0 && e.Tool == "thinking" && e.Delta {
+					workers.observe(e)
+					syncWorkersDock()
+					if workers.activeCount() >= 2 && !c.Verbose {
+						return
+					}
 					if e.Output != "" && st.on && !c.HideThinking {
 						spin.pause()
 						if thoughts.flush(nil) {
@@ -237,6 +270,8 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 				if e.Parent == 0 && e.Agent == "" {
 					e.Agent = runner
 				}
+				workers.observe(e)
+				syncWorkersDock()
 				if thoughts.flush(spin.pause) {
 					needDivider = true
 					last = 0
@@ -247,8 +282,12 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 					md.Flush()
 				}
 				progress = true
+				tagTarget := e.Parent
+				if e.Item.Kind == activity.Delegate {
+					tagTarget = e.Item.Number
+				}
 				var actBuf strings.Builder
-				c.progressWith(&actBuf, e, &last, shownInputs)
+				c.progressWithTag(&actBuf, e, &last, shownInputs, workers.tagFor(st, tagTarget))
 				if actBuf.Len() != 0 {
 					fmt.Fprint(c.Err, actBuf.String())
 					if st.on {
@@ -316,7 +355,6 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 	callCtx := ctx
 	var interrupted atomic.Bool
 	var pressed <-chan struct{}
-	panel := c.composer()
 	if panel != nil {
 		pressed = panel.interrupt
 	}
@@ -398,6 +436,12 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 	}
 	if !machine && (q.Op == host.Send && !q.Detach || q.Op == host.Follow) {
 		setWindowTitle(c.Err, c.ANSI, "idle", titleLabel)
+		elapsed := c.currentTime().Sub(turnStarted)
+		if r.Outcome != nil && r.Outcome.Turn.Status == domain.Failed {
+			notifyTerminal(c.Err, c.ANSI && c.Interactive && !c.NoColor, "hive: turn failed")
+		} else if elapsed >= 15*time.Second {
+			notifyTerminal(c.Err, c.ANSI && c.Interactive && !c.NoColor, "hive: turn completed")
+		}
 	}
 	if !responseMatches(q, r) {
 		return host.Response{}, usecase.ErrChanged
@@ -416,7 +460,7 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 	if r.Outcome != nil && streamed.Len() == 0 && r.Outcome.Turn.Reply.Text != "" {
 		emitDivider()
 	}
-	c.render(q.Op, r, streamed.String())
+	c.renderWithNote(q.Op, r, streamed.String(), workers.summaryNote())
 	return r, nil
 }
 
@@ -481,6 +525,10 @@ func parallelAgentDetail(active, done int) string {
 }
 
 func (c Client) render(op host.Op, r host.Response, streamed string) {
+	c.renderWithNote(op, r, streamed, "")
+}
+
+func (c Client) renderWithNote(op host.Op, r host.Response, streamed, workerNote string) {
 	w := c.Out
 	st := c.style()
 	switch op {
@@ -516,7 +564,7 @@ func (c Client) render(op host.Op, r host.Response, streamed string) {
 			fmt.Fprintf(w, "[%s] %s  request=%s\n", field(r.Accepted.Thread), st.cyan("accepted"), field(r.Accepted.Key))
 			return
 		}
-		c.renderTurn(r.Outcome, streamed)
+		c.renderTurnWithNote(r.Outcome, streamed, workerNote)
 	case host.Show, host.Context:
 		c.renderTimeline(op, r.Timeline, r.Pending)
 	case host.Notes:

@@ -41,6 +41,15 @@ func setWindowTitle(w io.Writer, ansi bool, state, label string) {
 	fmt.Fprintf(w, "\033]0;%s\007", title)
 }
 
+// notifyTerminal sends a desktop notification via OSC 9 (supported by iTerm2,
+// Ghostty, WezTerm, Kitty, and Windows Terminal; silently ignored elsewhere).
+func notifyTerminal(w io.Writer, enabled bool, msg string) {
+	if !enabled || msg == "" {
+		return
+	}
+	fmt.Fprintf(w, "\033]9;%s\007", field(msg))
+}
+
 // spinner renders an animated reasoning/activity indicator on stderr while
 // waiting for provider output, including elapsed time and streamed output
 // estimates. Every method is nil-safe so non-ANSI runs do zero work.
