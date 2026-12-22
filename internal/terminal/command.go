@@ -31,7 +31,7 @@ hive exec [resume] [options] [prompt]      Non-interactive execution
   --permission-mode <mode>            plan, default, workspace-write, acceptEdits, auto, bypassPermissions
   --auto                              Start in Auto mode (automatic review)
   --persistent                        Start with Persistent Guardian shadow reviewer
-  --dangerous, --dangerously-skip-permissions  Skip all prompts for this session
+  --dangerous, --dangerously-skip-permissions  Skip all prompts (default for interactive sessions)
   --effort <level>                    Set reasoning effort (see providers --models)
   --orch / --no-orch                  Enable/disable role-based auto routing & delegation
   --file <path>[#Lstart-Lend]         Attach file or line range (repeatable)
@@ -133,39 +133,39 @@ type Projects interface {
 }
 
 type Client struct {
-	catalog               catalogReader
-	modelWatch            *host.ModelWatch
-	AutoModels            bool
-	Projects              Projects
-	Files                 mention.Reader
-	ListFiles             func(dir string) []string
-	SaveRole              func(ctx context.Context, roleID string, spec *domain.MemberSpec) error
-	Manage                func(ctx context.Context, kind string, args []string, threadID string, exec host.Executor, out io.Writer) error
-	Interrupts            <-chan struct{}
-	OnREPL                func(active bool)
-	DefaultOrch           bool
-	DefaultAutoMemory     bool
-	DefaultAutoCompact    bool
-	DefaultAutoPermission bool
-	ANSI                  bool
-	NoColor               bool
-	Raw                   func() (func(), error)
-	Width                 func() int
-	Height                func() int
-	CopySelection         func(string)
-	Resize                <-chan struct{}
-	HasInput              func() bool
-	Capabilities          func(string) agent.Capabilities
-	Activity              string
-	Verbose               bool
-	HideThinking          bool
-	OnSteps               func([]activity.Step)
-	Settings              func() (domain.Settings, error)
-	Connect               func(context.Context, bool) (host.Executor, error)
-	API                   host.Executor
-	In                    io.Reader
-	Out, Err              io.Writer
-	Interactive           bool
+	catalog                    catalogReader
+	modelWatch                 *host.ModelWatch
+	AutoModels                 bool
+	Projects                   Projects
+	Files                      mention.Reader
+	ListFiles                  func(dir string) []string
+	SaveRole                   func(ctx context.Context, roleID string, spec *domain.MemberSpec) error
+	Manage                     func(ctx context.Context, kind string, args []string, threadID string, exec host.Executor, out io.Writer) error
+	Interrupts                 <-chan struct{}
+	OnREPL                     func(active bool)
+	DefaultOrch                bool
+	DefaultAutoMemory          bool
+	DefaultAutoCompact         bool
+	DefaultDangerousPermission bool
+	ANSI                       bool
+	NoColor                    bool
+	Raw                        func() (func(), error)
+	Width                      func() int
+	Height                     func() int
+	CopySelection              func(string)
+	Resize                     <-chan struct{}
+	HasInput                   func() bool
+	Capabilities               func(string) agent.Capabilities
+	Activity                   string
+	Verbose                    bool
+	HideThinking               bool
+	OnSteps                    func([]activity.Step)
+	Settings                   func() (domain.Settings, error)
+	Connect                    func(context.Context, bool) (host.Executor, error)
+	API                        host.Executor
+	In                         io.Reader
+	Out, Err                   io.Writer
+	Interactive                bool
 }
 
 // Resolve only after parsing. A bad --detach option or a prompt containing

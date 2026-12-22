@@ -72,7 +72,7 @@ cd /path/to/your/project
 hive
 ```
 
-By default, **role-based orchestration** (`✦ orch`) and **per-project auto-memory** are enabled. Pin a specific CLI/model anytime with `--provider`, `-m`, or `/model`:
+By default, interactive sessions start with **role-based orchestration** (`✦ orch`), **per-project auto-memory**, and **DANGEROUS mode** (all approval prompts skipped). Non-interactive commands (`hive -p`, `hive exec`, `hive thread`, queues, schedules, webhooks) keep their standard permission defaults. To opt out of DANGEROUS mode in interactive sessions, pass `hive --permission-mode default`, run `/dangerous off`, or set `"permission_mode": "default"` for any CLI under `defaults.providers.<cli>` in `~/.hive/userdata/settings.json`. Pin a specific CLI/model anytime with `--provider`, `-m`, or `/model`:
 
 ```sh
 hive --provider agy -m gemini-4-carbon --effort low
@@ -81,8 +81,9 @@ hive --provider claude -m opus      # Pin Claude Opus (pauses auto-orchestration
 hive --no-orch                      # Start without orchestration
 hive -c                             # Continue the most recent thread in this folder
 hive --resume <thread-id>           # Resume a specific thread directly
+hive --permission-mode default      # Start with approval prompts (opt out of DANGEROUS)
 hive --auto                         # Start in Auto permission mode
-hive --dangerous                    # Skip all approval prompts for this session
+hive -p --dangerous 'Run tests'     # Skip approval prompts in non-interactive print mode
 ```
 
 Open `/model` and search for `carbon` or `fable` across providers. Choose a reasoning level separately with `/effort`. The picker, command completion, and `/team set` use the same catalog.

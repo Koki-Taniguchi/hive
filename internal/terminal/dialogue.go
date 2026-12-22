@@ -94,11 +94,16 @@ func (d *dialogue) clear(skip bool) {
 	if d.id != "" {
 		reuse = d.id
 	}
+	access := permissionChoice{next: policy.Default}
+	if d.access.dangerous && (d.provider == "" || policy.Bypass.Validate(d.provider) == nil) {
+		access = permissionChoice{dangerous: true, next: policy.Bypass}
+	}
 	*d = dialogue{dir: d.dir, provider: d.provider, model: d.model, effort: d.effort, effortOverride: d.effortOverride, busy: d.busy, skip: skip,
-		reuse: reuse, scratch: d.scratch, access: permissionChoice{next: policy.Default}}
+		reuse: reuse, scratch: d.scratch, access: access}
 }
 
 func (d *dialogue) start(cmd, arg string, skip bool, cfg domain.Settings) {
+	wasDangerous := d.access.dangerous
 	*d = dialogue{dir: d.dir, provider: d.provider, busy: d.busy, skip: skip, worktree: cmd == "/worktree", scratch: cmd == "/scratch"}
 	if d.worktree {
 		d.base = arg
@@ -110,15 +115,24 @@ func (d *dialogue) start(cmd, arg string, skip bool, cfg domain.Settings) {
 		d.provider, d.model, d.access.saved = v.Provider, v.Model, v.Permission
 		d.model, d.effort = domain.ModelEffort(d.provider, d.model, "")
 	}
+	if wasDangerous && d.access.saved == "" && (d.provider == "" || policy.Bypass.Validate(d.provider) == nil) {
+		d.access.dangerous = true
+		d.access.next = policy.Bypass
+	}
 }
 
 func (d *dialogue) resume(t domain.Thread, skip bool) {
 	if t.ID == "" {
 		return
 	}
+	wasDangerous := d.access.dangerous
 	*d = dialogue{id: t.ID, dir: t.Project, provider: t.Target.Provider, model: t.Target.Model,
 		access: permissionChoice{saved: t.Permission, plan: t.Plan}, busy: d.busy, skip: skip}
 	d.model, d.effort = domain.ModelEffort(d.provider, d.model, "")
+	if wasDangerous && !t.Plan && !hasExplicitPermission(t.Permission) && (d.provider == "" || policy.Bypass.Validate(d.provider) == nil) {
+		d.access.dangerous = true
+		d.access.next = policy.Bypass
+	}
 }
 
 func (d *dialogue) observeWorkspace(v *usecase.ThreadStatus) {
@@ -155,7 +169,12 @@ func (d *dialogue) applied(op host.Op, r host.Response) {
 		}
 		t := r.Outcome.Turn
 		d.admitted(t.At.Thread)
-		d.access = permissionChoice{saved: t.NextPermission(), plan: t.Plan, auto: d.access.auto, dangerous: d.access.dangerous}
+		dangerous := d.access.dangerous && !t.Plan && (t.At.Target.Provider == "" || policy.Bypass.Validate(t.At.Target.Provider) == nil)
+		next := policy.Permission("")
+		if dangerous {
+			next = policy.Bypass
+		}
+		d.access = permissionChoice{saved: t.NextPermission(), next: next, plan: t.Plan, auto: d.access.auto, dangerous: dangerous}
 		if t.At.Project != "" {
 			d.dir, d.scratch = t.At.Project, false
 		}
@@ -166,5 +185,9 @@ func (d *dialogue) applied(op host.Op, r host.Response) {
 
 func (d *dialogue) resetPermission() {
 	// An implicit override could switch a planning thread back to work mode.
+	if d.access.dangerous && !d.access.plan && (d.provider == "" || policy.Bypass.Validate(d.provider) == nil) {
+		d.access = permissionChoice{saved: policy.Default, dangerous: true, next: policy.Bypass}
+		return
+	}
 	d.access = permissionChoice{plan: d.access.plan, saved: policy.Default}
 }

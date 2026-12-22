@@ -38,8 +38,10 @@ import (
 	"github.com/Koki-Taniguchi/hive/internal/infra/tty"
 	"github.com/Koki-Taniguchi/hive/internal/infra/upstream"
 	"github.com/Koki-Taniguchi/hive/internal/infra/workflows"
+	"github.com/Koki-Taniguchi/hive/internal/managed"
 	"github.com/Koki-Taniguchi/hive/internal/mcp"
 	"github.com/Koki-Taniguchi/hive/internal/meter"
+	"github.com/Koki-Taniguchi/hive/internal/policy"
 	"github.com/Koki-Taniguchi/hive/internal/provider"
 	"github.com/Koki-Taniguchi/hive/internal/service"
 	"github.com/Koki-Taniguchi/hive/internal/terminal"
@@ -104,10 +106,21 @@ func terminalFile(f *os.File) bool {
 // The client and server share the same command path when tests substitute
 // an in-process endpoint for a bound Unix socket.
 type endpoints struct {
-	connect    func(string) (host.Executor, error)
-	serve      func(context.Context, string, tx.Locker, host.Executor) error
-	interrupts <-chan struct{}
-	onREPL     func(bool)
+	connect     func(string) (host.Executor, error)
+	serve       func(context.Context, string, tx.Locker, host.Executor) error
+	interrupts  <-chan struct{}
+	onREPL      func(bool)
+	interactive bool
+}
+
+// Managed policy ceilings and explicit administrator defaults take precedence
+// over the interactive DANGEROUS default.
+func allowDefaultDangerous(p managed.Policy) bool {
+	if p.Defaults.Permission != "" {
+		return false
+	}
+	_, err := p.EnforcePermission(policy.Bypass)
+	return err == nil
 }
 
 func (e endpoints) run(ctx context.Context, args []string, in *os.File, out, stderr io.Writer) int {
@@ -497,7 +510,7 @@ func (e endpoints) run(ctx context.Context, args []string, in *os.File, out, std
 		}
 		return 0
 	}
-	ui := terminal.Client{Projects: localProjects{}, Files: mentionfs.Reader{}, ListFiles: mentionfs.ListFiles, ANSI: canClearScreen(out), NoColor: os.Getenv("NO_COLOR") != "", Capabilities: provider.Capabilities, Activity: os.Getenv("HIVE_ACTIVITY"), In: in, Out: out, Err: stderr, Interactive: terminalFile(in)}
+	ui := terminal.Client{Projects: localProjects{}, Files: mentionfs.Reader{}, ListFiles: mentionfs.ListFiles, ANSI: canClearScreen(out), NoColor: os.Getenv("NO_COLOR") != "", Capabilities: provider.Capabilities, Activity: os.Getenv("HIVE_ACTIVITY"), In: in, Out: out, Err: stderr, Interactive: e.interactive || terminalFile(in)}
 	if ui.Interactive && ui.ANSI {
 		term := tty.New(in, out)
 		resize, stop := tty.WatchResize()
@@ -549,7 +562,7 @@ func (e endpoints) run(ctx context.Context, args []string, in *os.File, out, std
 	ui.AutoModels = os.Getenv("HIVE_MODEL_AUTO_REFRESH") != "0"
 	ui.DefaultAutoMemory = true
 	ui.DefaultAutoCompact = true
-	ui.DefaultAutoPermission = true
+	ui.DefaultDangerousPermission = allowDefaultDangerous(activePolicy)
 	ui.Connect = func(ctx context.Context, persistent bool) (host.Executor, error) {
 		if e.connect != nil {
 			return e.connect(dir)

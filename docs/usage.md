@@ -8,6 +8,8 @@
 
 `hive providers --verbose` は、hive が各 CLI に接続するときに使える機能と権限の一覧も表示します。`--json` では `installed` と `capabilities` を別々に返します。未導入でもアダプタの対応範囲は分かります。どちらも CLI を起動しないため、手元のバージョンが実際に受け付けるかどうかは、実行するときに確認します。
 
+次の表は、確認ありの `default` モードでの動作です。対話セッションは既定で DANGEROUS モードで始まります（[権限を選ぶ](#権限を選ぶ)）。
+
 | CLI | `--provider` の値 | hive からの利用範囲 |
 | --- | --- | --- |
 | Codex | `codex`（既定） | `read-only` と `on-request` で起動。単発のコマンド実行・差分を確認できた変更を個別に確認 |
@@ -147,9 +149,20 @@ hive -c --permission-mode default -p '計画に沿ってテストを追加して
 
 ### 権限を選ぶ
 
-対話中の `/permissions` で現在の選択と使えるモードを確認します。たとえば Codex で作業先の修正を許可するなら `/permissions workspace-write`、確認を増やすなら `/permissions default` と入力してから依頼を送ります。起動時や `thread start`・`send` でも指定できます。
+対話セッション（`hive`）は、既定でセッション全体が **DANGEROUS モード**（`bypassPermissions`）になり、確認を省いて実行します。次の場合は既定の DANGEROUS になりません。
+
+- 計画モード、または起動時に権限を指定した場合（`--permission-mode default`、`--auto` など）
+- `~/.hive/userdata/settings.json` の全体設定かそのプロジェクトの設定で、いずれかの CLI に `permission_mode` を指定している場合（`"default"` を含む）。会話の途中で CLI が切り替わるため、1つでも指定があれば全 CLI に適用します。設定ファイルを読み込めない場合も同じです
+- `default` 以外の権限が保存されたスレッドを再開した場合
+- `bypassPermissions` に対応していないプロバイダの場合
+- 管理ポリシーに `defaults.permission_mode` があるか、`max_permission` が `bypassPermissions` より弱い場合
+
+`hive -p`・`exec`・`thread`・キュー・スケジュール・Webhook・リモートなどの非対話実行は、従来どおり `default` です。
+
+対話中の `/permissions` で現在の選択と使えるモードを確認します。確認ありへ戻すなら `/dangerous off` または `/permissions default`、Codex で作業先の修正を許可するなら `/permissions workspace-write` と入力してから依頼を送ります。起動時や `thread start`・`send` でも指定できます。
 
 ```sh
+hive --permission-mode default
 hive --permission-mode workspace-write
 hive --provider claude --permission-mode acceptEdits
 hive -c --permission-mode default -p '変更箇所をレビューして'
@@ -161,13 +174,13 @@ hive -c --permission-mode default -p '変更箇所をレビューして'
 | `workspace-write` | Codex | [サンドボックス](https://developers.openai.com/codex/concepts/sandboxing/)内でファイル編集やローカルコマンドを許可。範囲外の要求は手動確認の対象 |
 | `acceptEdits` | Claude Code | [作業先の編集などを許可](https://code.claude.com/docs/en/permission-modes)。CLI が確認を求めた操作には個別に回答 |
 | `auto` | Codex、Claude Code | 対象になる要求を各 CLI が自動審査。Codex では `workspace-write` と `auto_review` を使用。利用可否は CLI の設定や契約にも依存 |
-| `bypassPermissions` | すべて | **今回の依頼だけ**確認を省く強い権限を使用。Codex はサンドボックスを解除、Claude Code と [Antigravity](https://antigravity.google/docs/cli/permissions/) は確認を省くモードを指定、Pi は組み込みツールを有効化 |
+| `bypassPermissions` | すべて | 確認を省く強い権限を使用（`/permissions bypassPermissions` は**今回の依頼だけ**、DANGEROUS モードはセッション中継続）。Codex はサンドボックスを解除、Claude Code と [Antigravity](https://antigravity.google/docs/cli/permissions/) は確認を省くモードを指定、Pi は組み込みツールを有効化 |
 
 Codex がファイル変更を求めると、同じ実行の差分を `│` 付きで表示します。最新の差分が不明な場合、64 KiB を超える変更通知、作業先の外を指すパス、ディレクトリへの継続的な権限要求は拒否します。パスの判定は文字列上の範囲を確認するもので、シンボリックリンクの先まで調べる機能はありません。
 
-`bypassPermissions` はコマンド実行やファイルの変更を確認なしで許すため、実行環境と依頼内容を信頼できる場合だけ指定してください。プロバイダが追加の確認を求めた場合、hive は自動で許可しません。委任の確認やメモの書き込み権限は別に扱います。
+`bypassPermissions` はコマンド実行やファイルの変更を確認なしで許すため、実行環境と依頼内容を信頼できる場合だけ使用してください。プロバイダが追加の確認を求めた場合、hive は自動で許可しません。委任の確認やメモの書き込み権限は別に扱います。
 
-成功した依頼の権限は同じ会話・CLI・設定先で引き継ぎます。`bypassPermissions`、キューでの実行、失敗や中断の後は `default` に戻ります。CLI や作業先の変更、分岐、`/clear`、巻き戻しでも引き継ぎません。キューの項目は登録時に明示されたモードだけを使います。対話中のキュー・追加指示には `bypassPermissions` の指定を適用しません。
+成功した依頼の権限は同じ会話・CLI・設定先で引き継ぎます。単発の `/permissions bypassPermissions`、キューでの実行、失敗や中断の後は `default` に戻ります。一方、セッション全体の DANGEROUS モードが有効な間は、`/new`・`/clear`・`/worktree`・`/scratch`・`/resume`・`/rewind`・`/fork`・`/bg` の後も維持されます（ただし計画モードのスレッド、設定ファイルに権限指定がある新しい会話、非 `default` 権限が保存された再開スレッドには引き継ぎません。`/dangerous off`・`/permissions default`・`Shift+Tab` で解除した後は自動で再有効化しません）。キューの項目は登録時に明示されたモードだけを使い、DANGEROUS モード中でも `bypassPermissions` は付与しません（`/queue add` や `/busy queue` は権限指定なしで登録され、`/steer` は権限を持たずに送信されます）。実行中の入力欄に打ち込んだ依頼はキューの項目ではなく、実行が終わった後にその時点のモードで通常の送信として実行します。単発の `/permissions bypassPermissions` は対話中のキュー・追加指示には適用できません。
 
 ### 最初の会話
 
@@ -216,7 +229,7 @@ Codex がファイル変更を求めると、同じ実行の差分を `│` 付�
 - **ライン編集と履歴**: `↑` / `↓`（`Ctrl+P` / `Ctrl+N`）で入力履歴や再開したスレッドの過去プロンプトを呼び出せます。`←` / `→`、`Ctrl+A` / `Ctrl+E`、`Alt+B` / `Alt+F`、`Ctrl+W` / `Ctrl+U` / `Ctrl+K`、`Ctrl+L`（画面再描画）に対応しています。
 - **複数行入力と長文ペースト**: `Alt+Enter`、`Shift+Enter`、行末の `\` + `Enter` で改行できます。ブラケットペーストで 4 行以上または長文を貼り付けると `[Pasted #1: N lines]` として入力欄をコンパクトに保ち、送信時に全文を展開します。
 - **選択オーバーレイ**: 承認要求（`y` / `n` / `r`）や質問（数字キー・`↑` / `↓` + `Enter`）、`/permissions` の権限モード選択をカード型オーバーレイから操作できます。`/resume` と `/model` も `↑` / `↓` と文字入力で絞り込めます。
-- **Auto / Dangerous モード**: `/auto`（または `--auto`）でプロバイダの自動審査モード、`/dangerous`（または `--dangerous` / `--dangerously-skip-permissions`）でセッション中ずっと確認なしで実行するモードを切り替えられます。`Shift+Tab` でも `default → auto → dangerous → plan` を順に切り替えられます。解除は `/dangerous off` または `/permissions default` です。
+- **Auto / Dangerous モード**: 対話セッションは既定で DANGEROUS モード（確認プロンプトをスキップ）で起動します。解除は `/dangerous off`・`/permissions default`・`Shift+Tab`（起動時は `--permission-mode default`、恒久的には `~/.hive/userdata/settings.json` の `defaults.providers.<cli>.permission_mode: "default"`）で行えます。`/auto`（または `--auto`）でプロバイダの自動審査モード、`/dangerous`（または `--dangerous` / `--dangerously-skip-permissions`）で DANGEROUS モードを切り替えられ、`Shift+Tab` でも `default → auto → dangerous → plan` を順に巡回できます。なお、DANGEROUS モード中でもキュー項目には `bypassPermissions` は付与されません。
 - **Effort（推論の強さ）とロール別オーケストレーション（既定 ON）**:
   - `hive` を `--provider` / `--model` / `--no-orch` なしで起動すると、t3code に倣ったロール別の自動ルーティング＆自律委任が既定で有効になります（`/model` で固定モデルを選んだ場合や `--no-orch` 指定時は固定モードに切り替わります）。
   - `/effort` または `--effort` の手動指定がロールの既定値に優先します。自動振り分けで非対応モデルが選ばれた回は、そのロールの設定を使います。Claude Code は `--effort`、Codex は `turn/start` の `effort`、Pi は `--thinking` を使います。Codex で対応するモデルには `ultra` や `persistent` も表示されます。

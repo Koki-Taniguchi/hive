@@ -9,15 +9,19 @@ import (
 	"github.com/Koki-Taniguchi/hive/internal/usecase"
 )
 
-// Only a user's explicit choice is sent as an override. The mode read from
-// the journal is a guard against stale UI, never an additional grant.
-// When dangerous is true, the user explicitly opted into session-wide
-// bypassPermissions in this terminal session so each turn sends Bypass.
+// Only a user's explicit choice or the displayed DANGEROUS mode is sent as an
+// override. The mode read from the journal is a guard against stale UI, never
+// an additional grant. When dangerous is true, by default or by choice, each
+// turn of this terminal session sends Bypass.
 type permissionChoice struct {
 	saved, next policy.Permission
 	plan        bool
 	auto        bool
 	dangerous   bool
+}
+
+func hasExplicitPermission(p policy.Permission) bool {
+	return p != "" && p != policy.Default && p != policy.Bypass
 }
 
 func (c Client) supportsPlan(name string) bool {
@@ -62,7 +66,9 @@ func (p *permissionChoice) apply(c *usecase.Submit) {
 		c.ExpectedPermission = policy.Permission(p.saved.Name())
 	}
 	if p.dangerous {
-		c.Permission = policy.Bypass
+		if c.Provider == "" || policy.Bypass.Validate(c.Provider) == nil {
+			c.Permission = policy.Bypass
+		}
 		return
 	}
 	if p.auto && p.next == "" {

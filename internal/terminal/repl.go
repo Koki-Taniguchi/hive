@@ -126,8 +126,11 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 		resumedPrompts = prompts
 	}
 	d := newDialogue(initial)
-	if c.DefaultAutoPermission && !initial.dangerous && !initial.planning() && initial.permission == "" && d.access.saved == "" {
-		d.access.auto = true
+	// A resumed thread keeps its stored mode even when --provider changes.
+	stored := !initial.fork && hasExplicitPermission(initial.selected.Permission)
+	if c.DefaultDangerousPermission && !d.access.plan && initial.permission == "" && !stored && policy.Bypass.Validate(d.provider) == nil && !c.permissionConfigured(d.dir) {
+		d.access.dangerous = true
+		d.access.next = policy.Bypass
 	}
 	defer func() {
 		id := d.id
@@ -155,6 +158,11 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 		bannerTarget = "✦ orch"
 	}
 	fmt.Fprint(c.Out, st.banner(initial.dir, bannerTarget, c.width()))
+	// The banner can omit or truncate the mode, and a first prompt may run
+	// right away, so state it on its own line.
+	if d.access.dangerous {
+		fmt.Fprintln(c.Out, st.boldRed("DANGEROUS mode on (/dangerous off to disable)"))
+	}
 	var info statusSummary
 	info.observeThread(initial.selected)
 	stopActive := func() bool {
@@ -292,9 +300,9 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 		turn, turnEvents, stopQueue := beginTurn()
 		var v host.Response
 		var err error
+		q := initial.request()
 		if orch.enabled {
 			routedRole, orchTargets, orchGuide := turn.routeOrchestrated(ctx, &d, &orch, initial.prompt)
-			q := initial.request()
 			if orchTargets != "" && q.Op == host.Send {
 				q.Submit.Delegate = true
 				q.Submit.AutoDelegate = true
@@ -304,10 +312,16 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 			if routedRole.ID != "" && q.Op == host.Send {
 				v, err = turn.sendWithFallback(ctx, &d, &orch, routedRole, q, submissionOptions{key: newID(), budget: initial.budget, mcp: initial.mcp, configured: c.Settings != nil}, &turnEvents)
 			} else {
+				if q.Op == host.Send {
+					d.access.apply(&q.Submit)
+				}
 				v, err = turn.call(ctx, q, false, &turnEvents)
 			}
 		} else {
-			v, err = turn.call(ctx, initial.request(), false, &turnEvents)
+			if q.Op == host.Send {
+				d.access.apply(&q.Submit)
+			}
+			v, err = turn.call(ctx, q, false, &turnEvents)
 		}
 		interrupted := finishTurn(host.Send, stopQueue, err)
 		if err == nil {
@@ -451,6 +465,10 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 				continue
 			}
 			d.resume(t, initial.skip)
+			if d.access.dangerous && c.permissionConfigured(d.dir) {
+				d.access.dangerous = false
+				d.access.next = ""
+			}
 			if !d.scratch && !d.skip {
 				c.ensureDefaultAutoMemory(ctx, d.dir)
 			}
@@ -684,7 +702,7 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 			switch {
 			case cmd == "/plan":
 				if !c.supportsPlan(d.provider) {
-					if d.access.next == policy.Bypass {
+					if !d.access.dangerous && d.access.next == policy.Bypass {
 						d.access.next = policy.Default
 					}
 					fmt.Fprintln(c.Err, usecase.ErrPlanUnavailable)

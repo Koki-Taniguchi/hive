@@ -77,7 +77,7 @@ func (c Client) chooseModel(ctx context.Context, d *dialogue, arg string, in lin
 		return false, nil
 	}
 	if p != d.provider && !d.access.plan {
-		if d.access.dangerous {
+		if d.access.dangerous && policy.Bypass.Validate(p) == nil {
 			d.access = permissionChoice{dangerous: true, next: policy.Bypass}
 		} else if d.access.auto && policy.Auto.Validate(p) == nil {
 			d.access = permissionChoice{auto: true, next: policy.Auto}

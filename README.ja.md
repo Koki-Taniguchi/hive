@@ -72,7 +72,7 @@ cd /path/to/your/project
 hive
 ```
 
-初期状態で **ロール別オーケストレーション（`✦ orch`）** と **プロジェクト自動メモリ** が有効です。特定の CLI / モデルに固定したい場合は `--provider`・`-m`・`/model` を指定します。
+初期状態の対話セッションでは、**ロール別オーケストレーション（`✦ orch`）**・**プロジェクト自動メモリ**・**DANGEROUS モード**（すべての承認プロンプトをスキップ）が有効です（`hive -p`・`hive exec`・`hive thread`・キュー・スケジュール・Webhook などの非対話実行は従来どおり標準の権限で動作します）。対話セッションで DANGEROUS モードを使わない場合は、`hive --permission-mode default` で起動するか、セッション中に `/dangerous off` を実行するか、`~/.hive/userdata/settings.json` の `defaults.providers.<cli>` でいずれかの CLI に `"permission_mode": "default"` を設定してください。特定の CLI / モデルに固定したい場合は `--provider`・`-m`・`/model` を指定します。
 
 ```sh
 hive --provider agy -m gemini-4-carbon --effort low
@@ -81,8 +81,9 @@ hive --provider claude -m opus      # Claude Opus に固定して起動
 hive --no-orch                      # オーケストレーション無効で起動
 hive -c                             # このフォルダの直近スレッドを再開
 hive --resume <thread-id>           # スレッド ID を指定して復帰
+hive --permission-mode default      # 承認プロンプトありで起動（DANGEROUS を無効化）
 hive --auto                         # Auto 権限モードで起動
-hive --dangerous                    # すべての承認プロンプトをスキップして起動
+hive -p --dangerous 'テストを実行して' # 非対話の単発実行で承認プロンプトをスキップ
 ```
 
 `/model` を開いて `carbon` や `fable` を検索し、`/effort` で推論レベルを選べます。入力補完と `/team set` にも同じ候補が表示されます。

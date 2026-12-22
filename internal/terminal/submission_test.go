@@ -133,3 +133,50 @@ func TestSubmissionGuardRequiresProjectOrExistingThread(t *testing.T) {
 		})
 	}
 }
+
+func TestSessionDangerousAllowsSteerAndDefaultEnqueue(t *testing.T) {
+	opts := submissionOptions{key: "new", configured: true, budget: 2048, mcp: true}
+	d := dialogue{
+		id: "t", provider: "codex", model: "m",
+		access: permissionChoice{saved: policy.Default, dangerous: true, next: policy.Bypass},
+		share:  true,
+	}
+
+	// Steer succeeds without carrying privileges and keeps dangerous on.
+	steerQ := host.Request{Op: host.Steer, Key: "run", Submit: usecase.Submit{Thread: "t", Text: "nudge", Permission: policy.Auto}}
+	if err := d.prepareSubmission(&steerQ, opts); err != nil {
+		t.Fatalf("steer failed under dangerous: %v", err)
+	}
+	if steerQ.Submit != (usecase.Submit{Key: "new", Thread: "t", Text: "nudge"}) || !d.access.dangerous {
+		t.Fatalf("steer = %+v access = %+v", steerQ.Submit, d.access)
+	}
+
+	// Enqueue succeeds with an empty Permission (unattended queue items never receive bypass) and keeps dangerous on.
+	enqQ := host.Request{Op: host.Enqueue, Submit: usecase.Submit{Thread: "t", Text: "later"}}
+	if err := d.prepareSubmission(&enqQ, opts); err != nil {
+		t.Fatalf("enqueue failed under dangerous: %v", err)
+	}
+	if enqQ.Submit.Permission != "" || !d.access.dangerous {
+		t.Fatalf("enqueue = %+v access = %+v", enqQ.Submit, d.access)
+	}
+
+	// Subsequent normal send still sends Bypass.
+	sendQ := host.Request{Op: host.Send, Submit: usecase.Submit{Thread: "t", Text: "now"}}
+	if err := d.prepareSubmission(&sendQ, opts); err != nil {
+		t.Fatalf("send failed under dangerous: %v", err)
+	}
+	if sendQ.Submit.Permission != policy.Bypass || !d.access.dangerous {
+		t.Fatalf("send = %+v access = %+v", sendQ.Submit, d.access)
+	}
+
+	// Direct fork sends Bypass for supported providers, empty for unsupported providers.
+	forkQ := host.Request{Op: host.Send, Submit: usecase.Submit{Parent: "t", Text: "branch"}}
+	if err := d.prepareSubmission(&forkQ, submissionOptions{key: "f1", directFork: true}); err != nil || forkQ.Submit.Permission != policy.Bypass {
+		t.Fatalf("directFork = %+v err = %v", forkQ.Submit, err)
+	}
+	dACP := dialogue{id: "t", provider: "custom-acp", access: permissionChoice{dangerous: true, next: policy.Bypass}}
+	forkACP := host.Request{Op: host.Send, Submit: usecase.Submit{Parent: "t", Text: "branch"}}
+	if err := dACP.prepareSubmission(&forkACP, submissionOptions{key: "f2", directFork: true}); err != nil || forkACP.Submit.Permission != "" {
+		t.Fatalf("directFork ACP = %+v err = %v", forkACP.Submit, err)
+	}
+}

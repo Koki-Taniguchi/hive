@@ -116,6 +116,20 @@ func (s Settings) Choose(project, provider string) Choice {
 	return result
 }
 
+// ConfiguresPermission reports whether any CLI has a permission mode for this
+// project, including an explicit default. Turns can move between CLIs, so a
+// single choice is enough to keep built-in defaults from overriding it.
+func (s Settings) ConfiguresPermission(project string) bool {
+	for _, scope := range []Preferences{s.Defaults, s.Projects[project]} {
+		for _, p := range scope.Providers {
+			if p.Permission != "" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // ModelNames lets project labels override user labels without modifying
 // the settings or changing the IDs sent to the provider.
 func (s Settings) ModelNames(project, provider string) map[string]string {

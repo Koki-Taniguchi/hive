@@ -7,6 +7,7 @@ import (
 
 	"github.com/Koki-Taniguchi/hive/internal/domain"
 	"github.com/Koki-Taniguchi/hive/internal/host"
+	"github.com/Koki-Taniguchi/hive/internal/policy"
 	"github.com/Koki-Taniguchi/hive/internal/usecase"
 )
 
@@ -87,9 +88,14 @@ func (d *dialogue) threadCommand(cmd, arg string) (host.Request, error) {
 			return host.Request{Op: host.Send, Submit: usecase.Submit{Parent: d.id, Text: arg}}, nil
 		}
 		// Defer creation until the next prompt. A new branch only carries
-		// plan mode. A saved grant or one-off override stays with its owner.
+		// plan mode or session-wide DANGEROUS; saved grants and one-off
+		// overrides stay with their owner.
 		d.fork = true
-		d.access = permissionChoice{plan: d.access.plan}
+		if d.access.dangerous && !d.access.plan {
+			d.access = permissionChoice{dangerous: true, next: policy.Bypass}
+		} else {
+			d.access = permissionChoice{plan: d.access.plan}
+		}
 		return host.Request{}, nil
 	default:
 		return host.Request{}, errors.New("invalid arguments (see /help)")

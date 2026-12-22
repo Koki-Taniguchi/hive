@@ -23,6 +23,15 @@ func (c Client) settings(warn bool) domain.Settings {
 	return cfg
 }
 
+// Unreadable settings may hold an opt-out, so they count as configured.
+func (c Client) permissionConfigured(project string) bool {
+	if c.Settings == nil {
+		return false
+	}
+	cfg, err := c.Settings()
+	return err != nil || cfg.Validate() != nil || cfg.ConfiguresPermission(project)
+}
+
 // A scratch project is assigned by the host when the first request is
 // admitted. A detached reply carries just the thread and request IDs.
 func scratchProject(id string, status *usecase.ThreadStatus) (string, bool) {

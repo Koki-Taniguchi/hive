@@ -81,6 +81,22 @@ func TestSettingsProviderBoundaries(t *testing.T) {
 	}
 }
 
+func TestConfiguresPermissionCoversDefaultsAndExactProject(t *testing.T) {
+	set := func(p policy.Permission) Preferences {
+		return Preferences{Providers: map[string]ProviderPreferences{"claude": {Model: "opus", Permission: p}}}
+	}
+	if (Settings{Defaults: set("")}).ConfiguresPermission("/a") {
+		t.Fatal("a model choice is not a permission choice")
+	}
+	if !(Settings{Defaults: set(policy.Default)}).ConfiguresPermission("/a") {
+		t.Fatal("explicit default ignored")
+	}
+	local := Settings{Projects: map[string]Preferences{"/a": set(policy.Auto)}}
+	if !local.ConfiguresPermission("/a") || local.ConfiguresPermission("/a/child") {
+		t.Fatal("project setting must match exactly")
+	}
+}
+
 func TestSettingsChoosePerProviderAndField(t *testing.T) {
 	on, off := true, false
 	for _, enabled := range []*bool{nil, &on, &off} {

@@ -110,10 +110,14 @@ func (c Client) cycleMode(d *dialogue) {
 			p.dangerous = false
 			p.auto = true
 			p.next = policy.Auto
-		} else {
+		} else if policy.Bypass.Validate(d.provider) == nil {
 			p.auto = false
 			p.dangerous = true
 			p.next = policy.Bypass
+		} else {
+			p.auto = false
+			p.plan = canPlan
+			p.next = ""
 		}
 	}
 }

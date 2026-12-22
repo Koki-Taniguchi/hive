@@ -72,13 +72,12 @@ type submissionOptions struct {
 }
 
 // A steer is addressed to an existing run and never carries new privileges
-// or context. A queued message can consume an explicit, non-bypass choice.
+// or context. A queued message can consume an explicit, non-bypass choice;
+// session-wide DANGEROUS stays on locally while leaving queued items default.
 func (d *dialogue) prepareSubmission(q *host.Request, opts submissionOptions) error {
 	if q.Op == host.Enqueue || q.Op == host.Steer {
-		if d.access.next == policy.Bypass || d.access.dangerous {
-			if !d.access.dangerous {
-				d.access.next = policy.Default
-			}
+		if !d.access.dangerous && d.access.next == policy.Bypass {
+			d.access.next = policy.Default
 			return errors.New("cleared one-off permission override (cannot apply to queued or steered turns)")
 		}
 		if !d.files.Empty() {
@@ -96,11 +95,19 @@ func (d *dialogue) prepareSubmission(q *host.Request, opts submissionOptions) er
 	s.IncludeMemory, s.IncludeGlobal, s.SkipMemory = d.share, d.global, d.skip
 	s.Plan, s.HistoryBudget, s.MCP = d.access.plan, opts.budget, opts.mcp
 	if q.Op == host.Enqueue {
-		s.Permission, d.access.next = d.access.next, ""
+		if d.access.dangerous {
+			s.Permission = ""
+		} else {
+			s.Permission, d.access.next = d.access.next, ""
+		}
 	} else if !opts.directFork {
 		d.access.apply(s)
 		if opts.configured && s.Project != "" {
 			s.ExpectedPermission = policy.Permission(d.access.saved.Name())
+		}
+	} else if d.access.dangerous && !d.access.plan {
+		if s.Provider == "" || policy.Bypass.Validate(s.Provider) == nil {
+			s.Permission = policy.Bypass
 		}
 	}
 	return nil
