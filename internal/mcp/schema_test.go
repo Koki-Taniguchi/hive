@@ -107,12 +107,14 @@ func TestPublishedToolArguments(t *testing.T) {
 		required   []string
 		properties map[string]object
 	}{
-		{"delegate_task", []string{"target", "task"}, map[string]object{
+		{"delegate_task", []string{"task"}, map[string]object{
+			"role":   {"type": "string", "enum": []string{"orchestrator", "coding", "review", "writer", "search", "fast"}},
 			"target": {"type": "string", "enum": []string{"agy", "claude/opus"}},
 			"task":   {"type": "string", "minLength": 1, "maxLength": 16384}, "worktree": {"type": "boolean"},
 			"effort": {"type": "string", "enum": []string{"low", "medium", "high", "xhigh", "max"}},
 		}},
-		{"spawn_agent", []string{"target", "task"}, map[string]object{
+		{"spawn_agent", []string{"task"}, map[string]object{
+			"role":   {"type": "string", "enum": []string{"orchestrator", "coding", "review", "writer", "search", "fast"}},
 			"target": {"type": "string", "enum": []string{"agy", "claude/opus"}},
 			"task":   {"type": "string", "minLength": 1, "maxLength": 16384}, "worktree": {"type": "boolean"},
 			"effort": {"type": "string", "enum": []string{"low", "medium", "high", "xhigh", "max"}},

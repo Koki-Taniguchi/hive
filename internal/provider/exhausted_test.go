@@ -109,6 +109,32 @@ func TestClaudeLimitsUseErrorsAndDefinitiveRejections(t *testing.T) {
 	}
 }
 
+func TestAgyZeroWorkQuotaDenialConvertedToStopLimit(t *testing.T) {
+	const init = `{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}{"jsonrpc":"2.0","id":2,"result":{"sessionId":"s1"}}`
+	const endOK = `{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}`
+	chunk := func(text string) string {
+		raw, _ := json.Marshal(text)
+		return fmt.Sprintf(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":%s}}}}`, raw)
+	}
+	usage := func(used int) string {
+		return fmt.Sprintf(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"usage_update","used":%d,"size":1048576}}}`, used)
+	}
+	// Exact Antigravity quota pool exhausted banner with 0 context/tokens and no tools -> UsageLimit.
+	r := checkStop(t, "agy", init+usage(0)+chunk("\n⚠ Quota pool exhausted. Contact your administrator to enable overages.\n")+endOK, agent.UsageLimit)
+	if r.Text != "" {
+		t.Fatalf("expected quota banner suppressed from reply text, got %q", r.Text)
+	}
+	// Rate limit banner with zero work -> RateLimit.
+	checkStop(t, "agy", init+usage(0)+chunk("Rate limit exceeded. Try again later.")+endOK, agent.RateLimit)
+	// Same text when context > 0 (normal model answer quoting the phrase) must NOT trigger a StopLimit.
+	checkStop(t, "agy", init+usage(120)+chunk("The log showed: Quota pool exhausted.")+endOK, "")
+	// Same text when tokens > 0 must NOT trigger a StopLimit.
+	checkStop(t, "agy", init+chunk("Quota pool exhausted.")+`{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn","usage":{"totalTokens":42}}}`, "")
+	// Same text after a tool call must NOT trigger a StopLimit.
+	const tool = `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"tool_call","toolCallId":"t1","title":"read","status":"completed"}}}`
+	checkStop(t, "agy", init+tool+chunk("Quota pool exhausted.")+endOK, "")
+}
+
 func TestResetEpochAndLabelProperty(t *testing.T) {
 	if resetAt(nil) != nil {
 		t.Fatal("invented reset")

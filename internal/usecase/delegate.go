@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -130,24 +131,76 @@ func (s *Service) bindDelegationWithCleanup(ctx context.Context, d *dispatch, h 
 	return hooks, func() { pool.wg.Wait() }
 }
 
-// capChildPermission enforces t3code SUB-05: a delegated child never receives
-// a stronger permission mode than its parent turn, and downgrades to Default
-// when the child provider does not support the parent's exact mode.
-func capChildPermission(parent policy.Permission, childProvider string) policy.Permission {
-	if parent == "" || parent == policy.Default {
-		return ""
+// capChildPermission enforces t3code SUB-05 and read-only role boundaries.
+func capChildPermission(parent policy.Permission, childProvider string, readOnly bool) policy.Permission {
+	return policy.CapChildPermission(true, parent, childProvider, readOnly)
+}
+
+// resolveChildRole selects the target, effort, and role metadata for a
+// delegated child. Passing role resolves from the project's team roster and
+// allows automatic fallback on quota/availability limits; explicit target still
+// works alone or paired with role.
+func (s *Service) resolveChildRole(ctx context.Context, parent domain.Turn, t domain.Thread, a agent.ToolInput) ([]agent.ToolInput, domain.RoleSpec, error) {
+	if a.Role == "" {
+		return []agent.ToolInput{a}, domain.RoleSpec{}, nil
 	}
-	if parent.Validate(childProvider) == nil {
-		return parent
+	if !parent.At.Tools.AutoDelegate {
+		return nil, domain.RoleSpec{}, ErrToolDenied
 	}
-	return ""
+	settings, _ := s.settings()
+	roles := settings.Team(t.Project)
+	role, ok := domain.RoleByID(roles, a.Role)
+	if !ok || role.ID == "compactor" {
+		return nil, domain.RoleSpec{}, ErrToolDenied
+	}
+	if a.Target != "" {
+		resolved := a
+		if resolved.Effort == "" {
+			for _, m := range append([]domain.MemberSpec{role.Primary}, role.Fallback...) {
+				if m.Target() == resolved.Target {
+					resolved.Effort = m.Effort
+					break
+				}
+			}
+		}
+		return []agent.ToolInput{resolved}, role, nil
+	}
+	allowed := strings.Split(parent.At.Tools.Targets, ",")
+	var candidates []agent.ToolInput
+	seen := make(map[string]bool)
+	for _, m := range append([]domain.MemberSpec{role.Primary}, role.Fallback...) {
+		target := m.Target()
+		if seen[target] || !slices.Contains(allowed, target) {
+			continue
+		}
+		if settings.Choose(t.Project, policy.CanonicalProvider(m.Provider)).Disabled {
+			continue
+		}
+		seen[target] = true
+		cand := a
+		cand.Target = target
+		if cand.Effort == "" {
+			cand.Effort = m.Effort
+		} else if cand.Effort.ValidateFor(policy.CanonicalProvider(m.Provider)) != nil {
+			cand.Effort = m.Effort
+		}
+		candidates = append(candidates, cand)
+	}
+	if len(candidates) == 0 {
+		return nil, domain.RoleSpec{}, ErrToolDenied
+	}
+	return candidates, role, nil
 }
 
 // Derive the exact submission and the approval shown to the user together.
 // Neither the parent prompt nor elevated permissions beyond the parent are
 // copied to the child.
 func planChild(parent domain.Turn, t domain.Thread, a agent.ToolInput) (Submit, agent.Approval, error) {
-	if !a.CanDelegate(parent.At.Tools.Targets) || domain.ValidatePrompt(a.Task) != nil {
+	return planChildWithRole(parent, t, a, domain.RoleSpec{})
+}
+
+func planChildWithRole(parent domain.Turn, t domain.Thread, a agent.ToolInput, role domain.RoleSpec) (Submit, agent.Approval, error) {
+	if a.Target == "" || !a.CanDelegate(parent.At.Tools.Targets) || domain.ValidatePrompt(a.Task) != nil {
 		return Submit{}, agent.Approval{}, ErrToolDenied
 	}
 	provider, model, _ := strings.Cut(a.Target, "/")
@@ -157,10 +210,12 @@ func planChild(parent domain.Turn, t domain.Thread, a agent.ToolInput) (Submit, 
 	}
 	// Identical tool retries in the same parent run use the same receipt.
 	var digest [32]byte
-	if a.Effort == "" {
+	if a.Effort == "" && role.ID == "" {
 		digest = sha256.Sum256(fmt.Appendf(nil, "%s\x00%s\x00%t\x00%s", parent.Key, a.Target, isolated, a.Task))
-	} else {
+	} else if role.ID == "" {
 		digest = sha256.Sum256(fmt.Appendf(nil, "%s\x00%s\x00%t\x00%s\x00%s", parent.Key, a.Target, isolated, a.Task, a.Effort))
+	} else {
+		digest = sha256.Sum256(fmt.Appendf(nil, "%s\x00%s\x00%s\x00%t\x00%s\x00%s", parent.Key, role.ID, a.Target, isolated, a.Task, a.Effort))
 	}
 	id := "child-" + hex.EncodeToString(digest[:16])
 	dir := t.Dir()
@@ -170,11 +225,21 @@ func planChild(parent domain.Turn, t domain.Thread, a agent.ToolInput) (Submit, 
 		dir = "new Git worktree from " + t.Project
 	}
 	action := fmt.Sprintf("delegate_task %s [%s]", a.Target, id)
-	var perm policy.Permission
-	if parent.At.Tools.AutoDelegate {
-		perm = capChildPermission(parent.At.Permission, provider)
+	perm := policy.CapChildPermission(parent.At.Tools.AutoDelegate, parent.At.Permission, provider, role.ReadOnly)
+	child := Submit{
+		Parent:           t.ID,
+		Key:              id,
+		Provider:         provider,
+		Model:            model,
+		Effort:           a.Effort,
+		Permission:       perm,
+		ReadOnly:         role.ReadOnly,
+		RoleInstructions: role.Instructions,
+		Text:             a.Task,
+		SkipMemory:       true,
+		Worktree:         isolated,
+		Base:             base,
 	}
-	child := Submit{Parent: t.ID, Key: id, Provider: provider, Model: model, Effort: a.Effort, Permission: perm, Text: a.Task, SkipMemory: true, Worktree: isolated, Base: base}
 	return child, agent.Approval{Run: parent.Key, Action: action, Details: dir + "\n" + a.Task}, nil
 }
 
@@ -368,11 +433,11 @@ func turnActivityState(status domain.Status) activity.State {
 	}
 }
 
-func (s *Service) authorizeChild(ctx context.Context, parent domain.Turn, t domain.Thread, h agent.Hooks, a agent.ToolInput) (Submit, agent.Approval, error) {
+func (s *Service) authorizeChild(ctx context.Context, parent domain.Turn, t domain.Thread, h agent.Hooks, a agent.ToolInput, role domain.RoleSpec) (Submit, agent.Approval, error) {
 	if ctx.Err() != nil {
 		return Submit{}, agent.Approval{}, ErrToolDenied
 	}
-	child, approval, err := planChild(parent, t, a)
+	child, approval, err := planChildWithRole(parent, t, a, role)
 	if err != nil {
 		return Submit{}, agent.Approval{}, err
 	}
@@ -388,29 +453,75 @@ func (s *Service) delegate(ctx context.Context, parent domain.Turn, t domain.Thr
 	return s.delegateWithSeq(ctx, 10001, parent, t, h, a)
 }
 
-func (s *Service) delegateWithSeq(ctx context.Context, num int, parent domain.Turn, t domain.Thread, h agent.Hooks, a agent.ToolInput) (agent.Child, error) {
-	child, approval, err := s.authorizeChild(ctx, parent, t, h, a)
+func shouldFallbackChild(result Outcome, err error) bool {
 	if err != nil {
-		return agent.Child{}, err
-	}
-	summary := delegateSummary(a)
-	emitDelegateActivity(h, num, activity.Running, summary)
-	hooks := childHooksFor(h, approval, num, a.Target)
-	result, err := s.send(ctx, child, hooks, "", domain.Effect{Thread: t.ID, Key: parent.Key})
-	flushChildThoughts(hooks)
-	if err != nil {
-		emitDelegateActivity(h, num, activity.Failed, summary)
-		if stop, ok := errors.AsType[*agent.StopLimit](err); ok {
-			return agent.Child{Status: "failed", Limit: stop.Kind}, nil
+		if errors.Is(err, agent.ErrNotInstalled) || errors.Is(err, ErrProviderDisabled) {
+			return true
 		}
+		_, ok := errors.AsType[*agent.StopLimit](err)
+		return ok
+	}
+	return result.Turn.Status != domain.Completed && result.Turn.Reply.Usage.Limit != nil
+}
+
+func (s *Service) runChildWithFallback(ctx context.Context, num int, parent domain.Turn, t domain.Thread, h agent.Hooks, candidates []agent.ToolInput, role domain.RoleSpec) (agent.Child, error) {
+	var lastResult agent.Child
+	var hasLast bool
+	var lastErr error
+	for i, cand := range candidates {
+		child, approval, err := s.authorizeChild(ctx, parent, t, h, cand, role)
+		if err != nil {
+			return agent.Child{}, err
+		}
+		summary := delegateSummary(cand)
+		emitDelegateActivity(h, num, activity.Running, summary)
+		hooks := childHooksFor(h, approval, num, cand.Target)
+		if role.ReadOnly {
+			// Read-only children never receive interactive write/edit approval prompts.
+			hooks.Confirm = nil
+		}
+		result, runErr := s.send(ctx, child, hooks, "", domain.Effect{Thread: t.ID, Key: parent.Key})
+		flushChildThoughts(hooks)
+		if runErr == nil && !shouldFallbackChild(result, nil) {
+			emitDelegateActivity(h, num, turnActivityState(result.Turn.Status), summary)
+			return childResult(result.Turn), nil
+		}
+		emitDelegateActivity(h, num, activity.Failed, summary)
+		if runErr == nil {
+			lastResult, hasLast = childResult(result.Turn), true
+		} else if stop, ok := errors.AsType[*agent.StopLimit](runErr); ok {
+			lastResult, hasLast = agent.Child{Thread: child.Key, Status: "failed", Limit: stop.Kind}, true
+		} else {
+			lastErr = runErr
+		}
+		if i+1 < len(candidates) && shouldFallbackChild(result, runErr) && ctx.Err() == nil {
+			continue
+		}
+		if hasLast {
+			return lastResult, nil
+		}
+		return agent.Child{}, runErr
+	}
+	if hasLast {
+		return lastResult, nil
+	}
+	return agent.Child{}, lastErr
+}
+
+func (s *Service) delegateWithSeq(ctx context.Context, num int, parent domain.Turn, t domain.Thread, h agent.Hooks, a agent.ToolInput) (agent.Child, error) {
+	candidates, role, err := s.resolveChildRole(ctx, parent, t, a)
+	if err != nil {
 		return agent.Child{}, err
 	}
-	emitDelegateActivity(h, num, turnActivityState(result.Turn.Status), summary)
-	return childResult(result.Turn), nil
+	return s.runChildWithFallback(ctx, num, parent, t, h, candidates, role)
 }
 
 func (s *Service) spawnSubagent(parentCtx, callCtx context.Context, pool *subagentPool, parent domain.Turn, t domain.Thread, h agent.Hooks, a agent.ToolInput) (agent.Child, error) {
-	child, approval, err := s.authorizeChild(callCtx, parent, t, h, a)
+	candidates, role, err := s.resolveChildRole(callCtx, parent, t, a)
+	if err != nil {
+		return agent.Child{}, err
+	}
+	child, approval, err := s.authorizeChild(callCtx, parent, t, h, candidates[0], role)
 	if err != nil {
 		return agent.Child{}, err
 	}
@@ -436,7 +547,7 @@ func (s *Service) spawnSubagent(parentCtx, callCtx context.Context, pool *subage
 	job := &spawnedChild{done: make(chan struct{})}
 	pool.jobs[child.Key] = job
 	num := pool.nextActivityNumber()
-	summary := delegateSummary(a)
+	summary := delegateSummary(candidates[0])
 	pool.wg.Add(1)
 	pool.mu.Unlock()
 
@@ -446,20 +557,35 @@ func (s *Service) spawnSubagent(parentCtx, callCtx context.Context, pool *subage
 		defer close(job.done)
 		// A waiter may immediately use the slot released by this child.
 		defer func() { <-pool.sem }()
-		hooks := childHooksFor(h, approval, num, a.Target)
+		hooks := childHooksFor(h, approval, num, candidates[0].Target)
+		if role.ReadOnly {
+			hooks.Confirm = nil
+		}
 		result, runErr := s.send(parentCtx, child, hooks, "", domain.Effect{Thread: t.ID, Key: parent.Key})
 		flushChildThoughts(hooks)
-		if runErr != nil {
-			if stop, ok := errors.AsType[*agent.StopLimit](runErr); ok {
-				job.result = agent.Child{Thread: child.Key, Status: "failed", Limit: stop.Kind}
-			} else {
-				job.err = runErr
-			}
-			emitDelegateActivity(h, num, activity.Failed, summary)
+		if runErr == nil && !shouldFallbackChild(result, nil) {
+			job.result = childResult(result.Turn)
+			emitDelegateActivity(h, num, turnActivityState(result.Turn.Status), summary)
 			return
 		}
-		job.result = childResult(result.Turn)
-		emitDelegateActivity(h, num, turnActivityState(result.Turn.Status), summary)
+		emitDelegateActivity(h, num, activity.Failed, summary)
+		if len(candidates) > 1 && shouldFallbackChild(result, runErr) && parentCtx.Err() == nil {
+			fbRes, fbErr := s.runChildWithFallback(parentCtx, num, parent, t, h, candidates[1:], role)
+			if fbErr != nil {
+				job.err = fbErr
+			} else {
+				fbRes.Thread = child.Key
+				job.result = fbRes
+			}
+			return
+		}
+		if runErr == nil {
+			job.result = childResult(result.Turn)
+		} else if stop, ok := errors.AsType[*agent.StopLimit](runErr); ok {
+			job.result = agent.Child{Thread: child.Key, Status: "failed", Limit: stop.Kind}
+		} else {
+			job.err = runErr
+		}
 	}()
 	return agent.Child{Thread: child.Key, Status: "running"}, nil
 }

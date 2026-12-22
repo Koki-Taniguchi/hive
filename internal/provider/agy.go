@@ -5,6 +5,7 @@ import (
 	"errors"
 	"maps"
 	"slices"
+	"strings"
 
 	"github.com/Koki-Taniguchi/hive/internal/agent"
 	"github.com/Koki-Taniguchi/hive/internal/meter"
@@ -137,5 +138,39 @@ func agyRun(w Wire, r agent.Request, h agent.Hooks, out *answer) error {
 	if end.StopReason != "end_turn" {
 		return errors.New("agy stopped before end_turn")
 	}
+	// Antigravity ACP surfaces quota-pool denials as a single banner with no
+	// tool calls and zero billed tokens while still returning end_turn.
+	if kind := agyZeroWorkQuotaLimit(out); kind != "" {
+		out.body.Reset()
+		return out.limited(kind, nil)
+	}
 	return nil
+}
+
+func agyZeroWorkQuotaLimit(out *answer) agent.LimitKind {
+	if out.Usage.Tokens != nil && *out.Usage.Tokens > 0 {
+		return ""
+	}
+	if out.Usage.Context != nil && *out.Usage.Context > 0 {
+		return ""
+	}
+	if out.trace.HasItems() {
+		return ""
+	}
+	text := strings.TrimSpace(out.body.String())
+	if text == "" || len(text) > 512 {
+		return ""
+	}
+	low := strings.ToLower(text)
+	switch {
+	case strings.Contains(low, "quota pool exhausted"),
+		strings.Contains(low, "quota exhausted"),
+		strings.Contains(low, "usage limit reached"):
+		return agent.UsageLimit
+	case strings.Contains(low, "rate limit exceeded"),
+		strings.Contains(low, "too many requests"):
+		return agent.RateLimit
+	default:
+		return ""
+	}
 }

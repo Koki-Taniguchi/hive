@@ -46,10 +46,29 @@ var permissionsCases string
 
 func TestPermissionInheritanceMatchesLean(t *testing.T) {
 	lines := strings.Split(strings.TrimSpace(permissionsCases), "\n")
-	if len(lines) != 32 {
-		t.Fatal("incomplete permissions truth table")
+	if len(lines) != 48 {
+		t.Fatalf("incomplete permissions truth table: got %d lines, want 48", len(lines))
 	}
 	for _, line := range lines {
+		if rest, ok := strings.CutPrefix(line, "child "); ok {
+			var autoDel, parentElevated, supported, readOnly, want bool
+			if _, err := fmt.Sscan(rest, &autoDel, &parentElevated, &supported, &readOnly, &want); err != nil {
+				t.Fatal(err)
+			}
+			parent := Default
+			if parentElevated {
+				parent = Bypass
+			}
+			childProvider := "codex"
+			if !supported {
+				childProvider = "unknown"
+			}
+			v := CapChildPermission(autoDel, parent, childProvider, readOnly)
+			if want && v != parent || !want && v != "" {
+				t.Fatalf("child %q: got %q want elevated=%v", line, v, want)
+			}
+			continue
+		}
 		var provider, profile, queued, supported, once, want bool
 		if _, err := fmt.Sscan(line, &provider, &profile, &queued, &supported, &once, &want); err != nil {
 			t.Fatal(err)

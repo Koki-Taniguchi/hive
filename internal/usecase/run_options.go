@@ -69,7 +69,7 @@ func (s *Service) selectRun(thread domain.Thread, c Submit, settings domain.Sett
 	if err != nil {
 		return runOptions{}, err
 	}
-	if plan {
+	if plan || c.ReadOnly {
 		requested = policy.Default
 	}
 	if plan || !c.Files.Empty() || c.ShellContext != "" {
@@ -78,6 +78,9 @@ func (s *Service) selectRun(thread domain.Thread, c Submit, settings domain.Sett
 	mode, err := policy.SelectPermission(thread.Target, conn.Target, thread.Permission, requested, queued)
 	if err != nil {
 		return runOptions{}, err
+	}
+	if c.ReadOnly {
+		mode = ""
 	}
 	// Do not inherit a stronger choice made in another terminal after the
 	// current client displayed the conversation. A downgrade is safe.

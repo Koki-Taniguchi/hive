@@ -429,3 +429,73 @@ func TestInterruptedChildRelaysUnterminatedReasoning(t *testing.T) {
 		}
 	}
 }
+
+func TestRoleDelegationReadOnlyCapAndQuotaFallback(t *testing.T) {
+	ctx := t.Context()
+	db := newStore(t)
+	var mu sync.Mutex
+	var calls []agent.Request
+	var confirmAvailable []bool
+	s := open(t, db, func(run context.Context, r agent.Request, h agent.Hooks) (agent.Result, error) {
+		if r.Key != "root" {
+			mu.Lock()
+			calls = append(calls, r)
+			confirmAvailable = append(confirmAvailable, h.Ask(r.Key, "edit", "a.go"))
+			mu.Unlock()
+			// Simulate quota limit on primary coding model (agy/gemini-4-neon) -> should auto-fallback to claude/opus.
+			if r.Model == "gemini-4-neon" {
+				return agent.Result{Usage: agent.Usage{Limit: &agent.StopLimit{Kind: agent.UsageLimit}}}, &agent.StopLimit{Kind: agent.UsageLimit}
+			}
+			return agent.Result{Text: "handled by " + r.Model}, nil
+		}
+		// 1. Read-only review role under Bypass parent must cap Permission to "" and remove Confirm hook.
+		rev, err := (*r.Delegate)(run, agent.ToolInput{Role: "review", Task: "audit diff"})
+		if err != nil || rev.Status != "completed" {
+			t.Fatalf("review child = (%+v, %v)", rev, err)
+		}
+		// 2. Coding role with primary quota-limited automatically falls back to claude/opus.
+		cod, err := (*r.Delegate)(run, agent.ToolInput{Role: "coding", Task: "implement feature"})
+		if err != nil || cod.Status != "completed" || cod.Text != "handled by opus" {
+			t.Fatalf("coding fallback child = (%+v, %v)", cod, err)
+		}
+		// 3. Spawned coding role also auto-falls back cleanly.
+		sp, err := (*r.Delegate)(run, agent.ToolInput{Op: "spawn", Role: "coding", Task: "parallel feature"})
+		if err != nil || sp.Status != "running" {
+			t.Fatalf("spawn coding = (%+v, %v)", sp, err)
+		}
+		w, err := (*r.Delegate)(run, agent.ToolInput{Op: "wait", Threads: []string{sp.Thread}})
+		if err != nil || len(w.Children) != 1 || w.Children[0].Text != "handled by opus" {
+			t.Fatalf("wait fallback child = (%+v, %v)", w, err)
+		}
+		// 4. Invalid / compactor role is rejected.
+		if _, err := (*r.Delegate)(run, agent.ToolInput{Role: "compactor", Task: "bad"}); !errors.Is(err, usecase.ErrToolDenied) {
+			t.Fatalf("compactor role = %v, want ErrToolDenied", err)
+		}
+		return agent.Result{Text: "ok"}, nil
+	})
+	s.Home = testHome
+	in := first("root")
+	in.Provider = "codex"
+	in.Permission = policy.Bypass
+	in.Delegate, in.AutoDelegate = true, true
+	in.DelegateTargets = "codex/gpt-6.3-astra,agy/gemini-4-neon,claude/opus"
+	if _, err := s.Send(ctx, in, agent.Hooks{Confirm: func(agent.Approval) agent.Decision { return agent.Decision{Allow: true} }}); err != nil {
+		t.Fatal(err)
+	}
+	// 4 calls: review (1), coding primary quota-stop (2), coding fallback (3), spawned coding skips cached quota-paused primary and runs fallback directly (4).
+	if len(calls) != 4 {
+		t.Fatalf("expected 4 child calls (review + coding primary/fallback + spawned fallback skipping cached pause), got %d", len(calls))
+	}
+	// First call: review child.
+	if calls[0].Permission != "" || confirmAvailable[0] || !strings.Contains(calls[0].Prompt, "Role: review (read-only)") {
+		t.Fatalf("review child not read-only capped: perm=%q confirm=%v prompt=%q", calls[0].Permission, confirmAvailable[0], calls[0].Prompt)
+	}
+	// Coding fallback call receives parent Bypass permission and coding role instructions.
+	if calls[2].Model != "opus" || calls[2].Permission != policy.Bypass || !strings.Contains(calls[2].Prompt, "Role: coding") {
+		t.Fatalf("coding fallback mismatch: model=%q perm=%q prompt=%q", calls[2].Model, calls[2].Permission, calls[2].Prompt)
+	}
+	// Spawned coding child skips the quota-paused primary and goes straight to fallback opus.
+	if calls[3].Model != "opus" || calls[3].Permission != policy.Bypass {
+		t.Fatalf("spawned coding fallback mismatch: model=%q perm=%q", calls[3].Model, calls[3].Permission)
+	}
+}

@@ -65,3 +65,17 @@ func SelectPermission(from, to Target, saved, requested Permission, queued bool)
 	}
 	return saved, nil
 }
+
+// CapChildPermission returns the effective permission for a delegated child.
+// A child never receives a stronger permission mode than its parent turn,
+// downgrades to Default when unsupported or when auto-delegation is off, and
+// is always capped to Default (empty effective mode) when readOnly is true.
+func CapChildPermission(autoDelegate bool, parent Permission, childProvider string, readOnly bool) Permission {
+	if !autoDelegate || readOnly || parent == "" || parent == Default {
+		return ""
+	}
+	if parent.Validate(childProvider) == nil {
+		return parent
+	}
+	return ""
+}

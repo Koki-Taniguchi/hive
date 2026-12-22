@@ -50,8 +50,14 @@ func modelName(s string) bool {
 }
 
 func (a ToolInput) CanDelegate(targets string) bool {
+	if strings.TrimSpace(a.Task) == "" || len(a.Task) > 16*1024 {
+		return false
+	}
+	if a.Target == "" {
+		return a.Role != "" && a.Effort.Validate() == nil
+	}
 	provider, _, _ := strings.Cut(a.Target, "/")
-	return a.Target != "" && slices.Contains(strings.Split(targets, ","), a.Target) && strings.TrimSpace(a.Task) != "" && len(a.Task) <= 16*1024 && a.Effort.ValidateFor(provider) == nil
+	return slices.Contains(strings.Split(targets, ","), a.Target) && a.Effort.ValidateFor(provider) == nil
 }
 
 func (a ToolInput) CanWait() bool {

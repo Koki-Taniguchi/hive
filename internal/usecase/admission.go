@@ -197,6 +197,9 @@ func (d *dispatch) buildContext(c Submit) error {
 			d.request.Prompt = fmt.Sprintf(agent.DelegationGuide, names) + d.request.Prompt
 		}
 	}
+	if c.RoleInstructions != "" {
+		d.request.Prompt = c.RoleInstructions + "\n\n" + d.request.Prompt
+	}
 	user, project := d.settings.Instructions(d.before.Project)
 	d.outcome.Turn.UserInstructions, d.outcome.Turn.ProjectInstructions = user != "", project != ""
 	d.outcome.Turn.SettingsWarning = d.settingsWarning

@@ -184,6 +184,8 @@ type Submission struct {
 	AutoDelegate       bool              `json:"auto_delegate,omitempty"`
 	DelegateTargets    string            `json:"delegate_targets,omitempty"`
 	TeamGuide          string            `json:"team_guide,omitempty"`
+	RoleInstructions   string            `json:"role_instructions,omitempty"`
+	ReadOnly           bool              `json:"read_only,omitempty"`
 	WorkspaceOnly      bool              `json:"workspace_only,omitempty"`
 	Parent             string            `json:"parent,omitempty"`
 	AtTurn             string            `json:"at_turn,omitempty"`

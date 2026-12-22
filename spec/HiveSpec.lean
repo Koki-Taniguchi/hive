@@ -133,6 +133,20 @@ theorem isolation : ∀ p a q s o : Bool,
     inheritPermission p a q s o = true →
     p = true ∧ a = true ∧ q = false ∧ s = true ∧ o = false := by decide
 
+-- A delegated child can inherit a non-default parent permission only when
+-- auto-delegation is active, the role is not read-only, and the child
+-- provider supports the parent's mode.
+def childPermission (autoDelegate parentElevated supported readOnly : Bool) : Bool :=
+  autoDelegate && parentElevated && supported && !readOnly
+
+theorem read_only_child_never_elevated (a p s : Bool) :
+    childPermission a p s true = false := by
+  simp [childPermission]
+
+theorem child_permission_iff : ∀ a p s r : Bool,
+    childPermission a p s r = true ↔
+      a = true ∧ p = true ∧ s = true ∧ r = false := by decide
+
 -- Only equality of identifiers matters. None represents an empty ID.
 -- Head numbers here are natural numbers, with no machine overflow.
 structure Reservation where
