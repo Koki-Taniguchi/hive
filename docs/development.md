@@ -16,6 +16,8 @@ make stress        # 模擬 CLI 4種類 × 4並列で、再開と更新の排他
 make probe         # インストール済みの CLI で一時セッションの挙動を確認
 ```
 
+[hk](https://hk.jdx.dev) を導入している場合は、[hk.pkl](../hk.pkl) の設定を使えます。`hk check` は変更したファイルに応じて gofmt、`make vet`、`make coverage-unit`、`make pbt` を実行します。`hk install` を実行すると、push の前に `make integration` と `make race` も動きます。どちらも任意です。
+
 `make probe` だけが手元のエージェント CLI を起動します。検査用のホームと作業先を使い、モデルに依頼は送りません。Claude Code は初期化、Pi は一時セッションの状態、Antigravity はセッション作成前の ACP ログの場所を調べます。Codex は一時スレッドの一覧除外、メモリ設定、履歴の差し込み、hive の MCP を使った長文の読み返しまで確認します。Claude Code、Codex、Pi はモデル一覧の取得とキャッシュの再読み込みも検査します。認証のない Pi では候補が0件の場合もあります。Claude Code と Codex は計画モードの準備も検査します。未導入の CLI はスキップします。各 CLI が独自に行う通信は制御しません。
 
 `make check` には Lean 4.36.0 と Lake、[gomutator](https://github.com/Koki-Taniguchi/gomutator) が必要です。ツールのバージョンは [.tool-versions](../.tool-versions) と [Makefile](../Makefile) で管理しています。

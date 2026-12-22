@@ -1,0 +1,25 @@
+amends "package://github.com/jdx/hk/releases/download/v2.18.0/hk@2.18.0#/Config.pkl"
+
+local sources = List("**/*.go", "**/testdata/**", "go.mod", "Makefile")
+
+hooks {
+  // Fast enough to run after every agent turn. CI runs the same targets.
+  ["check"] {
+    steps {
+      ["gofmt"] {
+        glob = List("**/*.go")
+        check = "unformatted=$(gofmt -l -s {{files}}); test -z \"$unformatted\" || { echo \"Files need gofmt -s:\" \"$unformatted\"; exit 1; }"
+      }
+      ["vet"] { glob = sources; check = "make vet" }
+      ["coverage-unit"] { glob = sources; check = "make coverage-unit" }
+      ["pbt"] { glob = sources; check = "make pbt" }
+    }
+  }
+  // Slower suites, for contributors who opt in with `hk install`.
+  ["pre-push"] {
+    steps {
+      ["integration"] { glob = sources; check = "make integration" }
+      ["race"] { glob = sources; check = "make race" }
+    }
+  }
+}

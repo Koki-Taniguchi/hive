@@ -36,6 +36,8 @@ make race
 make build
 ```
 
+If you use [hk](https://hk.jdx.dev), `hk check` runs gofmt, vet, coverage-unit, and pbt on your changes. Run `hk install` to also run integration and race before each push.
+
 ## Pull Requests
 
 - Keep commits focused and well-scoped.
