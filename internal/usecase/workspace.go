@@ -18,6 +18,12 @@ type Workspaces interface {
 	Restore(context.Context, domain.Thread, domain.Snapshot) error
 }
 
+// WorkspaceRemover is an optional extension implemented by Workspaces adapters
+// that support cleaning up disposable managed child worktrees.
+type WorkspaceRemover interface {
+	Remove(context.Context, domain.Thread) error
+}
+
 var ErrWorkspaceBusy = errors.New("workspace in use by another operation")
 
 func (s *Service) planWorkspace(t *domain.Thread, c Submit) error {
@@ -81,6 +87,14 @@ func (s *Service) runInWorkspace(ctx context.Context, d *dispatch, create bool, 
 			turn.CaptureError = captureErr.Error()
 		} else {
 			turn.After = after
+		}
+		// Automatically clean up disposable child worktrees that produced zero
+		// file or commit changes (e.g. quota-denied, failed, or read-only runs).
+		if d.origin.Key != "" && create && t.Workspace.Branch != "" && captureErr == nil &&
+			turn.Before.Head != "" && turn.Before == turn.After {
+			if remover, ok := s.Workspaces.(WorkspaceRemover); ok {
+				_ = remover.Remove(save, t)
+			}
 		}
 	}
 	return result, err

@@ -337,3 +337,70 @@ exec "$REAL_GIT" "$@"
 		}
 	}
 }
+
+func TestRemoveAndPruneChildWorktrees(t *testing.T) {
+	r, th := fixture(t, "sha1")
+	ctx := t.Context()
+	if b := CurrentBranch(ctx, th.Project); b == "" {
+		t.Fatal("expected current branch on test repo")
+	}
+	if b := CurrentBranch(ctx, t.TempDir()); b != "" {
+		t.Fatalf("expected empty branch outside git repo, got %q", b)
+	}
+
+	child1 := domain.Thread{
+		ID:      "child-1111",
+		Project: th.Project,
+		Workspace: domain.Workspace{
+			Base:      "HEAD",
+			Branch:    "hive/child-1111",
+			Directory: filepath.Join(r.Home, "worktrees", "child-1111"),
+		},
+	}
+	child2 := domain.Thread{
+		ID:      "child-2222",
+		Project: th.Project,
+		Workspace: domain.Workspace{
+			Base:      "HEAD",
+			Branch:    "hive/child-2222",
+			Directory: filepath.Join(r.Home, "worktrees", "child-2222"),
+		},
+	}
+	childActive := domain.Thread{
+		ID:      "child-3333",
+		Project: th.Project,
+		Workspace: domain.Workspace{
+			Base:      "HEAD",
+			Branch:    "hive/child-3333",
+			Directory: filepath.Join(r.Home, "worktrees", "child-3333"),
+		},
+	}
+	for _, ch := range []domain.Thread{child1, child2, childActive} {
+		if err := r.Prepare(ctx, ch, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(t, child2.Dir(), "dirty.txt", "uncommitted\n")
+
+	if err := r.Remove(ctx, child1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(child1.Dir()); !os.IsNotExist(err) {
+		t.Fatal("child1 worktree still exists")
+	}
+
+	n, err := r.PruneChildWorktrees(ctx, false, map[string]bool{"child-3333": true})
+	if err != nil || n != 0 {
+		t.Fatalf("non-force prune = (%d, %v), want (0, nil)", n, err)
+	}
+	n, err = r.PruneChildWorktrees(ctx, true, map[string]bool{"child-3333": true})
+	if err != nil || n != 1 {
+		t.Fatalf("force prune = (%d, %v), want (1, nil)", n, err)
+	}
+	if _, err := os.Stat(child2.Dir()); !os.IsNotExist(err) {
+		t.Fatal("child2 worktree still exists after force prune")
+	}
+	if _, err := os.Stat(childActive.Dir()); err != nil {
+		t.Fatal("active worktree should not be pruned")
+	}
+}

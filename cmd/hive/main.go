@@ -243,6 +243,12 @@ func (e endpoints) run(ctx context.Context, args []string, in *os.File, out, std
 			return fail(errors.New("webhook listener is disabled by managed policy"))
 		}
 	}
+	if len(args) > 0 && args[0] == "worktree" {
+		if err := manageWorktrees(ctx, dir, args[1:], out); err != nil {
+			return fail(err)
+		}
+		return 0
+	}
 	if len(args) > 0 && (args[0] == "pair" || args[0] == "auth" || args[0] == "environment" || args[0] == "status") {
 		var cmdErr error
 		switch args[0] {

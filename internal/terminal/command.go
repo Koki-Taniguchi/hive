@@ -79,6 +79,7 @@ hive thread fork [--at <run-id>] [options] <id> <prompt>
 hive thread rewind [--before] [--files] <id> <run-id>
 hive thread move <id> <path>               Change thread workspace (files untouched)
 hive git status|branches|commits|worktrees <id>
+hive worktree prune [--force]              Remove stale child worktrees and hive/child-* branches
 hive git diff [--source working|base|commit|turn] [--revision <ref>]
               [--path <path>] [--search <text>] [--ignore-space] <id> [run-id]
 hive thread rename <id> <title> | retitle <id>

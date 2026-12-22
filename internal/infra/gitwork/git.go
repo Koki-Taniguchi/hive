@@ -187,3 +187,87 @@ func (r Repository) createWorktree(ctx context.Context, t domain.Thread) error {
 		return err
 	})
 }
+
+// Remove deletes a managed child Git worktree directory and its hive/ branch
+// under the repository's worktree lock. Only paths directly under
+// <Home>/worktrees/ are accepted.
+func (r Repository) Remove(ctx context.Context, t domain.Thread) error {
+	ws := t.Workspace
+	if ws.Branch == "" || ws.Directory == "" {
+		return nil
+	}
+	parent := filepath.Join(r.Home, "worktrees")
+	clean := filepath.Clean(ws.Directory)
+	if !filepath.IsAbs(r.Home) || clean != ws.Directory || filepath.Dir(clean) != parent {
+		return errors.New("invalid managed worktree path")
+	}
+	if err := top(ctx, t.Project); err != nil {
+		return err
+	}
+	common, err := git(ctx, t.Project, "", "rev-parse", "--path-format=absolute", "--git-common-dir")
+	if err != nil {
+		return err
+	}
+	name := fmt.Sprintf("worktree-%x", sha256.Sum256([]byte(common)))
+	return private.Store{Dir: r.Home}.Locked(ctx, name, func(private.Document) error {
+		if _, err := os.Lstat(clean); err == nil {
+			if _, err := git(ctx, t.Project, "", "worktree", "remove", "--force", "--", clean); err != nil {
+				return err
+			}
+		}
+		_, _ = git(ctx, t.Project, "", "worktree", "prune")
+		if strings.HasPrefix(ws.Branch, "hive/") {
+			_, _ = git(ctx, t.Project, "", "branch", "-D", "--", ws.Branch)
+		}
+		return nil
+	})
+}
+
+// PruneChildWorktrees removes stale hive/child-* worktrees under
+// <Home>/worktrees that are no longer active and optionally prunes dirty ones
+// when force is true. Returns the number of removed worktrees.
+func (r Repository) PruneChildWorktrees(ctx context.Context, force bool, active map[string]bool) (int, error) {
+	root := filepath.Join(r.Home, "worktrees")
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return 0, nil
+		}
+		return 0, err
+	}
+	removed := 0
+	for _, entry := range entries {
+		name := entry.Name()
+		if !strings.HasPrefix(name, "child-") || active[name] {
+			continue
+		}
+		wtDir := filepath.Join(root, name)
+		branch, err := git(ctx, wtDir, "", "symbolic-ref", "--short", "HEAD")
+		if err != nil || !strings.HasPrefix(branch, "hive/child-") {
+			continue
+		}
+		if !force {
+			st, err := git(ctx, wtDir, "", "status", "--porcelain")
+			if err != nil || strings.TrimSpace(st) != "" {
+				continue
+			}
+		}
+		common, err := git(ctx, wtDir, "", "rev-parse", "--path-format=absolute", "--git-common-dir")
+		if err != nil {
+			continue
+		}
+		project := filepath.Dir(common)
+		lockName := fmt.Sprintf("worktree-%x", sha256.Sum256([]byte(common)))
+		if err := (private.Store{Dir: r.Home}).Locked(ctx, lockName, func(private.Document) error {
+			if _, err := git(ctx, project, "", "worktree", "remove", "--force", "--", wtDir); err != nil {
+				return err
+			}
+			_, _ = git(ctx, project, "", "worktree", "prune")
+			_, _ = git(ctx, project, "", "branch", "-D", "--", branch)
+			return nil
+		}); err == nil {
+			removed++
+		}
+	}
+	return removed, nil
+}

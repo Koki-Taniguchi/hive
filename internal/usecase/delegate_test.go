@@ -499,3 +499,42 @@ func TestRoleDelegationReadOnlyCapAndQuotaFallback(t *testing.T) {
 		t.Fatalf("spawned coding fallback mismatch: model=%q perm=%q", calls[3].Model, calls[3].Permission)
 	}
 }
+
+type removingWorkspace struct {
+	*testWork
+	removed []string
+}
+
+func (w *removingWorkspace) Capture(ctx context.Context, t domain.Thread, run, phase string) (domain.Snapshot, error) {
+	return domain.Snapshot{Head: "same-head", Tree: "same-tree"}, nil
+}
+
+func (w *removingWorkspace) Remove(_ context.Context, t domain.Thread) error {
+	w.removed = append(w.removed, t.ID)
+	return nil
+}
+
+func TestDisposableUnchangedChildWorktreeAutoRemoved(t *testing.T) {
+	ctx := t.Context()
+	db := newStore(t)
+	ws := &removingWorkspace{testWork: &testWork{}}
+	s := open(t, db, func(run context.Context, r agent.Request, _ agent.Hooks) (agent.Result, error) {
+		if r.Key != "root" {
+			return agent.Result{Text: "no changes"}, nil
+		}
+		res, err := (*r.Delegate)(run, agent.ToolInput{Target: "claude/opus", Task: "noop", Worktree: true})
+		if err != nil || res.Status != "completed" {
+			t.Fatalf("child = (%+v, %v)", res, err)
+		}
+		return agent.Result{Text: "ok"}, nil
+	})
+	s.Home, s.Workspaces = testHome, ws
+	in := first("root")
+	in.Delegate, in.AutoDelegate, in.DelegateTargets = true, true, "claude/opus"
+	if _, err := s.Send(ctx, in, agent.Hooks{}); err != nil {
+		t.Fatal(err)
+	}
+	if len(ws.removed) != 1 || !strings.HasPrefix(ws.removed[0], "child-") {
+		t.Fatalf("expected unchanged child worktree auto-removed, got %v", ws.removed)
+	}
+}
