@@ -5,6 +5,7 @@ package gitwork
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/Koki-Taniguchi/hive/internal/domain"
+	"github.com/Koki-Taniguchi/hive/internal/infra/private"
 )
 
 type Repository struct{ Home string }
@@ -158,6 +160,15 @@ func (r Repository) createWorktree(ctx context.Context, t domain.Thread) error {
 	if err != nil {
 		return err
 	}
-	_, err = git(ctx, t.Project, "", "worktree", "add", "-b", ws.Branch, "--", t.Dir(), commit)
-	return err
+	common, err := git(ctx, t.Project, "", "rev-parse", "--path-format=absolute", "--git-common-dir")
+	if err != nil {
+		return err
+	}
+	// Git fails if it reads another worktree of the same repository while that
+	// one is still being added. Other hive processes may be adding one too.
+	name := fmt.Sprintf("worktree-%x", sha256.Sum256([]byte(common)))
+	return private.Store{Dir: r.Home}.Locked(ctx, name, func(private.Document) error {
+		_, err := git(ctx, t.Project, "", "worktree", "add", "-b", ws.Branch, "--", t.Dir(), commit)
+		return err
+	})
 }

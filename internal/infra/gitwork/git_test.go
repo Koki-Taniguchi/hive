@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/Koki-Taniguchi/hive/internal/domain"
@@ -122,6 +123,49 @@ func TestRealIsolatedSnapshots(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Git reads every worktree of a repository while adding one, and fails on
+// another that is only half created. The wrapper rejects any overlap.
+func TestConcurrentWorktreesAreAddedOneAtATime(t *testing.T) {
+	r, first := fixture(t, "sha1")
+	if err := r.Prepare(t.Context(), first, true); err != nil {
+		t.Fatal(err)
+	}
+	exe, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := t.TempDir()
+	t.Setenv("REAL_GIT", exe)
+	t.Setenv("ADDING", filepath.Join(path, "adding"))
+	write(t, path, "git", `#!/bin/sh
+case " $* " in
+  *" worktree add "*)
+    mkdir "$ADDING" || exit 42
+    sleep 0.1
+    "$REAL_GIT" "$@"; code=$?
+    rmdir "$ADDING"
+    exit $code;;
+esac
+exec "$REAL_GIT" "$@"
+`)
+	if err = os.Chmod(filepath.Join(path, "git"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", path+string(os.PathListSeparator)+os.Getenv("PATH"))
+	var wg sync.WaitGroup
+	// A linked worktree shares its metadata with the main checkout.
+	for i, project := range []string{first.Project, first.Dir(), first.Project, first.Dir()} {
+		id := string(rune('a' + i))
+		next := domain.Thread{ID: id, Project: project, Workspace: domain.Workspace{Base: "main", Branch: "hive/" + id, Directory: filepath.Join(r.Home, "worktrees", id)}}
+		wg.Go(func() {
+			if err := r.Prepare(t.Context(), next, true); err != nil {
+				t.Error(id, err)
+			}
+		})
+	}
+	wg.Wait()
 }
 
 func TestDiffSeparatesRevisionAndLiteralFilenames(t *testing.T) {
