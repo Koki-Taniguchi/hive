@@ -3,6 +3,7 @@ package terminal
 import (
 	"bytes"
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
@@ -297,5 +298,30 @@ func TestMidTurnSteerFollowStopAndRunningFooter(t *testing.T) {
 	}
 	if !strings.Contains(errOut.String(), "Open a thread first") || !strings.Contains(errOut.String(), "No active run to follow") {
 		t.Fatalf("unexpected stderr: %q", errOut.String())
+	}
+}
+
+func TestREPLCallsReloadHookAtIdleBoundary(t *testing.T) {
+	var out, errOut bytes.Buffer
+	var gotState ReloadState
+	var called int
+	c := Client{
+		Projects:    fixtureProjects{},
+		API:         fakeAPI(func(context.Context, host.Request, host.Events) (host.Response, error) { return host.Response{}, nil }),
+		Interactive: true,
+		In:          strings.NewReader("/exit\n"),
+		Out:         &out,
+		Err:         &errOut,
+		ReloadIfUpdated: func(s ReloadState) error {
+			called++
+			gotState = s
+			return errors.New("reload simulated error")
+		},
+	}
+	if err := c.repl(context.Background(), launch{dir: "/repo", provider: "codex"}, lineinput.New(c.In, c.Err)); err != nil {
+		t.Fatal(err)
+	}
+	if called != 1 || gotState.Dir != "/repo" || gotState.Provider != "codex" || !strings.Contains(errOut.String(), "auto-reload failed") {
+		t.Fatalf("called=%d state=%+v err=%q", called, gotState, errOut.String())
 	}
 }

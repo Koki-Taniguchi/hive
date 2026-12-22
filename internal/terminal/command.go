@@ -19,6 +19,7 @@ import (
 	"github.com/Koki-Taniguchi/hive/internal/domain"
 	"github.com/Koki-Taniguchi/hive/internal/host"
 	"github.com/Koki-Taniguchi/hive/internal/mention"
+	"github.com/Koki-Taniguchi/hive/internal/policy"
 )
 
 const Help = `hive [dir | prompt]                       Start interactive session (/help inside)
@@ -127,6 +128,20 @@ Use "-" as prompt to read from stdin. thread/queue/usage/memory support --json.
 List states: active, running, pinned, settled, snoozed, archived, all.
 `
 
+// ReloadState carries the live interactive session state needed to seamlessly
+// exec an updated hive binary at a safe idle boundary.
+type ReloadState struct {
+	Dir        string
+	ThreadID   string
+	Provider   string
+	Model      string
+	Effort     policy.Effort
+	Orch       bool
+	Dangerous  bool
+	Plan       bool
+	Permission policy.Permission
+}
+
 // Projects resolves paths in the caller's workspace. IsDir recognizes the
 // positional directory shortcut without interpreting other text as a path.
 type Projects interface {
@@ -167,6 +182,7 @@ type Client struct {
 	Verbose                    bool
 	HideThinking               bool
 	OnSteps                    func([]activity.Step)
+	ReloadIfUpdated            func(ReloadState) error
 	Settings                   func() (domain.Settings, error)
 	Connect                    func(context.Context, bool) (host.Executor, error)
 	API                        host.Executor

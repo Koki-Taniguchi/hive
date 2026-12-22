@@ -386,6 +386,23 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 		}
 	}
 	for ctx.Err() == nil {
+		if c.ReloadIfUpdated != nil && len(queued) == 0 && nextInitial == "" && checks.attempts == 0 &&
+			info.activeRun == "" && d.shells.Empty() && d.files.Empty() && !d.scratch && !d.worktree {
+			state := ReloadState{
+				Dir:        d.dir,
+				ThreadID:   d.id,
+				Provider:   d.provider,
+				Model:      d.model,
+				Effort:     d.effortOverride,
+				Orch:       orch.enabled,
+				Dangerous:  d.access.dangerous,
+				Plan:       d.access.plan,
+				Permission: d.access.current(),
+			}
+			if err := c.ReloadIfUpdated(state); err != nil {
+				fmt.Fprintln(c.Err, st.yellow("Updated binary detected; auto-reload failed: "+Safe(err.Error())))
+			}
+		}
 		beginLine()
 		syncLimits()
 		if ed != nil && d.id != "" && (info.activeRun != "" || info.waiting > 0) {

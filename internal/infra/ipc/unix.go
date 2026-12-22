@@ -22,9 +22,11 @@ const (
 )
 
 type Settings struct {
-	Idle    time.Duration
-	Profile string
-	Build   string
+	Idle            time.Duration
+	Profile         string
+	Build           string
+	BinaryUpdated   func() bool
+	BinaryCheckTick time.Duration
 }
 
 type Server struct {
@@ -154,6 +156,9 @@ func (s *Server) serve(ctx context.Context, ln net.Listener) error {
 	defer cancel()
 	if s.settings.Idle > 0 {
 		clients.Go(func() { s.control.expire(ctx) })
+	}
+	if s.settings.BinaryUpdated != nil {
+		clients.Go(func() { s.control.watchBinary(ctx) })
 	}
 	for {
 		conn, err := ln.Accept()

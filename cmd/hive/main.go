@@ -402,6 +402,13 @@ func (e endpoints) run(ctx context.Context, args []string, in *os.File, out, std
 		service := localService(db, dir, exe)
 		return service, service.Recover(ctx)
 	}
+	watcher := newBinaryWatcher()
+	if watcher != nil {
+		cfg.BinaryUpdated = func() bool {
+			_, _, ok := watcher.Updated()
+			return ok
+		}
+	}
 	if serve {
 		lease, err := ipc.AcquireServer(ctx, db)
 		if err != nil {
@@ -540,6 +547,15 @@ func (e endpoints) run(ctx context.Context, args []string, in *os.File, out, std
 		}
 		ui.Resize = resize
 		ui.HasInput = term.HasInput
+	}
+	if watcher != nil && ui.Interactive {
+		ui.ReloadIfUpdated = func(state terminal.ReloadState) error {
+			if _, _, ok := watcher.Updated(); !ok {
+				return nil
+			}
+			fmt.Fprintln(stderr, "Updated hive binary detected; reloading session...")
+			return watcher.reload(state)
+		}
 	}
 	ui.Settings = func() (domain.Settings, error) { return readSettings(dir) }
 	ui.SaveRole = func(ctx context.Context, roleID string, spec *domain.MemberSpec) error {

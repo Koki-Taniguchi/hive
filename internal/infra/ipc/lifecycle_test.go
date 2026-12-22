@@ -6,6 +6,7 @@ import (
 	"net"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -198,4 +199,51 @@ func TestModelChecksReleaseOnDisconnectAndAllowShutdown(t *testing.T) {
 	if err := <-done; err != nil || ctx.Err() != nil {
 		t.Fatal(err, ctx.Err())
 	}
+}
+
+func TestBinaryUpdateRecyclesServerOnceIdle(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	var busyNow, updated atomic.Bool
+	busyNow.Store(true)
+	l := listener()
+	s := &Server{
+		token: secret(),
+		api:   busyAPI{busy: busyNow.Load},
+		settings: Settings{
+			BinaryCheckTick: 5 * time.Millisecond,
+			BinaryUpdated:   updated.Load,
+		},
+	}
+	done := make(chan error, 1)
+	go func() { done <- s.serve(ctx, l) }()
+	updated.Store(true)
+	time.Sleep(25 * time.Millisecond)
+	select {
+	case err := <-done:
+		t.Fatalf("server exited while busy: %v", err)
+	default:
+	}
+	busyNow.Store(false)
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("serve returned error: %v", err)
+		}
+	case <-ctx.Done():
+		t.Fatal("server did not recycle after becoming idle")
+	}
+}
+
+type busyAPI struct{ busy func() bool }
+
+func (b busyAPI) Call(context.Context, host.Request, host.Events) (host.Response, error) {
+	return host.Response{}, nil
+}
+
+func (b busyAPI) Activity() (int, int) {
+	if b.busy() {
+		return 1, 0
+	}
+	return 0, 0
 }

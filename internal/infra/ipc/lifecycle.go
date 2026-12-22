@@ -118,3 +118,37 @@ func (l *lifecycle) expire(ctx context.Context) {
 		}
 	}
 }
+
+// watchBinary polls BinaryUpdated and stops the daemon cleanly as soon as it
+// becomes completely idle (zero active runs, workers, or RPC calls), allowing
+// the next request to launch the updated binary transparently.
+func (l *lifecycle) watchBinary(ctx context.Context) {
+	interval := l.cfg.BinaryCheckTick
+	if interval <= 0 {
+		interval = 5 * time.Second
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	updated := false
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if !updated && l.cfg.BinaryUpdated() {
+				updated = true
+			}
+			if !updated {
+				continue
+			}
+			l.mu.Lock()
+			if !l.closing && !busy(l.info()) {
+				l.closing = true
+				l.mu.Unlock()
+				l.cancel()
+				return
+			}
+			l.mu.Unlock()
+		}
+	}
+}
