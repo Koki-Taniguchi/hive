@@ -513,7 +513,15 @@ func (e endpoints) run(ctx context.Context, args []string, in *os.File, out, std
 		}
 		return 0
 	}
-	ui := terminal.Client{Projects: localProjects{}, Files: mentionfs.Reader{}, ListFiles: mentionfs.ListFiles, ANSI: canClearScreen(out), NoColor: os.Getenv("NO_COLOR") != "", Capabilities: provider.Capabilities, Activity: os.Getenv("HIVE_ACTIVITY"), In: in, Out: out, Err: stderr, Interactive: e.interactive || terminalFile(in)}
+	ui := terminal.Client{
+		Projects: localProjects{},
+		Branch: func(dir string) string {
+			bctx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+			defer cancel()
+			return gitwork.CurrentBranch(bctx, dir)
+		},
+		Files: mentionfs.Reader{}, ListFiles: mentionfs.ListFiles, ANSI: canClearScreen(out), NoColor: os.Getenv("NO_COLOR") != "", Capabilities: provider.Capabilities, Activity: os.Getenv("HIVE_ACTIVITY"), In: in, Out: out, Err: stderr, Interactive: e.interactive || terminalFile(in),
+	}
 	if ui.Interactive && ui.ANSI {
 		term := tty.New(in, out)
 		resize, stop := tty.WatchResize()

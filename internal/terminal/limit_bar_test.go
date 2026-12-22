@@ -274,16 +274,16 @@ func TestLimitFormattingAndWidthAdaptation(t *testing.T) {
 	}
 
 	items := [3]providerLimitSummary{
-		{provider: "claude", state: limitActive, usedPct: 36, leftPct: 64, windowTag: "5h"},
+		{provider: "claude", state: limitActive, usedPct: 36, leftPct: 64, win5h: &windowRemain{usedPct: 36, leftPct: 64}, win7d: &windowRemain{usedPct: 10, leftPct: 90}},
 		{provider: "codex", state: limitReached, resetsIn: 12 * time.Minute},
 		{provider: "agy", state: limitActive, usedPct: 92, leftPct: 8},
 	}
 	st := style{on: true}
 	wide := formatLimitsRow(st, items, 100)
-	if plain := withoutSGR(wide); plain != "limits  claude 64% left (5h) · codex limit (12m) · agy 8% left" {
+	if plain := withoutSGR(wide); plain != "limits  claude 5h 64% 7d 90% · codex limit (12m) · agy 8% left" {
 		t.Fatalf("wide row = %q", plain)
 	}
-	if !strings.Contains(wide, "\033[32m64% left") || !strings.Contains(wide, "\033[31mlimit") || !strings.Contains(wide, "\033[31m8% left") {
+	if !strings.Contains(wide, "\033[32m64%") || !strings.Contains(wide, "\033[31mlimit") || !strings.Contains(wide, "\033[31m8% left") {
 		t.Fatalf("missing ANSI tones in %q", wide)
 	}
 
@@ -294,16 +294,16 @@ func TestLimitFormattingAndWidthAdaptation(t *testing.T) {
 			t.Fatalf("width %d overflowed (%d): %q", w, vw, withoutSGR(row))
 		}
 	}
-	if plain := withoutSGR(formatLimitsRow(style{}, items, 56)); plain != "limits  claude 64% left · codex limit · agy 8% left" {
+	if plain := withoutSGR(formatLimitsRow(style{}, items, 58)); plain != "limits  claude 5h 64% 7d 90% · codex limit · agy 8% left" {
 		t.Fatalf("medium row = %q", plain)
 	}
-	if plain := withoutSGR(formatLimitsRow(style{}, items, 46)); plain != "claude 64% left · codex limit · agy 8% left" {
+	if plain := withoutSGR(formatLimitsRow(style{}, items, 48)); plain != "claude 5h 64% 7d 90% · codex limit · agy 8% left" {
 		t.Fatalf("no-prefix row = %q", plain)
 	}
-	if plain := withoutSGR(formatLimitsRow(style{}, items, 34)); plain != "claude 64% · codex limit · agy 8%" {
+	if plain := withoutSGR(formatLimitsRow(style{}, items, 38)); plain != "claude 64%/90% · codex limit · agy 8%" {
 		t.Fatalf("compact row = %q", plain)
 	}
-	if plain := withoutSGR(formatLimitsRow(style{}, items, 24)); plain != "cl:64% cx:limit agy:8%" {
+	if plain := withoutSGR(formatLimitsRow(style{}, items, 26)); plain != "cl:64/90 cx:limit agy:8%" {
 		t.Fatalf("tiny row = %q", plain)
 	}
 
@@ -354,7 +354,7 @@ func TestComposerFooterIncludesLimitsRowWhenEnabled(t *testing.T) {
 	if len(rows) != 3 {
 		t.Fatalf("expected 3 footer rows, got %d:\n%s", len(rows), footer)
 	}
-	if rows[0] != "claude/opus" || rows[1] != "limits  claude 70% left (5h) · codex 20% left (7d) · agy 50% left (7d)" || !strings.Contains(rows[2], "default mode") {
+	if rows[0] != "claude/opus" || rows[1] != "limits  claude 5h 70% · codex 7d 20% · agy 7d 50%" || !strings.Contains(rows[2], "default mode") {
 		t.Fatalf("unexpected rows:\n%q", rows)
 	}
 
@@ -386,7 +386,7 @@ func TestComposerFooterIncludesLimitsRowWhenEnabled(t *testing.T) {
 		t.Fatalf("resetThread broke state: %+v", info)
 	}
 	afterReset := withoutSGR(c.composerFooter(d, info, orchestratorState{}, 0, 100))
-	if !strings.Contains(afterReset, "claude 55% left (5h)") {
+	if !strings.Contains(afterReset, "claude 5h 55%") {
 		t.Fatalf("turn limit lost after resetThread:\n%s", afterReset)
 	}
 }
@@ -489,9 +489,9 @@ func TestREPLStatusBarLimitsCacheFirstAndUpdates(t *testing.T) {
 	}
 	plain := withoutSGR(out.String())
 	for _, want := range []string{
-		"limits  claude 75% left (5h) · codex limit (10m) · agy --",
-		"limits  claude 75% left (5h) · codex limit (10m) · agy 60% left",
-		"limits  claude 45% left (5h) · codex limit (10m) · agy 60% left",
+		"limits  claude 5h 75% · codex 5h 0%(10m) · agy --",
+		"limits  claude 5h 75% · codex 5h 0%(10m) · agy 60% left",
+		"limits  claude 5h 45% · codex 5h 0%(10m) · agy 60% left",
 	} {
 		if !strings.Contains(plain, want) {
 			t.Errorf("missing expected status bar update %q in output", want)
@@ -529,7 +529,7 @@ func TestREPLStatusBarLimitsCacheFirstAndUpdates(t *testing.T) {
 	if cacheReads != 2 {
 		t.Fatalf("expected initial read + 1 TTL retry after expiry, got %d", cacheReads)
 	}
-	if !strings.Contains(withoutSGR(out.String()), "limits  claude 45% left (5h) · codex limit (10m) · agy 60% left") {
+	if !strings.Contains(withoutSGR(out.String()), "limits  claude 5h 45% · codex 5h 0%(10m) · agy 60% left") {
 		t.Fatalf("transient error wiped prior limits: %q", withoutSGR(out.String()))
 	}
 }

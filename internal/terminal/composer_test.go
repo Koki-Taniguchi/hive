@@ -17,22 +17,22 @@ import (
 
 func TestComposerPromptAndFooter(t *testing.T) {
 	c := Client{ANSI: true}
-	if got := (Client{}).composerPrompt(dialogue{}, statusSummary{}); got != "› " {
+	if got := (Client{}).composerPrompt(dialogue{}, statusSummary{}); got != "> " {
 		t.Fatalf("plain prompt = %q", got)
 	}
-	if got := (Client{}).composerPrompt(dialogue{}, statusSummary{activeRun: "r1"}); got != "running › " {
+	if got := (Client{}).composerPrompt(dialogue{}, statusSummary{activeRun: "r1"}); got != "> " {
 		t.Fatalf("plain active prompt = %q", got)
 	}
-	if got := c.composerPrompt(dialogue{access: permissionChoice{plan: true}}, statusSummary{}); !strings.Contains(got, "plan › ") {
+	if got := withoutSGR(c.composerPrompt(dialogue{access: permissionChoice{plan: true}}, statusSummary{})); got != "> " {
 		t.Fatalf("plan prompt = %q", got)
 	}
-	if got := c.composerPrompt(dialogue{}, statusSummary{activeRun: "r1", canSteer: true}); !strings.Contains(got, "running (steer) › ") {
+	if got := withoutSGR(c.composerPrompt(dialogue{}, statusSummary{activeRun: "r1", canSteer: true})); got != "> " {
 		t.Fatalf("steer prompt = %q", got)
 	}
-	if got := c.composerPrompt(dialogue{}, statusSummary{activeRun: "r1"}); !strings.Contains(got, "running › ") {
+	if got := withoutSGR(c.composerPrompt(dialogue{}, statusSummary{activeRun: "r1"})); got != "> " {
 		t.Fatalf("active prompt = %q", got)
 	}
-	if got := c.composerPrompt(dialogue{}, statusSummary{}); !strings.Contains(got, "› ") {
+	if got := withoutSGR(c.composerPrompt(dialogue{}, statusSummary{})); got != "> " {
 		t.Fatalf("ansi prompt = %q", got)
 	}
 
@@ -56,10 +56,21 @@ func TestComposerPromptAndFooter(t *testing.T) {
 		busy:     "queue",
 	}
 	wide := c.composerFooter(d, info, orchestratorState{}, 2, 160)
-	for _, want := range []string{"claude/opus", "acceptEdits", "th1", "⎇ feat/ui", "ctx 90%", "+memory", "+global", "+1 files", "drafts 2", "busy=queue"} {
+	for _, want := range []string{"claude/opus", "acceptEdits", "hive", "th1", "⎇ feat/ui", "ctx 90%", "+memory", "+global", "+1 files", "drafts 2", "busy=queue"} {
 		if !strings.Contains(wide, want) {
 			t.Errorf("wide footer missing %q in %q", want, wide)
 		}
+	}
+	// Client.Branch supplies the current Git branch even before a thread worktree is created.
+	cBranch := Client{ANSI: true, Branch: func(dir string) string {
+		if dir == "/work/hive" {
+			return "main"
+		}
+		return ""
+	}}
+	withBranch := withoutSGR(cBranch.composerFooter(dialogue{id: "th1", dir: "/work/hive", provider: "codex", busy: "reject"}, statusSummary{}, orchestratorState{}, 0, 120))
+	if row1, _, _ := strings.Cut(withBranch, "\n"); !strings.Contains(row1, "hive · ⎇ main · th1") {
+		t.Fatalf("expected dir and branch always in footer, got %q", row1)
 	}
 	if !strings.Contains(wide, "\033[31mctx 90%") {
 		t.Errorf("expected red high context usage in %q", wide)

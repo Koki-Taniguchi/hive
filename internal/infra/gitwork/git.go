@@ -77,6 +77,21 @@ func top(ctx context.Context, dir string) error {
 	return nil
 }
 
+// CurrentBranch returns the active Git branch name (or short commit SHA on a
+// detached HEAD) for dir, or "" when dir is not inside a Git repository.
+func CurrentBranch(ctx context.Context, dir string) string {
+	if dir == "" {
+		return ""
+	}
+	if branch, err := git(ctx, dir, "", "symbolic-ref", "--short", "HEAD"); err == nil && branch != "" {
+		return branch
+	}
+	if sha, err := git(ctx, dir, "", "rev-parse", "--short", "HEAD"); err == nil && sha != "" {
+		return sha
+	}
+	return ""
+}
+
 // Resolve a comparison's starting snapshot once, before creating any
 // worktrees. A branch may advance while the individual CLIs are starting.
 func (r Repository) Commit(ctx context.Context, project, ref string) (string, error) {

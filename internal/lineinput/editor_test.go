@@ -552,7 +552,7 @@ func TestInputLayoutNarrowAndWideRunes(t *testing.T) {
 		{"12345漢", 5, 1, 0},
 		{"123456", 6, 0, 7},
 		{"123456\u0301x", 7, 1, 0},
-		{"123456\n字", 7, 1, 4},
+		{"123456\n字", 7, 1, 2},
 	} {
 		st := editState{promptWidth: 2, width: 8, buf: []rune(tc.buf), cursor: tc.cursor}
 		if r, c, _ := st.inputLayout(8); r != tc.row || c != tc.col {

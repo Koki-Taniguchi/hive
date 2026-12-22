@@ -12,7 +12,7 @@ import (
 
 const (
 	maxHistory         = 200
-	continuationPrompt = "  │ "
+	continuationPrompt = "  "
 )
 
 // Completion reports candidates for the current input prefix up to the cursor.
@@ -761,7 +761,7 @@ func (s *editState) cursorRowAtWidth(width int) int {
 
 func (s *editState) continuation() string {
 	if s.width <= VisibleWidth(continuationPrompt) {
-		return truncateWidth("│ ", s.width-1)
+		return ""
 	}
 	return continuationPrompt
 }
@@ -791,7 +791,7 @@ func (s *editState) renderFrame(w io.Writer, cleared bool) {
 
 	prompt := s.prompt
 	if VisibleWidth(prompt) >= s.width {
-		prompt = truncateWidth("› ", s.width-1)
+		prompt = truncateWidth("> ", s.width-1)
 	}
 	s.promptWidth = VisibleWidth(prompt)
 	b.WriteString(prompt)

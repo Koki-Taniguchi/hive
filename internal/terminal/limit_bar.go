@@ -29,12 +29,21 @@ const (
 	limitReached
 )
 
+type windowRemain struct {
+	usedPct   float64
+	leftPct   float64
+	exhausted bool
+	resetsIn  time.Duration
+}
+
 type providerLimitSummary struct {
 	provider  string
 	state     limitState
 	usedPct   float64
 	leftPct   float64
 	windowTag string
+	win5h     *windowRemain
+	win7d     *windowRemain
 	resetsIn  time.Duration
 	hasPaused bool
 }
@@ -198,23 +207,37 @@ func summarizeProviderLimit(provider string, obs usecase.Observation, hasObs boo
 		hadExpired = true
 	}
 
-	if len(exhausted) > 0 {
+	if len(exhausted) > 0 && len(active) == 0 {
+		win5h, win7d := extractWindowRemains(exhausted, now)
 		return providerLimitSummary{
 			provider: provider,
 			state:    limitReached,
+			win5h:    win5h,
+			win7d:    win7d,
 			resetsIn: exhaustedResetDuration(exhausted, now),
 		}
 	}
 
-	if len(active) > 0 {
-		best := tightestQuota(active)
+	if len(active) > 0 || len(exhausted) > 0 {
+		combined := make([]agent.Quota, 0, len(active)+len(exhausted))
+		combined = append(combined, active...)
+		combined = append(combined, exhausted...)
+		win5h, win7d := extractWindowRemains(combined, now)
+		best := tightestQuota(combined)
 		used := min(100, max(0, best.UsedPercent))
+		state := limitActive
+		if len(exhausted) > 0 && win5h == nil && win7d == nil {
+			state = limitReached
+		}
 		return providerLimitSummary{
 			provider:  provider,
-			state:     limitActive,
+			state:     state,
 			usedPct:   used,
 			leftPct:   max(0, 100-used),
 			windowTag: shortWindowTag(best.Name),
+			win5h:     win5h,
+			win7d:     win7d,
+			resetsIn:  exhaustedResetDuration(exhausted, now),
 			hasPaused: !modelPauseUntil.IsZero(),
 		}
 	}
@@ -277,15 +300,45 @@ func tightestQuota(windows []agent.Quota) agent.Quota {
 	return best
 }
 
+func extractWindowRemains(windows []agent.Quota, now time.Time) (win5h, win7d *windowRemain) {
+	var q5h, q7d []agent.Quota
+	for _, q := range windows {
+		switch shortWindowTag(q.Name) {
+		case "5h":
+			q5h = append(q5h, q)
+		case "7d":
+			q7d = append(q7d, q)
+		}
+	}
+	makeRemain := func(qs []agent.Quota) *windowRemain {
+		if len(qs) == 0 {
+			return nil
+		}
+		best := tightestQuota(qs)
+		used := min(100, max(0, best.UsedPercent))
+		var resetsIn time.Duration
+		if best.ResetsAt != nil && best.ResetsAt.After(now) {
+			resetsIn = best.ResetsAt.Sub(now)
+		}
+		return &windowRemain{
+			usedPct:   used,
+			leftPct:   max(0, 100-used),
+			exhausted: used >= 100,
+			resetsIn:  resetsIn,
+		}
+	}
+	return makeRemain(q5h), makeRemain(q7d)
+}
+
 func shortWindowTag(name string) string {
 	low := strings.ToLower(strings.TrimSpace(name))
 	if _, after, ok := strings.Cut(low, "/"); ok {
 		low = after
 	}
 	switch {
-	case low == "five_hour" || low == "5h" || low == "300min":
+	case low == "five_hour" || low == "5_hour" || low == "5h" || low == "5hr" || low == "300min" || strings.HasSuffix(low, "-5h") || strings.HasSuffix(low, "_5h"):
 		return "5h"
-	case low == "seven_day" || strings.HasPrefix(low, "seven_day_") || low == "weekly" || low == "7d" || low == "10080min" || strings.HasSuffix(low, "-weekly"):
+	case low == "seven_day" || strings.HasPrefix(low, "seven_day_") || low == "7_day" || low == "weekly" || low == "7d" || low == "10080min" || strings.HasSuffix(low, "-weekly") || strings.HasSuffix(low, "-7d") || strings.HasSuffix(low, "_7d"):
 		return "7d"
 	default:
 		return ""
@@ -361,6 +414,53 @@ func styleProviderLabel(st style, provider, label string) string {
 	}
 }
 
+func paintRemain(st style, used float64, hasPaused bool) func(string) string {
+	switch {
+	case used >= 90:
+		return st.red
+	case used >= 70 || hasPaused:
+		return st.yellow
+	default:
+		return st.green
+	}
+}
+
+func formatWindowRemain(st style, tag string, w *windowRemain, density limitDensity, hasPaused bool) string {
+	pct := formatLeftPercent(w.leftPct)
+	paint := paintRemain(st, w.usedPct, hasPaused)
+	switch density {
+	case limitFull, limitMedium, limitNoPrefix:
+		out := st.dim(tag+" ") + paint(pct)
+		if density == limitFull && w.exhausted && w.resetsIn > 0 {
+			out += st.dim("(" + formatLimitDuration(w.resetsIn) + ")")
+		}
+		return out
+	case limitCompact:
+		return paint(pct)
+	default:
+		return paint(strings.TrimSuffix(pct, "%"))
+	}
+}
+
+func renderWindowPair(st style, item providerLimitSummary, density limitDensity) string {
+	var parts []string
+	if item.win5h != nil {
+		parts = append(parts, formatWindowRemain(st, "5h", item.win5h, density, item.hasPaused))
+	}
+	if item.win7d != nil {
+		parts = append(parts, formatWindowRemain(st, "7d", item.win7d, density, item.hasPaused))
+	}
+	sep := " "
+	if density >= limitCompact {
+		sep = st.dim("/")
+	}
+	val := strings.Join(parts, sep)
+	if density == limitFull && item.hasPaused {
+		val += " " + st.yellow("(paused)")
+	}
+	return val
+}
+
 func renderLimitItem(st style, item providerLimitSummary, density limitDensity) string {
 	name := item.provider
 	sep := " "
@@ -373,30 +473,28 @@ func renderLimitItem(st style, item providerLimitSummary, density limitDensity) 
 	var val string
 	switch item.state {
 	case limitActive:
-		pct := formatLeftPercent(item.leftPct)
-		paint := st.green
-		switch {
-		case item.usedPct >= 90:
-			paint = st.red
-		case item.usedPct >= 70 || item.hasPaused:
-			paint = st.yellow
-		}
-		if density <= limitNoPrefix {
-			val = paint(pct + " left")
+		if item.win5h != nil || item.win7d != nil {
+			val = renderWindowPair(st, item, density)
 		} else {
-			val = paint(pct)
-		}
-		if density == limitFull {
-			if item.hasPaused {
+			pct := formatLeftPercent(item.leftPct)
+			paint := paintRemain(st, item.usedPct, item.hasPaused)
+			if density <= limitNoPrefix {
+				val = paint(pct + " left")
+			} else {
+				val = paint(pct)
+			}
+			if density == limitFull && item.hasPaused {
 				val += " " + st.yellow("(paused)")
-			} else if item.windowTag != "" {
-				val += " " + st.dim("("+item.windowTag+")")
 			}
 		}
 	case limitReached:
-		val = st.red("limit")
-		if density == limitFull && item.resetsIn > 0 {
-			val += " " + st.dim("("+formatLimitDuration(item.resetsIn)+")")
+		if item.win5h != nil || item.win7d != nil {
+			val = renderWindowPair(st, item, density)
+		} else {
+			val = st.red("limit")
+			if density == limitFull && item.resetsIn > 0 {
+				val += " " + st.dim("("+formatLimitDuration(item.resetsIn)+")")
+			}
 		}
 	case limitPaused:
 		val = st.yellow("paused")

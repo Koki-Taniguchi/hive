@@ -139,6 +139,7 @@ type Client struct {
 	now                        func() time.Time
 	AutoModels                 bool
 	Projects                   Projects
+	Branch                     func(dir string) string
 	Files                      mention.Reader
 	ListFiles                  func(dir string) []string
 	SaveRole                   func(ctx context.Context, roleID string, spec *domain.MemberSpec) error

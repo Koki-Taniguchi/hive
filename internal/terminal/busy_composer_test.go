@@ -88,7 +88,7 @@ func TestRunningComposerSendsOnlyConfirmedMessages(t *testing.T) {
 								time.Sleep(busyPollInterval * 3)
 								synctest.Wait()
 								frame := withoutSGR(out.String())
-								if !strings.Contains(frame, "running › draft本") || !strings.Contains(frame, "first line") {
+								if !strings.Contains(frame, "> draft本") || !strings.Contains(frame, "first line") {
 									t.Errorf("missing running input or output %q", frame)
 								}
 							}
@@ -105,7 +105,7 @@ func TestRunningComposerSendsOnlyConfirmedMessages(t *testing.T) {
 							if q.Submit.Thread != thread {
 								t.Errorf("follow-up thread = %q, want %q", q.Submit.Thread, thread)
 							}
-							if !strings.Contains(withoutSGR(out.String()), "running › draft本") {
+							if !strings.Contains(withoutSGR(out.String()), "> draft本") {
 								t.Error("lost draft during replay")
 							}
 						}
@@ -123,7 +123,7 @@ func TestRunningComposerSendsOnlyConfirmedMessages(t *testing.T) {
 				if !slices.Equal(prompts, want) || tc.stop != (stops == 1) || raw {
 					t.Fatalf("prompts = %q, stops = %d, raw = %v, log = %q", prompts, stops, raw, logs.String())
 				}
-				if frame := withoutSGR(out.String()); !strings.Contains(frame, "› draft本") || !strings.Contains(frame, "hive --resume "+thread) {
+				if frame := withoutSGR(out.String()); !strings.Contains(frame, "> draft本") || !strings.Contains(frame, "hive --resume "+thread) {
 					t.Fatalf("draft/thread lost %q", frame)
 				}
 			})
@@ -163,7 +163,7 @@ func TestBusyComposerPausesAndBatches(t *testing.T) {
 		in.WriteString("abc")
 		time.Sleep(2 * busyPollInterval)
 		synctest.Wait()
-		if got := withoutSGR(out.String()); strings.Count(got, "delta!") != 20 || strings.Count(got, "running › abc") != 1 {
+		if got := withoutSGR(out.String()); strings.Count(got, "delta!") != 20 || strings.Count(got, "> abc") != 1 {
 			t.Fatalf("failed to batch frame %q", got)
 		}
 		if got := ev.Input(t.Context(), agent.Question{}); !slices.Equal(got, []string{"ok"}) || !raw {
@@ -177,7 +177,7 @@ func TestBusyComposerPausesAndBatches(t *testing.T) {
 		resize <- struct{}{}
 		time.Sleep(2 * busyPollInterval)
 		synctest.Wait()
-		if got := withoutSGR(out.String()); !strings.Contains(got, strings.Repeat("─", width)) || !strings.Contains(got, "running › abc") {
+		if got := withoutSGR(out.String()); !strings.Contains(got, strings.Repeat("─", width)) || !strings.Contains(got, "> abc") {
 			t.Fatalf("resize lost draft %q", got)
 		}
 		if got := stop(); len(got) > 0 || raw {

@@ -68,27 +68,21 @@ func (s *statusSummary) observeStatus(v *usecase.ThreadStatus) {
 func (c Client) composerPrompt(d dialogue, info statusSummary) string {
 	st := c.style()
 	if !st.on {
-		if info.activeRun != "" {
-			return "running › "
-		}
-		return "› "
+		return "> "
 	}
 	if info.activeRun != "" {
-		if info.canSteer {
-			return st.boldCyan("running (steer) › ")
-		}
-		return st.boldCyan("running › ")
+		return st.boldCyan("> ")
 	}
 	if d.access.dangerous {
-		return st.boldRed("DANGEROUS › ")
+		return st.boldRed("> ")
 	}
 	if d.access.plan {
-		return st.boldYellow("plan › ")
+		return st.boldYellow("> ")
 	}
 	if d.access.current() == policy.Auto {
-		return st.green("auto › ")
+		return st.green("> ")
 	}
-	return st.boldCyan("› ")
+	return st.boldCyan("> ")
 }
 
 // cycleMode advances the active permission/plan mode on Shift+Tab:
@@ -163,17 +157,24 @@ func (c Client) composerFooterAt(d dialogue, info statusSummary, orch orchestrat
 		line1 = append(line1, st.dim("effort:"+string(d.effort)))
 	}
 
+	if d.dir != "" {
+		line1 = append(line1, st.dim(field(path.Base(d.dir))))
+	}
+	branch := info.branch
+	if branch == "" && c.Branch != nil {
+		if wd := d.workDir(); wd != "" {
+			branch = c.Branch(wd)
+		}
+	}
+	if branch != "" {
+		line1 = append(line1, st.dim("⎇ "+field(branch)))
+	}
 	if d.id != "" {
 		line1 = append(line1, st.dim(field(strings.Replace(d.label(), d.id, shortID(d.id), 1))))
 	} else if d.worktree {
 		line1 = append(line1, st.cyan("worktree"))
 	} else if d.scratch {
 		line1 = append(line1, st.cyan("scratch"))
-	} else if d.dir != "" {
-		line1 = append(line1, st.dim(field(path.Base(d.dir))))
-	}
-	if info.branch != "" {
-		line1 = append(line1, st.dim("⎇ "+field(info.branch)))
 	}
 	if info.hasCtx && info.capacity > 0 {
 		pct := float64(info.used) * 100 / float64(info.capacity)
