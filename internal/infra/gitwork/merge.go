@@ -201,11 +201,11 @@ func (r Repository) Merge(ctx context.Context, targetDir string, child domain.Th
 	if err != nil {
 		return MergeResult{}, err
 	}
-	targetCommit, err := gitInput(ctx, targetDir, "", []byte("hive merge target\n"), "commit-tree", targetTree, "-p", baseCommit)
+	targetCommit, err := gitInput(ctx, targetDir, "", []byte("hive merge target\n"), "-c", "user.name=hive", "-c", "user.email=hive@local", "commit-tree", targetTree, "-p", baseCommit)
 	if err != nil {
 		return MergeResult{}, err
 	}
-	childCommit, err := gitInput(ctx, targetDir, "", []byte("hive merge child\n"), "commit-tree", tree, "-p", baseCommit)
+	childCommit, err := gitInput(ctx, targetDir, "", []byte("hive merge child\n"), "-c", "user.name=hive", "-c", "user.email=hive@local", "commit-tree", tree, "-p", baseCommit)
 	if err != nil {
 		return MergeResult{}, err
 	}
