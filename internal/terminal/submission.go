@@ -65,10 +65,10 @@ func (c Client) checkPlanSteer(ctx context.Context, q host.Request) error {
 }
 
 type submissionOptions struct {
-	key                    string
-	directFork, configured bool
-	budget                 int
-	mcp                    bool
+	key                               string
+	directFork, configured, skipShell bool
+	budget                            int
+	mcp                               bool
 }
 
 // A steer is addressed to an existing run and never carries new privileges
@@ -83,11 +83,17 @@ func (d *dialogue) prepareSubmission(q *host.Request, opts submissionOptions) er
 		if !d.files.Empty() {
 			return usecase.ErrAttachmentDelivery
 		}
+		if !opts.skipShell && !d.shells.Empty() {
+			return errors.New("cannot attach local shell output to a queued or steered turn (wait for the active run or run /shell --clear)")
+		}
 	}
 	s := &q.Submit
 	if q.Op == host.Steer {
 		*s = usecase.Submit{Key: opts.key, Thread: s.Thread, Text: s.Text}
 		return nil
+	}
+	if q.Op == host.Send && !opts.skipShell && !d.shells.Empty() {
+		s.ShellContext = d.shells.PromptContext()
 	}
 	s.Files = d.files
 	s.Key = opts.key

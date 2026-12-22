@@ -117,12 +117,28 @@ func (v *Observation) orderPauses() {
 	})
 }
 
+// ActiveStop returns the current provider-wide stop and its next retry time.
+// A zero time with a non-nil stop means the observation has no timestamp.
+func (v Observation) ActiveStop(now time.Time) (*agent.StopLimit, time.Time) {
+	l := v.Usage.Limit
+	if l == nil || l.Kind == agent.SessionBudget || recovered(v, v.Ended) {
+		return nil, time.Time{}
+	}
+	if v.Ended.IsZero() {
+		return l, time.Time{}
+	}
+	until := retryTime(v.Ended, l)
+	if !now.Before(until) {
+		return nil, time.Time{}
+	}
+	return l, until
+}
+
 func (v Observation) Saturated(now time.Time) bool {
 	if v.Allowed != nil && !*v.Allowed && !v.AccountAt.Before(v.LimitsAt) && now.Before(v.AccountAt.Add(5*time.Minute)) {
 		return true
 	}
-	if l := v.Usage.Limit; l != nil && l.Kind != agent.SessionBudget && !recovered(v, v.Ended) &&
-		(v.Ended.IsZero() || now.Before(retryTime(v.Ended, l))) {
+	if stop, _ := v.ActiveStop(now); stop != nil {
 		return true
 	}
 	if v.AccountAt.After(v.LimitsAt) && v.Allowed != nil {

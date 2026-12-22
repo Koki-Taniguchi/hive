@@ -155,12 +155,12 @@ func TestLiveFullScriptsParallelAndFirstEventCompletion(t *testing.T) {
 	}
 	got := withoutSGR(logs.String())
 
-	// Full multi-line script printed once on gutter with tab, blank line, neutralised ESC, no CR.
+	// Full multi-line script printed once without gutter prefix, keeping tab, blank line, neutralised ESC, no CR.
 	wantBlock1 := "● Bash · claude/opus\n" +
-		"  │ for i in 1 2 3; do\n" +
-		"  │ \techo \"$i\" \ufffd[31mhi\ufffd[0m\n" +
-		"  │ \n" +
-		"  │ done\n"
+		"for i in 1 2 3; do\n" +
+		"\techo \"$i\" \ufffd[31mhi\ufffd[0m\n" +
+		"\n" +
+		"done\n"
 	if strings.Count(got, wantBlock1) != 1 {
 		t.Fatalf("expected full script block exactly once:\n%s", got)
 	}
@@ -174,12 +174,12 @@ func TestLiveFullScriptsParallelAndFirstEventCompletion(t *testing.T) {
 		t.Fatalf("expected full over-wide Grep input:\n%s", got)
 	}
 	// Completion as first event prints full script and result on ⎿.
-	wantBlock3 := "● Bash · claude/opus\n  │ set -e\n  │   echo boom\n  ⎿ failed · exit 1\n"
+	wantBlock3 := "● Bash · claude/opus\nset -e\n  echo boom\n  ⎿ failed · exit 1\n"
 	if !strings.Contains(got, wantBlock3) {
 		t.Fatalf("expected first-event completion to print full script:\n%s", got)
 	}
-	// Nested running script printed once on nested gutter; parallel nested completion stays one line.
-	wantNested1 := "  ├─ ● Bash\n  │  │ lineA\n  │  │   lineB\n"
+	// Nested running script printed once without gutter prefix; parallel nested completion stays one line.
+	wantNested1 := "  ├─ ● Bash\nlineA\n  lineB\n"
 	if strings.Count(got, wantNested1) != 1 {
 		t.Fatalf("expected nested multi-line script once:\n%s", got)
 	}
@@ -207,7 +207,7 @@ func TestLiveFailuresModeAndPlainVerboseScripts(t *testing.T) {
 		t.Fatal(err)
 	}
 	// At width 18, " · claude/opus" doesn't fit beside "● Bash" so agent is dropped, while full script and result remain visible.
-	want := "● Bash\n  │ cmd1\n  │ cmd2\n  ⎿ failed · exit 2\n"
+	want := "● Bash\ncmd1\ncmd2\n  ⎿ failed · exit 2\n"
 	if got := withoutSGR(logs.String()); !strings.Contains(got, want) || strings.Contains(got, "claude/opus") {
 		t.Fatalf("failures mode narrow got:\n%q\nwant substring:\n%q", got, want)
 	}

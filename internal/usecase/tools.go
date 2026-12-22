@@ -164,6 +164,16 @@ func (s *Service) CallTool(ctx context.Context, g agent.Grant, tool string, a ag
 		if memory.Sensitive(a.Name) || memory.Sensitive(a.Text) {
 			return nil, ErrToolDenied
 		}
+		if len(a.Replaces) > 0 {
+			if !a.ValidReplaces() {
+				return nil, ErrToolDenied
+			}
+			for _, old := range a.Replaces {
+				if memory.Sensitive(old) {
+					return nil, ErrToolDenied
+				}
+			}
+		}
 		err := s.Tx.RunWritable(ctx, func(w tx.WritableTx) error {
 			t, err := s.authorizeTool(ctx, w, g)
 			if err != nil {
@@ -173,7 +183,7 @@ func (s *Service) CallTool(ctx context.Context, g agent.Grant, tool string, a ag
 				return ErrToolDenied
 			}
 			by := domain.Author{Provider: t.At.Target.Provider, Thread: t.At.Thread, Run: g.Run}
-			return s.recordNote(ctx, w, t.At.Project, a.Name, &a.Text, a.Revision, false, by)
+			return s.recordMemoryWrite(ctx, w, t.At.Project, a.Name, a.Text, a.Replaces, a.Revision, by)
 		})
 		if err != nil {
 			return nil, err

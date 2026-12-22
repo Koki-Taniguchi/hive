@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/Koki-Taniguchi/hive/internal/activity"
 	"github.com/Koki-Taniguchi/hive/internal/agent"
@@ -70,7 +71,7 @@ func serializeHooks(h agent.Hooks, ioGate sync.Locker) agent.Hooks {
 	return h
 }
 
-const maxParallelSubagents = 4
+const maxParallelSubagents = 8
 
 type spawnedChild struct {
 	done   chan struct{}
@@ -442,8 +443,9 @@ func (s *Service) spawnSubagent(parentCtx, callCtx context.Context, pool *subage
 	emitDelegateActivity(h, num, activity.Running, summary)
 	go func() {
 		defer pool.wg.Done()
-		defer func() { <-pool.sem }()
 		defer close(job.done)
+		// A waiter may immediately use the slot released by this child.
+		defer func() { <-pool.sem }()
 		hooks := childHooksFor(h, approval, num, a.Target)
 		result, runErr := s.send(parentCtx, child, hooks, "", domain.Effect{Thread: t.ID, Key: parent.Key})
 		flushChildThoughts(hooks)
@@ -462,7 +464,15 @@ func (s *Service) spawnSubagent(parentCtx, callCtx context.Context, pool *subage
 	return agent.Child{Thread: child.Key, Status: "running"}, nil
 }
 
+// Release the serial MCP connection periodically so other calls can proceed
+// even when some children are still working. The pool outlives each wait.
+const subagentWaitTimeout = 30 * time.Second
+
 func (p *subagentPool) waitSubagents(ctx context.Context, threads []string) (agent.Child, error) {
+	return p.waitSubagentsFor(ctx, threads, subagentWaitTimeout)
+}
+
+func (p *subagentPool) waitSubagentsFor(ctx context.Context, threads []string, limit time.Duration) (agent.Child, error) {
 	jobs := make([]*spawnedChild, len(threads))
 	p.mu.Lock()
 	for i, id := range threads {
@@ -475,27 +485,46 @@ func (p *subagentPool) waitSubagents(ctx context.Context, threads []string) (age
 	}
 	p.mu.Unlock()
 
-	children := make([]agent.Child, 0, len(jobs))
-	var failed bool
+	// If the caller has an earlier or equal deadline, use its cancellation
+	// only. Two timers at the same deadline would race to determine status.
+	var timeout <-chan time.Time
+	if deadline, ok := ctx.Deadline(); !ok || time.Until(deadline) > limit {
+		timer := time.NewTimer(limit)
+		defer timer.Stop()
+		timeout = timer.C
+	}
+wait:
+	for _, job := range jobs {
+		select {
+		case <-job.done:
+		case <-ctx.Done():
+			return agent.Child{}, ctx.Err()
+		case <-timeout:
+			break wait
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return agent.Child{}, err
+	}
+
+	// A later child can finish while we wait on an earlier one. Only
+	// inspect each job's result after observing its closed done channel.
+	children := make([]agent.Child, len(jobs))
+	status := "completed"
 	for i, job := range jobs {
 		select {
 		case <-job.done:
+			children[i] = job.result
 			if job.err != nil {
-				failed = true
-				children = append(children, agent.Child{Thread: threads[i], Status: "failed"})
-				continue
+				children[i] = agent.Child{Thread: threads[i], Status: "failed"}
 			}
-			children = append(children, job.result)
-			if job.result.Status != "completed" {
-				failed = true
+			if children[i].Status != "completed" && status != "running" {
+				status = "partial"
 			}
-		case <-ctx.Done():
-			return agent.Child{}, ctx.Err()
+		default:
+			status = "running"
+			children[i] = agent.Child{Thread: threads[i], Status: "running"}
 		}
-	}
-	status := "completed"
-	if failed {
-		status = "partial"
 	}
 	return agent.Child{Status: status, Children: children}, nil
 }

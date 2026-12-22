@@ -1,0 +1,444 @@
+package terminal
+
+import (
+	"fmt"
+	"math"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/Koki-Taniguchi/hive/internal/agent"
+	"github.com/Koki-Taniguchi/hive/internal/domain"
+	"github.com/Koki-Taniguchi/hive/internal/lineinput"
+	"github.com/Koki-Taniguchi/hive/internal/policy"
+	"github.com/Koki-Taniguchi/hive/internal/usecase"
+)
+
+var statusBarLimitProviders = [...]string{"claude", "codex", "agy"}
+
+const limitsCacheTTL = 15 * time.Second
+
+type limitState uint8
+
+const (
+	limitUnknown limitState = iota
+	limitActive
+	limitOK
+	limitPaused
+	limitStale
+	limitReached
+)
+
+type providerLimitSummary struct {
+	provider  string
+	state     limitState
+	usedPct   float64
+	leftPct   float64
+	windowTag string
+	resetsIn  time.Duration
+	hasPaused bool
+}
+
+func isStatusBarLimitProvider(name string) (string, bool) {
+	p := policy.CanonicalProvider(name)
+	for _, want := range statusBarLimitProviders {
+		if p == want {
+			return p, true
+		}
+	}
+	return "", false
+}
+
+func observationStamp(v usecase.Observation) time.Time {
+	t := v.Ended
+	if v.LimitsAt.After(t) {
+		t = v.LimitsAt
+	}
+	if v.AccountAt.After(t) {
+		t = v.AccountAt
+	}
+	return t
+}
+
+func (s *statusSummary) observeUsage(rows []usecase.Observation, replace bool) {
+	if replace || s.limits == nil {
+		s.limits = make(map[string]usecase.Observation, len(statusBarLimitProviders))
+	}
+	seen := make(map[string]bool, len(statusBarLimitProviders))
+	for _, obs := range rows {
+		p, ok := isStatusBarLimitProvider(obs.Target.Provider)
+		if !ok {
+			continue
+		}
+		obs.Target.Provider = p
+		if prev, exists := s.limits[p]; exists && seen[p] && observationStamp(prev).After(observationStamp(obs)) {
+			continue
+		}
+		s.limits[p] = obs
+		seen[p] = true
+	}
+}
+
+func (s *statusSummary) observeTurnLimit(t domain.Turn) {
+	p, ok := isStatusBarLimitProvider(t.At.Target.Provider)
+	if !ok {
+		return
+	}
+	u := t.Reply.Usage
+	if len(u.Limits) == 0 && u.Limit == nil {
+		return
+	}
+	if s.limits == nil {
+		s.limits = make(map[string]usecase.Observation, len(statusBarLimitProviders))
+	}
+	obs := s.limits[p]
+	if !t.Ended.Before(obs.Ended) {
+		obs.Target = t.At.Target
+		obs.Target.Provider = p
+		obs.Ended = t.Ended
+		obs.Usage.Limit = u.Limit
+	}
+	if len(u.Limits) > 0 && !t.Ended.Before(obs.LimitsAt) {
+		obs.Usage.Limits = slices.Clone(u.Limits)
+		obs.LimitsAt = t.Ended
+		obs.Source = "turn"
+		if !slices.ContainsFunc(u.Limits, func(q agent.Quota) bool { return q.UsedPercent >= 95 }) {
+			obs.Pauses = nil
+		}
+	}
+	s.limits[p] = obs
+}
+
+func (s statusSummary) limitSummaries(now time.Time) [3]providerLimitSummary {
+	var out [3]providerLimitSummary
+	for i, p := range statusBarLimitProviders {
+		obs, ok := s.limits[p]
+		out[i] = summarizeProviderLimit(p, obs, ok, now)
+	}
+	return out
+}
+
+func summarizeProviderLimit(provider string, obs usecase.Observation, hasObs bool, now time.Time) providerLimitSummary {
+	if !hasObs {
+		return providerLimitSummary{provider: provider, state: limitUnknown}
+	}
+
+	var providerPauseUntil, modelPauseUntil time.Time
+	for _, pause := range obs.Pauses {
+		if !now.Before(pause.Until) {
+			continue
+		}
+		if pause.Inferred {
+			if pause.Until.After(modelPauseUntil) {
+				modelPauseUntil = pause.Until
+			}
+		} else if pause.Until.After(providerPauseUntil) {
+			providerPauseUntil = pause.Until
+		}
+	}
+
+	accountRecovered := obs.AccountAt.After(obs.LimitsAt) && obs.Allowed != nil && *obs.Allowed
+
+	var active []agent.Quota
+	var exhausted []agent.Quota
+	hadExpired := false
+	for _, q := range obs.Usage.Limits {
+		if math.IsNaN(q.UsedPercent) || q.UsedPercent < 0 {
+			continue
+		}
+		if q.ResetsAt != nil && !q.ResetsAt.After(now) {
+			hadExpired = true
+			continue
+		}
+		if q.ResetsAt == nil && q.UsedPercent >= 100 && !obs.LimitsAt.IsZero() && !now.Before(obs.LimitsAt.Add(5*time.Minute)) {
+			hadExpired = true
+			continue
+		}
+		if q.UsedPercent >= 100 {
+			if accountRecovered {
+				hadExpired = true
+				continue
+			}
+			exhausted = append(exhausted, q)
+			continue
+		}
+		active = append(active, q)
+	}
+
+	if !providerPauseUntil.IsZero() {
+		resetsIn := max(providerPauseUntil.Sub(now), exhaustedResetDuration(exhausted, now))
+		return providerLimitSummary{
+			provider: provider,
+			state:    limitReached,
+			resetsIn: resetsIn,
+		}
+	}
+
+	if obs.Allowed != nil && !*obs.Allowed && !obs.AccountAt.Before(obs.LimitsAt) {
+		if obs.AccountAt.IsZero() || now.Before(obs.AccountAt.Add(5*time.Minute)) {
+			return providerLimitSummary{
+				provider: provider,
+				state:    limitReached,
+				resetsIn: exhaustedResetDuration(exhausted, now),
+			}
+		}
+		hadExpired = true
+	}
+
+	if stop, until := obs.ActiveStop(now); stop != nil {
+		var wait time.Duration
+		if !until.IsZero() {
+			wait = until.Sub(now)
+		}
+		if len(stop.Windows) == 0 {
+			wait = max(wait, exhaustedResetDuration(exhausted, now))
+		}
+		return providerLimitSummary{provider: provider, state: limitReached, resetsIn: wait}
+	} else if l := obs.Usage.Limit; l != nil && l.Kind != agent.SessionBudget {
+		hadExpired = true
+	}
+
+	if len(exhausted) > 0 {
+		return providerLimitSummary{
+			provider: provider,
+			state:    limitReached,
+			resetsIn: exhaustedResetDuration(exhausted, now),
+		}
+	}
+
+	if len(active) > 0 {
+		best := tightestQuota(active)
+		used := min(100, max(0, best.UsedPercent))
+		return providerLimitSummary{
+			provider:  provider,
+			state:     limitActive,
+			usedPct:   used,
+			leftPct:   max(0, 100-used),
+			windowTag: shortWindowTag(best.Name),
+			hasPaused: !modelPauseUntil.IsZero(),
+		}
+	}
+
+	if !modelPauseUntil.IsZero() {
+		return providerLimitSummary{
+			provider: provider,
+			state:    limitPaused,
+			resetsIn: modelPauseUntil.Sub(now),
+		}
+	}
+
+	accountFreshOverExpired := !hadExpired || (obs.AccountAt.After(obs.LimitsAt) &&
+		(obs.Usage.Limit == nil || obs.Usage.Limit.Kind == agent.SessionBudget || obs.AccountAt.After(obs.Ended)))
+	if obs.Allowed != nil && *obs.Allowed && accountFreshOverExpired {
+		return providerLimitSummary{provider: provider, state: limitOK}
+	}
+
+	if hadExpired {
+		return providerLimitSummary{provider: provider, state: limitStale}
+	}
+
+	return providerLimitSummary{provider: provider, state: limitUnknown}
+}
+
+func exhaustedResetDuration(windows []agent.Quota, now time.Time) time.Duration {
+	if len(windows) == 0 {
+		return 0
+	}
+	var latest time.Time
+	for _, w := range windows {
+		if w.ResetsAt == nil || !w.ResetsAt.After(now) {
+			return 0
+		}
+		if w.ResetsAt.After(latest) {
+			latest = *w.ResetsAt
+		}
+	}
+	return latest.Sub(now)
+}
+
+func tightestQuota(windows []agent.Quota) agent.Quota {
+	best := windows[0]
+	for _, q := range windows[1:] {
+		if q.UsedPercent > best.UsedPercent {
+			best = q
+			continue
+		}
+		if q.UsedPercent < best.UsedPercent {
+			continue
+		}
+		if q.ResetsAt != nil && (best.ResetsAt == nil || q.ResetsAt.Before(*best.ResetsAt)) {
+			best = q
+			continue
+		}
+		if (q.ResetsAt == nil) == (best.ResetsAt == nil) && (q.ResetsAt == nil || q.ResetsAt.Equal(*best.ResetsAt)) && q.Name < best.Name {
+			best = q
+		}
+	}
+	return best
+}
+
+func shortWindowTag(name string) string {
+	low := strings.ToLower(strings.TrimSpace(name))
+	if _, after, ok := strings.Cut(low, "/"); ok {
+		low = after
+	}
+	switch {
+	case low == "five_hour" || low == "5h" || low == "300min":
+		return "5h"
+	case low == "seven_day" || strings.HasPrefix(low, "seven_day_") || low == "weekly" || low == "7d" || low == "10080min" || strings.HasSuffix(low, "-weekly"):
+		return "7d"
+	default:
+		return ""
+	}
+}
+
+func formatLeftPercent(left float64) string {
+	if left <= 0 {
+		return "0%"
+	}
+	pct := int(math.Round(min(100, left)))
+	if pct == 0 {
+		return "<1%"
+	}
+	return fmt.Sprintf("%d%%", pct)
+}
+
+func formatLimitDuration(d time.Duration) string {
+	if d <= 0 {
+		return ""
+	}
+	if d < time.Minute {
+		return "<1m"
+	}
+	mins := int(math.Ceil(d.Minutes()))
+	if mins < 60 {
+		return fmt.Sprintf("%dm", mins)
+	}
+	hours := mins / 60
+	remMins := mins % 60
+	if hours < 24 {
+		if hours < 10 && remMins > 0 {
+			return fmt.Sprintf("%dh%02dm", hours, remMins)
+		}
+		return fmt.Sprintf("%dh", hours)
+	}
+	days := (hours + 12) / 24
+	return fmt.Sprintf("%dd", days)
+}
+
+type limitDensity uint8
+
+const (
+	limitFull limitDensity = iota
+	limitMedium
+	limitNoPrefix
+	limitCompact
+	limitTiny
+)
+
+func shortProviderName(p string) string {
+	switch p {
+	case "claude":
+		return "cl"
+	case "codex":
+		return "cx"
+	default:
+		return p
+	}
+}
+
+func styleProviderLabel(st style, provider, label string) string {
+	if !st.on {
+		return label
+	}
+	switch provider {
+	case "codex":
+		return st.green(label)
+	case "claude":
+		return st.magenta(label)
+	default:
+		return st.cyan(label)
+	}
+}
+
+func renderLimitItem(st style, item providerLimitSummary, density limitDensity) string {
+	name := item.provider
+	sep := " "
+	if density == limitTiny {
+		name = shortProviderName(item.provider)
+		sep = st.dim(":")
+	}
+	head := styleProviderLabel(st, item.provider, name) + sep
+
+	var val string
+	switch item.state {
+	case limitActive:
+		pct := formatLeftPercent(item.leftPct)
+		paint := st.green
+		switch {
+		case item.usedPct >= 90:
+			paint = st.red
+		case item.usedPct >= 70 || item.hasPaused:
+			paint = st.yellow
+		}
+		if density <= limitNoPrefix {
+			val = paint(pct + " left")
+		} else {
+			val = paint(pct)
+		}
+		if density == limitFull {
+			if item.hasPaused {
+				val += " " + st.yellow("(paused)")
+			} else if item.windowTag != "" {
+				val += " " + st.dim("("+item.windowTag+")")
+			}
+		}
+	case limitReached:
+		val = st.red("limit")
+		if density == limitFull && item.resetsIn > 0 {
+			val += " " + st.dim("("+formatLimitDuration(item.resetsIn)+")")
+		}
+	case limitPaused:
+		val = st.yellow("paused")
+		if density == limitFull && item.resetsIn > 0 {
+			val += " " + st.dim("("+formatLimitDuration(item.resetsIn)+")")
+		}
+	case limitStale:
+		val = st.yellow("stale")
+	case limitOK:
+		val = st.green("ok")
+	default:
+		val = st.dim("--")
+	}
+	return head + val
+}
+
+func formatLimitsRow(st style, items [3]providerLimitSummary, width int) string {
+	var last string
+	for _, density := range []limitDensity{limitFull, limitMedium, limitNoPrefix, limitCompact, limitTiny} {
+		var parts [3]string
+		for i, item := range items {
+			parts[i] = renderLimitItem(st, item, density)
+		}
+		sep := st.dim(" · ")
+		prefix := ""
+		switch density {
+		case limitFull, limitMedium:
+			prefix = st.dim("limits  ")
+		case limitTiny:
+			sep = " "
+		}
+		line := prefix + parts[0] + sep + parts[1] + sep + parts[2]
+		if lineinput.VisibleWidth(line) <= width {
+			if density == limitFull && items[0].state == limitUnknown && items[1].state == limitUnknown && items[2].state == limitUnknown {
+				hint := "  /usage --refresh --all"
+				if lineinput.VisibleWidth(line)+len(hint) <= width {
+					return line + st.dim(hint)
+				}
+			}
+			return line
+		}
+		last = line
+	}
+	return truncateANSI(last, width)
+}

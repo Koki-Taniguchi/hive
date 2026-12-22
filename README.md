@@ -18,7 +18,7 @@ Different coding CLIs and models shine at different tasks — frontier reasoning
 
 - **Role-Based Orchestration (ON by default)** — Automatically routes each turn and delegates subtasks across specialist roles (`orchestrator`, `coding`, `review`, `writer`, `search`, `fast`, `compactor`) with per-role reasoning effort and automatic quota/availability fallback.
 - **Unified Sessions & Context Compaction** — Switch CLIs mid-thread seamlessly, resume any thread with `hive --resume <id>` (printed on exit), and compact long threads with the configurable `compactor` role (aligned with `orchestrator` by default).
-- **Live input** — Keep typing during a response. Press `Enter` to queue a follow-up, `↑` to edit the latest one, or `Ctrl+C` to stop and send the queue. Unsubmitted text stays in the input box.
+- **Live input and local commands** — Send a follow-up during a response, or use `! <command>` while idle to attach a local result to your next question.
 - **Shared Project Memory & 4-CLI Fact-Checked Import** — Per-folder auto-memory is enabled by default (opt out per folder with `/memory auto off`). Import existing memories, sessions, and repo docs (`CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `.pi/*.md`) from all 4 CLIs with 2-layer fact-checking (local workspace path/Makefile/symbol verification + LLM code verification).
 - **Git Worktrees, Checkpoints & Rewind** — Run isolated branches per thread, compare multiple models side-by-side in separate worktrees, inspect colorized diffs, and rewind turns or files safely.
 - **Post-Turn Checks with hk** — Run [hk](https://hk.jdx.dev) or any command after each turn that changes files. Failures go back to the same thread for up to 3 repair turns. Allow it once per project with `/check on`.
@@ -144,13 +144,19 @@ Inspect or customize the specialist roster with `/team`:
 | `/skills [list\|show\|check\|agents]` · `/skill <name>` | Inspect `AGENTS.md` / Agent Skills or invoke a skill (`$name`) |
 | `/diff` · `/git` · `/fork` · `/rewind` | Inspect diffs, branch conversations, or rewind turns/files |
 | `/check [on [command]\|off]` | Run `hk check` or your own command after turns that change files |
-| `/status` · `/usage` | Check active runs, context window, token usage, and rate limits |
+| `/status` · `/usage` | Check runs, context, tokens and the latest known limits for Claude, Codex and Antigravity. Refresh with `/usage --refresh --all`. |
 | `/draft save\|pop` | Stash or restore your in-progress draft and file mentions |
-| `/bg` · `/follow` · `/stop` · `/steer` · `/queue` | Run turns in background, steer active runs, manage turn queue |
+| `/bg` · `/follow` · `/stop` · `/steer` · `/queue` · `/busy` | Run turns in background, steer active runs, manage turn queue and busy-input mode |
+| `! <command>` · `/shell [--show N\|--remove N\|--clear]` | Run a local `/bin/sh` command (2m limit, `Ctrl+C` to abort) in the working directory and attach its output once to your next prompt |
 | `/schedule` · `/pr` · `/webhook` | Manage scheduled tasks, PR watchers, and HMAC webhooks |
 | `/help [all]` · `/exit` | Show commands or exit |
 
-While a turn runs, `Enter` queues a message. `↑` removes the most recent queued message for editing. Press `Enter` to put it back or `Esc` to discard it. Either action restores the draft you were writing. On completion, Hive sends the queue in order as one follow-up. `Ctrl+C` stops the turn and sends only confirmed messages immediately. With an empty queue it just stops the turn.
+Press `Enter` during a response to queue a follow-up. After about a second, Hive sends it to the active Codex or Pi turn when supported. Other CLIs receive it on the next turn. Use `/busy queue` to always wait for the next turn. Hive avoids automatic retries when delivery is uncertain.
+Press `↑` to edit the last queued message, then `Enter` to requeue or `Esc` to discard. `Ctrl+C` stops the current turn and sends the remaining messages together.
+
+While idle, type `! git status --short` to run a local command without starting a model turn. Hive uses non-interactive `/bin/sh` in the current workspace. Press `Ctrl+C` to cancel, or let the two-minute timeout expire. Hive attaches bounded stdout, stderr and the exit code to your next prompt once. Secret masking is best effort. Inspect the attachment with `/shell --show 1` or discard it with `/shell --clear`.
+
+Type `!` yourself before pasting a command. Hive asks for confirmation for pasted commands and outside DANGEROUS mode. Hive blocks local execution from the queue, in plan mode, or when managed policy forbids it. Use `\!` to send a literal leading exclamation mark.
 
 Drag across Hive text to copy it on release in terminals supporting OSC 52. Scroll the wheel to inspect previous output and press `Esc` to return to live output. Set `HIVE_COPY_ON_SELECT=0` to use the terminal's native mouse selection and scrolling. Hive leaves terminal preferences unchanged.
 
@@ -158,7 +164,7 @@ Drag across Hive text to copy it on release in terminals supporting OSC 52. Scro
 
 ## Shared Memory & 4-CLI Fact-Checked Import
 
-Per-project automatic memory is enabled by default in interactive sessions (stored locally under `~/.hive`). Opt out per folder anytime with `hive memory auto off` or `/memory auto off`.
+Interactive sessions enable project memory in `~/.hive` by default. Agents can update and consolidate automatic notes during a session. Manual and imported notes are protected. Use `/memory undo` to undo the last edit or `/memory auto off` to disable automatic updates for this project.
 
 To migrate existing project knowledge from **Claude Code**, **Codex**, **Antigravity**, and **Pi** into hive — with **2-layer fact-checking** against your current codebase:
 

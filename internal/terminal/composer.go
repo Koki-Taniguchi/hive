@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"path"
 	"strings"
+	"time"
 
 	"github.com/Koki-Taniguchi/hive/internal/domain"
 	"github.com/Koki-Taniguchi/hive/internal/lineinput"
@@ -22,6 +23,18 @@ type statusSummary struct {
 	persistent bool
 	stepsDone  int
 	stepsTotal int
+	showLimits bool
+	limits     map[string]usecase.Observation
+}
+
+func (s *statusSummary) resetThread() {
+	s.branch = ""
+	s.used = 0
+	s.capacity = 0
+	s.hasCtx = false
+	s.activeRun = ""
+	s.canSteer = false
+	s.waiting = 0
 }
 
 func (s *statusSummary) observeTurn(t domain.Turn) {
@@ -33,6 +46,7 @@ func (s *statusSummary) observeTurn(t domain.Turn) {
 	}
 	s.activeRun = ""
 	s.canSteer = false
+	s.observeTurnLimit(t)
 }
 
 func (s *statusSummary) observeThread(t domain.Thread) {
@@ -123,6 +137,10 @@ func (c Client) cycleMode(d *dialogue) {
 }
 
 func (c Client) composerFooter(d dialogue, info statusSummary, orch orchestratorState, drafts int, width int) string {
+	return c.composerFooterAt(d, info, orch, drafts, width, c.currentTime())
+}
+
+func (c Client) composerFooterAt(d dialogue, info statusSummary, orch orchestratorState, drafts int, width int, now time.Time) string {
 	st := c.style()
 	var line1 []string
 
@@ -174,6 +192,9 @@ func (c Client) composerFooter(d dialogue, info statusSummary, orch orchestrator
 	}
 	if d.global {
 		line1 = append(line1, st.green("+global"))
+	}
+	if !d.shells.Empty() {
+		line1 = append(line1, st.cyan(fmt.Sprintf("+%d shell", d.shells.Len())))
 	}
 	if !d.files.Empty() {
 		line1 = append(line1, st.cyan(fmt.Sprintf("+%d files", d.files.Len())))
@@ -242,13 +263,18 @@ func (c Client) composerFooter(d dialogue, info statusSummary, orch orchestrator
 			mode = "DANGEROUS"
 		}
 	}
-	row2 := paint(truncateCells(mode, width))
+	modeRow := paint(truncateCells(mode, width))
 	for _, hint := range []string{" (shift+tab to cycle)", " (shift+tab)"} {
 		if lineinput.VisibleWidth(mode)+len(hint) <= width {
-			return row1 + "\n" + row2 + st.dim(hint)
+			modeRow += st.dim(hint)
+			break
 		}
 	}
-	return row1 + "\n" + row2
+	if info.showLimits {
+		limitsRow := formatLimitsRow(st, info.limitSummaries(now), width)
+		return row1 + "\n" + limitsRow + "\n" + modeRow
+	}
+	return row1 + "\n" + modeRow
 }
 
 // shortID trims a 32-hex thread ID to its first 8 characters for the footer;

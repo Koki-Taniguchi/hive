@@ -55,20 +55,37 @@ func TestMemorySelectionAndLegacyUndo(t *testing.T) {
 	m := Memory{Project: "/app", Revision: 2, Notes: map[string]string{"Foo": "Test A", "bar": "Test B", "z": "旧"}}
 	stamp := Author{Provider: "codex", Thread: "t", Run: "r"}
 	v := "New text"
-	a, err := m.Change("z", &v, stamp, false)
+	// Automated writers cannot overwrite or delete legacy notes without authors.
+	if _, err := m.Change("z", &v, stamp, false); !errors.Is(err, ErrProtectedNote) {
+		t.Fatal(err)
+	}
+	if _, err := m.Change("z", nil, stamp, false); !errors.Is(err, ErrProtectedNote) {
+		t.Fatal(err)
+	}
+	// Explicit user edits still overwrite legacy notes, and undo restores them without synthetic authors.
+	userEdited, err := m.Change("z", &v, Author{}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restoredLegacy, err := userEdited.Change("", nil, Author{}, true)
+	if err != nil || len(restoredLegacy.Authors) != 0 || !maps.Equal(restoredLegacy.Notes, m.Notes) {
+		t.Fatal(restoredLegacy, err)
+	}
+	// Automated writers can create new keys, and Select exposes only matching authors.
+	a, err := m.Change("w", &v, stamp, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, tt := range []struct {
 		name, query string
 		n           int
-	}{{"", "test", 2}, {"", "FoO", 1}, {"", "旧", 0}, {"z", "", 1}, {"Foo", "b", 0}, {"", "", 3}} {
+	}{{"", "test", 2}, {"", "FoO", 1}, {"", "旧", 1}, {"w", "", 1}, {"Foo", "b", 0}, {"", "", 4}} {
 		got, err := a.Select(tt.name, tt.query)
 		if err != nil || len(got.Notes) != tt.n || got.Revision != 3 || got.Project != "/app" || got.Previous.Name != "" {
 			t.Fatal(tt, got, err)
 		}
-		_, included := got.Notes["z"]
-		if included != (got.Authors["z"] == stamp) {
+		_, included := got.Notes["w"]
+		if included != (got.Authors["w"] == stamp) {
 			t.Fatal(got)
 		}
 	}
@@ -175,5 +192,215 @@ func TestLegacyNotesDoNotAcquireSyntheticAuthors(t *testing.T) {
 func TestUndoWithNoPreviousEditExplainsTheFailure(t *testing.T) {
 	if _, err := (Memory{}).Change("", nil, Author{}, true); err == nil || !strings.Contains(err.Error(), "undo") {
 		t.Fatal(err)
+	}
+}
+
+func TestConsolidateAndUndo(t *testing.T) {
+	now := time.Unix(10, 0).UTC()
+	autoBy := Author{FromPrompt: true, Provider: "codex", Thread: "t1", Run: "r1", At: now}
+	agentBy := Author{Provider: "claude", Thread: "t1", Run: "r2", At: now}
+	userBy := Author{At: now}
+	if (Author{}).Automated() || userBy.Automated() || !autoBy.Automated() || !agentBy.Automated() ||
+		!(Author{Thread: "t1"}).Automated() || !(Author{Run: "r1"}).Automated() {
+		t.Fatal("unexpected Automated classification")
+	}
+
+	m := Memory{
+		Project:  "/app",
+		Revision: 4,
+		Notes: map[string]string{
+			"preference-a": "include line numbers",
+			"review-old":   "check errors",
+			"manual":       "never touch prod",
+			"legacy":       "older manual note",
+		},
+		Authors: map[string]Author{
+			"preference-a": autoBy,
+			"review-old":   agentBy,
+			"manual":       userBy,
+		},
+	}
+
+	// Empty replaces delegates to Change.
+	single, err := m.Consolidate("new-note", "body", nil, agentBy)
+	if err != nil || single.Revision != 5 || single.Notes["new-note"] != "body" || len(single.Previous.Removed) != 0 {
+		t.Fatal(single, err)
+	}
+
+	// Consolidate into a brand-new topic note while retiring two automated notes.
+	merged, err := m.Consolidate("review-rules", "check errors and include line numbers", []string{"preference-a", "review-old"}, agentBy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if merged.Revision != 5 || len(merged.Notes) != 3 || merged.Notes["review-rules"] != "check errors and include line numbers" ||
+		merged.Notes["manual"] != "never touch prod" || merged.Notes["legacy"] != "older manual note" ||
+		merged.Authors["review-rules"] != agentBy || len(merged.Previous.Removed) != 2 {
+		t.Fatal(merged)
+	}
+	if _, exists := merged.Notes["preference-a"]; exists {
+		t.Fatal("replaced auto note still present")
+	}
+	if _, exists := merged.Authors["review-old"]; exists {
+		t.Fatal("replaced agent author still present")
+	}
+	// Original memory and clone isolation remain intact.
+	if len(m.Notes) != 4 || m.Revision != 4 {
+		t.Fatal("original mutated", m)
+	}
+	cloned := merged.Clone()
+	cloned.Previous.Removed[0].Name = "tampered"
+	if merged.Previous.Removed[0].Name != "preference-a" {
+		t.Fatal("Previous.Removed aliased across Clone")
+	}
+	// Select never exposes Previous or Previous.Removed.
+	selected, err := merged.Select("", "")
+	if err != nil || selected.Previous.Name != "" || len(selected.Previous.Removed) != 0 {
+		t.Fatal(selected, err)
+	}
+	// Undo removes the newly created note and restores every retired note with its original author.
+	undone, err := merged.Change("", nil, Author{}, true)
+	if err != nil || undone.Revision != 6 || !maps.Equal(undone.Notes, m.Notes) || !maps.Equal(undone.Authors, m.Authors) {
+		t.Fatal(undone, err)
+	}
+	if _, err := undone.Change("", nil, Author{}, true); err == nil {
+		t.Fatal("second undo must fail")
+	}
+
+	// Consolidate updating an existing note and retiring another automated note.
+	updated, err := m.Consolidate("review-old", "check errors and include line numbers", []string{"preference-a"}, agentBy)
+	if err != nil || updated.Revision != 5 || len(updated.Notes) != 3 || updated.Notes["review-old"] != "check errors and include line numbers" {
+		t.Fatal(updated, err)
+	}
+	undoneUpdate, err := updated.Change("", nil, Author{}, true)
+	if err != nil || undoneUpdate.Revision != 6 || !maps.Equal(undoneUpdate.Notes, m.Notes) || !maps.Equal(undoneUpdate.Authors, m.Authors) {
+		t.Fatal(undoneUpdate, err)
+	}
+
+	// Consolidate frees space before checking size and entry limits.
+	nearFull := Memory{
+		Project: "/app",
+		Notes:   map[string]string{"a": strings.Repeat("x", 4095), "b": strings.Repeat("y", 4095)},
+		Authors: map[string]Author{"a": autoBy, "b": agentBy},
+	}
+	shrunk, err := nearFull.Consolidate("merged", strings.Repeat("z", 8186), []string{"a", "b"}, agentBy)
+	if err != nil || len(shrunk.Notes) != 1 || shrunk.Notes["merged"] != strings.Repeat("z", 8186) {
+		t.Fatal(shrunk, err)
+	}
+	if _, err := nearFull.Consolidate("merged", strings.Repeat("z", 8187), []string{"a", "b"}, agentBy); err == nil {
+		t.Fatal("expected size limit error")
+	}
+	// Consolidation clears Author entry when zero Author is passed.
+	zeroAuth, err := nearFull.Consolidate("merged", "small", []string{"a"}, Author{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := zeroAuth.Authors["merged"]; ok {
+		t.Fatal("expected zero author to be omitted")
+	}
+}
+
+func TestConsolidateRejectsProtectedAndInvalidInputs(t *testing.T) {
+	now := time.Unix(10, 0).UTC()
+	autoBy := Author{FromPrompt: true, Provider: "codex", At: now}
+	agentBy := Author{Provider: "claude", Thread: "t1", Run: "r1", At: now}
+	userBy := Author{At: now}
+	m := Memory{
+		Project:  "/app",
+		Revision: 2,
+		Notes: map[string]string{
+			"auto":     "from prompt",
+			"manual":   "user note",
+			"imported": "imported note",
+			"legacy":   "legacy note",
+		},
+		Authors: map[string]Author{
+			"auto":     autoBy,
+			"manual":   userBy,
+			"imported": userBy,
+		},
+	}
+
+	// Manual, imported, and legacy notes cannot be overwritten, deleted, targeted
+	// as a consolidation destination, or retired via replaces by automated writers.
+	for _, protected := range []string{"manual", "imported", "legacy"} {
+		body := "hijacked"
+		for _, by := range []Author{autoBy, agentBy} {
+			if _, err := m.Change(protected, &body, by, false); !errors.Is(err, ErrProtectedNote) {
+				t.Fatalf("Change overwrite %s: got %v, want ErrProtectedNote", protected, err)
+			}
+			if _, err := m.Change(protected, nil, by, false); !errors.Is(err, ErrProtectedNote) {
+				t.Fatalf("Change delete %s: got %v, want ErrProtectedNote", protected, err)
+			}
+			if _, err := m.Consolidate(protected, body, nil, by); !errors.Is(err, ErrProtectedNote) {
+				t.Fatalf("Consolidate direct %s: got %v, want ErrProtectedNote", protected, err)
+			}
+			if _, err := m.Consolidate(protected, body, []string{"auto"}, by); !errors.Is(err, ErrProtectedNote) {
+				t.Fatalf("Consolidate target %s: got %v, want ErrProtectedNote", protected, err)
+			}
+			if _, err := m.Consolidate("topic", body, []string{protected}, by); !errors.Is(err, ErrProtectedNote) {
+				t.Fatalf("Consolidate replaces %s: got %v, want ErrProtectedNote", protected, err)
+			}
+		}
+	}
+	// Explicit user edits can still overwrite and delete manual/imported/legacy notes.
+	editedBody := "user edited"
+	for _, key := range []string{"manual", "imported", "legacy"} {
+		updated, err := m.Change(key, &editedBody, userBy, false)
+		if err != nil || updated.Notes[key] != editedBody {
+			t.Fatalf("user edit %s failed: %v", key, err)
+		}
+		deleted, err := updated.Change(key, nil, userBy, false)
+		if err != nil {
+			t.Fatalf("user delete %s failed: %v", key, err)
+		}
+		if _, exists := deleted.Notes[key]; exists {
+			t.Fatalf("user delete %s kept note", key)
+		}
+	}
+	// A previously automated note edited by a user becomes protected from automated overwrite and removal.
+	edited, err := m.Change("auto", &editedBody, userBy, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := edited.Change("auto", &editedBody, agentBy, false); !errors.Is(err, ErrProtectedNote) {
+		t.Fatalf("user-edited note should be protected from overwrite: %v", err)
+	}
+	if _, err := edited.Consolidate("topic", "body", []string{"auto"}, autoBy); !errors.Is(err, ErrProtectedNote) {
+		t.Fatalf("user-edited note should be protected from replace: %v", err)
+	}
+	// Missing replaced note returns ErrNoteMissing.
+	if _, err := m.Consolidate("topic", "body", []string{"missing"}, autoBy); !errors.Is(err, ErrNoteMissing) {
+		t.Fatalf("missing: got %v, want ErrNoteMissing", err)
+	}
+	// Invalid names, bodies, duplicates, and self-replacement fail without mutation.
+	for _, tc := range []struct {
+		name, body string
+		replaces   []string
+	}{
+		{"", "body", []string{"auto"}},
+		{strings.Repeat("k", 129), "body", []string{"auto"}},
+		{"bad\nkey", "body", []string{"auto"}},
+		{"\xff", "body", []string{"auto"}},
+		{"topic", "   ", []string{"auto"}},
+		{"topic", "\xff", []string{"auto"}},
+		{"auto", "body", []string{"auto"}},
+		{"topic", "body", []string{"auto", "auto"}},
+		{"topic", "body", []string{""}},
+		{"topic", "body", []string{"bad\nkey"}},
+	} {
+		if _, err := m.Consolidate(tc.name, tc.body, tc.replaces, autoBy); err == nil {
+			t.Fatalf("expected error for %+v", tc)
+		}
+	}
+	// Undoing a consolidation that created a new note still enforces total byte limits.
+	over := Memory{
+		Notes: map[string]string{"topic": "ok", "pad": strings.Repeat("a", 8180)},
+		Previous: PreviousNote{
+			Name:    "topic",
+			Removed: []PreviousNote{{Name: "old", Value: strings.Repeat("b", 100), By: autoBy}},
+		},
+	}
+	if _, err := over.Change("", nil, userBy, true); err == nil {
+		t.Fatal("expected undo exceeding byte limit to fail")
 	}
 }

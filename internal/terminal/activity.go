@@ -102,8 +102,12 @@ func (c Client) progressWith(w io.Writer, e activity.Event, last *int, seen map[
 		}
 		fmt.Fprintln(w)
 		if len(input) > 1 && !alreadyShown {
-			for _, row := range input {
-				fmt.Fprintf(w, "  %s %s %s\n", st.dim(fmt.Sprintf("#%d", v.Number)), st.dim("│"), row)
+			if c.Interactive && v.Kind == activity.Command {
+				writeToolInputRows(w, st, v.Kind, input, false)
+			} else {
+				for _, row := range input {
+					fmt.Fprintf(w, "  %s %s %s\n", st.dim(fmt.Sprintf("#%d", v.Number)), st.dim("│"), row)
+				}
 			}
 		}
 		if seen != nil && len(input) > 0 {
@@ -129,7 +133,7 @@ func (c Client) showToolInput(e activity.Event, kind string) bool {
 		!(e.Item.Kind == activity.MCP && strings.HasSuffix(e.Tool, "__"+e.Input))
 }
 
-// inputLines splits a tool input into safe gutter rows, dropping one trailing
+// inputLines splits a tool input into safe rows, dropping one trailing
 // newline and any trailing CR per line while keeping indentation, tabs and
 // blank lines intact.
 func inputLines(raw string) []string {
@@ -143,7 +147,7 @@ func inputLines(raw string) []string {
 // toolHeading keeps a single-line input inline when the complete heading fits
 // the terminal width. Otherwise, unless compact is true for a repeated heading
 // whose full input was already printed, it omits the argument and returns the
-// full input rows to print on the gutter (dropping result from the heading so
+// full input rows to print below (dropping result from the heading so
 // the caller can place result on the ⎿ line below).
 func (c Client) toolHeading(e activity.Event, kind, prefix, result, by string, compact bool) (string, []string) {
 	st := c.style()
@@ -192,6 +196,22 @@ func (c Client) toolHeading(e activity.Event, kind, prefix, result, by string, c
 	return prefix + head + result + by, rows
 }
 
+// writeToolInputRows writes expanded tool input lines. Commands are printed
+// without a gutter prefix so multi-line and soft-wrapped scripts can be copied
+// cleanly with their original indentation, blank lines, and literal box chars.
+func writeToolInputRows(w io.Writer, st style, kind activity.Kind, rows []string, nested bool) {
+	var prefix string
+	if kind != activity.Command {
+		prefix = "  " + st.dim("│") + " "
+		if nested {
+			prefix += " " + st.dim("│") + " "
+		}
+	}
+	for _, row := range rows {
+		fmt.Fprintln(w, prefix+row)
+	}
+}
+
 // toolTree draws a call as "● Kind(arg) · agent", its output on a "│" gutter
 // and its result as "⎿ state". Nested subagent tool events (e.Parent != 0) are
 // rendered as indented "├─" tree branches under their parent delegation.
@@ -234,9 +254,7 @@ func (c Client) toolTree(w io.Writer, e activity.Event, kind, state string, last
 	if !open && (v.State == activity.Running || len(rows) > 0) {
 		head, inputRows := c.toolHeading(e, kind, st.tone(state)("●")+" ", "", by, alreadyShown)
 		fmt.Fprintln(w, head)
-		for _, row := range inputRows {
-			fmt.Fprintf(w, "  %s %s\n", st.dim("│"), row)
-		}
+		writeToolInputRows(w, st, v.Kind, inputRows, false)
 		if seen != nil && c.showToolInput(e, kind) {
 			seen[v.Number] = true
 		}
@@ -266,9 +284,7 @@ func (c Client) toolTree(w io.Writer, e activity.Event, kind, state string, last
 		head, inputRows := c.toolHeading(e, kind, st.tone(state)("●")+" ", "  "+result, by, alreadyShown)
 		fmt.Fprintln(w, head)
 		if len(inputRows) > 0 {
-			for _, row := range inputRows {
-				fmt.Fprintf(w, "  %s %s\n", st.dim("│"), row)
-			}
+			writeToolInputRows(w, st, v.Kind, inputRows, false)
 			fmt.Fprintf(w, "  %s %s\n", st.dim("⎿"), result)
 		}
 		if seen != nil && c.showToolInput(e, kind) {
@@ -290,9 +306,7 @@ func (c Client) nestedToolTree(w io.Writer, e activity.Event, kind, state string
 	}
 	alreadyShown := seen != nil && seen[v.Number]
 	writeInput := func(rows []string) {
-		for _, row := range rows {
-			fmt.Fprintf(w, "  %s  %s %s\n", st.dim("│"), st.dim("│"), row)
-		}
+		writeToolInputRows(w, st, v.Kind, rows, true)
 	}
 	if v.State == activity.Running {
 		head, inputRows := c.toolHeading(e, kind, prefix+st.cyan("●")+" ", "", by, alreadyShown)

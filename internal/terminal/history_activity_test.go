@@ -130,12 +130,12 @@ func TestHistoryScriptsThoughtsInterleavingAndModes(t *testing.T) {
 	// Check strict interleaving order across thoughts, scripts and collapsed anonymous calls.
 	ordered := []string{
 		"💭 Thinking\n  │ initial plan\n  │ second intro line\n",
-		"● Bash\n  │ for i in 1 2; do\n  │   echo \"$i\" \ufffd[31mred\ufffd[0m\n  │ \n  │ done\n  ⎿ done\n",
+		"● Bash\nfor i in 1 2; do\n  echo \"$i\" \ufffd[31mred\ufffd[0m\n\ndone\n  ⎿ done\n",
 		"💭 Thinking\n  │ 日本語の思考を狭い幅で折り返\n  │ すテスト\ufffd[31m!\n",
-		"● Bash\n  │ " + wideScript + "\n  ⎿ done\n",
+		"● Bash\n" + wideScript + "\n  ⎿ done\n",
 		"#3–4 Command ×2  done\n",
 		"💭 Thinking\n  │ running final check\n",
-		"● Bash\n  │ set -eu\n  │ false\n  ⎿ failed · exit 1\n",
+		"● Bash\nset -eu\nfalse\n  ⎿ failed · exit 1\n",
 		"💭 Thinking\n  │ summarising failure\n",
 		"  history text limit reached; later scripts or reasoning are cut\n",
 	}
@@ -200,7 +200,7 @@ func TestHistoryScriptsThoughtsInterleavingAndModes(t *testing.T) {
 		gotMode := withoutSGR(b.String())
 		switch mode {
 		case "failures":
-			if !strings.Contains(gotMode, "  5 tool calls\n") || !strings.Contains(gotMode, "  │ set -eu\n  │ false\n") || !strings.Contains(gotMode, "history text limit reached") {
+			if !strings.Contains(gotMode, "  5 tool calls\n") || !strings.Contains(gotMode, "● Bash\nset -eu\nfalse\n  ⎿ failed · exit 1\n") || !strings.Contains(gotMode, "history text limit reached") {
 				t.Fatalf("failures mode missing expected content:\n%s", gotMode)
 			}
 			if strings.Contains(gotMode, "for i in 1 2") || strings.Contains(gotMode, "initial plan") {

@@ -105,7 +105,7 @@ func (s *editState) acceptPopup(submit bool) bool {
 	}
 	item := s.popup.Items[s.popupIdx]
 	if s.histSearch {
-		s.setText(item.Insert)
+		s.setHistoryText(item.Insert)
 		s.histSearch = false
 		s.histQuery = nil
 		s.popup = Popup{}

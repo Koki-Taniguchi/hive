@@ -3,6 +3,8 @@ package usecase
 import (
 	"context"
 	"errors"
+	"fmt"
+	"time"
 
 	"github.com/Koki-Taniguchi/hive/internal/domain"
 	"github.com/Koki-Taniguchi/hive/internal/domain/tx"
@@ -72,6 +74,24 @@ func (s *Service) SetAutomatic(ctx context.Context, project string, on bool) err
 }
 
 func (s *Service) recordNote(ctx context.Context, w tx.WritableTx, project, name string, text *string, expected *uint64, undo bool, by domain.Author) error {
+	return s.recordMemory(ctx, w, project, expected, func(m domain.Memory, now time.Time) (domain.Memory, error) {
+		by.At = now
+		return m.Change(name, text, by, undo)
+	})
+}
+
+func (s *Service) recordMemoryWrite(ctx context.Context, w tx.WritableTx, project, name, text string, replaces []string, expected *uint64, by domain.Author) error {
+	err := s.recordMemory(ctx, w, project, expected, func(m domain.Memory, now time.Time) (domain.Memory, error) {
+		by.At = now
+		return m.Consolidate(name, text, replaces, by)
+	})
+	if errors.Is(err, domain.ErrProtectedNote) {
+		return fmt.Errorf("%w: %w", ErrToolDenied, err)
+	}
+	return err
+}
+
+func (s *Service) recordMemory(ctx context.Context, w tx.WritableTx, project string, expected *uint64, edit func(domain.Memory, time.Time) (domain.Memory, error)) error {
 	m, err := s.Memories.Memory(ctx, w, project)
 	if err != nil {
 		return err
@@ -79,8 +99,7 @@ func (s *Service) recordNote(ctx context.Context, w tx.WritableTx, project, name
 	if expected != nil && *expected != m.Revision {
 		return domain.ErrMemoryChanged
 	}
-	by.At = s.Now().UTC()
-	next, err := m.Change(name, text, by, undo)
+	next, err := edit(m, s.Now().UTC())
 	if err != nil {
 		return err
 	}

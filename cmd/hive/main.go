@@ -33,6 +33,7 @@ import (
 	"github.com/Koki-Taniguchi/hive/internal/infra/private"
 	remoteinfra "github.com/Koki-Taniguchi/hive/internal/infra/remote"
 	"github.com/Koki-Taniguchi/hive/internal/infra/scm"
+	shellinfra "github.com/Koki-Taniguchi/hive/internal/infra/shell"
 	"github.com/Koki-Taniguchi/hive/internal/infra/skillsfs"
 	"github.com/Koki-Taniguchi/hive/internal/infra/stdio"
 	"github.com/Koki-Taniguchi/hive/internal/infra/sysservice"
@@ -45,6 +46,7 @@ import (
 	"github.com/Koki-Taniguchi/hive/internal/policy"
 	"github.com/Koki-Taniguchi/hive/internal/provider"
 	"github.com/Koki-Taniguchi/hive/internal/service"
+	"github.com/Koki-Taniguchi/hive/internal/shell"
 	"github.com/Koki-Taniguchi/hive/internal/terminal"
 	"github.com/Koki-Taniguchi/hive/internal/usecase"
 )
@@ -530,6 +532,14 @@ func (e endpoints) run(ctx context.Context, args []string, in *os.File, out, std
 		return saveTeamRole(ctx, dir, roleID, spec)
 	}
 	ui.Checks = checks.Runner{Home: dir}
+	ui.Shell = shellinfra.Runner{}
+	ui.ShellPolicy = func() (shell.PolicyState, error) {
+		pol, _, active, err := managedinfra.Load(dir)
+		if err != nil {
+			return shell.PolicyState{}, err
+		}
+		return shell.FromManaged(pol, active), nil
+	}
 	ui.Manage = func(ctx context.Context, kind string, subArgs []string, threadID string, exec host.Executor, w io.Writer) error {
 		switch kind {
 		case "schedule":

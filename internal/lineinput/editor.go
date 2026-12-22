@@ -44,9 +44,21 @@ type Editor struct {
 	Chrome       bool
 	ANSI         bool
 
-	history []string
-	pending *editState
+	history         []string
+	pending         *editState
+	lastPasted      bool
+	lastTypedPrefix bool
 }
+
+// LastPasted reports whether the most recently submitted line contained any
+// bracketed-paste input.
+func (e *Editor) LastPasted() bool {
+	return e != nil && e.lastPasted
+}
+
+// TypedPrefixBeforePaste reports whether the last submission had a leading
+// character entered separately from its pasted text.
+func (e *Editor) TypedPrefixBeforePaste() bool { return e != nil && e.lastTypedPrefix }
 
 // AddHistory records a non-empty prompt into the navigation ring.
 func (e *Editor) AddHistory(entry string) {
@@ -81,6 +93,7 @@ func (e *Editor) Edit(ctx context.Context, prompt string) (string, error) {
 // EditWithInitial displays prompt pre-populated with initial text when raw
 // mode is active.
 func (e *Editor) EditWithInitial(ctx context.Context, prompt, initial string) (string, error) {
+	e.lastPasted, e.lastTypedPrefix = false, false
 	if e.Raw == nil {
 		fmt.Fprint(e.Out, prompt)
 		return e.Reader.ReadLine(ctx)
@@ -150,6 +163,8 @@ func (e *Editor) EditWithInitial(ctx context.Context, prompt, initial string) (s
 			st.render(e.Out)
 		case editSubmit:
 			e.pending = st.savedDraft
+			e.lastPasted = st.pasted
+			e.lastTypedPrefix = st.pasted && st.pasteMin > 0
 			st.hints = nil
 			st.popup = Popup{}
 			if e.Echo != nil && len(st.buf) > 0 {
@@ -288,8 +303,7 @@ func (e *Editor) applyKey(st *editState, k Key) editAction {
 			}
 		}
 		if st.endsWithBackslash() {
-			st.buf = append(st.buf[:st.cursor-1], st.buf[st.cursor:]...)
-			st.cursor--
+			st.deleteRange(st.cursor-1, st.cursor)
 			st.insertRune('\n')
 			st.popupDismissed = false
 			e.refreshPopup(st)
@@ -308,15 +322,14 @@ func (e *Editor) applyKey(st *editState, k Key) editAction {
 		return editRedraw
 	case KeyBackspace:
 		if st.cursor > 0 {
-			st.buf = append(st.buf[:st.cursor-1], st.buf[st.cursor:]...)
-			st.cursor--
+			st.deleteRange(st.cursor-1, st.cursor)
 			st.popupDismissed = false
 			e.refreshPopup(st)
 			return editRedraw
 		}
 	case KeyDelete:
 		if st.cursor < len(st.buf) {
-			st.buf = append(st.buf[:st.cursor], st.buf[st.cursor+1:]...)
+			st.deleteRange(st.cursor, st.cursor+1)
 			st.popupDismissed = false
 			e.refreshPopup(st)
 			return editRedraw
@@ -326,7 +339,7 @@ func (e *Editor) applyKey(st *editState, k Key) editAction {
 			return editEOF
 		}
 		if st.cursor < len(st.buf) {
-			st.buf = append(st.buf[:st.cursor], st.buf[st.cursor+1:]...)
+			st.deleteRange(st.cursor, st.cursor+1)
 			st.popupDismissed = false
 			e.refreshPopup(st)
 			return editRedraw
@@ -364,8 +377,7 @@ func (e *Editor) applyKey(st *editState, k Key) editAction {
 	case KeyCtrlW:
 		target := st.prevWord()
 		if target < st.cursor {
-			st.buf = append(st.buf[:target], st.buf[st.cursor:]...)
-			st.cursor = target
+			st.deleteRange(target, st.cursor)
 			st.popupDismissed = false
 			e.refreshPopup(st)
 			return editRedraw
@@ -373,8 +385,7 @@ func (e *Editor) applyKey(st *editState, k Key) editAction {
 	case KeyCtrlU:
 		start := st.lineStart()
 		if start < st.cursor {
-			st.buf = append(st.buf[:start], st.buf[st.cursor:]...)
-			st.cursor = start
+			st.deleteRange(start, st.cursor)
 			st.popupDismissed = false
 			e.refreshPopup(st)
 			return editRedraw
@@ -382,7 +393,7 @@ func (e *Editor) applyKey(st *editState, k Key) editAction {
 	case KeyCtrlK:
 		end := st.lineEnd()
 		if st.cursor < end {
-			st.buf = append(st.buf[:st.cursor], st.buf[end:]...)
+			st.deleteRange(st.cursor, end)
 			st.popupDismissed = false
 			e.refreshPopup(st)
 			return editRedraw
@@ -397,9 +408,12 @@ func (e *Editor) applyKey(st *editState, k Key) editAction {
 		if len(e.history) > 0 && st.histIdx > 0 {
 			if st.histIdx == len(e.history) {
 				st.draft = string(st.buf)
+				st.draftPasted = st.pasted
+				st.draftPasteMin = st.pasteMin
+				st.draftPastes = slices.Clone(st.pastes)
 			}
 			st.histIdx--
-			st.setText(e.history[st.histIdx])
+			st.setHistoryText(e.history[st.histIdx])
 			st.popupDismissed = true
 			st.popup = Popup{}
 			return editRedraw
@@ -413,8 +427,11 @@ func (e *Editor) applyKey(st *editState, k Key) editAction {
 			st.histIdx++
 			if st.histIdx == len(e.history) {
 				st.setText(st.draft)
+				st.pasted = st.draftPasted
+				st.pasteMin = st.draftPasteMin
+				st.pastes = slices.Clone(st.draftPastes)
 			} else {
-				st.setText(e.history[st.histIdx])
+				st.setHistoryText(e.history[st.histIdx])
 			}
 			st.popupDismissed = true
 			st.popup = Popup{}
@@ -507,7 +524,12 @@ type editState struct {
 	cursor         int
 	histIdx        int
 	draft          string
+	draftPasted    bool
+	draftPasteMin  int
+	draftPastes    []pasteBlock
 	pasting        bool
+	pasted         bool
+	pasteMin       int
 	pasteBuf       []rune
 	pasteSeq       int
 	pastes         []pasteBlock
@@ -533,7 +555,7 @@ func (s *editState) byteLen() int {
 	return n
 }
 
-func (s *editState) insertRune(r rune) {
+func (s *editState) insertRawRune(r rune) {
 	if s.byteLen()+utf8.RuneLen(r) > MaxBytes {
 		return
 	}
@@ -543,9 +565,52 @@ func (s *editState) insertRune(r rune) {
 	s.cursor++
 }
 
+func (s *editState) insertRune(r rune) {
+	if s.byteLen()+utf8.RuneLen(r) > MaxBytes {
+		return
+	}
+	if s.pasted && s.cursor <= s.pasteMin {
+		s.pasteMin++
+	}
+	s.insertRawRune(r)
+}
+
+func (s *editState) deleteRange(start, end int) {
+	if start >= end {
+		return
+	}
+	s.buf = append(s.buf[:start], s.buf[end:]...)
+	if s.pasted {
+		if end <= s.pasteMin {
+			s.pasteMin -= end - start
+		} else if start < s.pasteMin {
+			s.pasteMin = start
+		}
+	}
+	if s.cursor > end {
+		s.cursor -= end - start
+	} else if s.cursor > start {
+		s.cursor = start
+	}
+	s.clearPasteIfEmpty()
+}
+
 func (s *editState) setText(text string) {
 	s.buf = []rune(text)
 	s.cursor = len(s.buf)
+}
+
+func (s *editState) setHistoryText(text string) {
+	s.setText(text)
+	s.pasted, s.pasteMin = false, 0
+	s.pastes = nil
+}
+
+func (s *editState) clearPasteIfEmpty() {
+	if len(s.buf) == 0 {
+		s.pasted, s.pasteMin = false, 0
+		s.pastes = nil
+	}
 }
 
 func (s *editState) replaceRange(start, end int, replacement string) {
@@ -556,6 +621,14 @@ func (s *editState) replaceRange(start, end int, replacement string) {
 	next = append(next, s.buf[end:]...)
 	if len(string(next)) > MaxBytes {
 		return
+	}
+	if s.pasted {
+		delta := len(rep) - (end - start)
+		if end <= s.pasteMin {
+			s.pasteMin += delta
+		} else if start < s.pasteMin {
+			s.pasteMin = start
+		}
 	}
 	s.buf = next
 	s.cursor = start + len(rep)

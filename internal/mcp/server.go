@@ -134,6 +134,8 @@ func toolResult(v any, err error) object {
 			text = "Revision changed. Read the current notes and reconcile before writing."
 		case errors.Is(err, domain.ErrNoteMissing):
 			text = "Note not found."
+		case errors.Is(err, domain.ErrProtectedNote):
+			text = "Cannot overwrite or remove user-authored or imported notes; only agent or auto-saved notes can be modified or replaced."
 		default:
 			text = "Operation unavailable or invalid. Check the current scope, data limits and turn status."
 		}

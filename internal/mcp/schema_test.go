@@ -143,7 +143,10 @@ func TestPublishedToolArguments(t *testing.T) {
 		}},
 		{"memory_read", []string{"name"}, map[string]object{"name": str, "scope": scope}},
 		{"memory_search", nil, map[string]object{"query": str, "scope": scope}},
-		{"memory_write", []string{"name", "text", "revision"}, map[string]object{"name": str, "text": str, "revision": count}},
+		{"memory_write", []string{"name", "text", "revision"}, map[string]object{
+			"name": str, "text": str, "revision": count,
+			"replaces": {"type": "array", "items": str, "minItems": 1, "maxItems": 16},
+		}},
 		{"pr_read", nil, map[string]object{"url": str}},
 		{"pr_create", []string{"title"}, map[string]object{"title": text, "body": str, "base": str, "head": str, "draft": flag}},
 		{"pr_update", []string{"url"}, map[string]object{"url": text, "title": str, "body": str, "base": str}},
@@ -297,5 +300,32 @@ func TestUpdateStepsArgumentsReachBackendIntact(t *testing.T) {
 	name, got, ok := parseCall([]byte(`{"name":"update_steps","arguments":{"steps":[{"title":"Inspect","status":"done"},{"title":"Implement","status":"in_progress"},{"title":"Test","status":"pending"}]}}`), tools)
 	if !ok || name != "update_steps" || len(got.Steps) != 3 || got.Steps[0].Title != "Inspect" || got.Steps[0].Status != "done" || got.Steps[1].Status != "in_progress" || got.Steps[2].Status != "pending" {
 		t.Fatalf("got (%q, %+v, %v)", name, got, ok)
+	}
+}
+
+func TestMemoryWriteReplacesValidation(t *testing.T) {
+	tools := available(policy.Tools{Enabled: true, Project: true, Write: true})
+	name, got, ok := parseCall([]byte(`{"name":"memory_write","arguments":{"name":"topic","text":"merged","revision":2,"replaces":["pref-1","pref-2"]}}`), tools)
+	if !ok || name != "memory_write" || got.Name != "topic" || !slices.Equal(got.Replaces, []string{"pref-1", "pref-2"}) {
+		t.Fatalf("got (%q, %+v, %v)", name, got, ok)
+	}
+	tooMany := make([]string, 17)
+	for i := range tooMany {
+		tooMany[i] = fmt.Sprintf("k%d", i)
+	}
+	tooManyJSON, _ := json.Marshal(tooMany)
+	for _, raw := range []string{
+		`{"name":"memory_write","arguments":{"name":"topic","text":"merged","revision":2,"replaces":null}}`,
+		`{"name":"memory_write","arguments":{"name":"topic","text":"merged","revision":2,"replaces":[]}}`,
+		`{"name":"memory_write","arguments":{"name":"topic","text":"merged","revision":2,"replaces":[""]}}`,
+		`{"name":"memory_write","arguments":{"name":"topic","text":"merged","revision":2,"replaces":[" "]}}`,
+		`{"name":"memory_write","arguments":{"name":"topic","text":"merged","revision":2,"replaces":[null]}}`,
+		`{"name":"memory_write","arguments":{"name":"topic","text":"merged","revision":2,"replaces":["topic"]}}`,
+		`{"name":"memory_write","arguments":{"name":"topic","text":"merged","revision":2,"replaces":["dup","dup"]}}`,
+		`{"name":"memory_write","arguments":{"name":"topic","text":"merged","revision":2,"replaces":` + string(tooManyJSON) + `}}`,
+	} {
+		if gotName, _, ok := parseCall([]byte(raw), tools); ok || gotName != "" {
+			t.Fatalf("invalid call %s accepted as %q", raw, gotName)
+		}
 	}
 }

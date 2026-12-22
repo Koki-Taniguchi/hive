@@ -241,7 +241,7 @@ func (l *Local) Call(ctx context.Context, q Request, events Events) (r Response,
 		}
 	case Steer:
 		c := q.Submit
-		if !c.Files.Empty() {
+		if !c.Files.Empty() || c.ShellContext != "" {
 			return r, usecase.ErrAttachmentDelivery
 		}
 		effect := domain.Effect{Thread: c.Thread, Key: q.Key}

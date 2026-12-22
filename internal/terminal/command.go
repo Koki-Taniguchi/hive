@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"time"
 
 	"github.com/Koki-Taniguchi/hive/internal/activity"
 	"github.com/Koki-Taniguchi/hive/internal/agent"
@@ -135,12 +136,15 @@ type Projects interface {
 type Client struct {
 	catalog                    catalogReader
 	modelWatch                 *host.ModelWatch
+	now                        func() time.Time
 	AutoModels                 bool
 	Projects                   Projects
 	Files                      mention.Reader
 	ListFiles                  func(dir string) []string
 	SaveRole                   func(ctx context.Context, roleID string, spec *domain.MemberSpec) error
 	Checks                     Checks
+	Shell                      ShellRunner
+	ShellPolicy                ShellPolicyCheck
 	Manage                     func(ctx context.Context, kind string, args []string, threadID string, exec host.Executor, out io.Writer) error
 	Interrupts                 <-chan struct{}
 	OnREPL                     func(active bool)
@@ -167,6 +171,13 @@ type Client struct {
 	In                         io.Reader
 	Out, Err                   io.Writer
 	Interactive                bool
+}
+
+func (c Client) currentTime() time.Time {
+	if c.now != nil {
+		return c.now()
+	}
+	return time.Now()
 }
 
 // Resolve only after parsing. A bad --detach option or a prompt containing

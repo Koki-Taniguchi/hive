@@ -13,7 +13,7 @@ var slashCommands = []string{
 	"/archive", "/auto", "/bg", "/busy", "/check", "/clear", "/compact", "/context", "/dangerous", "/diff", "/draft", "/effort", "/exit",
 	"/follow", "/fork", "/git", "/global-memory", "/help", "/history", "/memory", "/mention",
 	"/model", "/new", "/orch", "/permissions", "/persistent", "/pin", "/plan", "/pr", "/queue", "/rename",
-	"/restore", "/resume", "/retitle", "/rewind", "/schedule", "/scratch", "/search", "/settle",
+	"/restore", "/resume", "/retitle", "/rewind", "/schedule", "/scratch", "/search", "/settle", "/shell",
 	"/skill", "/skills", "/snooze", "/status", "/steer", "/steps", "/stop", "/team", "/thinking", "/threads", "/undo-state", "/unpin",
 	"/usage", "/webhook", "/worktree",
 }
@@ -40,6 +40,7 @@ var subcommandCandidates = map[string][]string{
 	"/queue":         {"add", "cancel", "edit", "list", "now", "pause", "resume"},
 	"/resume":        {"--all"},
 	"/schedule":      {"add", "delete", "edit", "list", "pause", "resume", "run", "show"},
+	"/shell":         {"--clear", "--list", "--remove", "--show"},
 	"/skills":        {"agents", "check", "list", "show"},
 	"/snooze":        {"30m", "2h", "forever", "reset"},
 	"/team":          {"list", "reset", "set", "use"},

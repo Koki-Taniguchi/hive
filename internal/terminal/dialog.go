@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"strings"
 
 	"github.com/Koki-Taniguchi/hive/internal/domain"
 	"github.com/Koki-Taniguchi/hive/internal/host"
@@ -58,8 +59,8 @@ func (c Client) openSelectedWithPrompts(ctx context.Context, t domain.Thread) (d
 	}
 	var prompts []string
 	for _, turn := range v.Timeline.Turns {
-		if turn.Prompt != "" {
-			prompts = append(prompts, turn.Prompt)
+		if p := turn.Prompt; p != "" && !strings.HasPrefix(p, "!") {
+			prompts = append(prompts, p)
 		}
 	}
 	c.render(host.Context, v, "")

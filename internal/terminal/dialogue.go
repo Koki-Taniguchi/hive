@@ -7,6 +7,7 @@ import (
 	"github.com/Koki-Taniguchi/hive/internal/host"
 	"github.com/Koki-Taniguchi/hive/internal/mention"
 	"github.com/Koki-Taniguchi/hive/internal/policy"
+	"github.com/Koki-Taniguchi/hive/internal/shell"
 	"github.com/Koki-Taniguchi/hive/internal/usecase"
 )
 
@@ -15,6 +16,7 @@ import (
 type dialogue struct {
 	id, dir, workdir    string
 	files               mention.Batch
+	shells              shell.Batch
 	provider, model     string
 	effort              policy.Effort
 	effortOverride      policy.Effort // explicit user choice across automatic role changes
@@ -93,6 +95,9 @@ func (d dialogue) choice() string {
 	if !d.files.Empty() {
 		v += " +files:" + strconv.Itoa(d.files.Len())
 	}
+	if !d.shells.Empty() {
+		v += " +shell:" + strconv.Itoa(d.shells.Len())
+	}
 	if d.busy != "reject" {
 		v += " busy=" + d.busy
 	}
@@ -163,6 +168,7 @@ func (d *dialogue) observeWorkspace(v *usecase.ThreadStatus) {
 func (d *dialogue) admitted(thread string) {
 	d.id = thread
 	d.files = mention.Batch{}
+	d.shells = shell.Batch{}
 	d.fork, d.reuse, d.worktree, d.base = false, "", false, ""
 	d.access.next = ""
 }

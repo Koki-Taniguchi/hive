@@ -21,7 +21,15 @@ import (
 // Route delegation through the short-lived owner-only directory so the parent
 // process retains control of the approval UI, context, and child lifetime.
 // No listener, shell, provider credentials, or journal polling is required.
-const pollInterval = 25 * time.Millisecond
+const (
+	pollInterval        = 25 * time.Millisecond
+	maxRelayConcurrency = 8
+	maxRequestBytes     = 256 << 10
+	// wait_agents can return up to 8 children with 32 KiB bodies each; JSON
+	// escaping (e.g. '<' -> '\u003c' or control bytes -> '\u00xx') expands up
+	// to 6x, so worst-case replies need ~1.5 MiB plus JSON framing.
+	maxReplyBytes = 2 << 20
+)
 
 var errUnavailable = errors.New("delegation unavailable")
 
@@ -44,20 +52,19 @@ func publish(root *os.Root, name string, v any) error {
 	return root.Rename(temp, name)
 }
 
-func receive(root *os.Root, name string, v any) error {
+func receive(root *os.Root, name string, limit int64, v any) error {
 	f, err := root.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
-	const limit = 256 << 10
 	st, err := f.Stat()
 	entry, linked := root.Lstat(name)
 	if err != nil || linked != nil || !os.SameFile(entry, st) || !st.Mode().IsRegular() || st.Mode().Perm()&0077 != 0 || st.Size() > limit || st.Sys().(*syscall.Stat_t).Uid != uint32(os.Geteuid()) {
 		return errUnavailable
 	}
 	raw, err := io.ReadAll(io.LimitReader(f, limit+1))
-	if err != nil || len(raw) > limit {
+	if err != nil || int64(len(raw)) > limit {
 		return errUnavailable
 	}
 	return json.Unmarshal(raw, v)
@@ -92,7 +99,7 @@ func Relay(dir string) agent.Delegate {
 				return agent.Child{}, ctx.Err()
 			case <-ticker.C:
 				var v answer
-				err = receive(root, r, &v)
+				err = receive(root, r, maxReplyBytes, &v)
 				if errors.Is(err, fs.ErrNotExist) {
 					if _, err = root.Lstat("grant.json"); err != nil {
 						return agent.Child{}, errUnavailable
@@ -122,7 +129,7 @@ func startRelay(ctx context.Context, dir string, dispatch agent.Delegate) (func(
 		defer ticker.Stop()
 		var jobs sync.WaitGroup
 		defer jobs.Wait()
-		slots := make(chan struct{}, 4)
+		slots := make(chan struct{}, maxRelayConcurrency)
 		for {
 			select {
 			case <-run.Done():
@@ -163,7 +170,7 @@ func respond(ctx context.Context, root *os.Root, id string, dispatch agent.Deleg
 	var a agent.ToolInput
 	var v answer
 	name := "running-" + id
-	err := receive(root, name, &a)
+	err := receive(root, name, maxRequestBytes, &a)
 	_ = root.Remove(name)
 	if err == nil && ctx.Err() == nil {
 		v.Child, err = dispatch(ctx, a)

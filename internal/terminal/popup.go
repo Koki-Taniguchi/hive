@@ -37,6 +37,7 @@ var popupCommands = []commandDoc{
 	{"/usage", "Show token usage and rate limits", true},
 	{"/diff", "Show workspace diff", true},
 	{"/check", "Configure post-turn hk/command checks (on/off)", true},
+	{"/shell", "Inspect or clear attached ! shell outputs", true},
 	{"/mention", "Attach file or line range to next prompt", false},
 	{"/permissions", "View or change permission mode", true},
 	{"/auto", "Enable auto-review permission mode", true},
@@ -254,6 +255,12 @@ var commandOptions = map[string][]optionDoc{
 		{"run", "Trigger a schedule immediately", false},
 		{"delete", "Delete a schedule", false},
 	},
+	"/shell": {
+		{"--list", "List attached ! shell outputs", true},
+		{"--show", "Preview an attached shell output by index", false},
+		{"--remove", "Remove an attached shell output by index", false},
+		{"--clear", "Clear all attached shell outputs", true},
+	},
 	"/skills": {
 		{"list", "List discovered Agent Skills", true},
 		{"show", "Show a skill's SKILL.md body", false},
@@ -398,6 +405,9 @@ func (c Client) popup(d dialogue, prefix string, cachedFiles func(dir string) []
 	}
 
 	// 4. @ delegation / workspace file mention popup at current word.
+	if strings.HasPrefix(prefix, "!") {
+		return lineinput.Popup{}
+	}
 	runes := []rune(prefix)
 	wordStart := len(runes)
 	for wordStart > 0 && !unicode.IsSpace(runes[wordStart-1]) {

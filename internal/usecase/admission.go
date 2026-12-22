@@ -219,6 +219,9 @@ func (d *dispatch) buildContext(c Submit) error {
 		}
 		combinedProject = strings.Join(parts, "\n\n")
 	}
+	// One-turn attachments must not participate in skill selection, memory
+	// extraction or the persistent user prompt.
+	d.request.Prompt += c.ShellContext
 	if d.request.Plan {
 		d.request.Prompt = agent.PlanGuide + d.request.Prompt
 	}

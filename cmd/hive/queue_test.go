@@ -8,14 +8,18 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/Koki-Taniguchi/hive/internal/agent"
+	"github.com/Koki-Taniguchi/hive/internal/catalog"
 	"github.com/Koki-Taniguchi/hive/internal/domain"
 	"github.com/Koki-Taniguchi/hive/internal/domain/tx"
 	"github.com/Koki-Taniguchi/hive/internal/host"
 	"github.com/Koki-Taniguchi/hive/internal/policy"
+	"github.com/Koki-Taniguchi/hive/internal/provider"
+	"github.com/Koki-Taniguchi/hive/internal/terminal"
 	"github.com/Koki-Taniguchi/hive/internal/usecase"
 )
 
@@ -151,4 +155,143 @@ func TestQueueAndSteerThroughCommand(t *testing.T) {
 	if raw := invoke(t, 0, "queue", "list", "--json", "codex-thread"); !strings.Contains(raw, `"paused":true`) || !strings.Contains(raw, "wait for update") {
 		t.Fatal(raw)
 	}
+}
+
+func TestInteractiveBusyQueueAutoSteerThroughHost(t *testing.T) {
+	w := setup(t)
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(exe, filepath.Join(w.bin, "pi")); err != nil {
+		t.Fatal(err)
+	}
+	isolate(t, w)
+	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
+	defer cancel()
+
+	var endpointsUnderTest endpoints
+	endpointsUnderTest.serve = func(ctx context.Context, _ string, _ tx.Locker, api host.Executor) error {
+		for _, name := range []string{"codex", "pi"} {
+			t.Run(name, func(t *testing.T) {
+				pr, pw, err := os.Pipe()
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer pr.Close()
+				defer pw.Close()
+
+				var out, logs safeBuffer
+				hasInput := make(chan struct{}, 1)
+				client := terminal.Client{
+					Projects:     localProjects{},
+					API:          api,
+					In:           pr,
+					Out:          &out,
+					Err:          &logs,
+					Interactive:  true,
+					Capabilities: provider.Capabilities,
+					HasInput: func() bool {
+						select {
+						case <-hasInput:
+							return true
+						default:
+							return false
+						}
+					},
+				}
+				done := make(chan int, 1)
+				go func() {
+					done <- client.Run(ctx, []string{"-C", w.dir, "--provider", name, "--no-orch", "--no-memory", "await-direction"})
+				}()
+
+				// Wait for the turn to be running and steerable, then enter a message mid-turn.
+				var tid string
+				for {
+					res, err := api.Call(ctx, host.Request{Op: host.List, Query: catalog.Query{Project: w.dir}}, host.Events{})
+					if err == nil && len(res.Threads) > 0 {
+						for _, th := range res.Threads {
+							if th.Active != "" && th.Target.Provider == name {
+								st, err := api.Call(ctx, host.Request{Op: host.Status, Thread: th.ID}, host.Events{})
+								if err == nil && st.Status != nil && st.Status.CanSteer {
+									tid = th.ID
+									break
+								}
+							}
+						}
+					}
+					if tid != "" {
+						break
+					}
+					select {
+					case <-ctx.Done():
+						t.Fatalf("timed out waiting for steerable %s turn; out=%s logs=%s", name, out.String(), logs.String())
+					case <-time.After(10 * time.Millisecond):
+					}
+				}
+
+				if _, err := io.WriteString(pw, "steer from queue\n"); err != nil {
+					t.Fatal(err)
+				}
+				hasInput <- struct{}{}
+
+				// Wait until the active turn completes via auto-steer, then quit REPL.
+				for {
+					st, err := api.Call(ctx, host.Request{Op: host.Status, Thread: tid}, host.Events{})
+					if err == nil && st.Status != nil && st.Status.Thread.Active == "" && st.Status.Thread.Head >= 1 {
+						break
+					}
+					select {
+					case <-ctx.Done():
+						t.Fatalf("timed out waiting for auto-steered %s turn to finish; out=%s logs=%s", name, out.String(), logs.String())
+					case <-time.After(20 * time.Millisecond):
+					}
+				}
+
+				_, _ = io.WriteString(pw, "/quit\n")
+				if code := <-done; code != 0 {
+					t.Fatalf("client exited %d; out=%s logs=%s", code, out.String(), logs.String())
+				}
+
+				show, err := api.Call(ctx, host.Request{Op: host.Show, Thread: tid}, host.Events{})
+				if err != nil || show.Timeline == nil {
+					t.Fatalf("show failed: %v", err)
+				}
+				if len(show.Timeline.Turns) != 1 {
+					t.Fatalf("expected 1 turn (auto-steered, no duplicate second turn), got %d turns", len(show.Timeline.Turns))
+				}
+				turn := show.Timeline.Turns[0]
+				if turn.Reply.Text != "steered steer from queue" || len(turn.Steers) != 1 || turn.Steers[0].Text != "steer from queue" {
+					t.Fatalf("unexpected turn result: reply=%q steers=%+v", turn.Reply.Text, turn.Steers)
+				}
+			})
+		}
+		return nil
+	}
+	in, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer in.Close()
+	var logs bytes.Buffer
+	if n := endpointsUnderTest.run(ctx, []string{"serve"}, in, io.Discard, &logs); n != 0 {
+		t.Fatalf("serve exited %d: %s", n, logs.String())
+	}
+}
+
+type safeBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *safeBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *safeBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
 }

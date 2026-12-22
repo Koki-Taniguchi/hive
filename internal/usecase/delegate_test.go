@@ -325,9 +325,20 @@ func TestAutoDelegatePermissionCapEffortAndParallelFanOut(t *testing.T) {
 func TestSpawnAgentConcurrencyLimitAndParentCleanup(t *testing.T) {
 	ctx, fixture := t.Context(), newStore(t)
 	another := open(t, fixture, nil)
+	started := make(chan string, 8)
+	releaseOne := make(chan struct{})
 	block := make(chan struct{})
 	s := open(t, fixture, func(run context.Context, r agent.Request, _ agent.Hooks) (agent.Result, error) {
 		if r.Key != "root" {
+			started <- r.Prompt
+			if r.Prompt == "job-a" {
+				select {
+				case <-releaseOne:
+					return agent.Result{Text: "done-a"}, nil
+				case <-run.Done():
+					return agent.Result{}, run.Err()
+				}
+			}
 			select {
 			case <-block:
 				return agent.Result{Text: "ok"}, nil
@@ -336,16 +347,37 @@ func TestSpawnAgentConcurrencyLimitAndParentCleanup(t *testing.T) {
 			}
 		}
 		another.Relay = *r.Delegate
-		for i := range 4 {
-			if _, err := another.CallTool(ctx, r.Grant, "spawn_agent", agent.ToolInput{Target: "claude/opus", Task: "job-" + string(rune('a'+i))}); err != nil {
+		var firstThread string
+		for i := range 8 {
+			res, err := another.CallTool(ctx, r.Grant, "spawn_agent", agent.ToolInput{Target: "claude/opus", Task: "job-" + string(rune('a'+i))})
+			if err != nil {
 				t.Fatalf("spawn %d: %v", i, err)
 			}
+			if i == 0 {
+				firstThread = res.(agent.Child).Thread
+			}
 		}
-		// 5th concurrent spawn exceeds maxParallelSubagents (4).
-		if _, err := another.CallTool(ctx, r.Grant, "spawn_agent", agent.ToolInput{Target: "claude/opus", Task: "job-e"}); !errors.Is(err, usecase.ErrToolDenied) {
-			t.Fatalf("expected ErrToolDenied on 5th concurrent spawn, got %v", err)
+		// Verify all 8 spawned children actually run concurrently.
+		for range 8 {
+			<-started
 		}
-		// Return without waiting; invoke() must cancel and reap all 4 spawned children cleanly.
+		// 9th concurrent spawn exceeds maxParallelSubagents (8).
+		if _, err := another.CallTool(ctx, r.Grant, "spawn_agent", agent.ToolInput{Target: "claude/opus", Task: "job-i"}); !errors.Is(err, usecase.ErrToolDenied) {
+			t.Fatalf("expected ErrToolDenied on 9th concurrent spawn, got %v", err)
+		}
+		// Completing one child frees a slot for a new spawn, while 9th still fails.
+		close(releaseOne)
+		if _, err := another.CallTool(ctx, r.Grant, "wait_agents", agent.ToolInput{Threads: []string{firstThread}}); err != nil {
+			t.Fatalf("wait first child: %v", err)
+		}
+		if _, err := another.CallTool(ctx, r.Grant, "spawn_agent", agent.ToolInput{Target: "claude/opus", Task: "job-i"}); err != nil {
+			t.Fatalf("spawn after slot release: %v", err)
+		}
+		<-started
+		if _, err := another.CallTool(ctx, r.Grant, "spawn_agent", agent.ToolInput{Target: "claude/opus", Task: "job-j"}); !errors.Is(err, usecase.ErrToolDenied) {
+			t.Fatalf("expected ErrToolDenied at full capacity again, got %v", err)
+		}
+		// Return without waiting; invoke() must cancel and reap all 8 active spawned children cleanly.
 		return agent.Result{Text: "parent done"}, nil
 	})
 	s.Home = testHome

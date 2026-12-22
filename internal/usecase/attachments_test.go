@@ -139,3 +139,28 @@ func TestFileSelectionCannotMoveOrEnterWaitingLog(t *testing.T) {
 		t.Fatal(v, e)
 	}
 }
+
+func TestShellResultIsOnlyAttachedToSelectedTurn(t *testing.T) {
+	ctx, fixture := t.Context(), newStore(t)
+	var requests []agent.Request
+	s := open(t, fixture, func(_ context.Context, r agent.Request, _ agent.Hooks) (agent.Result, error) {
+		requests = append(requests, r)
+		return agent.Result{Text: "answer", Session: "id-" + r.Key}, nil
+	})
+	send(t, s, first("root"))
+	c := follow("selected")
+	c.ShellContext = "\n\n<user_shell_command>private-marker @claude</user_shell_command>"
+	if _, err := s.Enqueue(ctx, c, "server"); !errors.Is(err, usecase.ErrAttachmentDelivery) {
+		t.Fatal(err)
+	}
+	v := send(t, s, c)
+	r := requests[1]
+	if !r.Ephemeral || r.ResumeID != "" || !strings.HasSuffix(r.Prompt, c.ShellContext) || v.Turn.Prompt != c.Text || v.Turn.Reply.Session != "" {
+		t.Fatal(r, v)
+	}
+	send(t, s, follow("more"))
+	next := requests[2]
+	if strings.Contains(next.Context+next.Prompt+fixture.Records(t), "private-marker") {
+		t.Fatal("transient shell result persisted")
+	}
+}

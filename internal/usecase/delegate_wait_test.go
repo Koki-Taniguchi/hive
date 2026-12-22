@@ -1,0 +1,365 @@
+package usecase
+
+import (
+	"context"
+	"errors"
+	"reflect"
+	"strings"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/Koki-Taniguchi/hive/internal/activity"
+	"github.com/Koki-Taniguchi/hive/internal/agent"
+	"github.com/Koki-Taniguchi/hive/internal/domain"
+	"github.com/Koki-Taniguchi/hive/internal/policy"
+	"github.com/Koki-Taniguchi/hive/internal/teststore"
+)
+
+type waitTestDriver func(context.Context, agent.Request, agent.Hooks) (agent.Result, error)
+
+func (f waitTestDriver) Run(ctx context.Context, r agent.Request, h agent.Hooks) (agent.Result, error) {
+	return f(ctx, r, h)
+}
+
+func (f waitTestDriver) Resolve(p, m string) (agent.Connection, error) {
+	return agent.Connection{Target: policy.Target{Provider: p, Model: m, Profile: "profile"}, Resumable: true, Driver: f}, nil
+}
+
+func openWaitTestService(t *testing.T, fixture *teststore.Fixture, run waitTestDriver) *Service {
+	t.Helper()
+	d := fixture.Open(t)
+	return &Service{
+		Tx: d, Locks: d, Threads: d, Conversation: d, Sessions: d,
+		Receipts: d, Outbox: d, Queues: d, Memories: d, Quotas: d,
+		Agents: run, Now: func() time.Time { return time.Unix(7, 0) },
+	}
+}
+
+func TestWaitSubagentsTimeoutPreservesOrderAndAllowsRecollect(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		pool := newSubagentPool()
+		slow := &spawnedChild{done: make(chan struct{})}
+		fast := &spawnedChild{done: make(chan struct{})}
+		failed := &spawnedChild{done: make(chan struct{})}
+		mid := &spawnedChild{done: make(chan struct{})}
+		pool.jobs["slow"] = slow
+		pool.jobs["fast"] = fast
+		pool.jobs["failed"] = failed
+		pool.jobs["mid"] = mid
+
+		go func() {
+			time.Sleep(20 * time.Millisecond)
+			fast.result = agent.Child{Thread: "fast", Status: "completed", Text: "done-fast"}
+			close(fast.done)
+		}()
+		go func() {
+			time.Sleep(25 * time.Millisecond)
+			failed.err = errors.New("boom")
+			close(failed.done)
+		}()
+		go func() {
+			time.Sleep(60 * time.Millisecond)
+			mid.result = agent.Child{Thread: "mid", Status: "completed", Text: "done-mid"}
+			close(mid.done)
+		}()
+
+		start := time.Now()
+		got, err := pool.waitSubagentsFor(ctx, []string{"slow", "fast", "failed", "mid"}, 50*time.Millisecond)
+		if err != nil {
+			t.Fatalf("first wait failed: %v", err)
+		}
+		if elapsed := time.Since(start); elapsed != 50*time.Millisecond {
+			t.Fatalf("first wait elapsed = %v, want 50ms", elapsed)
+		}
+		want := agent.Child{
+			Status: "running",
+			Children: []agent.Child{
+				{Thread: "slow", Status: "running"},
+				{Thread: "fast", Status: "completed", Text: "done-fast"},
+				{Thread: "failed", Status: "failed"},
+				{Thread: "mid", Status: "running"},
+			},
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("first wait = %+v, want %+v", got, want)
+		}
+
+		// Advance past mid completion (t=60ms); second wait should collect mid while slow keeps running.
+		time.Sleep(15 * time.Millisecond)
+		start = time.Now()
+		got, err = pool.waitSubagentsFor(ctx, []string{"mid", "slow"}, 50*time.Millisecond)
+		if err != nil {
+			t.Fatalf("second wait failed: %v", err)
+		}
+		if elapsed := time.Since(start); elapsed != 50*time.Millisecond {
+			t.Fatalf("second wait elapsed = %v, want 50ms", elapsed)
+		}
+		wantSecond := agent.Child{
+			Status: "running",
+			Children: []agent.Child{
+				{Thread: "mid", Status: "completed", Text: "done-mid"},
+				{Thread: "slow", Status: "running"},
+			},
+		}
+		if !reflect.DeepEqual(got, wantSecond) {
+			t.Fatalf("second wait = %+v, want %+v", got, wantSecond)
+		}
+
+		// Finish slow and collect it immediately on the third wait.
+		slow.result = agent.Child{Thread: "slow", Status: "completed", Text: "done-slow"}
+		close(slow.done)
+		start = time.Now()
+		got, err = pool.waitSubagentsFor(ctx, []string{"slow"}, 50*time.Millisecond)
+		if err != nil {
+			t.Fatalf("third wait failed: %v", err)
+		}
+		if elapsed := time.Since(start); elapsed != 0 {
+			t.Fatalf("third wait elapsed = %v, want 0", elapsed)
+		}
+		wantThird := agent.Child{
+			Status:   "completed",
+			Children: []agent.Child{{Thread: "slow", Status: "completed", Text: "done-slow"}},
+		}
+		if !reflect.DeepEqual(got, wantThird) {
+			t.Fatalf("third wait = %+v, want %+v", got, wantThird)
+		}
+	})
+}
+
+func TestWaitSubagentsUsesSingleTimerAcrossMultipleJobs(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		pool := newSubagentPool()
+		first := &spawnedChild{done: make(chan struct{})}
+		second := &spawnedChild{done: make(chan struct{})}
+		pool.jobs["first"] = first
+		pool.jobs["second"] = second
+
+		go func() {
+			time.Sleep(30 * time.Millisecond)
+			first.result = agent.Child{Thread: "first", Status: "completed", Text: "one"}
+			close(first.done)
+		}()
+		go func() {
+			time.Sleep(60 * time.Millisecond)
+			second.result = agent.Child{Thread: "second", Status: "completed", Text: "two"}
+			close(second.done)
+		}()
+
+		// Single 50ms budget: first finishes at 30ms, second gets only the remaining 20ms.
+		start := time.Now()
+		got, err := pool.waitSubagentsFor(ctx, []string{"first", "second"}, 50*time.Millisecond)
+		if err != nil {
+			t.Fatalf("wait failed: %v", err)
+		}
+		if elapsed := time.Since(start); elapsed != 50*time.Millisecond {
+			t.Fatalf("elapsed = %v, want 50ms (single shared timer)", elapsed)
+		}
+		want := agent.Child{
+			Status: "running",
+			Children: []agent.Child{
+				{Thread: "first", Status: "completed", Text: "one"},
+				{Thread: "second", Status: "running"},
+			},
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("got %+v, want %+v", got, want)
+		}
+
+		// Once second finishes, re-waiting returns both completed immediately.
+		time.Sleep(15 * time.Millisecond)
+		start = time.Now()
+		got, err = pool.waitSubagentsFor(ctx, []string{"first", "second"}, 50*time.Millisecond)
+		if err != nil {
+			t.Fatalf("re-wait failed: %v", err)
+		}
+		if elapsed := time.Since(start); elapsed != 0 {
+			t.Fatalf("re-wait elapsed = %v, want 0", elapsed)
+		}
+		wantDone := agent.Child{
+			Status: "completed",
+			Children: []agent.Child{
+				{Thread: "first", Status: "completed", Text: "one"},
+				{Thread: "second", Status: "completed", Text: "two"},
+			},
+		}
+		if !reflect.DeepEqual(got, wantDone) {
+			t.Fatalf("re-wait = %+v, want %+v", got, wantDone)
+		}
+	})
+}
+
+func TestWaitSubagentsCancellationValidationAndFastCompatibility(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		pool := newSubagentPool()
+		doneOK := &spawnedChild{done: make(chan struct{}), result: agent.Child{Thread: "ok", Status: "completed", Text: "yes"}}
+		close(doneOK.done)
+		doneLimited := &spawnedChild{done: make(chan struct{}), result: agent.Child{Thread: "limited", Status: "failed", Limit: agent.RateLimit}}
+		close(doneLimited.done)
+		running := &spawnedChild{done: make(chan struct{})}
+		pool.jobs["ok"] = doneOK
+		pool.jobs["limited"] = doneLimited
+		pool.jobs["running"] = running
+
+		// Unknown thread ID is rejected immediately with ErrToolDenied.
+		if _, err := pool.waitSubagentsFor(t.Context(), []string{"ok", "missing"}, 50*time.Millisecond); !errors.Is(err, ErrToolDenied) {
+			t.Fatalf("expected ErrToolDenied for unknown thread, got %v", err)
+		}
+
+		// Already-canceled context returns context.Canceled even when jobs are complete.
+		preCanceled, cancelPre := context.WithCancel(t.Context())
+		cancelPre()
+		if _, err := pool.waitSubagentsFor(preCanceled, []string{"ok"}, 50*time.Millisecond); !errors.Is(err, context.Canceled) {
+			t.Fatalf("expected context.Canceled for pre-canceled ctx, got %v", err)
+		}
+
+		// Mid-wait cancellation returns before the wait timeout expires.
+		midCtx, cancelMid := context.WithCancel(t.Context())
+		go func() {
+			time.Sleep(10 * time.Millisecond)
+			cancelMid()
+		}()
+		start := time.Now()
+		if _, err := pool.waitSubagentsFor(midCtx, []string{"running"}, 50*time.Millisecond); !errors.Is(err, context.Canceled) {
+			t.Fatalf("expected context.Canceled on mid-wait cancel, got %v", err)
+		}
+		if elapsed := time.Since(start); elapsed != 10*time.Millisecond {
+			t.Fatalf("cancel elapsed = %v, want 10ms", elapsed)
+		}
+
+		// Context deadline matching the wait limit reports DeadlineExceeded rather than running.
+		dlCtx, cancelDL := context.WithTimeout(t.Context(), 50*time.Millisecond)
+		defer cancelDL()
+		if _, err := pool.waitSubagentsFor(dlCtx, []string{"running"}, 50*time.Millisecond); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("expected context.DeadlineExceeded, got %v", err)
+		}
+
+		// Fast path preserves "partial" status and limit metadata when all jobs finish before timeout.
+		got, err := pool.waitSubagentsFor(t.Context(), []string{"ok", "limited"}, 50*time.Millisecond)
+		if err != nil {
+			t.Fatalf("fast partial wait failed: %v", err)
+		}
+		want := agent.Child{
+			Status: "partial",
+			Children: []agent.Child{
+				{Thread: "ok", Status: "completed", Text: "yes"},
+				{Thread: "limited", Status: "failed", Limit: agent.RateLimit},
+			},
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("fast partial = %+v, want %+v", got, want)
+		}
+	})
+}
+
+func TestWaitAgentsTimeoutViaCallToolAllowsInterleavedToolsAndRecollect(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, fixture := t.Context(), teststore.New(t)
+		tools := openWaitTestService(t, fixture, nil)
+		slowStarted := make(chan struct{})
+		releaseSlow := make(chan struct{})
+		fastCompleted := make(chan struct{})
+		slowCompleted := make(chan struct{})
+		extraCompleted := make(chan struct{})
+
+		s := openWaitTestService(t, fixture, func(run context.Context, r agent.Request, _ agent.Hooks) (agent.Result, error) {
+			if r.Key != "root" {
+				if r.Prompt == "slow-task" {
+					close(slowStarted)
+					select {
+					case <-releaseSlow:
+						return agent.Result{Text: "done:slow"}, nil
+					case <-run.Done():
+						return agent.Result{}, run.Err()
+					}
+				}
+				return agent.Result{Text: "done:" + r.Prompt}, nil
+			}
+			tools.Relay = *r.Delegate
+
+			slowRes, err := tools.CallTool(ctx, r.Grant, "spawn_agent", agent.ToolInput{Target: "claude/opus", Task: "slow-task"})
+			if err != nil {
+				t.Fatalf("spawn slow: %v", err)
+			}
+			fastRes, err := tools.CallTool(ctx, r.Grant, "spawn_agent", agent.ToolInput{Target: "claude/opus", Task: "fast-task"})
+			if err != nil {
+				t.Fatalf("spawn fast: %v", err)
+			}
+			slowID := slowRes.(agent.Child).Thread
+			fastID := fastRes.(agent.Child).Thread
+			<-slowStarted
+			<-fastCompleted
+
+			// Permission and ID validation remain intact.
+			if _, err := tools.CallTool(ctx, r.Grant, "wait_agents", agent.ToolInput{Threads: []string{slowID, "unknown"}}); !errors.Is(err, ErrToolDenied) {
+				t.Fatalf("expected ErrToolDenied for unknown ID, got %v", err)
+			}
+
+			// wait_agents returns after the bounded wait with slow still running and fast completed in requested order.
+			firstWait, err := tools.CallTool(ctx, r.Grant, "wait_agents", agent.ToolInput{Threads: []string{slowID, fastID}})
+			if err != nil {
+				t.Fatalf("first wait_agents: %v", err)
+			}
+			got := firstWait.(agent.Child)
+			if got.Status != "running" || len(got.Children) != 2 ||
+				got.Children[0].Thread != slowID || got.Children[0].Status != "running" ||
+				got.Children[1].Thread != fastID || got.Children[1].Status != "completed" || got.Children[1].Text != "done:fast-task" {
+				t.Fatalf("first wait_agents = %+v", got)
+			}
+
+			// While slow is still running, parent can call update_steps and spawn another subagent.
+			if _, err := tools.CallTool(ctx, r.Grant, "update_steps", agent.ToolInput{
+				Steps: []activity.Step{{Title: "Waiting for slow worker", Status: activity.StepInProgress}},
+			}); err != nil {
+				t.Fatalf("update_steps while slow running: %v", err)
+			}
+			extraRes, err := tools.CallTool(ctx, r.Grant, "spawn_agent", agent.ToolInput{Target: "claude/opus", Task: "extra-task"})
+			if err != nil {
+				t.Fatalf("spawn extra while slow running: %v", err)
+			}
+			extraID := extraRes.(agent.Child).Thread
+
+			// Release slow and collect both remaining workers via a follow-up wait_agents call.
+			close(releaseSlow)
+			<-slowCompleted
+			<-extraCompleted
+			secondWait, err := tools.CallTool(ctx, r.Grant, "wait_agents", agent.ToolInput{Threads: []string{slowID, extraID}})
+			if err != nil {
+				t.Fatalf("second wait_agents: %v", err)
+			}
+			done := secondWait.(agent.Child)
+			if done.Status != "completed" || len(done.Children) != 2 ||
+				done.Children[0].Thread != slowID || done.Children[0].Status != "completed" || done.Children[0].Text != "done:slow" ||
+				done.Children[1].Thread != extraID || done.Children[1].Status != "completed" || done.Children[1].Text != "done:extra-task" {
+				t.Fatalf("second wait_agents = %+v", done)
+			}
+			return agent.Result{Text: "done"}, nil
+		})
+		s.Home = "/home/tester/.hive"
+
+		in := Submit{
+			Key: "root", Project: "/project", Provider: "codex", Text: "coordinate",
+			Delegate: true, AutoDelegate: true, DelegateTargets: "claude/opus",
+		}
+		v, err := s.Send(ctx, in, agent.Hooks{
+			Activity: func(e activity.Event) {
+				if e.Item.Kind != activity.Delegate || e.Item.State != activity.Completed {
+					return
+				}
+				switch {
+				case strings.Contains(e.Input, "fast-task"):
+					close(fastCompleted)
+				case strings.Contains(e.Input, "slow-task"):
+					close(slowCompleted)
+				case strings.Contains(e.Input, "extra-task"):
+					close(extraCompleted)
+				}
+			},
+		})
+		if err != nil || v.Turn.Status != domain.Completed {
+			t.Fatalf("send = (%+v, %v)", v, err)
+		}
+	})
+}

@@ -28,8 +28,15 @@ func (s *editState) commitPaste() {
 		return
 	}
 	if !isLargePaste(content) {
+		if s.byteLen()+len(content) > MaxBytes {
+			return
+		}
+		if !s.pasted || s.cursor < s.pasteMin {
+			s.pasteMin = s.cursor
+		}
+		s.pasted = true
 		for _, r := range content {
-			s.insertRune(r)
+			s.insertRawRune(r)
 		}
 		return
 	}
@@ -44,9 +51,13 @@ func (s *editState) commitPaste() {
 	if s.expandedByteLen()+len(content) > MaxBytes {
 		return
 	}
+	if !s.pasted || s.cursor < s.pasteMin {
+		s.pasteMin = s.cursor
+	}
+	s.pasted = true
 	s.pastes = append(s.pastes, pasteBlock{token: token, content: content})
 	for _, r := range token {
-		s.insertRune(r)
+		s.insertRawRune(r)
 	}
 }
 

@@ -35,3 +35,32 @@ func TestValidSteps(t *testing.T) {
 		}
 	}
 }
+
+func TestValidReplaces(t *testing.T) {
+	sixteen := make([]string, 16)
+	for i := range sixteen {
+		sixteen[i] = string(rune('a' + i))
+	}
+	for _, a := range []ToolInput{
+		{Name: "topic", Replaces: []string{"old"}},
+		{Name: "topic", Replaces: sixteen},
+	} {
+		if !a.ValidReplaces() {
+			t.Fatalf("expected valid replaces: %+v", a)
+		}
+	}
+	seventeen := append(append([]string(nil), sixteen...), "q")
+	for _, a := range []ToolInput{
+		{Name: "topic"},
+		{Name: "topic", Replaces: []string{}},
+		{Name: "topic", Replaces: []string{""}},
+		{Name: "topic", Replaces: []string{"  "}},
+		{Name: "topic", Replaces: []string{"topic"}},
+		{Name: "topic", Replaces: []string{"old", "old"}},
+		{Name: "topic", Replaces: seventeen},
+	} {
+		if a.ValidReplaces() {
+			t.Fatalf("expected invalid replaces: %+v", a)
+		}
+	}
+}

@@ -95,6 +95,58 @@ func TestLiveMemoryAcrossProcesses(t *testing.T) {
 	invoke(t, 1, "memory", "show", "--project", w.dir, "rule")
 }
 
+func TestLiveMemoryConsolidationProtectsManualNotes(t *testing.T) {
+	w := setup(t)
+	isolate(t, w)
+	ctx := t.Context()
+	invoke(t, 0, "memory", "set", "--project", w.dir, "manual", "keep this user note")
+	invoke(t, 0, "memory", "auto", "--project", w.dir, "on")
+	dir := os.Getenv("HIVE_HOME")
+	db, err := journal.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	binary := filepath.Join(w.bin, "hive")
+	s := localService(db, dir, binary)
+	s.Agents = toolDriver(func(ctx context.Context, r agent.Request, h agent.Hooks) (agent.Result, error) {
+		set, cleanup, err := (mcpdir.Binder{Home: dir, Executable: binary}).Bind(ctx, r, "codex", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer cleanup()
+		args := set.Servers["hive"].Args
+		in := strings.Join([]string{
+			`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}`,
+			`{"jsonrpc":"2.0","method":"notifications/initialized"}`,
+			`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"memory_write","arguments":{"revision":2,"name":"draft-1","text":"use gofmt"}}}`,
+			`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"memory_write","arguments":{"revision":3,"name":"manual","text":"hijacked"}}}`,
+			`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"memory_write","arguments":{"revision":3,"name":"manual","text":"hijacked","replaces":["draft-1"]}}}`,
+			`{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"memory_write","arguments":{"revision":3,"name":"style","text":"use gofmt and go vet","replaces":["manual"]}}}`,
+			`{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"memory_write","arguments":{"revision":3,"name":"style","text":"use gofmt and go vet","replaces":["draft-1"]}}}`,
+		}, "\n") + "\n"
+		got := w.run(t, in, 0, args...)
+		if strings.Count(got, "Cannot overwrite or remove user-authored or imported notes") != 3 || !strings.Contains(got, `\"revision\":4`) {
+			t.Fatal(got)
+		}
+		return agent.Result{Text: "organized"}, nil
+	})
+	if _, err = s.Send(ctx, usecase.Submit{Key: "org", Provider: "codex", Text: "organize memory", Project: w.dir}, agent.Hooks{}); err != nil {
+		t.Fatal(err)
+	}
+	var data domain.Memory
+	v := invoke(t, 0, "memory", "list", "--project", w.dir, "--json")
+	if err = json.Unmarshal([]byte(v), &data); err != nil || len(data.Notes) != 2 || data.Notes["manual"] != "keep this user note" || data.Notes["style"] != "use gofmt and go vet" {
+		t.Fatal(v, err)
+	}
+	invoke(t, 0, "memory", "undo", "--project", w.dir)
+	data = domain.Memory{}
+	v = invoke(t, 0, "memory", "list", "--project", w.dir, "--json")
+	if err = json.Unmarshal([]byte(v), &data); err != nil || len(data.Notes) != 2 || data.Notes["manual"] != "keep this user note" || data.Notes["draft-1"] != "use gofmt" {
+		t.Fatal(v, err)
+	}
+}
+
 func TestInvalidToolHome(t *testing.T) {
 	w := setup(t)
 	isolate(t, w)

@@ -59,3 +59,111 @@ func TestRejectEmbeddedTranscriptAndCredentialProperty(t *testing.T) {
 		return !ok && !secret
 	})
 }
+
+func TestExtractExpandedDurableIntents(t *testing.T) {
+	for _, pair := range [][2]string{
+		{"方針として、エラーメッセージは英語にする", "エラーメッセージは英語にする"},
+		{"ルールとしてテストは先に書く", "テストは先に書く"},
+		{"決定事項：DB は PostgreSQL 16", "DB は PostgreSQL 16"},
+		{"覚えておいてください：make vet を実行する", "make vet を実行する"},
+		{"記憶しておいて：ログは簡潔にする", "ログは簡潔にする"},
+		{"メモしておいて：リリース前に race を回す", "リリース前に race を回す"},
+		{"メモリに保存して：CI は Linux で走る", "CI は Linux で走る"},
+		{"マイグレーションは db/migrations を覚えておいて。", "マイグレーションは db/migrations"},
+		{"フォーマットは gofmt をメモリに保存して。", "フォーマットは gofmt"},
+		{"CI は GitHub Actions を方針にして。", "CI は GitHub Actions"},
+		{"CLI は英語出力をルールにしてください。", "CLI は英語出力"},
+		{"Remember that tests must stay hermetic", "tests must stay hermetic"},
+		{"Please remember: keep functions small", "keep functions small"},
+		{"Going forward, use Go 1.27 stdlib only", "use Go 1.27 stdlib only"},
+		{"For this project, prefer table-driven tests", "prefer table-driven tests"},
+		{"Save to memory: formatter: gofmt", "formatter: gofmt"},
+		{"Project rule: prefer table-driven tests", "prefer table-driven tests"},
+	} {
+		c, ok := Extract(pair[0])
+		if !ok || c.Text != pair[1] {
+			t.Fatalf("%q => (%+v, %v), want %q", pair[0], c, ok, pair[1])
+		}
+	}
+	// Generic task framing, ambiguous prompts, and non-durable instructions stay rejected.
+	for _, reject := range []string{
+		"In this project, fix the failing test in auth.go",
+		"In this project, avoid global state",
+		"In this repo, refactor the parser",
+		"In this repository, check why CI failed",
+		"このリポジトリでは auth.go を直して",
+		"Remember to check the PR diff",
+		"Going forward with the migration now",
+		"Keep in mind: this branch is dirty",
+		"決定事項を確認して",
+		"Remember yesterday we broke CI",
+		"今後の予定を教えて",
+		"Remember that api_key=abc123",
+		"Project rule: temporary workaround",
+		"Going forward, use this\nand also that",
+		"決定事項: `secret`",
+	} {
+		if c, ok := Extract(reject); ok {
+			t.Fatalf("%q unexpectedly extracted %+v", reject, c)
+		}
+	}
+}
+
+func TestDeduplicationPreservesCaseAndIndependentRules(t *testing.T) {
+	c, ok := Extract("Remember: use tabs")
+	if !ok {
+		t.Fatal("expected candidate")
+	}
+	for _, notes := range []map[string]string{
+		{"style": "use tabs"},
+		{"style": "use tabs!"},
+		{"style": "use tabs、"},
+		{"style": "- keep code clean\n- use tabs\n- run tests"},
+		{"style": "* use tabs."},
+		{"style": "• use tabs"},
+		{"style": "・use tabs"},
+	} {
+		if c.Novel(notes) {
+			t.Fatalf("expected duplicate for %+v", notes)
+		}
+	}
+	if !c.Novel(map[string]string{"style": "- keep code clean\n- use spaces"}) {
+		t.Fatal("distinct multi-line note should remain novel")
+	}
+
+	// Case-sensitive flags and tokens must never be conflated.
+	for _, pair := range [][2]string{
+		{"Remember: use grep -F", "Remember: use grep -f"},
+		{"Remember: use go test -V", "Remember: use go test -v"},
+		{"Remember: pass -D to clean", "Remember: pass -d to clean"},
+	} {
+		upper, ok1 := Extract(pair[0])
+		lower, ok2 := Extract(pair[1])
+		if !ok1 || !ok2 {
+			t.Fatalf("extract failed: %v", pair)
+		}
+		if upper.Name == lower.Name {
+			t.Fatalf("case-sensitive flags collided on key %q: %v", upper.Name, pair)
+		}
+		if !lower.Novel(map[string]string{upper.Name: upper.Text}) || !lower.Novel(map[string]string{"topic": "- " + upper.Text}) {
+			t.Fatalf("case-sensitive flags treated as duplicate: %v", pair)
+		}
+	}
+
+	// Independent rules with shared colon prefixes or leading words stay distinct.
+	for _, pair := range [][2]string{
+		{"Remember: CI: run race on Linux", "Remember: CI: verify on macOS"},
+		{"Remember: use go test", "Remember: use go test -race"},
+	} {
+		first, ok1 := Extract(pair[0])
+		second, ok2 := Extract(pair[1])
+		if !ok1 || !ok2 || first.Name == second.Name || !second.Novel(map[string]string{first.Name: first.Text}) {
+			t.Fatalf("independent rules must stay distinct: %+v vs %+v", first, second)
+		}
+	}
+
+	// Japanese colon-delimited prefix strips punctuation cleanly.
+	if c, ok := Extract("方針として: テストを必ず書く"); !ok || strings.HasPrefix(c.Text, ":") || strings.HasPrefix(c.Text, "：") {
+		t.Fatalf("stray colon in extracted candidate: ok=%v cand=%+v", ok, c)
+	}
+}

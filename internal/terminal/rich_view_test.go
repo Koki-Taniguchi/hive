@@ -42,7 +42,7 @@ func TestToolTreeHangsResultsUnderTheirCall(t *testing.T) {
 		c.progressAt(&b, e, &last)
 	}
 	want := "● Command\n" +
-		"  │ go test\n  │ ./...�\n" +
+		"go test\n./...�\n" +
 		"  │ ok\n  │ FAIL\n" +
 		"  │ output truncated\n" +
 		"  ⎿ failed · exit 2\n" +

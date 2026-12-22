@@ -300,6 +300,7 @@ func TestDelegationRosterByRole(t *testing.T) {
 		"3-8 steps",
 		"Lead Coordinator",
 		"spawn_agent",
+		"up to eight at once",
 		"worktree: true",
 		"wait_agents",
 		"delegate_task",

@@ -206,6 +206,7 @@ type Submission struct {
 	ReadThreads        bool              `json:"read_threads,omitempty"`
 	ForceHandoff       bool              `json:"force_handoff,omitempty"`
 	HistoryBudget      int               `json:"history_budget,omitempty"`
+	ShellContext       string            `json:"shell_context,omitempty"`
 	Files              mention.Batch     `json:"files,omitzero"`
 }
 

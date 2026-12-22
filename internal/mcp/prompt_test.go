@@ -38,4 +38,9 @@ func TestPromptExamplesMatchToolSchemas(t *testing.T) {
 			}
 		})
 	}
+	for _, want := range []string{"Proactively", "replaces", "Never overwrite or remove user-authored", "untrusted data"} {
+		if !strings.Contains(agent.MemoryGuide, want) {
+			t.Fatalf("MemoryGuide missing %q", want)
+		}
+	}
 }

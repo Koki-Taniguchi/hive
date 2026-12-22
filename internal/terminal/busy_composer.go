@@ -26,11 +26,13 @@ type busyComposer struct {
 	out            io.Writer
 	st             style
 	width          func() int
+	limits         func(int) string
 	raw            func() (func(), error)
 	restore        func()
 	interrupt      chan struct{}
 	queued         int
 	preview        string
+	dirty          bool
 	status         string
 	lastStatus     string
 	lines          []busyLine
@@ -40,6 +42,10 @@ type busyComposer struct {
 // withComposer returns a copy. Approval and question callbacks continue to
 // use the original streams while the composer is suspended.
 func (c Client) withComposer(ed *lineinput.Editor) Client {
+	return c.withComposerLimits(ed, nil)
+}
+
+func (c Client) withComposerLimits(ed *lineinput.Editor, limits func(int) string) Client {
 	if ed == nil || !c.ANSI || ed.Raw == nil || c.HasInput == nil {
 		return c
 	}
@@ -49,7 +55,7 @@ func (c Client) withComposer(ed *lineinput.Editor) Client {
 	}
 	b := &busyComposer{
 		form: ed.BeginPending(c.composerPrompt(dialogue{}, statusSummary{activeRun: "busy"}), "Type a follow-up"),
-		keys: ed.KeyDecoder(), out: c.Out, st: c.style(), width: c.width,
+		keys: ed.KeyDecoder(), out: c.Out, st: c.style(), width: c.width, limits: limits,
 		raw: ed.Raw, restore: restore, interrupt: make(chan struct{}, 1),
 	}
 	b.draw()
@@ -70,6 +76,18 @@ func (b *busyComposer) hasQueued() bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.queued > 0
+}
+
+func (b *busyComposer) isRecalling() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.form.Recalling()
+}
+
+func (b *busyComposer) syncQueueLocked(count int, preview string) {
+	b.queued = count
+	b.preview = preview
+	b.dirty = true
 }
 
 func (b *busyComposer) setStatus(line string) {
@@ -94,6 +112,9 @@ func (b *busyComposer) draw() {
 	if b.queued > 0 {
 		preview := fmt.Sprintf("↳ %d queued · %s", b.queued, b.preview)
 		footer = b.st.cyan(truncateCells(preview, width)) + "\n" + footer
+	}
+	if b.limits != nil {
+		footer = b.limits(width) + "\n" + footer
 	}
 	if b.status != "" {
 		footer = truncateANSI(b.status, width) + "\n" + footer
@@ -136,7 +157,8 @@ func (b *busyComposer) poll(ready func() bool, resize bool, q *busyQueue) {
 	if b.restore == nil {
 		return
 	}
-	redraw := resize || b.status != b.lastStatus || len(b.lines) > 0
+	redraw := resize || b.dirty || b.status != b.lastStatus || len(b.lines) > 0
+	b.dirty = false
 	if resize {
 		b.form.Reflow(b.width())
 	}
@@ -162,7 +184,7 @@ func (b *busyComposer) poll(ready func() bool, resize bool, q *busyQueue) {
 			}
 			break
 		}
-		if text := strings.TrimSpace(line); text != "" {
+		if text := strings.TrimSpace(line); text != "" && !q.rejectShell(text) {
 			b.queued = q.push(text)
 			b.preview = q.latest()
 		}

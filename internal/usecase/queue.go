@@ -42,8 +42,8 @@ type QueueChange struct {
 // selection until the preceding turn has actually committed its outcome.
 func (s *Service) Enqueue(ctx context.Context, c Submit, server string) (EnqueueResult, error) {
 	// A waiting request is written verbatim to the append-only journal.
-	// File bodies have a one-turn lifetime and must not enter that log.
-	if !c.Files.Empty() {
+	// File bodies and shell output have a one-turn lifetime and must not enter that log.
+	if !c.Files.Empty() || c.ShellContext != "" {
 		return EnqueueResult{}, ErrAttachmentDelivery
 	}
 	if server == "" {

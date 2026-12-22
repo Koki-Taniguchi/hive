@@ -71,7 +71,7 @@ func (m *markdownStream) emitLine(raw string) {
 		if !m.inFence {
 			if lang, body, closed, ok := parseInlineFence(trimmed); ok {
 				m.emitFenceHeader(lang)
-				fmt.Fprintf(m.w, "%s %s\n", m.st.dim("│"), m.highlightCodeLine(body, lang))
+				fmt.Fprintln(m.w, m.highlightCodeLine(body, lang))
 				if closed {
 					m.emitFenceFooter()
 				} else {
@@ -91,7 +91,7 @@ func (m *markdownStream) emitLine(raw string) {
 		return
 	}
 	if m.inFence {
-		fmt.Fprintf(m.w, "%s %s\n", m.st.dim("│"), m.highlightCodeLine(line, m.fenceLang))
+		fmt.Fprintln(m.w, m.highlightCodeLine(line, m.fenceLang))
 		return
 	}
 

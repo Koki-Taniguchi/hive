@@ -115,3 +115,146 @@ func TestMemoryWriteRechecksAutomaticGrantUnderTransaction(t *testing.T) {
 		t.Fatal(m, err)
 	}
 }
+
+func TestMemoryWriteConsolidateAndUndo(t *testing.T) {
+	ctx := t.Context()
+	s, g := toolService(t, policy.Tools{Enabled: true, Project: true, Write: true})
+
+	// Seed a user-authored note plus two agent-authored notes.
+	manual := "do not edit prod"
+	if err := s.EditNote(ctx, "/project", "manual-rule", &manual); err != nil {
+		t.Fatal(err)
+	}
+	rev := uint64(1)
+	if _, err := s.CallTool(ctx, g, "memory_write", agent.ToolInput{Name: "pref-a", Text: "include line numbers", Revision: &rev}); err != nil {
+		t.Fatal(err)
+	}
+	rev = 2
+	if _, err := s.CallTool(ctx, g, "memory_write", agent.ToolInput{Name: "pref-b", Text: "check errors", Revision: &rev}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Consolidate both automated notes into one topic note atomically.
+	rev = 3
+	out, err := s.CallTool(ctx, g, "memory_write", agent.ToolInput{
+		Name:     "review-rules",
+		Text:     "include line numbers and check errors",
+		Revision: &rev,
+		Replaces: []string{"pref-a", "pref-b"},
+	})
+	if err != nil || !reflect.DeepEqual(out, map[string]any{"revision": uint64(4)}) {
+		t.Fatal(out, err)
+	}
+	got, err := s.Notes(ctx, "/project")
+	if err != nil || got.Revision != 4 || len(got.Notes) != 2 ||
+		got.Notes["review-rules"] != "include line numbers and check errors" ||
+		got.Notes["manual-rule"] != manual {
+		t.Fatal(got, err)
+	}
+
+	// Single undo restores both retired notes and removes the new consolidated note.
+	if err := s.ChangeNote(ctx, "/project", "", nil, &got.Revision, true); err != nil {
+		t.Fatal(err)
+	}
+	restored, err := s.Notes(ctx, "/project")
+	if err != nil || restored.Revision != 5 || len(restored.Notes) != 3 ||
+		restored.Notes["pref-a"] != "include line numbers" ||
+		restored.Notes["pref-b"] != "check errors" ||
+		restored.Notes["manual-rule"] != manual ||
+		restored.Authors["pref-a"].Provider != "codex" {
+		t.Fatal(restored, err)
+	}
+}
+
+func TestMemoryWriteConsolidateRejectsProtectedAndInvalidCases(t *testing.T) {
+	ctx := t.Context()
+	s, g := toolService(t, policy.Tools{Enabled: true, Project: true, Write: true})
+
+	manual := "keep manual note"
+	if err := s.EditNote(ctx, "/project", "manual-rule", &manual); err != nil {
+		t.Fatal(err)
+	}
+	imported := "imported via EditNote"
+	if err := s.EditNote(ctx, "/project", "claude-imported", &imported); err != nil {
+		t.Fatal(err)
+	}
+	rev := uint64(2)
+	if _, err := s.CallTool(ctx, g, "memory_write", agent.ToolInput{Name: "agent-note", Text: "old", Revision: &rev}); err != nil {
+		t.Fatal(err)
+	}
+	rev = 3
+
+	// Bypass checks for both manual and imported notes:
+	// 1. Direct overwrite (attempting to overwrite body or flip author to agent).
+	// 2. Consolidation target name overwriting the protected note while retiring an agent note.
+	// 3. Direct removal via replaces.
+	for _, protected := range []string{"manual-rule", "claude-imported"} {
+		for _, tc := range []agent.ToolInput{
+			{Name: protected, Text: "hijacked", Revision: &rev},
+			{Name: protected, Text: "hijacked", Revision: &rev, Replaces: []string{"agent-note"}},
+			{Name: "topic", Text: "merged", Revision: &rev, Replaces: []string{protected}},
+		} {
+			if v, err := s.CallTool(ctx, g, "memory_write", tc); v != nil || !errors.Is(err, usecase.ErrToolDenied) || !errors.Is(err, domain.ErrProtectedNote) {
+				t.Fatalf("protected %s (%+v): got (%v, %v)", protected, tc, v, err)
+			}
+		}
+	}
+	// Missing replaced note returns ErrNoteMissing.
+	if v, err := s.CallTool(ctx, g, "memory_write", agent.ToolInput{
+		Name: "topic", Text: "merged", Revision: &rev, Replaces: []string{"absent"},
+	}); v != nil || !errors.Is(err, domain.ErrNoteMissing) {
+		t.Fatalf("missing replace: got (%v, %v)", v, err)
+	}
+	// Stale revision returns ErrMemoryChanged.
+	stale := uint64(1)
+	if v, err := s.CallTool(ctx, g, "memory_write", agent.ToolInput{
+		Name: "topic", Text: "merged", Revision: &stale, Replaces: []string{"agent-note"},
+	}); v != nil || !errors.Is(err, domain.ErrMemoryChanged) {
+		t.Fatalf("stale replace: got (%v, %v)", v, err)
+	}
+	// Sensitive replaced name, self-replacement, and duplicate replaces return ErrToolDenied.
+	for _, replaces := range [][]string{{"password"}, {"topic"}, {"agent-note", "agent-note"}} {
+		if v, err := s.CallTool(ctx, g, "memory_write", agent.ToolInput{
+			Name: "topic", Text: "merged", Revision: &rev, Replaces: replaces,
+		}); v != nil || !errors.Is(err, usecase.ErrToolDenied) {
+			t.Fatalf("replaces=%v: got (%v, %v)", replaces, v, err)
+		}
+	}
+	// Storage error during read in recordMemoryWrite propagates cleanly.
+	if v, err := inject(s, "memory", 1).CallTool(ctx, g, "memory_write", agent.ToolInput{
+		Name: "topic", Text: "merged", Revision: &rev, Replaces: []string{"agent-note"},
+	}); v != nil || !errors.Is(err, errStorage) {
+		t.Fatalf("storage error: got (%v, %v)", v, err)
+	}
+
+	// Verify none of the failed attempts mutated memory, changed authors, or bumped revision.
+	m, err := s.Notes(ctx, "/project")
+	if err != nil || m.Revision != 3 || len(m.Notes) != 3 ||
+		m.Notes["manual-rule"] != manual || m.Authors["manual-rule"].Automated() ||
+		m.Notes["claude-imported"] != imported || m.Authors["claude-imported"].Automated() ||
+		m.Notes["agent-note"] != "old" {
+		t.Fatal(m, err)
+	}
+
+	// Explicit user edits still work on both manual and agent notes, and protect agent notes once user-edited.
+	userEdited := "user took ownership"
+	if err := s.EditNote(ctx, "/project", "agent-note", &userEdited); err != nil {
+		t.Fatal(err)
+	}
+	rev = 4
+	if v, err := s.CallTool(ctx, g, "memory_write", agent.ToolInput{
+		Name: "agent-note", Text: "agent tries again", Revision: &rev,
+	}); v != nil || !errors.Is(err, usecase.ErrToolDenied) || !errors.Is(err, domain.ErrProtectedNote) {
+		t.Fatalf("user-edited note should reject agent write: got (%v, %v)", v, err)
+	}
+	if err := s.EditNote(ctx, "/project", "manual-rule", nil); err != nil {
+		t.Fatal(err)
+	}
+	afterDelete, err := s.Notes(ctx, "/project")
+	if err != nil || afterDelete.Notes["agent-note"] != userEdited {
+		t.Fatal(afterDelete, err)
+	}
+	if _, exists := afterDelete.Notes["manual-rule"]; exists {
+		t.Fatal("explicit user delete did not remove manual note")
+	}
+}

@@ -17,6 +17,7 @@ import (
 	"github.com/Koki-Taniguchi/hive/internal/host"
 	"github.com/Koki-Taniguchi/hive/internal/lineinput"
 	"github.com/Koki-Taniguchi/hive/internal/policy"
+	"github.com/Koki-Taniguchi/hive/internal/shell"
 	"github.com/Koki-Taniguchi/hive/internal/usecase"
 )
 
@@ -38,6 +39,7 @@ const commands = `/resume [id|title]   Resume a conversation (--all for other pr
 /skills [agents]     List Agent Skills (SKILL.md) and AGENTS.md (/skill <name>)
 /diff [run-id]       Show workspace diff (--path, --search)
 /check [on|off]      Configure post-turn hk/command checks
+!<command>           Run a local shell command and attach output (/shell)
 /fork [text]         Fork from current conversation
 /rewind <run-id>     Rewind thread to a specific turn
 /rename <title>      Rename current conversation
@@ -45,6 +47,7 @@ const commands = `/resume [id|title]   Resume a conversation (--all for other pr
 /help all            Show all commands
 
 While running, Enter queues a message and ↑ recalls the last one.
+After 1s, supported runs receive it live. Use /busy queue to wait until the next turn.
 Enter requeues an edit. Esc discards it. Ctrl+C stops and sends the queue.
 Drag to copy in supported terminals (HIVE_COPY_ON_SELECT=0 disables it).
 `
@@ -69,7 +72,8 @@ const moreCommands = `/new [provider]    New conversation       /threads [state]
 /pr watch [url] --fix [--owner <thread>] [--max-attempts 3]
 /schedule [list|add|show|edit|pause|resume|run|delete]
 /webhook [list|add|show|enable|disable|delete|deliveries|test]
-Start with // to send a literal leading /
+/shell [--show|--remove|--clear]          Inspect or clear attached ! outputs
+Start with // or \! to send a literal leading / or !
 `
 
 func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
@@ -238,23 +242,36 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 			ed.AddHistory(p)
 		}
 	}
+	limitsDirty := true
 	var admitted atomic.Value
-	beginTurn := func() (Client, host.Events, func() []string) {
+	beginTurn := func(opts busyQueueOptions) (Client, host.Events, busyQueueControl) {
 		admitted.Store("")
-		turn := c.withComposer(ed)
+		var limitsFn func(int) string
+		if info.showLimits {
+			snapshot := info.limitSummaries(c.currentTime())
+			limitsFn = func(width int) string { return formatLimitsRow(st, snapshot, width) }
+		}
+		turn := c.withComposerLimits(ed, limitsFn)
 		base := events
 		base.Started = func(thread, key string) {
 			admitted.Store(thread)
 			events.Started(thread, key)
 		}
-		ev, stop := turn.startBusyQueue(ctx, in, base, turn.announceQueued)
-		return turn, ev, stop
+		opts.onSteered = pg.recordUserPrompt
+		ev, ctrl := turn.startBusyQueueWithOptions(ctx, in, base, turn.announceQueued, opts)
+		return turn, ev, ctrl
 	}
-	finishTurn := func(op host.Op, stop func() []string, err error) bool {
-		if stop == nil {
+	finishTurn := func(op host.Op, ctrl busyQueueControl, err error) bool {
+		if ctrl.stop == nil {
 			return false
 		}
-		queued = append(queued, stop()...)
+		limitsDirty = true
+		queued = append(queued, ctrl.stop()...)
+		if ed != nil && ctrl.steered != nil {
+			for _, msg := range ctrl.steered() {
+				ed.AddHistory(msg)
+			}
+		}
 		// A started turn is already saved, so continue its thread after any error.
 		if thread := admitted.Load().(string); err != nil && op == host.Send && thread != "" {
 			d.admitted(thread)
@@ -284,6 +301,25 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 			c.modelWatch.Close()
 		}
 	}()
+	info.showLimits = ed != nil && c.API != nil
+	var limitsLoadedAt time.Time
+	syncLimits := func() {
+		if ed == nil || c.API == nil {
+			return
+		}
+		now := c.currentTime()
+		if !limitsDirty && !limitsLoadedAt.IsZero() && now.Sub(limitsLoadedAt) < limitsCacheTTL {
+			return
+		}
+		limitCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		r, err := c.API.Call(limitCtx, host.Request{Op: host.Usage, CurrentProfiles: true}, host.Events{})
+		cancel()
+		if err == nil {
+			info.observeUsage(r.Usage, true)
+		}
+		limitsDirty = false
+		limitsLoadedAt = now
+	}
 	beginLine := func() {
 		if c.API != nil {
 			if c.AutoModels && (c.modelWatch == nil || watchProject != d.modelProject()) {
@@ -301,10 +337,11 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 	}
 	if initial.prompt != "" {
 		beginLine()
+		syncLimits()
 		pg.recordUserPrompt(initial.prompt)
 		q := initial.request()
 		before := c.beforeCheck(ctx, d, q, false)
-		turn, turnEvents, stopQueue := beginTurn()
+		turn, turnEvents, queueCtrl := beginTurn(busyQueueOptions{planMode: d.access.plan, dangerous: d.access.dangerous, allowSteer: d.busy != "queue"})
 		var v host.Response
 		var err error
 		if orch.enabled {
@@ -329,15 +366,16 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 			}
 			v, err = turn.call(ctx, q, false, &turnEvents)
 		}
+		queueCtrl.stopSteer()
 		c.afterCheck(ctx, turn, &checks, before, v, err)
-		interrupted := finishTurn(host.Send, stopQueue, err)
+		interrupted := finishTurn(host.Send, queueCtrl, err)
 		if err == nil {
 			d.applied(host.Send, v)
 			if v.Outcome != nil {
 				info.observeTurn(v.Outcome.Turn)
 				c.maybeAutoCompact(ctx, d, &orch, &autoCompact, v.Outcome.Turn)
 			}
-			if ed != nil {
+			if ed != nil && !strings.HasPrefix(initial.prompt, "!") {
 				ed.AddHistory(initial.prompt)
 			}
 		} else if !interrupted {
@@ -349,6 +387,7 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 	}
 	for ctx.Err() == nil {
 		beginLine()
+		syncLimits()
 		if ed != nil && d.id != "" && (info.activeRun != "" || info.waiting > 0) {
 			if stRes, err := c.checkedStatus(ctx, d.id); err == nil {
 				info.observeStatus(stRes)
@@ -362,6 +401,7 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 		var line string
 		var err error
 		isRepair := false
+		var shellSource shellInput
 		if len(queued) > 0 {
 			checks.stopRepair()
 			line = strings.Join(queued, "\n")
@@ -374,9 +414,18 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 			isRepair = true
 			fmt.Fprintln(c.Out, st.dim(fmt.Sprintf("↻ Repairing %s (%d/%d)...", field(label), attempt, check.MaxRepairs)))
 		} else if ed != nil {
+			hadPrefill := nextInitial != ""
 			line, err = ed.EditWithInitial(ctx, c.composerPrompt(d, info), nextInitial)
 			nextInitial = ""
+			if !hadPrefill {
+				if !ed.LastPasted() {
+					shellSource = shellTyped
+				} else if ed.TypedPrefixBeforePaste() {
+					shellSource = shellConfirmPaste
+				}
+			}
 		} else {
+			shellSource = shellTyped
 			fmt.Fprint(c.Out, st.prompt(d.label(), d.choice()))
 			if c.Interrupts != nil {
 				readCtx, cancelRead := context.WithCancel(ctx)
@@ -416,6 +465,12 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 		if strings.TrimSpace(line) == "" {
 			continue
 		}
+		if strings.HasPrefix(line, "!") {
+			if c.handleShellBang(ctx, &d, in, line, shellSource) && shellSource == shellTyped && ed != nil && !shell.HasSensitive(line) {
+				ed.AddHistory(line)
+			}
+			continue
+		}
 		if !isRepair {
 			checks.attempts = 0
 			if ed != nil {
@@ -443,7 +498,7 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 			}
 			d.clear(initial.skip)
 			startedThread.Store("")
-			info = statusSummary{}
+			info.resetThread()
 			steps.clear()
 			clearScreen(c.Out, c.ANSI)
 			continue
@@ -454,7 +509,7 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 			}
 			d.start(cmd, arg, initial.skip, cfg)
 			startedThread.Store("")
-			info = statusSummary{}
+			info.resetThread()
 			steps.clear()
 			continue
 		case "/threads":
@@ -488,8 +543,9 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 			if !d.scratch && !d.skip {
 				c.ensureDefaultAutoMemory(ctx, d.dir)
 			}
-			info = statusSummary{}
+			info.resetThread()
 			info.observeThread(t)
+			limitsDirty = true
 			if ed != nil {
 				for _, p := range prompts {
 					ed.AddHistory(p)
@@ -508,6 +564,11 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 			continue
 		case "/mention":
 			if err := c.mention(ctx, &d, arg); err != nil {
+				fmt.Fprintln(c.Err, st.errorLine(err.Error()))
+			}
+			continue
+		case "/shell":
+			if err := c.handleShellSlash(&d, arg); err != nil {
 				fmt.Fprintln(c.Err, st.errorLine(err.Error()))
 			}
 			continue
@@ -750,6 +811,8 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 				line = arg
 			case strings.HasPrefix(line, "//"):
 				line = line[1:]
+			case strings.HasPrefix(line, `\!`):
+				line = line[1:]
 			case strings.HasPrefix(line, "/"):
 				fmt.Fprintln(c.Err, "Unknown command (see /help)")
 				continue
@@ -790,10 +853,11 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 			}
 			if routed && q.Op == host.Send {
 				before := c.beforeCheck(ctx, d, q, isRepair)
-				turn, turnEvents, stopQueue := beginTurn()
-				r, err := turn.sendWithFallback(ctx, &d, &orch, routedRole, q, submissionOptions{key: newID(), directFork: cmd == "/fork", budget: initial.budget, mcp: initial.mcp, configured: c.Settings != nil}, &turnEvents)
+				turn, turnEvents, queueCtrl := beginTurn(busyQueueOptions{planMode: d.access.plan, dangerous: d.access.dangerous, allowSteer: d.busy != "queue"})
+				r, err := turn.sendWithFallback(ctx, &d, &orch, routedRole, q, submissionOptions{key: newID(), directFork: cmd == "/fork", skipShell: isRepair, budget: initial.budget, mcp: initial.mcp, configured: c.Settings != nil}, &turnEvents)
+				queueCtrl.stopSteer()
 				c.afterCheck(ctx, turn, &checks, before, r, err)
-				if finishTurn(q.Op, stopQueue, err) {
+				if finishTurn(q.Op, queueCtrl, err) {
 					continue
 				}
 				if err != nil {
@@ -816,7 +880,7 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 		}
 		switch q.Op {
 		case host.Send, host.Enqueue, host.Steer:
-			if err := d.prepareSubmission(&q, submissionOptions{key: newID(), directFork: cmd == "/fork", budget: initial.budget, mcp: initial.mcp, configured: c.Settings != nil}); err != nil {
+			if err := d.prepareSubmission(&q, submissionOptions{key: newID(), directFork: cmd == "/fork", skipShell: isRepair, budget: initial.budget, mcp: initial.mcp, configured: c.Settings != nil}); err != nil {
 				if isRepair {
 					checks.stopRepair()
 				}
@@ -826,18 +890,25 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 		}
 		var before checkBefore
 		turn, turnEvents := c, events
-		var stopQueue func() []string
+		var queueCtrl busyQueueControl
 		if q.Op == host.Send && !q.Detach || q.Op == host.Follow {
+			opts := busyQueueOptions{planMode: d.access.plan, dangerous: d.access.dangerous, allowSteer: d.busy != "queue"}
 			if q.Op == host.Send && !q.Detach {
 				before = c.beforeCheck(ctx, d, q, isRepair)
+			} else {
+				opts.thread, opts.run = q.Thread, q.Key
+				opts.allowSteer = opts.allowSteer && d.files.Empty() && d.shells.Empty() && !(!d.access.dangerous && d.access.next == policy.Bypass)
 			}
-			turn, turnEvents, stopQueue = beginTurn()
+			turn, turnEvents, queueCtrl = beginTurn(opts)
 		}
 		r, err := turn.call(ctx, q, false, &turnEvents)
+		if queueCtrl.stopSteer != nil {
+			queueCtrl.stopSteer()
+		}
 		if q.Op == host.Send && !q.Detach {
 			c.afterCheck(ctx, turn, &checks, before, r, err)
 		}
-		if finishTurn(q.Op, stopQueue, err) {
+		if finishTurn(q.Op, queueCtrl, err) {
 			continue
 		}
 		if err != nil {
@@ -845,6 +916,15 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 			continue
 		}
 		d.applied(q.Op, r)
+		if q.Op == host.Usage && r.Report == nil {
+			if q.Refresh || q.Provider != "" || q.CurrentProfiles {
+				info.observeUsage(r.Usage, q.Provider == "")
+				limitsDirty = false
+				limitsLoadedAt = c.currentTime()
+			} else {
+				limitsDirty = true
+			}
+		}
 		if r.Accepted != nil {
 			info.activeRun = r.Accepted.Key
 		}
@@ -865,6 +945,7 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 			info.canSteer = false
 		}
 		if q.Op == host.Status {
+			limitsDirty = true
 			if _, e := c.call(ctx, host.Request{Op: host.Usage, Thread: d.id}, false, nil); e != nil {
 				fmt.Fprintln(c.Err, st.errorLine(e.Error()))
 			}
