@@ -124,9 +124,10 @@ func runGroup(ctx context.Context, cmd *exec.Cmd) error {
 func scrubbedEnv(env []string) []string {
 	out := make([]string, 0, len(env))
 	for _, pair := range env {
-		if !strings.HasPrefix(pair, "HIVE_") {
-			out = append(out, pair)
+		if strings.HasPrefix(pair, "HIVE_") || strings.HasPrefix(pair, "OSC7577_TOKEN=") {
+			continue
 		}
+		out = append(out, pair)
 	}
 	return out
 }

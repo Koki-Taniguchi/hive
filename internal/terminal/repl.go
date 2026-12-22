@@ -93,10 +93,20 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 	var startedThread atomic.Value
 	var allowMu sync.Mutex
 	sessionAllows := map[string]bool{}
+	var resumer *resumeReporter
+	var resumeOrch atomic.Bool
+	var resumeBase dialogue
+	var resumeMu sync.Mutex
 	events := host.Events{
 		Started: func(thread, _ string) {
 			if thread != "" {
 				startedThread.Store(thread)
+				resumeMu.Lock()
+				snap := resumeBase
+				snap.id = thread
+				snap.scratch = false
+				resumer.report(snap, resumeOrch.Load())
+				resumeMu.Unlock()
 			}
 		},
 		Input: func(ctx context.Context, q agent.Question) []string { return c.ask(ctx, in, q) },
@@ -155,6 +165,24 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 	orchOn := initial.orch || (c.DefaultOrch && !initial.noOrch && !initial.explicitTarget)
 	orch := newOrchestratorState(domain.DefaultTeam(), orchOn)
 	autoCompact := newAutoCompactState(c.DefaultAutoCompact)
+	resumer = newResumeReporter(c.Out, c.ANSI, c.ResumeToken, c.ResumePID, c.ResumeBin, c.currentTime)
+	syncResume := func() {
+		resumeOrch.Store(orch.enabled)
+		resumeMu.Lock()
+		resumeBase = d
+		resumer.report(d, orch.enabled)
+		resumeMu.Unlock()
+	}
+	clearOnUserExit := func() {
+		resumeMu.Lock()
+		resumer.clear()
+		resumeMu.Unlock()
+		emitProgramStatus(c.Out, c.ANSI, statusClear, "", "", "", "", -1)
+	}
+	syncResume()
+	if initial.prompt == "" {
+		emitProgramStatus(c.Out, c.ANSI, statusIdle, "", "", "", "", -1)
+	}
 	if orchOn {
 		orch.roles = c.settings(false).Team(d.dir)
 		orch.loaded = true
@@ -410,6 +438,7 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 		}
 		beginLine()
 		syncLimits()
+		syncResume()
 		if ed != nil && d.id != "" && (info.activeRun != "" || info.waiting > 0) {
 			if stRes, err := c.checkedStatus(ctx, d.id); err == nil {
 				info.observeStatus(stRes)
@@ -417,6 +446,7 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 		}
 		if info.activeRun != "" {
 			setWindowTitle(c.Out, c.ANSI, "running", d.label())
+			emitProgramStatus(c.Out, c.ANSI, statusWorking, "", "", "", "Background run active", -1)
 		} else {
 			setWindowTitle(c.Out, c.ANSI, "idle", d.label())
 		}
@@ -472,6 +502,7 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 					if stopActive() {
 						continue
 					}
+					clearOnUserExit()
 					return nil
 				}
 			} else {
@@ -479,6 +510,9 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 			}
 		}
 		if errors.Is(err, io.EOF) {
+			if ctx.Err() == nil {
+				clearOnUserExit()
+			}
 			return nil
 		}
 		if err != nil {
@@ -503,6 +537,7 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 		cmd, arg := split(line)
 		switch cmd {
 		case "/quit", "/exit":
+			clearOnUserExit()
 			return nil
 		case "/help":
 			fmt.Fprint(c.Out, commands)
@@ -523,6 +558,7 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 			info.resetThread()
 			steps.clear()
 			clearScreen(c.Out, c.ANSI)
+			emitProgramStatus(c.Out, c.ANSI, statusIdle, "", "", "", "", -1)
 			continue
 		case "/new", "/worktree", "/scratch":
 			var cfg domain.Settings
@@ -533,6 +569,7 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 			startedThread.Store("")
 			info.resetThread()
 			steps.clear()
+			emitProgramStatus(c.Out, c.ANSI, statusIdle, "", "", "", "", -1)
 			continue
 		case "/threads":
 			q.Op = host.List
@@ -573,6 +610,7 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 					ed.AddHistory(p)
 				}
 			}
+			emitProgramStatus(c.Out, c.ANSI, statusIdle, "", "", "", "", -1)
 			continue
 		case "/draft":
 			restored, err := c.handleDraft(&d, &drafts, arg, ed != nil)

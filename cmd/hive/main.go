@@ -131,11 +131,23 @@ func (e endpoints) run(ctx context.Context, args []string, in *os.File, out, std
 		fmt.Fprintln(stderr, "hive:", terminal.Safe(err.Error()))
 		return 1
 	}
+	// Capture OSC 7577 resume token for this interactive process and immediately
+	// remove it from the environment so child processes (CLIs, !cmd, checks,
+	// daemons) never inherit it per the Program Resume Protocol security rules.
+	resumeToken := os.Getenv(osc7577TokenEnv)
+	if resumeToken != "" {
+		_ = os.Unsetenv(osc7577TokenEnv)
+	}
 	serve := false
 	var upPublicURL string
 	var sf serveFlags
 	if len(args) > 0 {
 		switch args[0] {
+		case "rex":
+			if err := manageRex(args[1:], out); err != nil {
+				return fail(err)
+			}
+			return 0
 		case "import":
 			if err := importCLI(ctx, args[1:], out, stderr); err != nil {
 				return fail(err)
@@ -558,9 +570,12 @@ func (e endpoints) run(ctx context.Context, args []string, in *os.File, out, std
 				return nil
 			}
 			fmt.Fprintln(stderr, "Updated hive binary detected; reloading session...")
-			return watcher.reload(state)
+			return watcher.reload(state, resumeToken)
 		}
 	}
+	ui.ResumeToken = resumeToken
+	ui.ResumePID = os.Getpid()
+	ui.ResumeBin = "hive"
 	ui.Settings = func() (domain.Settings, error) { return readSettings(dir) }
 	ui.SaveRole = func(ctx context.Context, roleID string, spec *domain.MemberSpec) error {
 		return saveTeamRole(ctx, dir, roleID, spec)

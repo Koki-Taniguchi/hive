@@ -24,6 +24,7 @@
 - **hk による変更後のチェック** — ファイルが変わったターンの終わりに [hk](https://hk.jdx.dev) か任意のコマンドを実行します。失敗した結果は同じ会話に送り、最大3回まで修正を依頼します。プロジェクトごとに `/check on` で許可してください。
 - **MCP ゲートウェイ・自動化・リモート接続** — 上流 MCP サーバーの集中管理、外部エージェント向け MCP HTTP/SSE 公開、予約タスク、PR 監視、HMAC 検証付き Webhook、再起動耐性のあるマルチステップワークフロー、Fail-closed 管理ポリシー、`launchd` / `systemd` 常駐サービスに対応。
 - **オープン標準対応（`AGENTS.md` ＆ Agent Skills）** — リポジトリ階層の `AGENTS.md` / `AGENTS.override.md` を自動読み込みし、`.agents/skills`・`.hive/skills`・`.claude/skills`・`~/.agents/skills`・`~/.codex/skills` の **Agent Skills（`SKILL.md`）** を全 CLI 横断で共有（プログレッシブ開示 ＋ `$skill-name` / `/skill <name>` 明示呼び出し）。
+- **Rex ネイティブ連携（`OSC 7501` / `OSC 7577` ＆ `hive rex`）** — Program Status Protocol（`OSC 7501`）による実行状態・ステップ進捗・承認待ち・並列ワーカー状態のリアルタイム通知、Program Resume Protocol（`OSC 7577`）による再起動後の自動復帰、`hive rex install --init` による `init.lua` カスタムアクション／スレッドピッカー／専用 Key Mode の一括導入に対応。
 - **完全ゼロ外部依存** — **Go 1.27.5 標準ライブラリのみ**で実装（`go.mod` に外部パッケージなし、単体バイナリで動作）。
 
 ---
@@ -216,11 +217,36 @@ hive workflow list
 
 # 常駐サービス・リモート接続・外部 MCP・管理ポリシー・環境診断
 hive service install && hive doctor
+hive rex install --init && rex config check && rex config reload
 hive up && hive pair --level standard && hive mcp url
 hive policy check
 hive providers acp list
 hive upgrade --dry-run
 ```
+
+---
+
+## Rex 連携
+
+`hive` は [Rex](https://www.superlogical.com/rex/docs) のプロトコルおよび Lua カスタマイズと直接連携します。
+
+- **Program Status Protocol（`OSC 7501`）** — 実行中（`working`・ステップ進捗率付き）、承認／質問待ち（`blocked` / `kind=permission`・`question`）、完了（`done`）、エラー（`error`）、待機（`idle`）を Rex のタブ・セッションピッカー・Activity サイドバー（`Cmd+.`）へ自動通知します。並列サブエージェント実行中はワーカーごとの子レコード（`id=worker/<n>`）も出力します。
+- **Program Resume Protocol（`OSC 7577`）** — `OSC7577_TOKEN` がある環境で認証済みの `hive --resume <thread-id>` と `cwd` を自動報告します。トークンは子プロセスへ継承しないよう即座に除去し、明示的な終了（`/exit`・待機中 `Ctrl+C`・`EOF`）でのみ `clear=1` を送信するため、Rex や OS の再起動後もスレッドをそのまま自動復帰できます。
+- **Rex 用 Lua モジュール（`hive rex`）** — `~/.config/rex/hive.lua` を生成・配置できます：
+
+```sh
+# 生成される Lua モジュールを確認
+hive rex config
+
+# ~/.config/rex/hive.lua を配置し ~/.config/rex/init.lua に require("hive") を追記
+hive rex install --init
+rex config check && rex config reload
+```
+
+導入される設定：
+- `resume.trust.hive` / `resume.trust.hive_idle`（`HIVE_HOME` と安全なフラグを保持）
+- コマンドパレットアクション：**Hive: Open Split Pane**（`hive_split`）、**Hive: Resume Thread…**（`rex.ui.pick` によるスレッド選択 `hive_resume`）、**Hive: Open Workspace Tab**（`hive_workspace`）、**Hive: New Worktree Session…**（`hive_worktree`）、**Hive: Ask About Focused Pane…**（`hive_ask_pane`）
+- `Option+Cmd+H` で入るワンショット Key Mode `hive`（`n` 分割起動、`r` スレッド再開ピッカー、`w` ワークスペースタブ、`t` worktree、`a` フォーカス中ペインについて質問、`q`/`Esc` 終了）
 
 ### CI 失敗やレビュー指摘を担当に戻す
 

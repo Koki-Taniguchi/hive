@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -99,12 +100,34 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 	if q.Op == host.Send {
 		runThread, runKey = q.Submit.ThreadID(), q.Submit.Key
 	}
+	var statusMu sync.Mutex
+	stepsProgress := -1
+	var lastRootStatus string
+	lastWorkerStatus := map[int]string{}
+	emitRootStatus := func(state, kind, msg string, progress int) {
+		if !c.ANSI || c.Err == nil {
+			return
+		}
+		seq := formatProgramStatus(state, "", kind, "", msg, progress)
+		if seq == "" {
+			return
+		}
+		statusMu.Lock()
+		if lastRootStatus == seq {
+			statusMu.Unlock()
+			return
+		}
+		lastRootStatus = seq
+		statusMu.Unlock()
+		_, _ = io.WriteString(c.Err, seq)
+	}
 	if !machine {
 		st := c.style()
 		md = newMarkdownStream(c.Out, st, c.Width)
 		waiting := q.Op == host.Send && !q.Detach || q.Op == host.Follow
 		if waiting {
 			setWindowTitle(c.Err, c.ANSI, "running", titleLabel)
+			emitRootStatus(statusWorking, "", "Working", -1)
 			spin = startSpinnerWithWidth(c.Err, st, c.ANSI, "", 0, c.Width)
 			defer spin.stop()
 		}
@@ -117,9 +140,18 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 					spin.pause()
 					last = 0
 					setWindowTitle(c.Err, c.ANSI, "approval", titleLabel)
+					approvalMsg := "Approval required"
+					if a.Action != "" {
+						approvalMsg = "Approve " + a.Action
+					}
+					statusMu.Lock()
+					prog := stepsProgress
+					statusMu.Unlock()
+					emitRootStatus(statusBlocked, blockKindPermission, approvalMsg, prog)
 					notifyTerminal(c.Err, c.ANSI && c.Interactive && !c.NoColor, "hive: approval required")
 					d := interactive.Confirm(ctx, a)
 					setWindowTitle(c.Err, c.ANSI, "running", titleLabel)
+					emitRootStatus(statusWorking, "", "Working", prog)
 					spin.resume("Working")
 					return d
 				}
@@ -132,9 +164,20 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 					spin.pause()
 					last = 0
 					setWindowTitle(c.Err, c.ANSI, "input", titleLabel)
+					inputMsg := "Input required"
+					if q.Text != "" {
+						inputMsg = q.Text
+					} else if q.Header != "" {
+						inputMsg = q.Header
+					}
+					statusMu.Lock()
+					prog := stepsProgress
+					statusMu.Unlock()
+					emitRootStatus(statusBlocked, blockKindQuestion, inputMsg, prog)
 					notifyTerminal(c.Err, c.ANSI && c.Interactive && !c.NoColor, "hive: input required")
 					ans := interactive.Input(ctx, q)
 					setWindowTitle(c.Err, c.ANSI, "running", titleLabel)
+					emitRootStatus(statusWorking, "", "Working", prog)
 					spin.resume("Working")
 					return ans
 				}
@@ -189,6 +232,9 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 				if panel != nil {
 					panel.setWorkerLines(workers.dockLines(st, c.width()))
 				}
+				statusMu.Lock()
+				syncWorkerProgramStatus(c.Err, c.ANSI, workers, lastWorkerStatus)
+				statusMu.Unlock()
 			}
 			h.Activity = func(e activity.Event) {
 				if e.Tool == "update_steps" && e.Delta {
@@ -210,11 +256,20 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 						if st.on {
 							needDivider = true
 						}
-						_, _, active := activity.StepSummary(steps)
+						doneSteps, totalSteps, active := activity.StepSummary(steps)
+						prog := -1
+						if totalSteps > 0 {
+							prog = doneSteps * 100 / totalSteps
+						}
+						statusMu.Lock()
+						stepsProgress = prog
+						statusMu.Unlock()
 						if active != "" {
 							spin.setPhase(truncateCells(active, 32), "")
+							emitRootStatus(statusWorking, "", active, prog)
 						} else {
 							spin.resume("")
+							emitRootStatus(statusWorking, "", "Working", prog)
 						}
 					}
 					return
@@ -314,22 +369,31 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 					delete(toolErrors, e.Item.Number)
 					delete(shownInputs, e.Item.Number)
 				}
+				statusMu.Lock()
+				prog := stepsProgress
+				statusMu.Unlock()
 				switch {
 				case activeAgents > 0:
-					spin.setPhase("Delegating", parallelAgentDetail(activeAgents, doneAgents))
+					detail := parallelAgentDetail(activeAgents, doneAgents)
+					spin.setPhase("Delegating", detail)
+					emitRootStatus(statusWorking, "", "Delegating ("+detail+")", prog)
 				case e.Item.State == activity.Running:
 					verb := phaseVerb(e.Item.Kind)
 					if e.Tool != "" && (e.Item.Kind == activity.Other || e.Item.Kind == activity.MCP) {
 						verb = "Running " + toolLabel(e.Tool)
 					}
 					spin.setPhase(verb, "")
+					emitRootStatus(statusWorking, "", verb, prog)
 				case len(runningTools) > 0:
 					for _, k := range runningTools {
-						spin.setPhase(phaseVerb(k), "")
+						verb := phaseVerb(k)
+						spin.setPhase(verb, "")
+						emitRootStatus(statusWorking, "", verb, prog)
 						break
 					}
 				default:
 					spin.setPhase("Thinking", "")
+					emitRootStatus(statusWorking, "", "Thinking", prog)
 				}
 			}
 		}
@@ -349,6 +413,10 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 				if st.on {
 					spin.setPhase("Responding", "")
 				}
+				statusMu.Lock()
+				prog := stepsProgress
+				statusMu.Unlock()
+				emitRootStatus(statusWorking, "", "Responding", prog)
 			}
 		}
 	}
@@ -426,21 +494,39 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 	}
 	if err != nil {
 		if !machine && (q.Op == host.Send && !q.Detach || q.Op == host.Follow) {
+			statusMu.Lock()
+			hasWorkers := len(lastWorkerStatus) > 0
+			statusMu.Unlock()
+			if hasWorkers {
+				emitProgramStatus(c.Err, c.ANSI, statusClear, "worker", "", "", "", -1)
+			}
 			if interrupted.Load() && ctx.Err() == nil {
 				setWindowTitle(c.Err, c.ANSI, "idle", titleLabel)
+				emitRootStatus(statusIdle, "", "", -1)
 				return r, errTurnInterrupted
 			}
 			setWindowTitle(c.Err, c.ANSI, "error", titleLabel)
+			emitRootStatus(statusError, "", err.Error(), -1)
 		}
 		return r, err
 	}
 	if !machine && (q.Op == host.Send && !q.Detach || q.Op == host.Follow) {
+		statusMu.Lock()
+		hasWorkers := len(lastWorkerStatus) > 0
+		statusMu.Unlock()
+		if hasWorkers {
+			emitProgramStatus(c.Err, c.ANSI, statusClear, "worker", "", "", "", -1)
+		}
 		setWindowTitle(c.Err, c.ANSI, "idle", titleLabel)
 		elapsed := c.currentTime().Sub(turnStarted)
 		if r.Outcome != nil && r.Outcome.Turn.Status == domain.Failed {
+			emitRootStatus(statusError, "", "Turn failed", -1)
 			notifyTerminal(c.Err, c.ANSI && c.Interactive && !c.NoColor, "hive: turn failed")
-		} else if elapsed >= 15*time.Second {
-			notifyTerminal(c.Err, c.ANSI && c.Interactive && !c.NoColor, "hive: turn completed")
+		} else {
+			emitRootStatus(statusDone, "", "Turn completed", -1)
+			if elapsed >= 15*time.Second {
+				notifyTerminal(c.Err, c.ANSI && c.Interactive && !c.NoColor, "hive: turn completed")
+			}
 		}
 	}
 	if !responseMatches(q, r) {

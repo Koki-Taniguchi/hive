@@ -24,6 +24,7 @@ Different coding CLIs and models shine at different tasks — frontier reasoning
 - **Post-Turn Checks with hk** — Run [hk](https://hk.jdx.dev) or any command after each turn that changes files. Failures go back to the same thread for up to 3 repair turns. Allow it once per project with `/check on`.
 - **MCP Gateway, Automation & Remote Access** — Centrally manage upstream MCP servers, expose an external MCP HTTP/SSE endpoint, schedule recurring tasks, monitor PRs, trigger HMAC-verified webhooks, run durable multi-step workflows, enforce fail-closed managed policies, and run as a background OS service (`launchd` / `systemd`).
 - **Open Standards (`AGENTS.md` & Agent Skills)** — Automatically loads hierarchical `AGENTS.md` / `AGENTS.override.md` instructions and discovers **Agent Skills** (`SKILL.md` under `.agents/skills`, `.hive/skills`, `.claude/skills`, `~/.agents/skills`, `~/.codex/skills`) across all CLIs with progressive disclosure and `$skill-name` / `/skill <name>` invocation.
+- **Native Rex Integration (`OSC 7501` / `OSC 7577` & `hive rex`)** — Reports live turn status, step progress, approval/question blocks, and parallel worker states via Program Status Protocol (`OSC 7501`), supports automatic session restoration via Program Resume Protocol (`OSC 7577`), and ships a ready-to-use Lua module (`hive rex install --init`) with resume trust rules, command palette thread picker, workspace layouts, and a one-shot Hive key mode.
 - **Zero External Dependencies** — Built strictly on the **Go 1.27.5 standard library** (`go.mod` has zero third-party dependencies, single standalone binary).
 
 ---
@@ -205,11 +206,36 @@ hive workflow list
 
 # Background OS daemon, remote pairing, external MCP server, policy & health
 hive service install && hive doctor
+hive rex install --init && rex config check && rex config reload
 hive up && hive pair --level standard && hive mcp url
 hive policy check
 hive providers acp list
 hive upgrade --dry-run
 ```
+
+---
+
+## Rex Integration
+
+`hive` integrates directly with [Rex](https://www.superlogical.com/rex/docs):
+
+- **Program Status Protocol (`OSC 7501`)** — Automatically reports `working` (with step progress percentage), `blocked` (`kind=permission` / `kind=question`), `done`, `error`, and `idle` states to Rex tabs, session picker, and the Activity sidebar (`Cmd+.`), including per-subagent child records (`id=worker/<n>`) while parallel workers run.
+- **Program Resume Protocol (`OSC 7577`)** — Automatically reports authenticated `hive --resume <thread-id>` commands (and `cwd`) when `OSC7577_TOKEN` is present, strips the token from child processes, and clears the record only on explicit user exit (`/exit`, idle `Ctrl+C`, `EOF`) so restarts bring every hive pane back intact.
+- **Rex Lua Module (`hive rex`)** — Generate or install `~/.config/rex/hive.lua`:
+
+```sh
+# Preview the generated Lua module
+hive rex config
+
+# Install ~/.config/rex/hive.lua and add require("hive") to ~/.config/rex/init.lua
+hive rex install --init
+rex config check && rex config reload
+```
+
+The installed module configures:
+- `resume.trust.hive` & `resume.trust.hive_idle` (preserving `HIVE_HOME` and safe flags)
+- Command palette actions: **Hive: Open Split Pane** (`hive_split`), **Hive: Resume Thread…** (`hive_resume` with `rex.ui.pick`), **Hive: Open Workspace Tab** (`hive_workspace`), **Hive: New Worktree Session…** (`hive_worktree`), and **Hive: Ask About Focused Pane…** (`hive_ask_pane`)
+- One-shot key mode `hive` on `Option+Cmd+H` (`n` split, `r` resume picker, `w` workspace tab, `t` worktree, `a` ask about focused pane, `q`/`Esc` exit)
 
 ### Route CI failures and review feedback
 

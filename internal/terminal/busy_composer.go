@@ -257,11 +257,18 @@ func (b *busyComposer) flush() {
 	b.lines = b.lines[:0]
 }
 
+func isTerminalOSC(p []byte) bool {
+	return bytes.HasPrefix(p, []byte("\033]0;")) ||
+		bytes.HasPrefix(p, []byte("\033]9;")) ||
+		bytes.HasPrefix(p, []byte("\033]7501;")) ||
+		bytes.HasPrefix(p, []byte("\033]7577;"))
+}
+
 func (w *busyOutput) Write(p []byte) (int, error) {
 	b := w.panel
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.restore == nil || bytes.HasPrefix(p, []byte("\033]0;")) {
+	if b.restore == nil || isTerminalOSC(p) {
 		return w.dst.Write(p)
 	}
 	// NO_COLOR and some summaries arrive as several writes per line.

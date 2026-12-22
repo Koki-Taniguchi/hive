@@ -16,6 +16,7 @@ import (
 const (
 	reloadGuardEnv  = "HIVE_RELOADED_BUILD"
 	reloadNoticeEnv = "HIVE_RELOAD_NOTICE"
+	osc7577TokenEnv = "OSC7577_TOKEN"
 )
 
 // binaryWatcher snapshots the executable that started this process and detects
@@ -127,22 +128,33 @@ func buildReloadArgs(argv0 string, s terminal.ReloadState) []string {
 	return args
 }
 
-func (w *binaryWatcher) reload(s terminal.ReloadState) error {
-	bin, hash, ok := w.Updated()
-	if !ok {
-		return nil
-	}
-	argv := buildReloadArgs(bin, s)
-	env := make([]string, 0, len(os.Environ())+2)
-	for _, kv := range os.Environ() {
+func buildReloadEnv(base []string, hash, resumeToken string) []string {
+	env := make([]string, 0, len(base)+3)
+	for _, kv := range base {
 		if len(kv) > len(reloadGuardEnv)+1 && kv[:len(reloadGuardEnv)+1] == reloadGuardEnv+"=" {
 			continue
 		}
 		if len(kv) > len(reloadNoticeEnv)+1 && kv[:len(reloadNoticeEnv)+1] == reloadNoticeEnv+"=" {
 			continue
 		}
+		if len(kv) > len(osc7577TokenEnv)+1 && kv[:len(osc7577TokenEnv)+1] == osc7577TokenEnv+"=" {
+			continue
+		}
 		env = append(env, kv)
 	}
 	env = append(env, reloadGuardEnv+"="+hash, reloadNoticeEnv+"=1")
+	if resumeToken != "" {
+		env = append(env, osc7577TokenEnv+"="+resumeToken)
+	}
+	return env
+}
+
+func (w *binaryWatcher) reload(s terminal.ReloadState, resumeToken string) error {
+	bin, hash, ok := w.Updated()
+	if !ok {
+		return nil
+	}
+	argv := buildReloadArgs(bin, s)
+	env := buildReloadEnv(os.Environ(), hash, resumeToken)
 	return syscall.Exec(bin, argv, env)
 }

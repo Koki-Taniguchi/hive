@@ -51,6 +51,8 @@ hive auth pairing|session|token ...        Manage pairings, active sessions, and
 hive environment name|link ...             Name this environment and manage one-way environment links
 hive service install|status|restart|uninstall|protect
                                            Manage background OS service (launchd / systemd)
+hive rex config | install [--init] [--dry-run] [--dir PATH]
+                                           Generate or install Rex init.lua integration
 hive doctor [--json]                       Inspect storage, permissions, CLIs, and daemon health
 hive policy check|show|settings|templates  Validate and inspect administrator managed policies
 hive workflow list|add|show|delete|run|runs|status|approve|pause|resume|cancel
@@ -184,6 +186,9 @@ type Client struct {
 	OnSteps                    func([]activity.Step)
 	ReloadIfUpdated            func(ReloadState) error
 	ReloadNotice               bool
+	ResumeToken                string
+	ResumePID                  int
+	ResumeBin                  string
 	Settings                   func() (domain.Settings, error)
 	Connect                    func(context.Context, bool) (host.Executor, error)
 	API                        host.Executor

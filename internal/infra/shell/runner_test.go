@@ -12,16 +12,17 @@ import (
 func TestRunnerStdoutStderrExitCodeAndEnvScrub(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("HIVE_TEST_SECRET", "must-not-leak")
+	t.Setenv("OSC7577_TOKEN", "must-not-leak-resume-token")
 
 	r := Runner{Timeout: 5 * time.Second}
-	res, err := r.Run(t.Context(), dir, `pwd; printf "out-line\n"; printf "err-line\n" >&2; printf "secret=%s\n" "$HIVE_TEST_SECRET"; exit 7`)
+	res, err := r.Run(t.Context(), dir, `pwd; printf "out-line\n"; printf "err-line\n" >&2; printf "secret=%s token=%s\n" "$HIVE_TEST_SECRET" "$OSC7577_TOKEN"; exit 7`)
 	if err != nil {
 		t.Fatalf("Run error: %v", err)
 	}
 	if res.ExitCode != 7 || res.Cancelled || res.TimedOut {
 		t.Fatalf("unexpected result status: %+v", res)
 	}
-	if !strings.Contains(res.Stdout, "out-line") || strings.Contains(res.Stdout, "must-not-leak") || !strings.Contains(res.Stdout, "secret=\n") {
+	if !strings.Contains(res.Stdout, "out-line") || strings.Contains(res.Stdout, "must-not-leak") || !strings.Contains(res.Stdout, "secret= token=\n") {
 		t.Fatalf("unexpected stdout: %q", res.Stdout)
 	}
 	if strings.TrimSpace(res.Stderr) != "err-line" {
