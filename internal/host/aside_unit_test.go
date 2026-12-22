@@ -56,23 +56,23 @@ func TestAskReportsOnlyTheAddressedThread(t *testing.T) {
 	port := sideTurn{ask: func(q usecase.Submit, p usecase.Progress) (usecase.Aside, error) {
 		submitted, seen = q, p
 		return answer, nil
-	}}
-	port.send = func(_ context.Context, q usecase.Submit, h agent.Hooks) (usecase.Outcome, error) {
-		h.Started(q.Thread, q.Key)
-		h.Text("text of " + q.Thread)
-		h.Activity(checklist(activity.EncodeSteps([]activity.Step{{Title: q.Thread, Status: activity.StepDone}})))
-		h.Activity(event(1, activity.Read, activity.Running, "Read", "/p/"+q.Thread+".go"))
-		if q.Thread == "one" {
-			start("two") // runs inside the first turn, so both are active below
-			check("two", usecase.Progress{})
-		} else {
-			for _, id := range []string{"one", "two"} {
-				check(id, progress(id))
+	},
+		send: func(_ context.Context, q usecase.Submit, h agent.Hooks) (usecase.Outcome, error) {
+			h.Started(q.Thread, q.Key)
+			h.Text("text of " + q.Thread)
+			h.Activity(checklist(activity.EncodeSteps([]activity.Step{{Title: q.Thread, Status: activity.StepDone}})))
+			h.Activity(event(1, activity.Read, activity.Running, "Read", "/p/"+q.Thread+".go"))
+			if q.Thread == "one" {
+				start("two") // runs inside the first turn, so both are active below
+				check("two", usecase.Progress{})
+			} else {
+				for _, id := range []string{"one", "two"} {
+					check(id, progress(id))
+				}
+				check("idle", usecase.Progress{})
 			}
-			check("idle", usecase.Progress{})
-		}
-		return usecase.Outcome{}, nil
-	}
+			return usecase.Outcome{}, nil
+		}}
 	l = New(Services{Turns: port})
 	start("one")
 	check("one", usecase.Progress{})
