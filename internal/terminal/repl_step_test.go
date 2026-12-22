@@ -171,6 +171,33 @@ func TestRejectedSubmissionDoesNotChangeConversation(t *testing.T) {
 	includes(t, log.String(), "hive: refused�\n", "hive: no usage\n")
 }
 
+func TestLostConnectionKeepsStartedThread(t *testing.T) {
+	var log strings.Builder
+	var sent []usecase.Submit
+	api := fakeAPI(func(_ context.Context, q host.Request, h host.Events) (host.Response, error) {
+		switch q.Op {
+		case host.Send:
+			sent = append(sent, q.Submit)
+			if len(sent) == 1 {
+				h.Started("th-1", q.Submit.Key)
+				return host.Response{}, errors.New("server connection lost")
+			}
+			return answerFor(q, displayedTurn()), nil
+		case host.Status:
+			return host.Response{Status: &usecase.ThreadStatus{Thread: domain.Thread{ID: q.Thread}}}, nil
+		}
+		return host.Response{}, nil
+	})
+	c := Client{API: api, Out: &strings.Builder{}, Err: &log}
+	if err := c.repl(t.Context(), launch{dir: testProject, skip: true}, answers(t, "first", "second", "/exit")); err != nil {
+		t.Fatal(err)
+	}
+	if len(sent) != 2 || sent[0].Thread != "" || sent[1].Thread != "th-1" {
+		t.Fatalf("second message left the started thread: %+v", sent)
+	}
+	includes(t, log.String(), "hive: server connection lost\n")
+}
+
 func TestMemorySelectionOnlyAffectsItsOwnScope(t *testing.T) {
 	for _, tc := range []struct {
 		first, second       string

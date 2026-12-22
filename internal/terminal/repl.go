@@ -255,10 +255,11 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 			return false
 		}
 		queued = append(queued, stop()...)
+		// A started turn is already saved, so continue its thread after any error.
+		if thread := admitted.Load().(string); err != nil && op == host.Send && thread != "" {
+			d.admitted(thread)
+		}
 		if errors.Is(err, errTurnInterrupted) {
-			if thread := admitted.Load().(string); op == host.Send && thread != "" {
-				d.admitted(thread)
-			}
 			info.activeRun, info.canSteer = "", false
 			if len(queued) > 0 {
 				fmt.Fprintln(c.Err, st.cyan(fmt.Sprintf("↻ Stopped current turn — sending %d queued message(s)...", len(queued))))
