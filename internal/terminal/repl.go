@@ -12,6 +12,7 @@ import (
 
 	"github.com/Koki-Taniguchi/hive/internal/activity"
 	"github.com/Koki-Taniguchi/hive/internal/agent"
+	"github.com/Koki-Taniguchi/hive/internal/check"
 	"github.com/Koki-Taniguchi/hive/internal/domain"
 	"github.com/Koki-Taniguchi/hive/internal/host"
 	"github.com/Koki-Taniguchi/hive/internal/lineinput"
@@ -36,6 +37,7 @@ const commands = `/resume [id|title]   Resume a conversation (--all for other pr
 /memory              Show project memory notes
 /skills [agents]     List Agent Skills (SKILL.md) and AGENTS.md (/skill <name>)
 /diff [run-id]       Show workspace diff (--path, --search)
+/check [on|off]      Configure post-turn hk/command checks
 /fork [text]         Fork from current conversation
 /rewind <run-id>     Rewind thread to a specific turn
 /rename <title>      Rename current conversation
@@ -163,6 +165,8 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 	if d.access.dangerous {
 		fmt.Fprintln(c.Out, st.boldRed("DANGEROUS mode on (/dangerous off to disable)"))
 	}
+	c.showCheckHint(ctx, d)
+	var checks checkLoop
 	var info statusSummary
 	info.observeThread(initial.selected)
 	stopActive := func() bool {
@@ -297,10 +301,11 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 	if initial.prompt != "" {
 		beginLine()
 		pg.recordUserPrompt(initial.prompt)
+		q := initial.request()
+		before := c.beforeCheck(ctx, d, q, false)
 		turn, turnEvents, stopQueue := beginTurn()
 		var v host.Response
 		var err error
-		q := initial.request()
 		if orch.enabled {
 			routedRole, orchTargets, orchGuide := turn.routeOrchestrated(ctx, &d, &orch, initial.prompt)
 			if orchTargets != "" && q.Op == host.Send {
@@ -323,6 +328,7 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 			}
 			v, err = turn.call(ctx, q, false, &turnEvents)
 		}
+		c.afterCheck(ctx, turn, &checks, before, v, err)
 		interrupted := finishTurn(host.Send, stopQueue, err)
 		if err == nil {
 			d.applied(host.Send, v)
@@ -354,12 +360,18 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 		}
 		var line string
 		var err error
+		isRepair := false
 		if len(queued) > 0 {
+			checks.stopRepair()
 			line = strings.Join(queued, "\n")
 			queued = nil
 			if st.on {
 				fmt.Fprint(c.Out, st.userTurn(line))
 			}
+		} else if prompt, label, attempt, ok := checks.takeRepair(); ok {
+			line = prompt
+			isRepair = true
+			fmt.Fprintln(c.Out, st.dim(fmt.Sprintf("↻ Repairing %s (%d/%d)...", field(label), attempt, check.MaxRepairs)))
 		} else if ed != nil {
 			line, err = ed.EditWithInitial(ctx, c.composerPrompt(d, info), nextInitial)
 			nextInitial = ""
@@ -403,8 +415,11 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 		if strings.TrimSpace(line) == "" {
 			continue
 		}
-		if ed != nil {
-			ed.AddHistory(line)
+		if !isRepair {
+			checks.attempts = 0
+			if ed != nil {
+				ed.AddHistory(line)
+			}
 		}
 		var q host.Request
 		cmd, arg := split(line)
@@ -545,6 +560,9 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 			continue
 		case "/compact":
 			c.handleCompactCommand(ctx, d, &orch, &autoCompact, arg)
+			continue
+		case "/check":
+			c.handleCheck(ctx, d, &checks, arg)
 			continue
 		case "/diff", "/git", "/context", "/fork", "/rewind", "/history", "/stop", "/follow":
 			if cmd == "/follow" {
@@ -735,16 +753,31 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 				fmt.Fprintln(c.Err, "Unknown command (see /help)")
 				continue
 			}
-			pg.recordUserPrompt(line)
+			if !isRepair {
+				pg.recordUserPrompt(line)
+			}
 			var orchTargets, orchGuide string
 			var routedRole domain.RoleSpec
 			var routed bool
 			if orch.enabled && !q.Detach {
-				routedRole, orchTargets, orchGuide = c.routeOrchestrated(ctx, &d, &orch, line)
+				intent := line
+				if isRepair {
+					// Check output is untrusted and must not pick the model.
+					intent = "Fix the failing check"
+				}
+				routedRole, orchTargets, orchGuide = c.routeOrchestrated(ctx, &d, &orch, intent)
 				routed = routedRole.ID != ""
 			}
-			q, err = c.routeMessage(ctx, d, line, q.Detach)
+			target := d
+			if isRepair {
+				// Never steer or queue a repair behind someone else's run.
+				target.busy = "reject"
+			}
+			q, err = c.routeMessage(ctx, target, line, q.Detach)
 			if err != nil {
+				if isRepair {
+					checks.stopRepair()
+				}
 				fmt.Fprintln(c.Err, st.errorLine(err.Error()))
 				continue
 			}
@@ -755,8 +788,10 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 				q.Submit.TeamGuide = orchGuide
 			}
 			if routed && q.Op == host.Send {
+				before := c.beforeCheck(ctx, d, q, isRepair)
 				turn, turnEvents, stopQueue := beginTurn()
 				r, err := turn.sendWithFallback(ctx, &d, &orch, routedRole, q, submissionOptions{key: newID(), directFork: cmd == "/fork", budget: initial.budget, mcp: initial.mcp, configured: c.Settings != nil}, &turnEvents)
+				c.afterCheck(ctx, turn, &checks, before, r, err)
 				if finishTurn(q.Op, stopQueue, err) {
 					continue
 				}
@@ -781,16 +816,26 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 		switch q.Op {
 		case host.Send, host.Enqueue, host.Steer:
 			if err := d.prepareSubmission(&q, submissionOptions{key: newID(), directFork: cmd == "/fork", budget: initial.budget, mcp: initial.mcp, configured: c.Settings != nil}); err != nil {
+				if isRepair {
+					checks.stopRepair()
+				}
 				fmt.Fprintln(c.Err, err)
 				continue
 			}
 		}
+		var before checkBefore
 		turn, turnEvents := c, events
 		var stopQueue func() []string
 		if q.Op == host.Send && !q.Detach || q.Op == host.Follow {
+			if q.Op == host.Send && !q.Detach {
+				before = c.beforeCheck(ctx, d, q, isRepair)
+			}
 			turn, turnEvents, stopQueue = beginTurn()
 		}
 		r, err := turn.call(ctx, q, false, &turnEvents)
+		if q.Op == host.Send && !q.Detach {
+			c.afterCheck(ctx, turn, &checks, before, r, err)
+		}
 		if finishTurn(q.Op, stopQueue, err) {
 			continue
 		}

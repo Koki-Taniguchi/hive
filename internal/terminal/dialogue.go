@@ -13,7 +13,7 @@ import (
 // dialogue holds only the local choices for the next prompt. Changes to
 // persisted threads take effect here only after a successful response.
 type dialogue struct {
-	id, dir             string
+	id, dir, workdir    string
 	files               mention.Batch
 	provider, model     string
 	effort              policy.Effort
@@ -30,6 +30,9 @@ type dialogue struct {
 func newDialogue(l launch) dialogue {
 	t := l.selected
 	d := dialogue{files: l.files, id: t.ID, dir: l.dir, provider: t.Target.Provider, model: t.Target.Model, effort: l.effort, effortOverride: l.effort, busy: "reject", skip: l.skip, fork: l.fork}
+	if wd := t.Dir(); wd != "" && wd != d.dir {
+		d.workdir = wd
+	}
 	if d.provider == "" {
 		d.provider = "codex"
 	}
@@ -45,6 +48,13 @@ func newDialogue(l launch) dialogue {
 		d.access.saved = t.Permission
 	}
 	return d
+}
+
+func (d dialogue) workDir() string {
+	if d.workdir != "" {
+		return d.workdir
+	}
+	return d.dir
 }
 
 func (d dialogue) label() string {
@@ -98,7 +108,7 @@ func (d *dialogue) clear(skip bool) {
 	if d.access.dangerous && (d.provider == "" || policy.Bypass.Validate(d.provider) == nil) {
 		access = permissionChoice{dangerous: true, next: policy.Bypass}
 	}
-	*d = dialogue{dir: d.dir, provider: d.provider, model: d.model, effort: d.effort, effortOverride: d.effortOverride, busy: d.busy, skip: skip,
+	*d = dialogue{dir: d.dir, workdir: d.workdir, provider: d.provider, model: d.model, effort: d.effort, effortOverride: d.effortOverride, busy: d.busy, skip: skip,
 		reuse: reuse, scratch: d.scratch, access: access}
 }
 
@@ -126,7 +136,11 @@ func (d *dialogue) resume(t domain.Thread, skip bool) {
 		return
 	}
 	wasDangerous := d.access.dangerous
-	*d = dialogue{id: t.ID, dir: t.Project, provider: t.Target.Provider, model: t.Target.Model,
+	workdir := ""
+	if wd := t.Dir(); wd != "" && wd != t.Project {
+		workdir = wd
+	}
+	*d = dialogue{id: t.ID, dir: t.Project, workdir: workdir, provider: t.Target.Provider, model: t.Target.Model,
 		access: permissionChoice{saved: t.Permission, plan: t.Plan}, busy: d.busy, skip: skip}
 	d.model, d.effort = domain.ModelEffort(d.provider, d.model, "")
 	if wasDangerous && !t.Plan && !hasExplicitPermission(t.Permission) && (d.provider == "" || policy.Bypass.Validate(d.provider) == nil) {
@@ -177,6 +191,11 @@ func (d *dialogue) applied(op host.Op, r host.Response) {
 		d.access = permissionChoice{saved: t.NextPermission(), next: next, plan: t.Plan, auto: d.access.auto, dangerous: dangerous}
 		if t.At.Project != "" {
 			d.dir, d.scratch = t.At.Project, false
+		}
+		if t.At.Directory != "" && t.At.Directory != d.dir {
+			d.workdir = t.At.Directory
+		} else if t.At.Directory != "" || t.At.Project != "" {
+			d.workdir = ""
 		}
 		d.provider = t.At.Target.Provider
 		d.model, d.effort = domain.ModelEffort(d.provider, t.At.Target.Model, d.effort)

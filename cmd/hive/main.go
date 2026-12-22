@@ -22,6 +22,7 @@ import (
 	"github.com/Koki-Taniguchi/hive/internal/domain/tx"
 	"github.com/Koki-Taniguchi/hive/internal/host"
 	"github.com/Koki-Taniguchi/hive/internal/infra/automation"
+	"github.com/Koki-Taniguchi/hive/internal/infra/checks"
 	"github.com/Koki-Taniguchi/hive/internal/infra/gitwork"
 	"github.com/Koki-Taniguchi/hive/internal/infra/ipc"
 	"github.com/Koki-Taniguchi/hive/internal/infra/journal"
@@ -528,6 +529,7 @@ func (e endpoints) run(ctx context.Context, args []string, in *os.File, out, std
 	ui.SaveRole = func(ctx context.Context, roleID string, spec *domain.MemberSpec) error {
 		return saveTeamRole(ctx, dir, roleID, spec)
 	}
+	ui.Checks = checks.Runner{Home: dir}
 	ui.Manage = func(ctx context.Context, kind string, subArgs []string, threadID string, exec host.Executor, w io.Writer) error {
 		switch kind {
 		case "schedule":

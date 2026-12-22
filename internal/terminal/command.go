@@ -140,6 +140,7 @@ type Client struct {
 	Files                      mention.Reader
 	ListFiles                  func(dir string) []string
 	SaveRole                   func(ctx context.Context, roleID string, spec *domain.MemberSpec) error
+	Checks                     Checks
 	Manage                     func(ctx context.Context, kind string, args []string, threadID string, exec host.Executor, out io.Writer) error
 	Interrupts                 <-chan struct{}
 	OnREPL                     func(active bool)

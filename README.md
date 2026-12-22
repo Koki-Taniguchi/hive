@@ -21,6 +21,7 @@ Different coding CLIs and models shine at different tasks — frontier reasoning
 - **Live input** — Keep typing during a response. Press `Enter` to queue a follow-up, `↑` to edit the latest one, or `Ctrl+C` to stop and send the queue. Unsubmitted text stays in the input box.
 - **Shared Project Memory & 4-CLI Fact-Checked Import** — Per-folder auto-memory is enabled by default (opt out per folder with `/memory auto off`). Import existing memories, sessions, and repo docs (`CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `.pi/*.md`) from all 4 CLIs with 2-layer fact-checking (local workspace path/Makefile/symbol verification + LLM code verification).
 - **Git Worktrees, Checkpoints & Rewind** — Run isolated branches per thread, compare multiple models side-by-side in separate worktrees, inspect colorized diffs, and rewind turns or files safely.
+- **Post-Turn Checks with hk** — Run [hk](https://hk.jdx.dev) or any command after each turn that changes files. Failures go back to the same thread for up to 3 repair turns. Allow it once per project with `/check on`.
 - **MCP Gateway, Automation & Remote Access** — Centrally manage upstream MCP servers, expose an external MCP HTTP/SSE endpoint, schedule recurring tasks, monitor PRs, trigger HMAC-verified webhooks, run durable multi-step workflows, enforce fail-closed managed policies, and run as a background OS service (`launchd` / `systemd`).
 - **Open Standards (`AGENTS.md` & Agent Skills)** — Automatically loads hierarchical `AGENTS.md` / `AGENTS.override.md` instructions and discovers **Agent Skills** (`SKILL.md` under `.agents/skills`, `.hive/skills`, `.claude/skills`, `~/.agents/skills`, `~/.codex/skills`) across all CLIs with progressive disclosure and `$skill-name` / `/skill <name>` invocation.
 - **Zero External Dependencies** — Built strictly on the **Go 1.27.5 standard library** (`go.mod` has zero third-party dependencies, single standalone binary).
@@ -142,6 +143,7 @@ Inspect or customize the specialist roster with `/team`:
 | `/memory [list\|auto on\|off\|import\|undo]` | Inspect, configure, or fact-check & import folder memories |
 | `/skills [list\|show\|check\|agents]` · `/skill <name>` | Inspect `AGENTS.md` / Agent Skills or invoke a skill (`$name`) |
 | `/diff` · `/git` · `/fork` · `/rewind` | Inspect diffs, branch conversations, or rewind turns/files |
+| `/check [on [command]\|off]` | Run `hk check` or your own command after turns that change files |
 | `/status` · `/usage` | Check active runs, context window, token usage, and rate limits |
 | `/draft save\|pop` | Stash or restore your in-progress draft and file mentions |
 | `/bg` · `/follow` · `/stop` · `/steer` · `/queue` | Run turns in background, steer active runs, manage turn queue |

@@ -33,7 +33,7 @@ func TestDependencyDirection(t *testing.T) {
 	// The composition root wires these together. Core packages cannot reach
 	// through an interface to acquire a file lock or launch a command themselves.
 	deps := map[string][]string{
-		"mention": nil, "lineinput": nil, "activity": nil, "policy": nil, "history": {"activity", "mention"}, "upgrade": nil, "domain/tx": nil, "queue": nil, "catalog": nil, "memory": nil, "mcpconfig": nil, "meter": nil, "models": nil, "transcript": nil,
+		"mention": nil, "lineinput": nil, "activity": nil, "check": nil, "policy": nil, "history": {"activity", "mention"}, "upgrade": nil, "domain/tx": nil, "queue": nil, "catalog": nil, "memory": nil, "mcpconfig": nil, "meter": nil, "models": nil, "transcript": nil,
 		"schedule": nil, "webhook": nil, "prwatch": nil, "service": nil, "guardian": nil,
 		"remote": {"policy"}, "extmcp": {"remote"}, "managed": {"policy"},
 		"workflow": nil, "acpclient": {"policy"}, "memimport": {"memory"}, "skills": nil,
@@ -43,7 +43,7 @@ func TestDependencyDirection(t *testing.T) {
 		"provider":          {"agent", "policy", "meter", "activity", "models"},
 		"mcp":               {"agent", "policy", "domain"},
 		"host":              {"activity", "agent", "domain", "usecase", "catalog", "meter", "models"},
-		"terminal":          {"lineinput", "activity", "agent", "domain", "guardian", "host", "policy", "usecase", "catalog", "meter", "models", "mention"},
+		"terminal":          {"lineinput", "activity", "agent", "check", "domain", "guardian", "host", "policy", "usecase", "catalog", "meter", "models", "mention"},
 		"infra/upstream":    {"infra/private", "mcpconfig", "agent", "infra/mcphttp", "infra/mcpauth"},
 		"infra/mcpauth":     {"infra/private", "mcpconfig"},
 		"infra/mcphttp":     {"mcpconfig"},
@@ -70,6 +70,7 @@ func TestDependencyDirection(t *testing.T) {
 		"infra/acpstore":    {"acpclient", "infra/private"},
 		"infra/memimport":   {"domain", "host", "infra/native", "memimport", "transcript", "usecase"},
 		"infra/skillsfs":    {"skills"},
+		"infra/checks":      {"check", "infra/private"},
 	}
 	// Fixtures may construct inputs for a port without the production package
 	// depending on those constructors. Do not allow a test to reach up a layer.

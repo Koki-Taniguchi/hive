@@ -36,6 +36,7 @@ var popupCommands = []commandDoc{
 	{"/status", "Show active run, workspace, and quota", true},
 	{"/usage", "Show token usage and rate limits", true},
 	{"/diff", "Show workspace diff", true},
+	{"/check", "Configure post-turn hk/command checks (on/off)", true},
 	{"/mention", "Attach file or line range to next prompt", false},
 	{"/permissions", "View or change permission mode", true},
 	{"/auto", "Enable auto-review permission mode", true},
@@ -151,6 +152,10 @@ var commandOptions = map[string][]optionDoc{
 		{"reject", "Reject new sends while active", true},
 		{"queue", "Queue sends behind active turn", true},
 		{"steer", "Steer active turn when supported", true},
+	},
+	"/check": {
+		{"on", "Allow hk config or set custom check command", true},
+		{"off", "Disable post-turn checks for this project", true},
 	},
 	"/compact": {
 		{"auto", "Toggle auto-compaction: on|off [50-99]", false},
