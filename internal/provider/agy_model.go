@@ -54,7 +54,7 @@ func (o agyConfig) supports(value string) bool {
 // A model switch can change both the current effort and the available
 // levels. Always use the options returned by that switch, never the previous
 // family's levels. No model prompt is sent if the selection fails.
-func (s agySession) configure(c *rpc, sid, model string, effort policy.Effort) error {
+func (s agySession) configure(c *rpc, sid, model string, effort policy.Effort) (string, error) {
 	family, modern := s.setting("model")
 	if !modern {
 		return s.legacyModel(c, sid, model, effort)
@@ -86,34 +86,42 @@ func (s agySession) configure(c *rpc, sid, model string, effort policy.Effort) e
 		s = next
 		return nil
 	}
+	resolved := family.CurrentValue
 	if model != "" && model != family.CurrentValue {
 		if err := set("model", model); err != nil {
-			return err
+			return "", err
 		}
+		resolved = model
 	}
 	if effort == "" {
-		return nil
+		return resolved, nil
 	}
 	level, ok := s.setting("thought_level")
 	if !ok || !level.supports(string(effort)) {
-		return fmt.Errorf("agy model does not support effort %q; check /model --refresh agy", effort)
+		return "", fmt.Errorf("agy model does not support effort %q; check /model --refresh agy", effort)
 	}
 	if level.CurrentValue == string(effort) {
-		return nil
+		return resolved, nil
 	}
-	return set("thought_level", string(effort))
+	if err := set("thought_level", string(effort)); err != nil {
+		return "", err
+	}
+	if current, ok := s.setting("model"); ok && current.CurrentValue != "" {
+		resolved = current.CurrentValue
+	}
+	return resolved, nil
 }
 
 // Older ACP servers expose only session/set_model, with one ID per level.
 // Prefer a real advertised variant and preserve opaque, non-variant IDs.
-func (s agySession) legacyModel(c *rpc, sid, id string, effort policy.Effort) error {
+func (s agySession) legacyModel(c *rpc, sid, id string, effort policy.Effort) (string, error) {
 	if id == "" {
 		if effort == "" {
-			return nil
+			return s.Models.CurrentModelID, nil
 		}
 		id = s.Models.CurrentModelID
 		if id == "" {
-			return errors.New("agy needs a model to set effort")
+			return "", errors.New("agy needs a model to set effort")
 		}
 	}
 	base, level := models.AgyVariant(id)
@@ -138,7 +146,7 @@ func (s agySession) legacyModel(c *rpc, sid, id string, effort policy.Effort) er
 	}
 	if selected == "" {
 		if known {
-			return errors.New("agy model does not support this effort; check /model --refresh agy")
+			return "", errors.New("agy model does not support this effort; check /model --refresh agy")
 		}
 		// An old CLI may omit the model list entirely. Only synthesize a
 		// variant when the caller supplied one or a bundled family lists it.
@@ -147,11 +155,14 @@ func (s agySession) legacyModel(c *rpc, sid, id string, effort policy.Effort) er
 			if base == id {
 				opts := models.Build("agy", models.Snapshot{}, nil).Options
 				if !slices.ContainsFunc(opts, func(o models.Option) bool { return o.ID == base && slices.Contains(o.Efforts, level) }) {
-					return errors.New("agy cannot verify the requested effort for this model")
+					return "", errors.New("agy cannot verify the requested effort for this model")
 				}
 			}
 			selected = base + "-" + level
 		}
 	}
-	return c.call("session/set_model", object{"sessionId": sid, "modelId": selected}, nil)
+	if err := c.call("session/set_model", object{"sessionId": sid, "modelId": selected}, nil); err != nil {
+		return "", err
+	}
+	return selected, nil
 }

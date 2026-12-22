@@ -73,9 +73,11 @@ func agyRun(w Wire, r agent.Request, h agent.Hooks, out *answer) error {
 		}
 		out.Session = session.SessionID
 	}
-	if err := session.configure(&c, out.Session, r.Model, r.Effort); err != nil {
+	resolvedModel, err := session.configure(&c, out.Session, r.Model, r.Effort)
+	if err != nil {
 		return err
 	}
+	out.Usage.Model = resolvedModel
 	c.notify = func(p packet) error {
 		if p.Method != "session/update" {
 			return nil

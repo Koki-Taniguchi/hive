@@ -62,6 +62,7 @@ type piPacket struct {
 		MessageCount, PendingMessageCount   *int
 		IsStreaming                         bool
 		Model                               struct {
+			Provider      string
 			ID            string
 			ContextWindow *int64
 		}
@@ -129,6 +130,9 @@ func piRun(w Wire, r agent.Request, h agent.Hooks, out *answer) error {
 					return errors.New("pi session mismatch")
 				}
 				out.Usage.Model = m.Data.Model.ID
+				if m.Data.Model.Provider != "" && m.Data.Model.ID != "" && !strings.Contains(m.Data.Model.ID, "/") {
+					out.Usage.Model = m.Data.Model.Provider + "/" + m.Data.Model.ID
+				}
 				if cap := m.Data.Model.ContextWindow; cap != nil && *cap > 0 {
 					out.Usage.Capacity = cap
 				}

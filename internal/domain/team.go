@@ -167,7 +167,7 @@ func DefaultTeam() []RoleSpec {
 			Primary:      MemberSpec{Provider: "agy", Model: "gemini-4-hydrogen", Effort: policy.EffortLow},
 			Fallback: []MemberSpec{
 				{Provider: "claude", Model: "claude-haiku-5-5", Effort: policy.EffortLow},
-				{Provider: "codex", Model: "gpt-6.0-luna", Effort: policy.EffortLow},
+				{Provider: "codex", Model: "gpt-6-luna", Effort: policy.EffortLow},
 				{Provider: "pi", Model: "deepseek/deepseek-chat", Effort: policy.EffortLow},
 			},
 		},
@@ -178,7 +178,7 @@ func DefaultTeam() []RoleSpec {
 			Primary: MemberSpec{Provider: "claude", Model: "claude-haiku-5-5", Effort: policy.EffortLow},
 			Fallback: []MemberSpec{
 				{Provider: "agy", Model: "gemini-4-hydrogen", Effort: policy.EffortLow},
-				{Provider: "codex", Model: "gpt-6.0-luna", Effort: policy.EffortLow},
+				{Provider: "codex", Model: "gpt-6-luna", Effort: policy.EffortLow},
 				{Provider: "pi", Model: "deepseek/deepseek-chat", Effort: policy.EffortLow},
 			},
 		},
@@ -464,6 +464,7 @@ func matchRequestedRole(roles []RoleSpec, trimmed, lower string) (string, string
 		{"gemini-4-hydrogen", "hydrogen", "writer"},
 		{"hydrogen", "hydrogen", "writer"},
 		{"haiku", "haiku", "fast"},
+		{"gpt-6-luna", "luna", "search"},
 		{"gpt-6.0-luna", "luna", "search"},
 		{"luna", "luna", "search"},
 	}

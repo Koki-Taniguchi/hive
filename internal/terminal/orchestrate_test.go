@@ -337,7 +337,7 @@ func TestDefaultOrchAutoEnableModelPauseAndRuntimeFallback(t *testing.T) {
 	if err := c.repl(context.Background(), launch{dir: "/repo"}, in); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"agy/gemini-4-hydrogen", "claude/claude-haiku-5-5", "codex/gpt-6.0-luna", "agy/gemini-4-hydrogen", "claude/claude-opus-5-6", "codex/gpt-6.3-astra"}
+	want := []string{"agy/gemini-4-hydrogen", "claude/claude-haiku-5-5", "codex/gpt-6-luna", "agy/gemini-4-hydrogen", "claude/claude-opus-5-6", "codex/gpt-6.3-astra"}
 	if strings.Join(seen, ",") != strings.Join(want, ",") {
 		t.Fatalf("seen=%v want=%v err=%s", seen, want, errOut.String())
 	}

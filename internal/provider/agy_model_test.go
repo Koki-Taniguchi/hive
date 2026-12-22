@@ -34,8 +34,9 @@ func TestAgySelectsModelAndEffortIndependently(t *testing.T) {
         {"method":"session/update","params":{"sessionId":"s","update":{"sessionUpdate":"config_option_update"}}}
         {"id":4,"result":{"configOptions":[{"id":"model","currentValue":"gemini-4-carbon"},{"id":"thought_level","currentValue":"low"}]}}
         {"id":5,"result":{"stopReason":"end_turn"}}`)
-		if _, err := w.run(t, "agy", r, agent.Hooks{}); err != nil {
-			t.Fatal(tc, err)
+		res, err := w.run(t, "agy", r, agent.Hooks{})
+		if err != nil || res.Usage.Model != "gemini-4-carbon" {
+			t.Fatal(tc, res.Usage.Model, err)
 		}
 		checkWire(t, w.sent[2:], `
         {"id":3,"jsonrpc":"2.0","method":"session/set_config_option","params":{"sessionId":"s","configId":"model","value":"gemini-4-carbon"}}

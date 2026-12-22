@@ -117,7 +117,7 @@ func (s Snapshot) Valid() bool {
 func bundled(provider string) []Option {
 	switch provider {
 	case "codex":
-		return []Option{{ID: "gpt-6.3-astra", Label: "GPT-6.3-Astra"}, {ID: "gpt-6.0-luna", Label: "GPT-6.0-Luna"}, {ID: "gpt-6.2-sol", Label: "GPT-6.2-Sol"}, {ID: "gpt-6.2-astra", Label: "GPT-6.2-Astra"}}
+		return []Option{{ID: "gpt-6.3-astra", Label: "GPT-6.3-Astra"}, {ID: "gpt-6-luna", Label: "GPT-6-Luna"}, {ID: "gpt-6.2-sol", Label: "GPT-6.2-Sol"}, {ID: "gpt-6.2-astra", Label: "GPT-6.2-Astra"}}
 	case "claude":
 		return []Option{
 			{ID: "claude-opus-5-6", Label: "Opus 5.6"},
