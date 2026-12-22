@@ -22,10 +22,9 @@ import (
 )
 
 const (
-	version         = 6
-	ioTimeout       = 5 * time.Second
-	approvalTimeout = 2 * time.Minute
-	maxRequest      = 1 << 20
+	version    = 6
+	ioTimeout  = 5 * time.Second
+	maxRequest = 1 << 20
 )
 
 type command struct {
@@ -120,7 +119,9 @@ func (s *Server) handle(ctx context.Context, c net.Conn) {
 		if !send(prompt) {
 			return answer{}
 		}
-		c.SetReadDeadline(time.Now().Add(approvalTimeout))
+		// Clear any stale deadline before registering the cancel hook so a
+		// concurrent cancellation cannot be overwritten.
+		c.SetReadDeadline(time.Time{})
 		wake := context.AfterFunc(run, func() { c.SetReadDeadline(time.Now()) })
 		defer wake()
 		var reply answer
@@ -273,7 +274,10 @@ func (r Remote) Call(ctx context.Context, q host.Request, h host.Events) (host.R
 			}
 			c.SetWriteDeadline(time.Now().Add(ioTimeout))
 			if err := enc.Encode(reply); err != nil {
-				return host.Response{}, err
+				if ctx.Err() != nil {
+					return host.Response{}, ctx.Err()
+				}
+				return host.Response{}, fmt.Errorf("server connection lost, inspect thread before retrying: %w", err)
 			}
 		case m.Result != nil:
 			return *m.Result, nil
