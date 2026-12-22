@@ -36,7 +36,7 @@ type Snapshot struct {
 	HomePermOK           bool
 	JournalExists        bool
 	JournalBytes         int64
-	JournalCorrupt       bool
+	JournalErr           string
 	SettingsValid        bool
 	SettingsErr          string
 	DaemonRunning        bool
@@ -67,8 +67,8 @@ func EvaluateDoctor(s Snapshot) Report {
 	}
 
 	switch {
-	case s.JournalCorrupt:
-		add("journal", SeverityError, "Journal tail or checksum verification failed", "Inspect store/transactions.jsonl before continuing.")
+	case s.JournalErr != "":
+		add("journal", SeverityError, "Journal verification failed: "+s.JournalErr, "Inspect transactions.jsonl before continuing.")
 	case !s.JournalExists:
 		add("journal", SeverityOK, "No journal yet (fresh store)", "")
 	default:
@@ -99,9 +99,11 @@ func EvaluateDoctor(s Snapshot) Report {
 
 	if s.DaemonRunning {
 		add("daemon", SeverityOK, fmt.Sprintf("Local daemon running (PID %d)", s.DaemonPID), "")
-		if skewed, advice := SkewAdvice(s.ClientVersion, s.ServerVersion); skewed {
+		if s.ServerVersion == "" {
+			add("version_skew", SeverityWarn, "Server is too old to report its version (client "+s.ClientVersion+")", "Run 'hive serve stop' once it is idle; the current version starts on demand.")
+		} else if skewed, advice := SkewAdvice(s.ClientVersion, s.ServerVersion); skewed {
 			add("version_skew", SeverityWarn, advice, "Restart daemon via 'hive serve stop' or update the older binary.")
-		} else if s.ServerVersion != "" {
+		} else {
 			add("version_skew", SeverityOK, "Client and server versions match ("+s.ClientVersion+")", "")
 		}
 	} else {

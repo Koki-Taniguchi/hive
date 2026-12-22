@@ -25,6 +25,7 @@ type Settings struct {
 	Idle            time.Duration
 	Profile         string
 	Build           string
+	Version         string
 	BinaryUpdated   func() bool
 	BinaryCheckTick time.Duration
 }

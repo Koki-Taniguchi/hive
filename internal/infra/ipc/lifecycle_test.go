@@ -59,7 +59,7 @@ func TestAuthenticatedStatusAndStop(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
 	defer cancel()
 	l := listener()
-	s := &Server{token: secret(), api: api, settings: Settings{Idle: time.Minute, Profile: "settings"}}
+	s := &Server{token: secret(), api: api, settings: Settings{Idle: time.Minute, Profile: "settings", Version: "1.2.3"}}
 	done := make(chan error, 1)
 	go func() { done <- s.serve(ctx, l) }()
 	r := Remote{dial: l.dial, token: s.token}
@@ -90,7 +90,7 @@ func TestAuthenticatedStatusAndStop(t *testing.T) {
 		t.Fatal(ctx.Err())
 	}
 	v := call(t, ctx, r, status).Server
-	if v == nil || v.PID != os.Getpid() || v.Profile != "settings" || v.IdleSeconds != 60 || v.Calls != 1 || v.Running != 1 || v.Workers != 0 {
+	if v == nil || v.PID != os.Getpid() || v.Profile != "settings" || v.Version != "1.2.3" || v.IdleSeconds != 60 || v.Calls != 1 || v.Running != 1 || v.Workers != 0 {
 		t.Fatal(v)
 	}
 	if _, err := r.Call(ctx, stop, host.Events{}); err == nil || !strings.Contains(err.Error(), "作業中") {

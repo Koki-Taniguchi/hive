@@ -2,6 +2,7 @@ package service
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -125,7 +126,7 @@ func TestDoctorAndVersionSkew(t *testing.T) {
 		HomeDir:              "/h",
 		HomeExists:           true,
 		HomePermOK:           false,
-		JournalCorrupt:       true,
+		JournalErr:           "invalid journal record",
 		SettingsValid:        false,
 		DaemonRunning:        true,
 		DaemonPID:            100,
@@ -138,6 +139,14 @@ func TestDoctorAndVersionSkew(t *testing.T) {
 	})
 	if broken.OK || broken.Errors != 4 || broken.Warnings != 3 {
 		t.Fatalf("unexpected broken report: %+v", broken)
+	}
+
+	// Servers released before version reporting are older than this client.
+	silent := EvaluateDoctor(Snapshot{DaemonRunning: true, ClientVersion: "0.3.0"})
+	if !slices.ContainsFunc(silent.Checks, func(c Check) bool {
+		return c.Name == "version_skew" && c.Severity == SeverityWarn && strings.Contains(c.Summary, "0.3.0")
+	}) {
+		t.Fatalf("missing version was not reported: %+v", silent)
 	}
 
 	fresh := EvaluateDoctor(Snapshot{

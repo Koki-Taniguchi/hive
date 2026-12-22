@@ -9,7 +9,9 @@ import (
 	"path/filepath"
 
 	"github.com/Koki-Taniguchi/hive/internal/domain"
+	"github.com/Koki-Taniguchi/hive/internal/domain/tx"
 	"github.com/Koki-Taniguchi/hive/internal/host"
+	"github.com/Koki-Taniguchi/hive/internal/infra/journal"
 	"github.com/Koki-Taniguchi/hive/internal/infra/private"
 	"github.com/Koki-Taniguchi/hive/internal/service"
 )
@@ -30,10 +32,14 @@ func CollectDoctor(ctx context.Context, homeDir, clientVersion string, serverInf
 		snap.HomePermOK = st.Mode().Perm()&0077 == 0
 	}
 
-	journalPath := filepath.Join(homeDir, "store", "transactions.jsonl")
-	if st, err := os.Stat(journalPath); err == nil && st.Mode().IsRegular() {
+	if st, err := os.Lstat(filepath.Join(homeDir, "transactions.jsonl")); err == nil {
 		snap.JournalExists = true
 		snap.JournalBytes = st.Size()
+		if err := verifyJournal(ctx, homeDir); err != nil {
+			snap.JournalErr = err.Error()
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		snap.JournalErr = err.Error()
 	}
 
 	var settings domain.Settings
@@ -60,7 +66,7 @@ func CollectDoctor(ctx context.Context, homeDir, clientVersion string, serverInf
 	if serverInfo != nil && serverInfo.PID > 0 {
 		snap.DaemonRunning = true
 		snap.DaemonPID = serverInfo.PID
-		snap.ServerVersion = clientVersion // local server matches unless version field differs
+		snap.ServerVersion = serverInfo.Version
 	}
 
 	if mgr.HomeDir == "" {
@@ -71,6 +77,16 @@ func CollectDoctor(ctx context.Context, homeDir, clientVersion string, serverInf
 	snap.ServiceRunning = running
 
 	return service.EvaluateDoctor(snap)
+}
+
+// verifyJournal replays every record, which checks its checksum chain.
+func verifyJournal(ctx context.Context, homeDir string) error {
+	db, err := journal.Open(homeDir)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	return db.RunReadOnly(ctx, func(tx.ReadOnlyTx) error { return nil })
 }
 
 func secretFilePermOK(path string) bool {

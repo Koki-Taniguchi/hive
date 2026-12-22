@@ -222,7 +222,7 @@ func (e endpoints) run(ctx context.Context, args []string, in *os.File, out, std
 			}
 			upPublicURL = *publicURL
 			sf = serveFlags{
-				IPC:           ipc.Settings{Profile: serverProfile(), Build: serverBuild()},
+				IPC:           ipc.Settings{Profile: serverProfile(), Build: serverBuild(), Version: hiveVersion},
 				RemoteListen:  *listen,
 				WebhookListen: *webhookAddr,
 			}

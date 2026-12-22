@@ -29,7 +29,7 @@ func parseServer(args []string) (ipc.Settings, host.Op, error) {
 }
 
 func parseServeFlags(args []string) (serveFlags, error) {
-	sf := serveFlags{IPC: ipc.Settings{Profile: serverProfile(), Build: serverBuild()}}
+	sf := serveFlags{IPC: ipc.Settings{Profile: serverProfile(), Build: serverBuild(), Version: hiveVersion}}
 	const usage = "usage: hive serve [--idle-timeout 30m] [--webhook-listen 127.0.0.1:8787] [--remote-listen 127.0.0.1:8788] | status | stop"
 	switch {
 	case len(args) == 0:

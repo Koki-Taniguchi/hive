@@ -88,6 +88,7 @@ type ServerInfo struct {
 	Workers     int    `json:"workers"`
 	Profile     string `json:"profile,omitempty"`
 	Build       string `json:"build,omitempty"`
+	Version     string `json:"version,omitempty"`
 }
 
 type Response struct {

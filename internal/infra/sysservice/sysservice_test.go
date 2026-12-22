@@ -7,7 +7,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Koki-Taniguchi/hive/internal/domain"
+	"github.com/Koki-Taniguchi/hive/internal/domain/tx"
 	"github.com/Koki-Taniguchi/hive/internal/host"
+	"github.com/Koki-Taniguchi/hive/internal/infra/journal"
 	"github.com/Koki-Taniguchi/hive/internal/service"
 )
 
@@ -97,8 +100,62 @@ func TestCollectDoctor(t *testing.T) {
 			return nil, os.ErrNotExist
 		},
 	}
-	rep := CollectDoctor(context.Background(), home, "0.1.0-dev", &host.ServerInfo{PID: 1234}, mgr)
+	check := func(info *host.ServerInfo, name string) service.Check {
+		t.Helper()
+		for _, c := range CollectDoctor(t.Context(), home, "0.2.9", info, mgr).Checks {
+			if c.Name == name {
+				return c
+			}
+		}
+		t.Fatalf("missing %s check", name)
+		return service.Check{}
+	}
+
+	rep := CollectDoctor(t.Context(), home, "0.2.9", &host.ServerInfo{PID: 1234, Version: "0.2.9"}, mgr)
 	if !rep.OK || rep.Errors != 0 {
 		t.Fatalf("expected healthy doctor report: %+v", rep)
+	}
+
+	// The version comes from the server, never from this client.
+	for version, want := range map[string]service.Severity{"0.2.9": service.SeverityOK, "0.2.7": service.SeverityWarn, "": service.SeverityWarn} {
+		if c := check(&host.ServerInfo{PID: 1234, Version: version}, "version_skew"); c.Severity != want {
+			t.Fatalf("server %q: %+v", version, c)
+		}
+	}
+
+	// Diagnosing a fresh home must not create a journal.
+	if c := check(nil, "journal"); c.Severity != service.SeverityOK || !strings.Contains(c.Summary, "No journal yet") {
+		t.Fatalf("fresh journal: %+v", c)
+	}
+	path := filepath.Join(home, "transactions.jsonl")
+	if _, err := os.Lstat(path); !os.IsNotExist(err) {
+		t.Fatalf("doctor created a journal: %v", err)
+	}
+
+	db, err := journal.Open(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := db.RunWritable(t.Context(), func(w tx.WritableTx) error {
+		return db.SaveMemory(t.Context(), w, domain.Memory{Project: "/p", Revision: 1})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if c := check(nil, "journal"); c.Severity != service.SeverityOK || !strings.Contains(c.Summary, "healthy") {
+		t.Fatalf("existing journal: %+v", c)
+	}
+
+	if err := os.WriteFile(path, []byte("invalid\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if c := check(nil, "journal"); c.Severity != service.SeverityError {
+		t.Fatalf("corrupt journal: %+v", c)
+	}
+
+	// An unreadable location is not a fresh store.
+	home = path
+	if c := check(nil, "journal"); c.Severity != service.SeverityError {
+		t.Fatalf("unreadable journal: %+v", c)
 	}
 }

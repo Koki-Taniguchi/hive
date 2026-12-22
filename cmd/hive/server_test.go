@@ -32,7 +32,7 @@ func TestServerOptionsAndConfiguration(t *testing.T) {
 		}
 	}
 	cfg, op, err := parseServer([]string{"--idle-timeout", "30m"})
-	if err != nil || op != "" || cfg.Idle != 30*time.Minute || cfg.Profile != serverProfile() || len(cfg.Profile) != 64 {
+	if err != nil || op != "" || cfg.Idle != 30*time.Minute || cfg.Profile != serverProfile() || len(cfg.Profile) != 64 || cfg.Version != hiveVersion {
 		t.Fatal(cfg, op, err)
 	}
 	v := host.ServerInfo{PID: 42, Profile: cfg.Profile, IdleSeconds: 60, Running: 2, Workers: 1}
