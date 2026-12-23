@@ -159,6 +159,10 @@ func (a adapter) Run(ctx context.Context, r agent.Request, h agent.Hooks) (agent
 	if r.Ephemeral && r.ResumeID != "" {
 		return agent.Result{}, errors.New("cannot attach a saved session to a temporary turn")
 	}
+	r.Quick = r.Quick && (r.Effort == "" || r.Effort == policy.EffortLow)
+	if r.Quick {
+		r.Effort = policy.EffortLow
+	}
 	if err := r.Effort.ValidateFor(a.binary); err != nil {
 		return agent.Result{}, err
 	}
@@ -197,6 +201,14 @@ func (a adapter) Run(ctx context.Context, r agent.Request, h agent.Hooks) (agent
 	cfg := Launch{TemporaryAgy: r.Ephemeral && a.binary == "agy", Binary: a.binary, Dir: r.Dir, Args: a.args(r), Env: slices.Clone(a.env)}
 	if r.Ephemeral && a.binary == "claude" {
 		cfg.Env = claudeTemporaryEnv(cfg.Env)
+	}
+	if a.binary == "claude" && r.ReadOnly {
+		// It would delay its exit, and so the answer, to upload telemetry.
+		cfg.Env = append(cfg.Env, "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1")
+	}
+	if a.binary == "claude" && r.Quick {
+		// Models since Opus 5.5, Sonnet 5.5 and Haiku 5.5 only follow the effort.
+		cfg.Env = append(cfg.Env, "MAX_THINKING_TOKENS=0")
 	}
 	if a.binary == "claude" && r.ReadOnly && r.Dir == "" && r.Instructions != "" {
 		// Under the coding agent's own system prompt, small models refuse

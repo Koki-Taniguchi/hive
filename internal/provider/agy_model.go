@@ -51,6 +51,11 @@ func (o agyConfig) supports(value string) bool {
 	return slices.ContainsFunc(o.Options, func(v struct{ Value string }) bool { return v.Value == value })
 }
 
+// agyNoLevel reports a model without the requested effort.
+type agyNoLevel string
+
+func (e agyNoLevel) Error() string { return string(e) }
+
 // A model switch can change both the current effort and the available
 // levels. Always use the options returned by that switch, never the previous
 // family's levels. No model prompt is sent if the selection fails.
@@ -98,7 +103,7 @@ func (s agySession) configure(c *rpc, sid, model string, effort policy.Effort) (
 	}
 	level, ok := s.setting("thought_level")
 	if !ok || !level.supports(string(effort)) {
-		return "", fmt.Errorf("agy model does not support effort %q; check /model --refresh agy", effort)
+		return "", agyNoLevel(fmt.Sprintf("agy model does not support effort %q; check /model --refresh agy", effort))
 	}
 	if level.CurrentValue == string(effort) {
 		return resolved, nil
@@ -121,7 +126,7 @@ func (s agySession) legacyModel(c *rpc, sid, id string, effort policy.Effort) (s
 		}
 		id = s.Models.CurrentModelID
 		if id == "" {
-			return "", errors.New("agy needs a model to set effort")
+			return "", agyNoLevel("agy needs a model to set effort")
 		}
 	}
 	base, level := models.AgyVariant(id)
@@ -146,7 +151,7 @@ func (s agySession) legacyModel(c *rpc, sid, id string, effort policy.Effort) (s
 	}
 	if selected == "" {
 		if known {
-			return "", errors.New("agy model does not support this effort; check /model --refresh agy")
+			return "", agyNoLevel("agy model does not support this effort; check /model --refresh agy")
 		}
 		// An old CLI may omit the model list entirely. Only synthesize a
 		// variant when the caller supplied one or a bundled family lists it.
@@ -155,7 +160,7 @@ func (s agySession) legacyModel(c *rpc, sid, id string, effort policy.Effort) (s
 			if base == id {
 				opts := models.Build("agy", models.Snapshot{}, nil).Options
 				if !slices.ContainsFunc(opts, func(o models.Option) bool { return o.ID == base && slices.Contains(o.Efforts, level) }) {
-					return "", errors.New("agy cannot verify the requested effort for this model")
+					return "", agyNoLevel("agy cannot verify the requested effort for this model")
 				}
 			}
 			selected = base + "-" + level

@@ -29,6 +29,9 @@ type Request struct {
 	Effort     policy.Effort
 	// Ephemeral is enforced by the adapter, independently of prompt content.
 	Ephemeral bool
+	// Quick asks for the least reasoning that the CLI allows, unless Effort
+	// asks for more than low.
+	Quick     bool
 	Upstreams *Upstreams
 	Delegate  *Delegate
 	Servers   *ToolSet

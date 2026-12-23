@@ -51,7 +51,9 @@ func piArgs(r agent.Request) []string {
 	if r.Model != "" {
 		args = append(args, "--model", r.Model)
 	}
-	if r.Effort != "" {
+	if r.Quick {
+		args = append(args, "--thinking", "off")
+	} else if r.Effort != "" {
 		args = append(args, "--thinking", string(r.Effort))
 	}
 	return args

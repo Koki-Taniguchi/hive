@@ -74,6 +74,9 @@ func agyRun(w Wire, r agent.Request, h agent.Hooks, out *answer) error {
 		out.Session = session.SessionID
 	}
 	resolvedModel, err := session.configure(&c, out.Session, r.Model, r.Effort)
+	if _, missing := errors.AsType[agyNoLevel](err); missing && r.Quick {
+		resolvedModel, err = session.configure(&c, out.Session, r.Model, "")
+	}
 	if err != nil {
 		return err
 	}

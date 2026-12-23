@@ -119,6 +119,7 @@ func TestTranslateRequestIsolationAndPrompt(t *testing.T) {
 	wantReq := agent.Request{
 		ReadOnly:     true,
 		Ephemeral:    true,
+		Quick:        true,
 		Effort:       policy.EffortLow,
 		Key:          b.asked[0].Key,
 		Model:        "claude-haiku-5-5",

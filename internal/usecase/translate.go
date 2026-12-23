@@ -117,6 +117,7 @@ func (s *Service) Translate(ctx context.Context, thread, project, code, text str
 	request := agent.Request{
 		ReadOnly:     true,
 		Ephemeral:    true,
+		Quick:        true,
 		Key:          "translate-" + rand.Text(),
 		Instructions: translateInstructions(lang),
 		Prompt:       translatePrompt(lang, sanitized),
