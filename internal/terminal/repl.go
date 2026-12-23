@@ -51,7 +51,7 @@ const commands = `/resume [id|title]   Resume a conversation (--all for other pr
 /exit                Quit hive
 /help all            Show all commands
 
-While running, Enter queues a message and ↑ recalls the last one.
+While running, Enter queues a message and ↑ edits all queued ones.
 After 1s, supported runs receive it live. Use /busy queue to wait until the next turn.
 Enter requeues an edit. Esc discards it. Ctrl+C stops and sends the queue.
 Drag to copy in supported terminals (HIVE_COPY_ON_SELECT=0 disables it).

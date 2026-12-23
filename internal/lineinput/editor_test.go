@@ -578,3 +578,28 @@ func TestInputLayoutNarrowAndWideRunes(t *testing.T) {
 		}
 	}
 }
+
+func TestArrowsMoveBetweenDisplayedRows(t *testing.T) {
+	for name, tt := range map[string]struct {
+		width      int
+		keys, want string
+	}{
+		"up":              {80, "abc\x1b\rde\x1b[A!\r", "ab!c\nde"},
+		"up to a shorter": {80, "a\x1b\rdef\x1b[A!\r", "a!\ndef"},
+		"up over a blank": {80, "abc\x1b\r\x1b\rx\x1b[A\x1b[A!\r", "!abc\n\nx"},
+		"down":            {80, "abc\x1b\rde\x1b[A\x1b[B!\r", "abc\nde!"},
+		"then history":    {80, "abc\x1b\rde\x1b[A\x1b[A!\r", "old\ntext!"},
+		"and back":        {80, "abc\x1b\rde\x1b[A\x1b[A\x1b[B!\r", "abc\nde!"},
+		"wrapped":         {12, "0123456789abcdef\x1b[A!\r", "0123!456789abcdef"},
+		"wide":            {80, "日本語\x1b\rab\x1b[A!\r", "日!本語\nab"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ed, _, _ := newTestEditor(tt.keys)
+			ed.Width = func() int { return tt.width }
+			ed.AddHistory("old\ntext")
+			if got, err := ed.Edit(t.Context(), "> "); err != nil || got != tt.want {
+				t.Fatalf("%q %v", got, err)
+			}
+		})
+	}
+}

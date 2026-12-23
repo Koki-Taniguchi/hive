@@ -420,6 +420,9 @@ func (e *Editor) applyKey(st *editState, k Key) editAction {
 			st.popupIdx = (st.popupIdx - 1 + len(st.popup.Items)) % len(st.popup.Items)
 			return editRedraw
 		}
+		if st.moveRow(-1) {
+			return editRedraw
+		}
 		if len(e.history) > 0 && st.histIdx > 0 {
 			if st.histIdx == len(e.history) {
 				st.draft = string(st.buf)
@@ -436,6 +439,9 @@ func (e *Editor) applyKey(st *editState, k Key) editAction {
 	case KeyDown, KeyCtrlN:
 		if len(st.popup.Items) > 0 {
 			st.popupIdx = (st.popupIdx + 1) % len(st.popup.Items)
+			return editRedraw
+		}
+		if st.moveRow(1) {
 			return editRedraw
 		}
 		if st.histIdx < len(e.history) {
@@ -753,6 +759,17 @@ func textRows(s string, width int) int {
 // inputLayout uses the prompt and rule lengths from the frame being measured.
 // On resize the terminal has reflowed the old frame, before we draw new rules.
 func (s *editState) inputLayout(width int) (cursorRow, cursorCol, endRow int) {
+	s.eachPosition(width, func(i, row, col int) {
+		if i == s.cursor {
+			cursorRow, cursorCol = row, col
+		}
+		endRow = row
+	})
+	return cursorRow, cursorCol, endRow
+}
+
+// eachPosition visits every place where the cursor can stand.
+func (s *editState) eachPosition(width int, visit func(i, row, col int)) {
 	row, col := 0, 0
 	if s.header != "" {
 		row = textRows(s.header, width)
@@ -775,9 +792,7 @@ func (s *editState) inputLayout(width int) (cursorRow, cursorCol, endRow int) {
 			row++
 			col = 0
 		}
-		if i == s.cursor {
-			cursorRow, cursorCol = row, min(col, width-1)
-		}
+		visit(i, row, min(col, width-1))
 		if r == '\n' {
 			row++
 			addPrefix(contWidth)
@@ -785,10 +800,27 @@ func (s *editState) inputLayout(width int) (cursorRow, cursorCol, endRow int) {
 			col += rw
 		}
 	}
-	if s.cursor >= len(s.buf) {
-		cursorRow, cursorCol = row, min(col, width-1)
+	visit(len(s.buf), row, min(col, width-1))
+}
+
+// moveRow moves the cursor to the closest column of an adjacent displayed row.
+// It reports false at the first or last row, where the key means something else.
+func (s *editState) moveRow(delta int) bool {
+	if s.width <= 0 {
+		return false
 	}
-	return cursorRow, cursorCol, row
+	row, col, _ := s.inputLayout(s.width)
+	target := -1
+	s.eachPosition(s.width, func(i, r, c int) {
+		if r == row+delta && (target < 0 || c <= col) {
+			target = i
+		}
+	})
+	if target < 0 {
+		return false
+	}
+	s.cursor = target
+	return true
 }
 
 func (s *editState) cursorRowAtWidth(width int) int {

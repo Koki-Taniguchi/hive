@@ -818,3 +818,40 @@ func TestPathPromptIsNotACommand(t *testing.T) {
 		t.Fatal("only messages can be steered into a running turn")
 	}
 }
+
+func TestUpRecallsTheWholeQueue(t *testing.T) {
+	for name, tt := range map[string]struct {
+		queued []string
+		keys   string
+		want   []string
+	}{
+		"joined":            {[]string{"one", "two", "three"}, "\x1b[A!\r", []string{"one\ntwo\nthree!"}},
+		"edit first line":   {[]string{"one", "two"}, "\x1b[A\x1b[A!\r", []string{"one!\ntwo"}},
+		"commands":          {[]string{"one", "/compact", "two", "three"}, "\x1b[A!\r", []string{"one", "/compact", "two\nthree!"}},
+		"text like command": {[]string{"see\n/tmp"}, "\x1b[A!\r", []string{"see\n/tmp!"}},
+		"discard":           {[]string{"one", "two"}, "\x1b[A\x1b", nil},
+		"second line":       {[]string{"one"}, "a\x1b\rb\x1b[A!\r", []string{"one", "a!\nb"}},
+		"first line":        {[]string{"one", "two"}, "a\x1b\rb\x1b[A\x1b[A?\r", []string{"one\ntwo?"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			in := strings.NewReader(tt.keys)
+			reader := lineinput.New(in, io.Discard)
+			c := Client{ANSI: true, Out: io.Discard, Err: io.Discard, Raw: func() (func(), error) { return func() {}, nil }, HasInput: func() bool { return in.Len() > 0 }}
+			q := &busyQueue{wake: make(chan struct{}, 1), asides: newAsides()}
+			ed := &lineinput.Editor{Reader: reader, Raw: c.Raw, Out: io.Discard, ANSI: true, Chrome: true}
+			q.panel = c.withComposer(ed).composer()
+			for _, text := range tt.queued {
+				q.panel.queued = q.push(text)
+			}
+			for range 3 {
+				q.panel.poll(c.HasInput, false, q)
+			}
+			if n, _ := q.waiting(); n != len(tt.want) || q.panel.queued != n {
+				t.Fatal(n, q.panel.queued)
+			}
+			if got := q.drain(); !slices.Equal(got, tt.want) {
+				t.Fatalf("%q", got)
+			}
+		})
+	}
+}

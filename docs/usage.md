@@ -346,7 +346,7 @@ Codex がファイル変更を求めると、同じ実行の差分を `│` 付�
 
 - **ステータスバー**には、現在の CLI とモデル、権限、ブランチ、コンテキスト使用率、利用枠、添付やメモの件数、送信待ちの件数を表示します。
 - **リアルタイム・ポップアップ**: `/` を打つとコマンドと説明の 2 列メニュー、`/mention ` や `@` を打つとワークスペースのファイルと委任先（`@codex`、`@claude`、`@agy`、`@pi` 等）のファジー検索、`Ctrl+R` で履歴のインクリメンタル検索ポップアップが表示されます（`↑` / `↓` で選択、`Tab` / `Enter` で確定、`Esc` で閉じる）。
-- **ライン編集と履歴**: `↑` / `↓`（`Ctrl+P` / `Ctrl+N`）で入力履歴や再開したスレッドの過去プロンプトを呼び出せます。`←` / `→`、`Ctrl+A` / `Ctrl+E`、`Alt+B` / `Alt+F`、`Ctrl+W` / `Ctrl+U` / `Ctrl+K`、`Ctrl+L`（画面再描画）に対応しています。
+- **ライン編集と履歴**: `↑` / `↓`（`Ctrl+P` / `Ctrl+N`）で入力履歴や再開したスレッドの過去プロンプトを呼び出せます。複数行の入力中は行を移動し、一番上または一番下の行にいるときだけ履歴に移ります。`←` / `→`、`Ctrl+A` / `Ctrl+E`、`Alt+B` / `Alt+F`、`Ctrl+W` / `Ctrl+U` / `Ctrl+K`、`Ctrl+L`（画面再描画）に対応しています。
 - **複数行入力と長文ペースト**: `Alt+Enter`、`Shift+Enter`、行末の `\` + `Enter` で改行できます。ブラケットペーストで 4 行以上または長文を貼り付けると `[Pasted #1: N lines]` として入力欄をコンパクトに保ち、送信時に全文を展開します。
 - **選択オーバーレイ**: 承認要求（`y` / `n` / `r`）や質問（数字キー・`↑` / `↓` + `Enter`）、`/permissions` の権限モード選択をカード型オーバーレイから操作できます。`/resume` と `/model` も `↑` / `↓` と文字入力で絞り込めます。
 - **Auto / Dangerous モード**: 対話セッションは既定で DANGEROUS モード（確認プロンプトをスキップ）で起動します。解除は `/dangerous off`・`/permissions default`・`Shift+Tab`（起動時は `--permission-mode default`、恒久的には `~/.hive/userdata/settings.json` の `defaults.providers.<cli>.permission_mode: "default"`）で行えます。`/auto`（または `--auto`）でプロバイダの自動審査モード、`/dangerous`（または `--dangerous` / `--dangerously-skip-permissions`）で DANGEROUS モードを切り替えられ、`Shift+Tab` でも `default → auto → dangerous → plan` を順に巡回できます。なお、DANGEROUS モード中でもキュー項目には `bypassPermissions` は付与されません。
@@ -952,7 +952,7 @@ hive thread show audit
 | `pending`、`unknown` | 応答待ち、または受理されたか確認できない。自動再送しない |
 
 応答中に通常のメッセージを入力して `Enter` を押すと、約 1 秒後に実行中の Codex や Pi に追加指示を送ります。
-送信前は `↑` で直近のメッセージを編集できます。
+送信前は、入力欄の一番上の行で `↑` を押すと、待機中の全メッセージを改行でつないで編集できます。`Enter` で待機列に戻し、`Esc` で全件を破棄します。ほかの行では `↑` はカーソルを上の行へ移します。
 非対応の CLI や `/busy queue` を指定した場合は、次のターンに送ります。
 受け付けたか確認できなかったメッセージは、自動で再送しません。
 

@@ -170,7 +170,7 @@ The status bar shows time to reset when available and space permits. `/usage` in
 Use `hive usage --since all` for totals by CLI, model and profile. Add `--group-by project` or `--group-by session` to split the totals, or `--json` to export them.
 
 Press `Enter` during a response to queue a follow-up. After about a second, Hive sends it to the active Codex or Pi turn when supported. Other CLIs receive it on the next turn. Use `/busy queue` to always wait for the next turn. Hive avoids automatic retries when delivery is uncertain.
-Press `↑` to edit the last queued message, then `Enter` to requeue or `Esc` to discard. `Ctrl+C` stops the current turn and sends the remaining messages together.
+Press `↑` on the first line of the input to edit all queued messages as one text, then `Enter` to requeue or `Esc` to discard them. On any other line `↑` moves up. `Ctrl+C` stops the current turn and sends the remaining messages together.
 
 Type `/btw <question>` to ask something, even during a response. A card takes the place of the input and shows the answer as it is written, while the turn goes on above it. `Esc` closes the card, `↑` `↓` scroll, `←` `→` step through earlier answers, `c` copies the answer and `f` sends the question to the conversation instead. A separate read-only run of the same model answers from the conversation, the current checklist, recent actions, the reply so far and your latest side questions. Claude and Codex can also read files in the workspace. The running turn is not stopped, steered or delayed. The question and answer are not added to the conversation, and `/usage` does not count their tokens. Answer a pending approval or question first.
 

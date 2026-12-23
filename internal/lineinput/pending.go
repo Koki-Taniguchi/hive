@@ -58,6 +58,12 @@ func (p *Pending) Recall(message string) bool {
 	return true
 }
 
+// OnFirstRow reports whether the cursor has no displayed row above it.
+func (p *Pending) OnFirstRow() bool {
+	probe := *p.st
+	return !probe.moveRow(-1)
+}
+
 func (p *Pending) Recalling() bool { return p.st.savedDraft != nil }
 
 // Typing reports an unsent draft or a search, whose next keys can still arrive.

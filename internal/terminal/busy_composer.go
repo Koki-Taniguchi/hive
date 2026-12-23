@@ -335,11 +335,11 @@ func (b *busyComposer) poll(ready func() bool, resize bool, q *busyQueue) {
 			}
 			continue
 		}
-		if k.Kind == lineinput.KeyUp && q.recall() {
-			b.queued--
-			b.preview = q.latest()
+		if k.Kind == lineinput.KeyUp && b.form.OnFirstRow() && q.recall() {
+			b.queued, b.preview = 0, ""
 			continue
 		}
+		recalled := b.form.Recalling()
 		line, interrupt := b.form.Press(k)
 		if interrupt {
 			select {
@@ -348,7 +348,10 @@ func (b *busyComposer) poll(ready func() bool, resize bool, q *busyQueue) {
 			}
 			break
 		}
-		if text := strings.TrimSpace(line); text != "" && !q.intercept(text) {
+		if text := strings.TrimSpace(line); text != "" && recalled {
+			q.requeue(text)
+			b.queued, b.preview = q.waiting()
+		} else if text != "" && !q.intercept(text) {
 			b.queued = q.push(text)
 			b.preview = q.latest()
 		}

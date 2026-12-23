@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -89,6 +90,9 @@ type busyQueue struct {
 	wake       chan struct{}
 	asides     *asides
 	ask        func(thread, question string) string
+	// recalledCommand marks a recalled text that held a command. Only the
+	// input loop uses it.
+	recalledCommand bool
 }
 
 // interruptedInput is the context key of the input box, if any, that a dialog
@@ -170,16 +174,41 @@ func (b *busyQueue) push(line string) int {
 	return n
 }
 
+// recall moves all queued messages into the input as one text.
 func (b *busyQueue) recall() bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	n := len(b.items)
-	if n == 0 || !b.panel.form.Recall(b.items[n-1].text) {
+	texts := make([]string, len(b.items))
+	for i, item := range b.items {
+		texts[i] = item.text
+	}
+	if len(texts) == 0 || !b.panel.form.Recall(strings.Join(texts, "\n")) {
 		return false
 	}
-	b.items[n-1] = busyItem{}
-	b.items = b.items[:n-1]
+	b.recalledCommand = slices.ContainsFunc(texts, isCommand)
+	b.items = nil
 	return true
+}
+
+// requeue puts an edited text back. Commands that were queued on their own
+// must run on their own again instead of becoming part of a message.
+func (b *busyQueue) requeue(text string) {
+	parts := []string{text}
+	if b.recalledCommand {
+		parts = nil
+		for line := range strings.SplitSeq(text, "\n") {
+			if n := len(parts); n > 0 && !isCommand(line) && !isCommand(parts[n-1]) {
+				parts[n-1] += "\n" + line
+			} else {
+				parts = append(parts, line)
+			}
+		}
+	}
+	for _, part := range parts {
+		if part = strings.TrimSpace(part); part != "" && !b.intercept(part) {
+			b.push(part)
+		}
+	}
 }
 
 func latestPreview(items []busyItem) string {
@@ -193,6 +222,12 @@ func (b *busyQueue) latest() string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return latestPreview(b.items)
+}
+
+func (b *busyQueue) waiting() (int, string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return len(b.items), latestPreview(b.items)
 }
 
 func (b *busyQueue) drain() []string {

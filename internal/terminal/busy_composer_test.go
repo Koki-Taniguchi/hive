@@ -41,8 +41,8 @@ func TestRunningComposerSendsOnlyConfirmedMessages(t *testing.T) {
 		{"normal", "one\rtwo\r", "one\ntwo", false},
 		{"interrupt", "one\rtwo\r", "one\ntwo", true},
 		{"no queue", "", "", true},
-		{"discard newest", "one\rtwo\r", "one", true},
-		{"edit newest", "one\rtwo\r", "one\ntwo!", true},
+		{"discard queue", "one\rtwo\r", "", true},
+		{"edit queue", "one\rtwo\r", "one\ntwo!", true},
 		{"burst", "one\rtwo\r", "one\ntwo", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -78,10 +78,10 @@ func TestRunningComposerSendsOnlyConfirmedMessages(t *testing.T) {
 							thread, key = q.Submit.ThreadID(), q.Submit.Key
 							h.Text("first line\n")
 							in.WriteString(tc.keystrokes + "draft本\033[D")
-							if tc.name == "edit newest" {
+							if tc.name == "edit queue" {
 								in.WriteString("\033[A!\r")
 							}
-							if tc.name == "discard newest" {
+							if tc.name == "discard queue" {
 								in.WriteString("\033[A\033")
 							}
 							if tc.name != "burst" {
