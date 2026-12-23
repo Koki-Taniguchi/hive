@@ -199,7 +199,7 @@ func (s *Server) handle(ctx context.Context, c net.Conn) {
 	// Followers, side questions, translations, temporary runs and catalog
 	// checks have no responses to send. Disconnecting releases their work
 	// without interrupting any other admitted turn.
-	if cmd.Request.Op == host.Send && cmd.Request.Submit.Temporary && !detach || cmd.Request.Op == host.Follow || cmd.Request.Op == host.Ask || cmd.Request.Op == host.Translate || cmd.Request.Op == host.TranslateLocal || cmd.Request.Op == host.CheckModels || cmd.Request.Op == host.Usage && cmd.Request.Refresh {
+	if cmd.Request.Op == host.Send && cmd.Request.Submit.Temporary && !detach || cmd.Request.Op == host.Follow || cmd.Request.Op == host.Ask || cmd.Request.Op == host.Translate || cmd.Request.Op == host.CheckModels || cmd.Request.Op == host.Usage && cmd.Request.Refresh {
 		client, cancel := context.WithCancel(ctx)
 		defer cancel()
 		go func() { scanner.Scan(); cancel() }()

@@ -72,7 +72,6 @@ func TestDependencyDirection(t *testing.T) {
 		"infra/skillsfs":    {"skills"},
 		"infra/checks":      {"check", "infra/private"},
 		"infra/shell":       {"shell"},
-		"infra/localmt":     nil,
 	}
 	// Fixtures may construct inputs for a port without the production package
 	// depending on those constructors. Do not allow a test to reach up a layer.

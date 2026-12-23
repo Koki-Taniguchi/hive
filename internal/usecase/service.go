@@ -55,28 +55,25 @@ type Service struct {
 	ModelRevision func(string) (string, error)
 	Installed     func(string) bool
 	Settings      func() (domain.Settings, error)
-	// LocalTranslate translates on this computer, without a provider. It
-	// returns ErrNoLocalModel unless the user chose a model for it.
-	LocalTranslate func(ctx context.Context, language, text string) (model, reply string, err error)
-	Prices         func() (meter.Prices, error)
-	ContextLoader  WorkspaceContext
-	Upstreams      UpstreamRegistry
-	Relay          agent.Delegate
-	PRTools        PRTools
-	Workspaces     Workspaces
-	Home           string
-	Tx             tx.Runner
-	Locks          Locks
-	Threads        repository.Threads
-	Conversation   repository.Conversation
-	Sessions       repository.Sessions
-	Receipts       repository.Receipts
-	Outbox         repository.Outbox
-	Queues         repository.Queues
-	Memories       repository.Memories
-	Quotas         repository.Quotas
-	Agents         Registry
-	Now            func() time.Time
+	Prices        func() (meter.Prices, error)
+	ContextLoader WorkspaceContext
+	Upstreams     UpstreamRegistry
+	Relay         agent.Delegate
+	PRTools       PRTools
+	Workspaces    Workspaces
+	Home          string
+	Tx            tx.Runner
+	Locks         Locks
+	Threads       repository.Threads
+	Conversation  repository.Conversation
+	Sessions      repository.Sessions
+	Receipts      repository.Receipts
+	Outbox        repository.Outbox
+	Queues        repository.Queues
+	Memories      repository.Memories
+	Quotas        repository.Quotas
+	Agents        Registry
+	Now           func() time.Time
 }
 
 // Submit starts a thread when Thread is empty. Its ID then equals Key.

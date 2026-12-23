@@ -40,8 +40,6 @@ func TestMain(m *testing.M) {
 		return
 	case "codex":
 		os.Exit(fakeCodex())
-	case "llama-server":
-		os.Exit(fakeLlama())
 	}
 	os.Exit(m.Run())
 }

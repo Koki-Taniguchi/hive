@@ -10,7 +10,6 @@ import (
 
 	"github.com/Koki-Taniguchi/hive/internal/domain"
 	"github.com/Koki-Taniguchi/hive/internal/host"
-	"github.com/Koki-Taniguchi/hive/internal/usecase"
 )
 
 func TestHandleLanguageShowSaveAndOverrides(t *testing.T) {
@@ -145,17 +144,13 @@ func TestLanguagePopupAndCompletion(t *testing.T) {
 		t.Fatalf("/lang complete = %+v", comp)
 	}
 
-	// Option popup lists none and every known language with submit=true, then
-	// local, which needs a path.
+	// Option popup lists none and every known language with submit=true.
 	p = c.popup(d, "/language ", nil)
-	if p.Title != "/language options" || len(p.Items) != len(domain.Languages())+2 {
+	if p.Title != "/language options" || len(p.Items) != len(domain.Languages())+1 {
 		t.Fatalf("/language options = %+v", p)
 	}
 	if p.Items[0].Label != "none" || !p.Items[0].Submit || p.Items[1].Label != "ja" || !p.Items[1].Submit {
 		t.Fatalf("unexpected option items = %+v", p.Items[:2])
-	}
-	if last := p.Items[len(p.Items)-1]; last.Label != "local" || last.Submit {
-		t.Fatalf("unexpected last option = %+v", last)
 	}
 
 	// Option completion works for codes and none.
@@ -185,88 +180,6 @@ func TestLanguageIsSavedOnlyForAServerThatTranslates(t *testing.T) {
 		c.handleLanguage(t.Context(), "/repo", "none") // leaves the field out
 		if saved != "none" {
 			t.Fatal(saved)
-		}
-	}
-}
-
-func TestLocalModelChoice(t *testing.T) {
-	var out, errOut bytes.Buffer
-	var saved []string
-	var ops []host.Op
-	current, broken, refused := "", error(nil), error(nil)
-	serverErr := usecase.ErrTranslateBlank
-	c := Client{
-		Out: &out, Err: &errOut,
-		API: fakeAPI(func(_ context.Context, q host.Request, _ host.Events) (host.Response, error) {
-			ops = append(ops, q.Op)
-			return host.Response{}, serverErr
-		}),
-		LocalModel: func() (string, error) { return current, broken },
-		SaveLocalModel: func(_ context.Context, path string) (string, error) {
-			saved = append(saved, path)
-			return path, refused
-		},
-	}
-	run := func(arg string) string {
-		t.Helper()
-		out.Reset()
-		errOut.Reset()
-		ops, saved = nil, nil
-		c.handleLanguage(t.Context(), "/repo", arg)
-		return out.String() + errOut.String()
-	}
-	if got := run("local"); !strings.Contains(got, `Translator  "fast" role`) || !strings.Contains(got, "/language local <model.gguf> | off") {
-		t.Fatal(got)
-	}
-	// The path keeps its case and spaces.
-	if got := run("LOCAL  ~/My Models/PLaMo.gguf "); !slices.Equal(saved, []string{"~/My Models/PLaMo.gguf"}) || !slices.Equal(ops, []host.Op{host.TranslateLocal}) || !strings.Contains(got, "Testing the model") || !strings.Contains(got, "PLaMo.gguf on this computer") {
-		t.Fatal(got, saved, ops)
-	}
-	current = "/models/PLaMo.gguf"
-	if got := run(""); !strings.Contains(got, "Translator  local /models/PLaMo.gguf") {
-		t.Fatal(got)
-	}
-	if got := run("local OFF"); !slices.Equal(saved, []string{""}) || len(ops) != 0 || !strings.Contains(got, `use the "fast" role`) {
-		t.Fatal(got, saved, ops)
-	}
-	refused = errors.New("not a model file")
-	if got := run("local x"); !strings.Contains(got, "Local model not saved: not a model file") {
-		t.Fatal(got)
-	}
-	serverErr = errors.New("unknown operation")
-	if got := run("local x"); len(saved) != 0 || !strings.Contains(got, "too old") {
-		t.Fatal(got, saved)
-	}
-	broken = errors.New("invalid file")
-	if got := run(""); !strings.Contains(got, "Translator  local (invalid settings: invalid file)") {
-		t.Fatal(got)
-	}
-	c.SaveLocalModel = nil
-	if got := run("local x"); !strings.Contains(got, "unavailable") {
-		t.Fatal(got)
-	}
-}
-
-// An older server knows only the provider translation, so it must not be asked
-// for that once a local model is chosen, even if the choice cannot be read.
-func TestLocalChoiceUsesItsOwnOperation(t *testing.T) {
-	english, _ := domain.LanguageByCode("en")
-	for _, tc := range []struct {
-		local func() (string, error)
-		want  host.Op
-	}{
-		{nil, host.Translate},
-		{func() (string, error) { return "", nil }, host.Translate},
-		{func() (string, error) { return "/m.gguf", nil }, host.TranslateLocal},
-		{func() (string, error) { return "", errors.New("unreadable") }, host.TranslateLocal},
-	} {
-		var got host.Op
-		c := Client{LocalModel: tc.local, API: fakeAPI(func(_ context.Context, q host.Request, _ host.Events) (host.Response, error) {
-			got = q.Op
-			return host.Response{}, errors.New("unknown operation")
-		})}
-		if _, err := c.translate("t", "/p", english)(t.Context(), "why"); !errors.Is(err, errOldServer) || got != tc.want {
-			t.Errorf("op %q, want %q, err %v", got, tc.want, err)
 		}
 	}
 }

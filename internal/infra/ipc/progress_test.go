@@ -101,9 +101,7 @@ func TestProgressNotesThroughIPC(t *testing.T) {
 }
 
 func TestDisconnectStopsATranslation(t *testing.T) {
-	for _, op := range []host.Op{host.Translate, host.TranslateLocal} {
-		testDisconnectStops(t, host.Request{Op: op, Value: new("why")})
-	}
+	testDisconnectStops(t, host.Request{Op: host.Translate, Value: new("why")})
 }
 
 func TestConnectedTemporaryRunReturnsItsResult(t *testing.T) {

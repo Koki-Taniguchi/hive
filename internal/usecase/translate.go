@@ -34,8 +34,6 @@ var (
 	ErrTranslateOff = errors.New("translation is off for this project")
 	// ErrTranslateRejected reports that no model returned an acceptable translation.
 	ErrTranslateRejected = errors.New("translation rejected")
-	// ErrNoLocalModel reports that translations go to the "fast" role.
-	ErrNoLocalModel = errors.New("no local translation model")
 	// ErrNoTranslator reports that no candidate provider was available for translation.
 	ErrNoTranslator = errors.New("no translation provider available")
 
@@ -73,12 +71,10 @@ func translatePrompt(lang domain.Language, sanitized string) string {
 }
 
 // Translate translates untrusted model reasoning text into the language named
-// by code using the local model, if there is one, or the "fast" team role and
-// its fallbacks. The project of thread, when given, replaces project: another
-// client can move the conversation. With localOnly, text never goes to a
-// provider, even if the local model was turned off in the meantime. It writes
-// nothing to the journal.
-func (s *Service) Translate(ctx context.Context, thread, project, code, text string, localOnly bool) (Translation, error) {
+// by code using the "fast" team role and its fallbacks. The project of thread,
+// when given, replaces project: another client can move the conversation. It
+// writes nothing to the journal.
+func (s *Service) Translate(ctx context.Context, thread, project, code, text string) (Translation, error) {
 	lang, ok := domain.LanguageByCode(code)
 	if !ok {
 		return Translation{}, ErrInvalidLanguage
@@ -115,27 +111,9 @@ func (s *Service) Translate(ctx context.Context, thread, project, code, text str
 	if _, on := settings.Language(project); !on {
 		return Translation{}, ErrTranslateOff
 	}
+	role, _ := domain.RoleByID(settings.Team(project), "fast")
 	limited, cancel := context.WithTimeout(ctx, translateTimeout)
 	defer cancel()
-	if s.LocalTranslate == nil && localOnly {
-		return Translation{}, ErrNoLocalModel
-	}
-	if s.LocalTranslate != nil {
-		// Whoever chose a local model does not expect text to leave the
-		// computer, so its failures never fall back to a provider.
-		model, raw, err := s.LocalTranslate(limited, lang.Code, sanitized)
-		if err == nil {
-			reply, ok := acceptReply(guardian.SanitizeText(raw), lang, len(sanitized))
-			if !ok {
-				return Translation{}, ErrTranslateRejected
-			}
-			return Translation{Target: policy.Target{Provider: "local", Model: model}, Text: reply}, nil
-		}
-		if localOnly || !errors.Is(err, ErrNoLocalModel) {
-			return Translation{}, err
-		}
-	}
-	role, _ := domain.RoleByID(settings.Team(project), "fast")
 	request := agent.Request{
 		ReadOnly:     true,
 		Ephemeral:    true,
@@ -180,11 +158,7 @@ func (s *Service) Translate(ctx context.Context, thread, project, code, text str
 func acceptTranslation(raw string, lang domain.Language, inputBytes int) (string, bool) {
 	_, reply, _ := strings.Cut(guardian.SanitizeText(raw), translationOpen)
 	// Without the closing tag the reply is cut short.
-	return acceptReply(reply[:max(0, strings.LastIndex(reply, translationClose))], lang, inputBytes)
-}
-
-func acceptReply(reply string, lang domain.Language, inputBytes int) (string, bool) {
-	reply = strings.TrimSpace(reply)
+	reply = strings.TrimSpace(reply[:max(0, strings.LastIndex(reply, translationClose))])
 	if reply == "" || strings.Contains(reply, translationOpen) || len(reply) > 4*inputBytes+maxTranslateSlack || domain.ContainsSecret(reply) {
 		return "", false
 	}

@@ -166,8 +166,6 @@ type Client struct {
 	ListFiles                  func(dir string) []string
 	SaveRole                   func(ctx context.Context, roleID string, spec *domain.MemberSpec) error
 	SaveLanguage               func(ctx context.Context, code string) error
-	LocalModel                 func() (path string, err error) // empty: the "fast" role translates
-	SaveLocalModel             func(ctx context.Context, path string) (saved string, err error)
 	Checks                     Checks
 	Shell                      ShellRunner
 	ShellPolicy                ShellPolicyCheck
