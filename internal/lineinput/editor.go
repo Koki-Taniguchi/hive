@@ -854,6 +854,8 @@ func (s *editState) renderFrame(w io.Writer, cleared bool) {
 		if r == '\n' {
 			b.WriteString("\r\n")
 			b.WriteString(cont)
+		} else if r == '\t' {
+			b.WriteByte(' ') // one cell, as in inputLayout
 		} else {
 			b.WriteRune(r)
 		}

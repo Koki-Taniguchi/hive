@@ -37,7 +37,7 @@ func (c Client) ask(ctx context.Context, in lineReader, q agent.Question) []stri
 	}
 	for ctx.Err() == nil {
 		fmt.Fprint(c.Err, hint, " > ")
-		line, err := in.ReadLine(ctx)
+		line, err := c.readAnswer(ctx, in)
 		if err != nil || ctx.Err() != nil || strings.TrimSpace(line) == "" || line == "\x1b" {
 			return nil
 		}
@@ -48,13 +48,26 @@ func (c Client) ask(ctx context.Context, in lineReader, q agent.Question) []stri
 		}
 		if q.ConfirmSend {
 			fmt.Fprintf(c.Err, `Type "yes" to send %q to Codex > `, values)
-			if confirm, err := in.ReadLine(ctx); err != nil || ctx.Err() != nil || confirm != "yes" {
+			if confirm, err := c.readAnswer(ctx, in); err != nil || ctx.Err() != nil || confirm != "yes" {
 				return nil
 			}
 		}
 		return values
 	}
 	return nil
+}
+
+// readAnswer reads a line that the terminal echoes after the prompt. The echo
+// is not recorded, so the rows above can no longer be found.
+func (c Client) readAnswer(ctx context.Context, in lineReader) (string, error) {
+	line, err := in.ReadLine(ctx)
+	if w, ok := c.Err.(*selectionWriter); ok {
+		w.s.mu.Lock()
+		w.s.record("\n")
+		w.s.settle()
+		w.s.mu.Unlock()
+	}
+	return line, err
 }
 
 func parseAnswer(q agent.Question, line string) []string {

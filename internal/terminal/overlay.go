@@ -130,7 +130,7 @@ func (c Client) reviewOverlay(ctx context.Context, in lineReader, a agent.Approv
 		return agent.Decision{Allow: true}, true, true
 	case 3:
 		fmt.Fprint(c.Err, hang+st.yellow("Feedback > "))
-		reason, err := in.ReadLine(ctx)
+		reason, err := c.readAnswer(ctx, in)
 		if err != nil || ctx.Err() != nil || strings.TrimSpace(reason) == "" {
 			fmt.Fprintln(c.Err, hang+st.red("✗ Denied"))
 			return agent.Decision{}, false, true
@@ -177,7 +177,7 @@ func (c Client) askOverlay(ctx context.Context, in lineReader, q agent.Question)
 	var values []string
 	if idx == freeIdx {
 		fmt.Fprint(c.Err, "Answer > ")
-		text, err := in.ReadLine(ctx)
+		text, err := c.readAnswer(ctx, in)
 		if err != nil || ctx.Err() != nil || strings.TrimSpace(text) == "" {
 			return nil, true
 		}

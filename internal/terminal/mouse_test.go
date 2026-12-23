@@ -17,7 +17,7 @@ func TestMouseCopiesOnlyACompletedDrag(t *testing.T) {
 	var copies []string
 	c := Client{Out: &out, Err: &out, ANSI: true, Width: func() int { return 70 }, Height: func() int { return 24 },
 		Raw: func() (func(), error) { return func() {}, nil }, CopySelection: func(text string) { copies = append(copies, text) }}
-	seq := "\033[12;3R日本語abc" +
+	seq := "\033[12;2R日本語abc" +
 		"\033[<0;3;12M\033[<0;3;12m" + // a click changes nothing
 		"\033[<0;3;12M\033[<32;6;12M\033[<0;6;12m" +
 		"\033[200~\033[<0;3;12M\033[<0;6;12m\033[201~" + // not a mouse gesture

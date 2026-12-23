@@ -59,10 +59,13 @@ func TestDoNotClearRedirectedOutput(t *testing.T) {
 	if canClearScreen(new(bytes.Buffer)) || canClearScreen(f) || canClearScreen(null) {
 		t.Fatal("non-terminal must not receive escape codes")
 	}
+	if !sameFile(f, f) || sameFile(f, null) || sameFile(f, new(bytes.Buffer)) {
+		t.Fatal("redirected errors are not on the same screen")
+	}
 	if err := f.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if canClearScreen(f) {
+	if canClearScreen(f) || sameFile(f, f) {
 		t.Fatal("closed file")
 	}
 }

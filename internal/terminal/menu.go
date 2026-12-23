@@ -1,6 +1,7 @@
 package terminal
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"strings"
@@ -38,7 +39,31 @@ func (c Client) showMenu(in *lineinput.Reader, out io.Writer, rows func(int) []s
 
 func (m *rawMenu) render() { m.draw(m.width()) }
 
-func (m *rawMenu) clear() { fmt.Fprint(m.out, m.erase(m.width())) }
+// Next leaves the replies of the terminal to the screen that asked.
+func (m *rawMenu) Next(ctx context.Context) (lineinput.Key, error) {
+	for {
+		k, err := m.KeyDecoder.Next(ctx)
+		w, ok := m.out.(*selectionWriter)
+		if err != nil || k.Kind != lineinput.KeyPosition || !ok {
+			return k, err
+		}
+		w.s.handle(k)
+	}
+}
+
+func (m *rawMenu) clear() { m.write(m.erase(m.width()), "", 0) }
+
+// write keeps the transient rows out of the recorded transcript. It leaves the
+// question for the position to the input box, because a typed answer may follow.
+func (m *rawMenu) write(output, visible string, rows int) {
+	if w, ok := m.out.(*selectionWriter); ok {
+		w.s.mu.Lock()
+		defer w.s.mu.Unlock()
+		w.frame(output, visible, rows-1, rows, false)
+		return
+	}
+	fmt.Fprint(m.out, output)
+}
 
 func (m *rawMenu) erase(cols int) string {
 	// After a shrink, even old, explicitly separated rows can each have
@@ -56,6 +81,7 @@ func (m *rawMenu) erase(cols int) string {
 func (m *rawMenu) draw(cols int) {
 	var b strings.Builder
 	b.WriteString(m.erase(cols))
+	start := b.Len()
 	m.cols = cols
 	m.rowWidths = m.rowWidths[:0]
 	// Leave a cell for terminals that wrap immediately at the right edge.
@@ -68,5 +94,5 @@ func (m *rawMenu) draw(cols int) {
 		b.WriteString(line)
 		m.rowWidths = append(m.rowWidths, lineinput.VisibleWidth(line))
 	}
-	fmt.Fprint(m.out, b.String())
+	m.write(b.String(), b.String()[start:], len(m.rowWidths))
 }

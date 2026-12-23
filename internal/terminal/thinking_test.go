@@ -430,10 +430,10 @@ func TestResultsDoNotHangUnderReasoning(t *testing.T) {
 func TestReasoningKeepsSignsListsAndRepeatsAfterTools(t *testing.T) {
 	var b strings.Builder
 	p := newThoughtPrinter(&b, style{on: true}, "", nil, true)
-	p.write("## Plan\n##\n-1 is the limit\n- item\n#12 is open\nsame\nsame\n", nil)
+	p.write("## Plan\n##\n-1 is the limit\n- item\n#12 is open\n`# a comment`\nsame\nsame\n", nil)
 	p.resetBlock()
 	p.write("same\n", nil)
-	want := "💭 Thinking\n  │ Plan\n  │\n  │ -1 is the limit\n  │ - item\n  │ #12 is open\n  │ same\n\n💭 Thinking\n  │ same\n"
+	want := "💭 Thinking\n  │ Plan\n  │\n  │ -1 is the limit\n  │ - item\n  │ #12 is open\n  │ # a comment\n  │ same\n\n💭 Thinking\n  │ same\n"
 	if got := withoutSGR(b.String()); got != want {
 		t.Fatalf("got\n%s\nwant\n%s", got, want)
 	}

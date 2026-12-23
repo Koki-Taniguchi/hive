@@ -25,8 +25,10 @@ type thoughtPrinter struct {
 	below       bool // other output precedes the next header
 	lastLine    string
 	label       string // replaces "thinking" in the header
+	// show prints rows, and tells where a translation can replace them.
+	show func(rows, sgr string, render func(text string) string) *original
 	// printed receives each line, and whether a new paragraph starts with it.
-	printed func(line string, paragraph bool)
+	printed func(line string, paragraph bool, at *original)
 }
 
 // A progress note keeps the dimmed color of the reasoning around it.
@@ -118,7 +120,7 @@ func (p *thoughtPrinter) emitLine(raw, sgr string, beforePrint func()) bool {
 	if beforePrint != nil {
 		beforePrint()
 	}
-	gutter := "  " + p.st.dim("│")
+	gap := p.gap && p.headerShown
 	if !p.headerShown {
 		p.headerShown = true
 		if p.below {
@@ -132,17 +134,47 @@ func (p *thoughtPrinter) emitLine(raw, sgr string, beforePrint func()) bool {
 			label = "Thinking"
 		}
 		fmt.Fprintln(p.w, truncateANSI(p.st.dim("💭")+" "+p.st.dim(label), width))
-	} else if p.gap {
-		fmt.Fprintln(p.w, gutter)
 	}
 	p.gap = false
-	for _, part := range wrapProse(line, width-4) {
-		fmt.Fprintln(p.w, gutter+" "+p.st.wrap(sgr, part))
+	rows := p.rows(line, sgr, gap)
+	var at *original
+	if p.show != nil {
+		at = p.show(rows, sgr, func(text string) string { return p.translated(text, sgr, gap) })
+	} else {
+		fmt.Fprint(p.w, rows)
 	}
 	if p.printed != nil {
-		p.printed(line, paragraph)
+		p.printed(line, paragraph, at)
 	}
 	return true
+}
+
+// rows renders a line under a header. A gap separates it from the rows above.
+func (p *thoughtPrinter) rows(line, sgr string, gap bool) string {
+	gutter := "  " + p.st.dim("│")
+	var b strings.Builder
+	if gap {
+		fmt.Fprintln(&b, gutter)
+	}
+	for _, part := range wrapProse(line, lineinput.TerminalWidth(p.maxW)-4) {
+		fmt.Fprintln(&b, gutter+" "+p.st.wrap(sgr, part))
+	}
+	return b.String()
+}
+
+// translated renders the rows that take the place of one or more lines.
+func (p *thoughtPrinter) translated(text, sgr string, gap bool) string {
+	var b strings.Builder
+	for raw := range strings.Lines(text) {
+		line := normalizeThoughtLine(raw)
+		if line == "" {
+			gap = true
+			continue
+		}
+		b.WriteString(p.rows(line, sgr, gap))
+		gap = false
+	}
+	return b.String()
 }
 
 // wrapProse breaks at a space so words and numbers stay readable. Text with

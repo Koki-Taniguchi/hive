@@ -82,9 +82,11 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 	var thoughts *thoughtPrinter
 	var md *markdownStream
 	var workers *workerTracker
-	// Finished translations print beside the events, which are serial.
+	// Finished translations show up beside the events, which are serial.
 	var screen sync.Mutex
 	var translations *translator
+	var beside []passage  // translations that cannot replace their original
+	var retry *time.Timer // while they cannot do so yet
 	var streaming, ended bool
 	var heldGoals []func()
 	turnStarted := c.currentTime()
@@ -108,14 +110,35 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 			showBeside("", "Translation stopped", err.Error())
 		}
 	}
-	showTranslations := func() {
-		if streaming || ended || translations == nil {
+	var showTranslations func(wait bool)
+	showTranslations = func(wait bool) {
+		if ended || translations == nil {
+			return
+		}
+		if wait && panel.waiting() {
+			if retry == nil {
+				retry = time.AfterFunc(translationRetry, func() {
+					screen.Lock()
+					defer screen.Unlock()
+					retry = nil
+					showTranslations(true)
+				})
+			}
+			return
+		}
+		for _, p := range translations.take() {
+			if !panel.replace(p) {
+				beside = append(beside, p)
+			}
+		}
+		if streaming {
 			return
 		}
 		spin.pause()
-		for _, p := range translations.take() {
+		for _, p := range beside {
 			showBeside(p.agent, "thinking ("+translations.lang.Name+")", p.text)
 		}
+		beside = nil
 		showProblem()
 		spin.resume("")
 	}
@@ -125,8 +148,15 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 		}
 		heldGoals = nil
 	}
-	// settle ends a piece of the reply. Notices and translations wait for it,
-	// so that they never split a paragraph, a table or a code block.
+	show := func(rows, sgr string, render func(string) string) *original {
+		if w, ok := c.Err.(*busyOutput); ok && translations != nil {
+			return w.show(rows, sgr, render)
+		}
+		_, _ = io.WriteString(c.Err, rows)
+		return nil
+	}
+	// settle ends a piece of the reply. Notices and translations printed below
+	// it wait, so that they never split a paragraph, a table or a code block.
 	settle := func() {
 		if streaming {
 			if c.style().on {
@@ -136,7 +166,7 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 			thoughts.resetBlock()
 		}
 		showGoals()
-		showTranslations()
+		showTranslations(true)
 	}
 	emitDivider := func() {
 		if !needDivider || !c.style().on {
@@ -291,10 +321,11 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 					translations = newTranslator(ctx, lang, c.translate(q.Submit.ThreadID(), project, lang), func() {
 						screen.Lock()
 						defer screen.Unlock()
-						showTranslations()
+						showTranslations(true)
 					})
-					thoughts.printed = func(line string, paragraph bool) {
-						translations.add(0, passage{thoughts.agent, line, paragraph})
+					thoughts.show = show
+					thoughts.printed = func(line string, paragraph bool, at *original) {
+						translations.add(0, passage{thoughts.agent, line, paragraph, at, at})
 					}
 				}
 				h.Thinking = func(delta string) {
@@ -417,10 +448,16 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 						if thoughts.flush(nil) {
 							needDivider = true
 						}
-						if writeChildThought(c.Err, st, e.Agent, e.Output, e.Narration, c.width()) {
+						render := func(text string) string {
+							var b strings.Builder
+							writeChildThought(&b, st, e.Agent, text, e.Narration, c.width())
+							return b.String()
+						}
+						if rows := render(e.Output); rows != "" {
+							at := show(rows, "", render)
 							needDivider = true
 							last = e.Parent
-							translations.add(e.Parent, passage{field(e.Agent), e.Output, true})
+							translations.add(e.Parent, passage{field(e.Agent), e.Output, true, at, at})
 						}
 						spin.resume("")
 					}
@@ -618,7 +655,7 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 	defer translations.wait()
 	r, err := c.API.Call(callCtx, q, h)
 	screen.Lock()
-	showTranslations()
+	showTranslations(false)
 	ended = true
 	screen.Unlock()
 	translations.stop()

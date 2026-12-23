@@ -28,9 +28,28 @@ func RuneWidth(r rune) int {
 	return 1
 }
 
+// wideSymbols are the characters from U+2300 to U+2BFF with East Asian Width W.
+var wideSymbols = &unicode.RangeTable{R16: []unicode.Range16{
+	{Lo: 0x231A, Hi: 0x231B, Stride: 1}, {Lo: 0x2329, Hi: 0x232A, Stride: 1},
+	{Lo: 0x23E9, Hi: 0x23EC, Stride: 1}, {Lo: 0x23F0, Hi: 0x23F3, Stride: 3},
+	{Lo: 0x25FD, Hi: 0x25FE, Stride: 1}, {Lo: 0x2614, Hi: 0x2615, Stride: 1},
+	{Lo: 0x2648, Hi: 0x2653, Stride: 1}, {Lo: 0x267F, Hi: 0x267F, Stride: 1},
+	{Lo: 0x2693, Hi: 0x2693, Stride: 1}, {Lo: 0x26A1, Hi: 0x26A1, Stride: 1},
+	{Lo: 0x26AA, Hi: 0x26AB, Stride: 1}, {Lo: 0x26BD, Hi: 0x26BE, Stride: 1},
+	{Lo: 0x26C4, Hi: 0x26C5, Stride: 1}, {Lo: 0x26CE, Hi: 0x26CE, Stride: 1},
+	{Lo: 0x26D4, Hi: 0x26D4, Stride: 1}, {Lo: 0x26EA, Hi: 0x26EA, Stride: 1},
+	{Lo: 0x26F2, Hi: 0x26F3, Stride: 1}, {Lo: 0x26F5, Hi: 0x26F5, Stride: 1},
+	{Lo: 0x26FA, Hi: 0x26FD, Stride: 3}, {Lo: 0x2705, Hi: 0x2705, Stride: 1},
+	{Lo: 0x270A, Hi: 0x270B, Stride: 1}, {Lo: 0x2728, Hi: 0x2728, Stride: 1},
+	{Lo: 0x274C, Hi: 0x274E, Stride: 2}, {Lo: 0x2753, Hi: 0x2755, Stride: 1},
+	{Lo: 0x2757, Hi: 0x2757, Stride: 1}, {Lo: 0x2795, Hi: 0x2797, Stride: 1},
+	{Lo: 0x27B0, Hi: 0x27BF, Stride: 15}, {Lo: 0x2B1B, Hi: 0x2B1C, Stride: 1},
+	{Lo: 0x2B50, Hi: 0x2B55, Stride: 5},
+}}
+
 func isWideRune(r rune) bool {
 	return (r >= 0x1100 && r <= 0x115F) ||
-		r == 0x2329 || r == 0x232A ||
+		unicode.Is(wideSymbols, r) ||
 		(r >= 0x2E80 && r <= 0x303E) ||
 		(r >= 0x3040 && r <= 0xA4CF) ||
 		(r >= 0xAC00 && r <= 0xD7A3) ||

@@ -36,3 +36,17 @@ func TestPendingHeaderKeepsTheCursorInTheInput(t *testing.T) {
 		t.Fatal("recall lost the drawn header")
 	}
 }
+
+// The layout counts a tab as one cell, so the terminal must not expand it.
+func TestTabsTakeOneCell(t *testing.T) {
+	var out strings.Builder
+	p := (&Editor{Out: &out, ANSI: true}).BeginPending("> ", "")
+	p.Recall("a\tb")
+	p.Draw(&out, 20, "")
+	if got := out.String(); strings.Contains(got, "\t") || !strings.Contains(got, "> a b") {
+		t.Fatalf("%q", got)
+	}
+	if got, _ := p.Press(Key{Kind: KeyEnter}); got != "a\tb" {
+		t.Fatalf("%q", got)
+	}
+}

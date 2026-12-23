@@ -3,8 +3,12 @@ package terminal
 import (
 	"fmt"
 	"io"
+	"math"
+	"slices"
 	"strings"
 	"sync"
+	"time"
+	"unicode"
 
 	"github.com/Koki-Taniguchi/hive/internal/lineinput"
 )
@@ -27,10 +31,14 @@ type selectionScreen struct {
 	copyText                   func(string)
 	filter                     selectionFilter
 	history                    []string
+	base, settled              int // lines before history, and before the last loss of position
 	partial, frame, carry      string
 	size, cols, rows, frameTop int
-	query, awaiting            bool
-	queryCursor                int
+	query, located, answered   bool // the terminal confirmed frameTop, or did before
+	unsure                     bool // the input box may have more rows than drawn
+	mark, queryCursor          int  // the column that identifies the reply
+	added, lowest, highest     int  // turn the row in the reply into frameTop
+	lost                       time.Time
 
 	view              []selectionRow
 	first, live       int
@@ -70,13 +78,12 @@ func (s *selectionScreen) enable() (func(), error) {
 		return nil, err
 	}
 	s.mu.Lock()
-	s.query = true
+	s.lose()
 	io.WriteString(s.out, mouseOn)
 	s.mu.Unlock()
 	return func() {
 		s.mu.Lock()
 		s.closeView()
-		s.awaiting = false
 		io.WriteString(s.out, mouseOff)
 		s.mu.Unlock()
 		restore()
@@ -102,8 +109,10 @@ func (w *selectionWriter) Write(p []byte) (int, error) {
 	defer s.mu.Unlock()
 	text := string(p)
 	if strings.Contains(text, "\033[2J") {
-		s.history, s.partial, s.size, s.frameTop = nil, "", 0, 0
+		s.base += len(s.history)
+		s.history, s.partial, s.size = nil, "", 0
 		s.filter, s.carry = selectionFilter{}, ""
+		s.move(0, 0)
 	}
 	filtered := s.filter.clean(text, true)
 	if filtered != "" {
@@ -127,13 +136,11 @@ func (s *selectionScreen) record(text string) {
 		}
 		text = rest
 		line = s.carry + line
-		rows, carry := 1, ""
-		if len(line) > s.cols || strings.ContainsAny(line, "\033\t") {
-			rows, carry = layoutSelection(nil, line, s.cols)
-		}
-		s.frameTop = min(s.rows-1, s.frameTop+rows)
+		rows, carry := s.measure(line)
+		s.move(rows, s.rows-1)
 		s.carry = strings.Clone(carry)
 		if len(line) > maxSelectionBytes {
+			s.base += len(s.history) + 1
 			s.history, s.size = nil, 0
 			continue
 		}
@@ -143,6 +150,7 @@ func (s *selectionScreen) record(text string) {
 			s.size -= len(s.history[0])
 			s.history[0] = ""
 			s.history = s.history[1:]
+			s.base++
 		}
 	}
 	s.partial = strings.Clone(text)
@@ -151,24 +159,165 @@ func (s *selectionScreen) record(text string) {
 	}
 }
 
+func (s *selectionScreen) measure(line string) (rows int, carry string) {
+	if len(line) > s.cols || strings.ContainsAny(line, "\033\t") {
+		return layoutSelection(nil, line, s.cols)
+	}
+	return 1, ""
+}
+
+func (s *selectionScreen) rowCount(lines []string) (rows int) {
+	for _, line := range lines {
+		n, _ := s.measure(line)
+		rows += n
+	}
+	return rows
+}
+
+// uncertainWidth has the other characters whose width differs between
+// RuneWidth, Unicode 17 and the wcwidth of macOS.
+var uncertainWidth = &unicode.RangeTable{
+	R16: []unicode.Range16{
+		{Lo: 0x1160, Hi: 0x11ff, Stride: 1}, {Lo: 0x200d, Hi: 0x200d, Stride: 1},
+		{Lo: 0x2028, Hi: 0x2029, Stride: 1}, {Lo: 0x2630, Hi: 0x2637, Stride: 1},
+		{Lo: 0x268a, Hi: 0x268f, Stride: 1}, {Lo: 0x3248, Hi: 0x324f, Stride: 1},
+		{Lo: 0x4dc0, Hi: 0x4dff, Stride: 1}, {Lo: 0xa960, Hi: 0xa97c, Stride: 1},
+		{Lo: 0xfe0f, Hi: 0xfe0f, Stride: 1},
+	},
+	R32: []unicode.Range32{
+		{Lo: 0x16fe0, Hi: 0x1b2fb, Stride: 1}, {Lo: 0x1d300, Hi: 0x1d376, Stride: 1},
+		{Lo: 0x1f000, Hi: 0x1faff, Stride: 1},
+	},
+}
+
+// mayWrap reports a line whose rows depend on the terminal, because terminals
+// disagree on the width of some symbols.
+func (s *selectionScreen) mayWrap(line string) bool {
+	extra := 0
+	for _, r := range line {
+		if unicode.In(r, unicode.Mc, uncertainWidth) {
+			extra++
+		}
+	}
+	return extra > 0 && lineinput.VisibleWidth(line)+extra+7*strings.Count(line, "\t") > s.cols
+}
+
+// nextLine numbers the lines of the transcript, including dropped ones.
+func (w *selectionWriter) nextLine() int {
+	w.s.mu.Lock()
+	defer w.s.mu.Unlock()
+	return w.s.base + len(w.s.history)
+}
+
+// waiting reports that replace has to wait for the user to leave the view, or
+// a short time for the position of the input box.
+func (w *selectionWriter) waiting() bool {
+	w.s.mu.Lock()
+	defer w.s.mu.Unlock()
+	return w.s.view != nil || w.s.answered && !w.s.located && time.Since(w.s.lost) < 2*time.Second
+}
+
+// lose makes the next input box ask for its position.
+func (s *selectionScreen) lose() {
+	if s.located {
+		s.lost = time.Now()
+	}
+	s.query, s.located = true, false
+}
+
+// move follows output that adds rows and scrolls at the last row. The reply to
+// an earlier question goes through the same moves.
+func (s *selectionScreen) move(rows, last int) {
+	s.added += rows
+	for _, top := range []*int{&s.frameTop, &s.lowest, &s.highest} {
+		*top = min(last, max(0, *top)+rows)
+	}
+}
+
+// settle gives up on the position of the rows above. The terminal reflows
+// them after a resize, and echoes typed answers that are not recorded here.
+func (s *selectionScreen) settle() { s.settled = s.base + len(s.history) }
+
+// replace changes finished lines in place while some of their rows are on
+// screen and the new ones fit. The cursor is below the transcript, where no
+// form is drawn. It returns how far the later lines moved. The rows below only
+// shift, because the history does not keep their links.
+func (w *selectionWriter) replace(first, end int, text string) (moved int, ok bool) {
+	s := w.s
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.view != nil || !s.located || s.width() != s.cols || s.height() != s.rows || first < s.base || first < s.settled || text == "" {
+		return 0, false
+	}
+	lo, hi := first-s.base, end-s.base
+	lines := strings.Split(strings.TrimSuffix(text, "\n"), "\n")
+	if slices.ContainsFunc(s.history[lo:], s.mayWrap) || slices.ContainsFunc(lines, s.mayWrap) {
+		return 0, false
+	}
+	below := s.rowCount(s.history[hi:])
+	old := min(s.rowCount(s.history[lo:hi]), s.frameTop-below)
+	rows := len(lines)
+	if old <= 0 || rows > s.rows-1-below || s.rowCount(lines) != rows {
+		return 0, false
+	}
+	var b strings.Builder
+	b.WriteString(ansiReset + "\r")
+	if more := rows - old; more > 0 {
+		// Scroll first when the rows below would not fit.
+		fmt.Fprintf(&b, "%s\033[%dA", strings.Repeat("\n", more), more)
+	}
+	fmt.Fprintf(&b, "\033[%dA\033[%dM\033[%dL", below+old, old, rows)
+	for _, line := range lines {
+		b.WriteString(line + "\r\n")
+	}
+	if below > 0 {
+		fmt.Fprintf(&b, "\033[%dB", below)
+	}
+	b.WriteString(s.carry)
+	_, _ = w.emit(b.String())
+	s.move(rows-old, s.rows-1)
+	for _, line := range s.history[lo:hi] {
+		s.size -= len(line)
+	}
+	s.size += len(text) - rows
+	s.history = slices.Replace(s.history, lo, hi, lines...)
+	return rows - (hi - lo), true
+}
+
 // WriteFrame receives the editor's visible text separately from cursor moves.
 // Query the terminal after the first frame and after a resize, so shell output
 // above Hive never becomes part of a selection.
 func (w *selectionWriter) WriteFrame(output, visible string, cursor, frameRows int) {
+	w.s.mu.Lock()
+	defer w.s.mu.Unlock()
+	w.frame(output, visible, cursor, frameRows, true)
+}
+
+func (w *selectionWriter) frame(output, visible string, cursor, frameRows int, ask bool) {
 	s := w.s
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	cols, rows := s.width(), max(1, s.height())
 	if cols != s.cols || rows != s.rows {
 		s.closeView()
-		s.cols, s.rows, s.query = cols, rows, true
+		s.cols, s.rows = cols, rows
+		s.lose()
+		s.settle()
 	}
 	s.frame = visible
 	if visible != "" {
-		s.frameTop = min(s.frameTop, rows-frameRows)
-		if s.query {
-			output += "\033[6n"
-			s.query, s.awaiting, s.queryCursor = false, true, cursor
+		s.move(0, rows-frameRows)
+		unsure := slices.ContainsFunc(strings.Split(visible, "\n"), s.mayWrap)
+		if unsure {
+			s.settle()
+		} else if s.unsure {
+			s.lose()
+		}
+		s.unsure = unsure
+		if s.query && ask {
+			// The column tells this reply from a late one.
+			s.mark = (s.mark + 1) % cols
+			output += fmt.Sprintf("\0337\033[%dG\033[6n\0338", s.mark+1)
+			s.query, s.queryCursor = false, cursor
+			s.added, s.lowest, s.highest = 0, math.MinInt32, math.MaxInt32
 		}
 	}
 	if output != "" {
@@ -209,9 +358,9 @@ func (s *selectionScreen) handle(k lineinput.Key) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if k.Kind == lineinput.KeyPosition {
-		if s.awaiting && k.Y < s.rows && k.X < s.cols {
-			s.frameTop = k.Y - s.queryCursor
-			s.awaiting = false
+		if k.X == s.mark && k.Y < s.rows && !s.located && !s.query {
+			s.frameTop = min(max(k.Y-s.queryCursor+s.added, s.lowest), s.highest)
+			s.located, s.answered = true, true
 		}
 		return true
 	}

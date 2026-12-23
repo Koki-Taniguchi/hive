@@ -60,11 +60,11 @@ func startTranslator(t *testing.T) (*translator, chan translationCall, chan stru
 
 func TestTranslatorBatchesInParallelAndKeepsOrder(t *testing.T) {
 	tr, calls, done := startTranslator(t)
-	tr.add(0, passage{"a", "one", true})
-	tr.add(0, passage{"a", "日本語の段落です。", true})
-	tr.add(0, passage{"a", "- item", false})
-	tr.add(0, passage{"a", "two", true})
-	tr.add(0, passage{"b", "child", true})
+	tr.add(0, passage{agent: "a", text: "one", paragraph: true})
+	tr.add(0, passage{agent: "a", text: "日本語の段落です。", paragraph: true})
+	tr.add(0, passage{agent: "a", text: "- item", paragraph: false})
+	tr.add(0, passage{agent: "a", text: "two", paragraph: true})
+	tr.add(0, passage{agent: "b", text: "child", paragraph: true})
 	if len(calls) != 0 {
 		t.Fatal("started before the block ended")
 	}
@@ -77,12 +77,12 @@ func TestTranslatorBatchesInParallelAndKeepsOrder(t *testing.T) {
 		t.Fatalf("%q, %q", first.text, second.text)
 	}
 	long := strings.Repeat("x", translationBatch)
-	tr.add(0, passage{"a", long, true}) // long enough to start at once
+	tr.add(0, passage{agent: "a", text: long, paragraph: true}) // long enough to start at once
 	third := <-calls
 	// Every call is taken, so these share the next one.
-	tr.add(0, passage{"a", "four", true})
+	tr.add(0, passage{agent: "a", text: "four", paragraph: true})
 	tr.flush()
-	tr.add(0, passage{"a", "five", true})
+	tr.add(0, passage{agent: "a", text: "five", paragraph: true})
 	tr.flush()
 	second.answer <- "子"
 	<-done
@@ -101,18 +101,18 @@ func TestTranslatorBatchesInParallelAndKeepsOrder(t *testing.T) {
 
 func TestTranslatorSplitsAndSkipsLongText(t *testing.T) {
 	tr, calls, _ := startTranslator(t)
-	tr.add(0, passage{"a", strings.Repeat("x", maxTranslation+1), true})
+	tr.add(0, passage{agent: "a", text: strings.Repeat("x", maxTranslation+1), paragraph: true})
 	tr.flush()
 	if len(calls) != 0 || len(tr.waiting) != 0 {
 		t.Fatal("queued an oversized line")
 	}
 	for range maxTranslations {
-		tr.add(0, passage{"a", strings.Repeat("y", translationBatch), true})
+		tr.add(0, passage{agent: "a", text: strings.Repeat("y", translationBatch), paragraph: true})
 		<-calls
 	}
 	big := strings.Repeat("z", maxTranslation-1)
-	tr.add(0, passage{"a", big, true})
-	tr.add(0, passage{"a", "rest", true})
+	tr.add(0, passage{agent: "a", text: big, paragraph: true})
+	tr.add(0, passage{agent: "a", text: "rest", paragraph: true})
 	if tr.size != len(big)+4 {
 		t.Fatal(tr.size)
 	}
@@ -129,7 +129,7 @@ func TestTranslatorSplitsAndSkipsLongText(t *testing.T) {
 func TestTranslatorStopsAfterRepeatedFailures(t *testing.T) {
 	tr, calls, done := startTranslator(t)
 	for i, answer := range []string{"", "ok", "", ""} {
-		tr.add(0, passage{"a", "text", true})
+		tr.add(0, passage{agent: "a", text: "text", paragraph: true})
 		tr.flush()
 		(<-calls).answer <- answer
 		<-done
@@ -140,7 +140,7 @@ func TestTranslatorStopsAfterRepeatedFailures(t *testing.T) {
 			t.Fatal(i, err)
 		}
 	}
-	tr.add(0, passage{"a", "ignored", true})
+	tr.add(0, passage{agent: "a", text: "ignored", paragraph: true})
 	tr.flush()
 	if len(calls) != 0 || tr.problem() != nil {
 		t.Fatal("continued after giving up")
@@ -158,7 +158,7 @@ func TestTranslatorCancelsTheRestAfterFailures(t *testing.T) {
 	tr, calls, done := startTranslator(t)
 	var slow translationCall
 	for i := range maxTranslations {
-		tr.add(0, passage{"a", "text", true})
+		tr.add(0, passage{agent: "a", text: "text", paragraph: true})
 		tr.flush()
 		if call := <-calls; i == 0 {
 			slow = call
@@ -191,7 +191,7 @@ func TestTranslatorNeverSendsSplitSecrets(t *testing.T) {
 	} {
 		tr, calls, _ := startTranslator(t)
 		for _, line := range tc.lines {
-			tr.add(0, passage{"a", line, true})
+			tr.add(0, passage{agent: "a", text: line, paragraph: true})
 		}
 		tr.flush()
 		tr.wait()
@@ -223,7 +223,7 @@ func TestTranslatorChecksSecretsPerStream(t *testing.T) {
 	} {
 		tr, calls, _ := startTranslator(t)
 		for _, l := range lines {
-			tr.add(l.stream, passage{"a", l.text, true})
+			tr.add(l.stream, passage{agent: "a", text: l.text, paragraph: true})
 		}
 		tr.flush()
 		tr.wait()

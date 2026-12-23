@@ -107,6 +107,17 @@ func terminalFile(f *os.File) bool {
 	return err == nil && !os.SameFile(info, null)
 }
 
+func sameFile(a, b io.Writer) bool {
+	x, ok := a.(*os.File)
+	y, both := b.(*os.File)
+	if !ok || !both {
+		return false
+	}
+	i, err := x.Stat()
+	j, err2 := y.Stat()
+	return err == nil && err2 == nil && os.SameFile(i, j)
+}
+
 // The client and server share the same command path when tests substitute
 // an in-process endpoint for a bound Unix socket.
 type endpoints struct {
@@ -581,7 +592,8 @@ func (e endpoints) run(ctx context.Context, args []string, in *os.File, out, std
 		defer stop()
 		ui.Raw = term.Raw
 		ui.Width = term.Width
-		if os.Getenv("HIVE_COPY_ON_SELECT") != "0" && term.Height() > 0 {
+		// Rows written elsewhere must not count as rows on this screen.
+		if os.Getenv("HIVE_COPY_ON_SELECT") != "0" && term.Height() > 0 && sameFile(out, stderr) {
 			ui.Height = term.Height
 			ui.CopySelection = term.CopySelection
 		}

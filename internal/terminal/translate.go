@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/Koki-Taniguchi/hive/internal/activity"
 	"github.com/Koki-Taniguchi/hive/internal/agent"
@@ -19,15 +20,27 @@ const (
 	maxTranslation   = 6 << 10 // bytes in one call
 	secretWindow     = 4 << 10 // bytes checked together for secrets
 	secretPieces     = 8       // pieces of one word to put together
+
+	translationRetry = 100 * time.Millisecond
 )
 
 // A passage is a run of reasoning lines from one agent.
 type passage struct {
 	agent, text string
-	paragraph   bool // a blank line precedes it
+	paragraph   bool      // a blank line precedes it
+	from, to    *original // its rows, when a translation can replace them
 }
 
-// translator translates reasoning beside a turn. The original is already on
+// follows reports whether one translation can cover both passages. On screen
+// it replaces a single run of rows, without anything else in between.
+func (p passage) follows(prev passage) bool {
+	if p.from == nil || prev.to == nil {
+		return p.agent == prev.agent && p.from == prev.to
+	}
+	return p.agent == prev.agent && p.from.sgr != "" && p.from.sgr == prev.to.sgr && p.from.seq == prev.to.seq+1
+}
+
+// translator translates reasoning during a turn. The original is already on
 // screen, so nothing waits for it. Reasoning that arrives while every call is
 // taken goes into the next one, and results keep the order of the originals.
 type translator struct {
@@ -120,7 +133,7 @@ func (t *translator) startLocked() {
 	for len(t.waiting) > 0 && t.running < maxTranslations && t.off == nil && t.ctx.Err() == nil {
 		job := t.waiting[0]
 		n := 1
-		for ; n < len(t.waiting) && t.waiting[n].agent == job.agent; n++ {
+		for ; n < len(t.waiting) && t.waiting[n].follows(t.waiting[n-1]); n++ {
 			sep := "\n"
 			if t.waiting[n].paragraph {
 				sep = "\n\n"
@@ -129,6 +142,7 @@ func (t *translator) startLocked() {
 				break
 			}
 			job.text += sep + t.waiting[n].text
+			job.to = t.waiting[n].to
 		}
 		for _, p := range t.waiting[:n] {
 			t.size -= len(p.text)
@@ -159,7 +173,7 @@ func (t *translator) run(id int, job passage) {
 		t.off, t.waiting, t.size = err, nil, 0
 		t.cancel()
 	}
-	t.done[id] = passage{agent: job.agent, text: text}
+	t.done[id] = passage{agent: job.agent, text: text, from: job.from, to: job.to}
 	t.startLocked()
 	t.mu.Unlock()
 	t.notify()

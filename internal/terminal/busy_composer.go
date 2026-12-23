@@ -41,7 +41,17 @@ type busyComposer struct {
 	unfinished     string
 	workerLines    []string
 	lines          []busyLine
+	seq            int         // of the last entry in lines
+	originals      []*original // rows that a translation may still replace
 	stdout, stderr *busyOutput
+}
+
+// An original is reasoning in the transcript that a translation can replace.
+type original struct {
+	seq        int    // consecutive when nothing was printed in between
+	sgr        string // empty for rows with their own header
+	render     func(text string) string
+	first, end int // transcript lines, once printed
 }
 
 // withComposer returns a copy. Approval and question callbacks continue to
@@ -200,6 +210,7 @@ func (b *busyComposer) draw() {
 func (b *busyComposer) suspend() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	b.seq++ // a dialog prints next
 	if b.restore != nil {
 		b.form.Clear(b.out, b.width())
 		b.flush()
@@ -287,14 +298,79 @@ type busyOutput struct {
 type busyLine struct {
 	dst  *busyOutput
 	text []byte
+	at   *original
 }
 
 func (b *busyComposer) flush() {
 	for _, line := range b.lines {
+		if line.at == nil {
+			_, _ = line.dst.dst.Write(line.text)
+			continue
+		}
+		screen := b.out.(*selectionWriter)
+		line.at.first = screen.nextLine()
 		_, _ = line.dst.dst.Write(line.text)
+		line.at.end = screen.nextLine()
 	}
 	clear(b.lines)
 	b.lines = b.lines[:0]
+}
+
+// show prints complete rows that replace can change later.
+func (w *busyOutput) show(rows, sgr string, render func(string) string) *original {
+	b := w.panel
+	if _, ok := b.out.(*selectionWriter); !ok {
+		_, _ = io.WriteString(w, rows)
+		return nil
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.restore == nil {
+		_, _ = io.WriteString(w.dst, rows)
+		return nil
+	}
+	b.seq++
+	at := &original{seq: b.seq, sgr: sgr, render: render}
+	b.originals = append(b.originals, at)
+	b.lines = append(b.lines, busyLine{w, []byte(rows), at})
+	return at
+}
+
+// waiting reports that replace will work soon.
+func (b *busyComposer) waiting() bool {
+	if b == nil {
+		return false
+	}
+	w, ok := b.out.(*selectionWriter)
+	return ok && w.waiting()
+}
+
+// replace puts a translation in the place of its original. It reports false
+// when the original has left the screen or may have moved.
+func (b *busyComposer) replace(p passage) bool {
+	if b == nil || p.from == nil {
+		return false
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.restore == nil {
+		return false
+	}
+	io.WriteString(b.out, syncStart)
+	b.form.Clear(b.out, b.width())
+	b.flush()
+	moved, ok := b.out.(*selectionWriter).replace(p.from.first, p.to.end, p.from.render(p.text))
+	b.draw()
+	io.WriteString(b.out, syncEnd)
+	// Translations keep the order of the originals, so only later ones remain.
+	for len(b.originals) > 0 && b.originals[0].seq <= p.to.seq {
+		b.originals = b.originals[1:]
+	}
+	for _, at := range b.originals {
+		at.first += moved
+		at.end += moved
+	}
+	return ok
 }
 
 func isTerminalOSC(p []byte) bool {
@@ -317,8 +393,9 @@ func (w *busyOutput) Write(p []byte) (int, error) {
 	if end > 0 {
 		// Coalesce output from the same stream until the next input tick.
 		i := len(b.lines) - 1
-		if i < 0 || b.lines[i].dst != w {
+		if i < 0 || b.lines[i].dst != w || b.lines[i].at != nil {
 			b.lines = append(b.lines, busyLine{dst: w})
+			b.seq++
 			i++
 		}
 		line := &b.lines[i]

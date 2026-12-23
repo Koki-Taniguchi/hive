@@ -25,7 +25,7 @@ func BenchmarkEditorRender(b *testing.B) {
 }
 
 func TestRuneWidthAndVisibleWidth(t *testing.T) {
-	if RuneWidth('a') != 1 || RuneWidth('あ') != 2 || RuneWidth('😀') != 2 || RuneWidth('\u0301') != 0 || RuneWidth(0) != 0 {
+	if RuneWidth('a') != 1 || RuneWidth('あ') != 2 || RuneWidth('😀') != 2 || RuneWidth('✅') != 2 || RuneWidth('✓') != 1 || RuneWidth('\u0301') != 0 || RuneWidth(0) != 0 {
 		t.Fatal("unexpected rune widths")
 	}
 	styled := "\033[1;36m[新規 claude]\033[0m › "
