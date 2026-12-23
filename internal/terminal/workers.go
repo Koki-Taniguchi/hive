@@ -1,6 +1,7 @@
 package terminal
 
 import (
+	"cmp"
 	"fmt"
 	"strings"
 	"time"
@@ -193,19 +194,22 @@ func parseWorkerLabel(input string) string {
 	return field(strings.TrimSpace(head))
 }
 
-func formatWorkerTool(e activity.Event) string {
-	name := kindNames[e.Item.Kind]
+func formatWorkerTool(e activity.Event) string { return toolSummary(e, 24) }
+
+func toolName(e activity.Event) string {
 	if e.Tool != "" {
-		name = field(toolLabel(e.Tool))
+		return field(toolLabel(e.Tool))
 	}
-	if name == "" {
-		name = "Working"
-	}
+	return cmp.Or(kindNames[e.Item.Kind], "Working")
+}
+
+// toolSummary names a call with at most limit cells of its input.
+func toolSummary(e activity.Event, limit int) string {
 	arg := strings.TrimSpace(field(e.Input))
 	if arg == "" {
-		return name
+		return toolName(e)
 	}
-	return name + "(" + truncateCells(arg, 24) + ")"
+	return toolName(e) + "(" + truncateCells(arg, limit) + ")"
 }
 
 // dockLines renders a compact live board of delegated workers for busyComposer.

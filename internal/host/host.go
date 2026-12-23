@@ -82,6 +82,9 @@ type Request struct {
 	Model           string               `json:"model,omitempty"`
 	Summary         string               `json:"summary,omitempty"`
 	Language        string               `json:"language,omitempty"`
+
+	// Earlier belongs to Ask.
+	Earlier []usecase.AsideExchange `json:"earlier,omitempty"`
 }
 
 // MatchesStart binds the first event and subsequent approval prompts to
@@ -242,7 +245,8 @@ func (l *Local) Call(ctx context.Context, q Request, events Events) (r Response,
 			return l.s.Send(run, q.Submit, h)
 		})
 	case Ask:
-		v, e := l.s.Ask(ctx, q.Submit, l.progress(q.Submit.Thread))
+		v, e := l.s.Ask(ctx, q.Submit, q.Earlier, l.progress(q.Submit.Thread),
+			agent.Hooks{Text: events.Text, Activity: events.Report, Details: events.Details && events.Activity != nil})
 		r.Aside, err = &v, e
 	case Translate:
 		if q.Value == nil {

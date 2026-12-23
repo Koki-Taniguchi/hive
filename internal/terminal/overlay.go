@@ -33,7 +33,9 @@ func (c Client) chooseOverlay(ctx context.Context, w io.Writer, in lineReader, t
 	st := c.style()
 	cursor := 0
 	// Keys of a message in progress or a slash command must not pick a choice.
-	typing := c.composer().isTyping()
+	interrupted, _ := ctx.Value(interruptedInput{}).(*busyComposer)
+	typing := interrupted.isTyping()
+	pasting := interrupted.isPasting()
 
 	menu := c.showMenu(reader, w, func(maxW int) []string {
 		var rows []string
@@ -69,6 +71,22 @@ func (c Client) chooseOverlay(ctx context.Context, w io.Writer, in lineReader, t
 		if kerr != nil || ctx.Err() != nil {
 			return -1, true
 		}
+		if k.Kind == lineinput.KeyPasteStart || k.Kind == lineinput.KeyPasteEnd {
+			pasting = k.Kind == lineinput.KeyPasteStart
+			if !pasting && interrupted != nil {
+				interrupted.endPaste()
+			}
+			continue
+		}
+		// Escape may be meant for the interrupted box.
+		cancel := k.Kind == lineinput.KeyCtrlC || k.Kind == lineinput.KeyCtrlD || k.Kind == lineinput.KeyEscape && interrupted == nil
+		if (typing || pasting) && !cancel {
+			if !pasting && (k.Kind == lineinput.KeyEnter || k.Kind == lineinput.KeyEscape) {
+				typing = false
+				menu.render()
+			}
+			continue
+		}
 		switch k.Kind {
 		case lineinput.KeyEscape, lineinput.KeyCtrlC, lineinput.KeyCtrlD:
 			return -1, true
@@ -79,18 +97,11 @@ func (c Client) chooseOverlay(ctx context.Context, w io.Writer, in lineReader, t
 			cursor = (cursor + 1) % len(choices)
 			menu.render()
 		case lineinput.KeyEnter:
-			if typing {
-				typing = false
-				menu.render()
-				continue
-			}
 			return cursor, true
 		case lineinput.KeyRune:
-			if typing || k.Rune == '/' {
-				if !typing {
-					typing = true
-					menu.render()
-				}
+			if k.Rune == '/' {
+				typing = true
+				menu.render()
 				continue
 			}
 			for i, ch := range choices {

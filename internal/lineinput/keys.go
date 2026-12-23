@@ -28,6 +28,8 @@ const (
 	KeyRight
 	KeyHome
 	KeyEnd
+	KeyPageUp
+	KeyPageDown
 	KeyWordLeft
 	KeyWordRight
 	KeyCtrlA
@@ -263,6 +265,10 @@ func parseCSI(seq string) Key {
 		return Key{Kind: KeyEnd}
 	case "3~":
 		return Key{Kind: KeyDelete}
+	case "5~":
+		return Key{Kind: KeyPageUp}
+	case "6~":
+		return Key{Kind: KeyPageDown}
 	case "1;3D", "1;5D", "1;9D":
 		return Key{Kind: KeyWordLeft}
 	case "1;3C", "1;5C", "1;9C":

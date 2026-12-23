@@ -41,7 +41,7 @@ const commands = `/resume [id|title]   Resume a conversation (--all for other pr
 /usage               Token usage and limits (--refresh, --all, --since 7d, --group-by project|session)
 /memory              Show project memory notes
 /skills [agents]     List Agent Skills (SKILL.md) and AGENTS.md (/skill <name>)
-/btw <question>      Ask about this conversation without stopping or steering it
+/btw [question]      Ask without stopping or steering the turn, or reopen the last answer
 /diff [run-id]       Show workspace diff (--path, --search)
 /check [on|off]      Configure post-turn hk/command checks
 !<command>           Run a local shell command and attach output (/shell)
@@ -308,9 +308,8 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 		defer bgCompact.cancel()
 	}
 	limitsDirty := true
-	var admitted atomic.Value
-	beginTurn := func(opts busyQueueOptions) (Client, host.Events, busyQueueControl) {
-		admitted.Store("")
+	side.cards = ed != nil && c.ANSI && c.HasInput != nil
+	compose := func() Client {
 		var limitsFn func(int) string
 		if info.showLimits {
 			snapshot := info
@@ -323,7 +322,12 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 		c.lookupBranch(d, &info)
 		dSnap, infoSnap, orchSnap := d, info, orch
 		contextFn := func(width int) string { return c.busyContextRow(dSnap, infoSnap, orchSnap, width) }
-		turn := c.withComposerChrome(ed, contextFn, limitsFn)
+		return c.withComposerChrome(ed, contextFn, limitsFn)
+	}
+	var admitted atomic.Value
+	beginTurn := func(opts busyQueueOptions) (Client, host.Events, busyQueueControl) {
+		admitted.Store("")
+		turn := compose()
 		turn.project = d.modelProject()
 		base := events
 		// Following a parent's run must not seed a pending fork.
@@ -475,10 +479,16 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 		}
 	}
 	for ctx.Err() == nil {
+		side.leave(d.id)
 		if len(queued) == 0 && checks.repair == "" {
-			c.finishAsides(ctx, side)
+			if side.isOpen() {
+				queued = compose().viewAside(ctx, in, side)
+			}
+			if len(queued) == 0 {
+				c.finishAsides(ctx, side)
+			}
 		}
-		if c.ReloadIfUpdated != nil && !bgCompact.pending() && len(queued) == 0 && nextInitial == "" && checks.attempts == 0 &&
+		if c.ReloadIfUpdated != nil && bufferedBytes(in) == 0 && !bgCompact.pending() && len(queued) == 0 && nextInitial == "" && checks.attempts == 0 &&
 			info.activeRun == "" && d.shells.Empty() && d.files.Empty() && !d.scratch && !d.worktree && !d.fork && !(d.id == "" && (pg.goal != "" || pg.goalCleared)) {
 			state := ReloadState{
 				Dir:          d.dir,
@@ -809,6 +819,7 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 			if cmd == "/fork" {
 				steps.clear()
 				pg.reset("")
+				side.leave("")
 			}
 			if q.Op == "" {
 				continue

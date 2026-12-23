@@ -233,40 +233,6 @@ func TestMenusDoNotTakeCommandsAsChoices(t *testing.T) {
 	}
 }
 
-func TestApprovalIgnoresAMessageInProgress(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		var in, out lockedBuffer
-		c := Client{ANSI: true, NoColor: true, Out: &out, Err: &out, HasInput: func() bool { return in.String() != "" }, Width: func() int { return 70 },
-			Raw: func() (func(), error) { return func() {}, nil }}
-		lr := lineinput.New(&in, &out)
-		c = c.withComposer(&lineinput.Editor{Reader: lr, Raw: c.Raw, Out: c.Out, ANSI: true, Chrome: true})
-		review := func(ctx context.Context, a agent.Approval) agent.Decision {
-			d, always := c.reviewWithSession(ctx, lr, a)
-			if always {
-				t.Error("a message allowed the tool for the session")
-			}
-			return d
-		}
-		ev, ctrl := c.startBusyQueueWithOptions(t.Context(), lr, host.Events{Confirm: review}, nil, busyQueueOptions{})
-		in.WriteString("/btw ")
-		time.Sleep(3 * busyPollInterval)
-		synctest.Wait()
-		in.WriteString("any danger?\rn")
-		if ev.Confirm(t.Context(), agent.Approval{Action: "codex command"}).Allow {
-			t.Fatal("a message allowed the action")
-		}
-		// The draft is still there afterwards.
-		out.Reset()
-		in.WriteString("x")
-		time.Sleep(3 * busyPollInterval)
-		synctest.Wait()
-		if got := withoutSGR(out.String()); !strings.Contains(got, "> /btw x") {
-			t.Fatalf("%q", got)
-		}
-		ctrl.stop()
-	})
-}
-
 func TestIdleAside(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := startAsideSession(t, "")
@@ -355,14 +321,17 @@ func TestFormatAside(t *testing.T) {
 	}{
 		{"answer", answer, nil, "\n? btw why?\n**yes**\nbtw · claude/opus · 5s · 1.2k tokens\n\n"},
 		{"failure", nil, errors.New("offline"), "offline"},
-		{"old server", nil, errors.New("unknown operation"), "the running hive server is too old for /btw"},
 	} {
-		if got := (Client{}).formatAside("why?", tc.v, tc.err, 5*time.Second); !strings.Contains(got, tc.want) || strings.Contains(got, "\033") {
+		v := &aside{question: "why?", err: tc.err}
+		if tc.v != nil {
+			v.answer, v.foot = tc.v.Text, asideFoot(tc.v, 5*time.Second)
+		}
+		if got := (Client{}).formatAside(v); !strings.Contains(got, tc.want) || strings.Contains(got, "\033") {
 			t.Errorf("%s: %q", tc.name, got)
 		}
 	}
 	// Without a composer the spinner still owns the current row.
-	if got := (Client{ANSI: true}).formatAside("why?", answer, nil, 0); !strings.HasPrefix(got, "\r\033[2K") {
+	if got := (Client{ANSI: true}).formatAside(&aside{question: "why?", answer: "yes"}); !strings.HasPrefix(got, "\r\033[2K") {
 		t.Errorf("%q", got)
 	}
 }

@@ -121,3 +121,37 @@ func TestPendingSurvivesTurnBoundaries(t *testing.T) {
 		})
 	}
 }
+
+func TestCardLeavesTheDraftAlone(t *testing.T) {
+	var out bytes.Buffer
+	e := &Editor{Out: &out, ANSI: true, Chrome: true}
+	p := e.BeginPending("> ", "type here")
+	p.Press(Key{Kind: KeyRune, Rune: 'x'})
+	card := e.BeginCard()
+	card.SetTitle("", "title")
+	p.Draw(&out, 40, "status")
+	p.Clear(&out, 40)
+	out.Reset()
+	card.Draw(&out, 40, "body")
+	if got := out.String(); !strings.Contains(got, "title") || !strings.Contains(got, "body") || strings.Contains(got, "type here") || strings.Contains(got, "> x") {
+		t.Fatalf("%q", got)
+	}
+	card.Clear(&out, 40)
+	out.Reset()
+	p.Draw(&out, 40, "status")
+	if got := out.String(); !strings.Contains(got, "> x") || strings.Contains(got, "title") || !p.Typing() {
+		t.Fatalf("%q", got)
+	}
+}
+
+func TestCardTitleReflowsWideCharacters(t *testing.T) {
+	var out bytes.Buffer
+	card := (&Editor{Out: &out, ANSI: true, Chrome: true}).BeginCard()
+	card.SetTitle("\033[1m? btw \033[0m", strings.Repeat("川", 12)) // 30 cells
+	card.Draw(&out, 40, "body")
+	// The rule takes three rows of 15 cells and the title as many, since a
+	// wide character does not fit in the last cell of a row.
+	if card.Reflow(15); card.st.cursorRow != 5 {
+		t.Fatal(card.st.cursorRow)
+	}
+}

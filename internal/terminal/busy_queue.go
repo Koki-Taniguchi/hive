@@ -91,10 +91,17 @@ type busyQueue struct {
 	ask        func(thread, question string) string
 }
 
-func (b *busyQueue) pause() {
+// interruptedInput is the context key of the input box, if any, that a dialog
+// interrupts. A dialog prints below the box and so does not have it otherwise.
+type interruptedInput struct{}
+
+// pause leaves the terminal to a dialog. The keys typed before it still go to
+// the input box.
+func (b *busyQueue) pause(ready func() bool) {
 	b.paused.Store(true)
 	b.readMu.Lock()
 	if b.panel != nil {
+		b.panel.poll(ready, false, b)
 		b.panel.suspend()
 	}
 }
@@ -395,9 +402,15 @@ func (c Client) startBusyQueueWithOptions(ctx context.Context, in lineReader, ba
 		asides: opts.asides,
 	}
 	if opts.asides != nil {
+		if bq.panel != nil {
+			bq.panel.attach(opts.asides)
+		}
 		bq.ask = func(thread, question string) string {
 			if refusal := c.askAside(ctx, opts.asides, usecase.Submit{Thread: thread, Text: question, HistoryBudget: opts.budget}); refusal != "" {
 				return c.overSpinner(refusal)
+			}
+			if opts.asides.isOpen() {
+				return ""
 			}
 			return c.overSpinner(c.style().cyan("  ? btw: "+previewBusyText(question)) + "\n")
 		}
@@ -421,17 +434,17 @@ func (c Client) startBusyQueueWithOptions(ctx context.Context, in lineReader, ba
 	if base.Confirm != nil {
 		origConfirm := base.Confirm
 		wrapped.Confirm = func(ctx context.Context, a agent.Approval) agent.Decision {
-			bq.pause()
+			bq.pause(c.HasInput)
 			defer bq.resume()
-			return origConfirm(ctx, a)
+			return origConfirm(context.WithValue(ctx, interruptedInput{}, bq.panel), a)
 		}
 	}
 	if base.Input != nil {
 		origInput := base.Input
 		wrapped.Input = func(ctx context.Context, q agent.Question) []string {
-			bq.pause()
+			bq.pause(c.HasInput)
 			defer bq.resume()
-			return origInput(ctx, q)
+			return origInput(context.WithValue(ctx, interruptedInput{}, bq.panel), q)
 		}
 	}
 

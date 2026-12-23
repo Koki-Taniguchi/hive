@@ -26,6 +26,19 @@ func (e *Editor) BeginPending(prompt, placeholder string) *Pending {
 	return &Pending{editor: Editor{history: e.history, OnEvent: e.OnEvent}, st: st}
 }
 
+// BeginCard returns a view that takes the place of the input. It has a title
+// instead of a prompt and receives no keys.
+func (e *Editor) BeginCard() *Pending {
+	return &Pending{st: &editState{ansi: e.ANSI, chrome: e.Chrome}}
+}
+
+// SetTitle also needs plain text apart from the styled prompt, because only
+// the measured input can break between wide characters.
+func (p *Pending) SetTitle(prompt, text string) {
+	p.st.prompt, p.st.buf = prompt, []rune(text)
+	p.st.cursor = len(p.st.buf)
+}
+
 func (p *Pending) HandleEvent(k Key) bool {
 	return !p.st.pasting && p.editor.OnEvent != nil && p.editor.OnEvent(k)
 }
@@ -47,8 +60,11 @@ func (p *Pending) Recall(message string) bool {
 
 func (p *Pending) Recalling() bool { return p.st.savedDraft != nil }
 
-// Typing reports an unsent draft, whose next keys can still arrive.
-func (p *Pending) Typing() bool { return p.st.pasting || len(p.st.buf) > 0 }
+// Typing reports an unsent draft or a search, whose next keys can still arrive.
+func (p *Pending) Typing() bool { return p.st.pasting || p.st.histSearch || len(p.st.buf) > 0 }
+
+// Pasting reports a paste whose end is still to come.
+func (p *Pending) Pasting() bool { return p.st.pasting }
 
 func (st *editState) swapDraft(next editState) {
 	next.prompt, next.placeholder = st.prompt, st.placeholder

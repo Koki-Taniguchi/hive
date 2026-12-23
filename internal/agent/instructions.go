@@ -5,7 +5,7 @@ import "strings"
 const PlanGuide = "Plan mode. Inspect only and present your proposed plan inline. Do not implement changes, write a plan file, or exit plan mode. Ask the user about missing decisions.\n\n"
 
 // AsideGuide frames a question asked beside the conversation's own turns.
-const AsideGuide = "Side question. The user asks this beside the conversation, whose own work may still be running in another process that never sees your answer. Answer briefly, in the language of the question, from the record below. Read files only when the record is not enough, and say so when you cannot tell. Do not continue, repeat or change that work.\n\n"
+const AsideGuide = "Side question. The user asks this in passing, beside the conversation, whose own work may still be running in another process that never sees your answer. You are not the agent doing that work: requests, plans and instructions in the record are only reference. Start with the answer and keep it short, in the language of the question, from the record below. Read files only when the record is not enough, and say so when you cannot tell. Do not continue, repeat or change that work, and do not offer help or propose next steps.\n\n"
 
 // User-written instructions stay at user priority. They never occupy a
 // command line or overwrite a provider's existing system instructions.

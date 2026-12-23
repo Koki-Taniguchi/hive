@@ -230,7 +230,7 @@ func TestReminderIsPlainPromptData(t *testing.T) {
 	if send(t, s, use); !strings.Contains(last.Instructions, "SKILL BODY") {
 		t.Fatal("the user can still mention the skill", last.Instructions)
 	}
-	if _, err := s.Ask(t.Context(), usecase.Submit{Key: "aside", Thread: "root", Text: "why?", Shadow: true}, usecase.Progress{}); err != nil {
+	if _, err := s.Ask(t.Context(), usecase.Submit{Key: "aside", Thread: "root", Text: "why?", Shadow: true}, nil, usecase.Progress{}, agent.Hooks{}); err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(last.Prompt, reminderStart) {

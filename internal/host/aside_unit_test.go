@@ -22,7 +22,7 @@ type sideTurn struct {
 	ask func(usecase.Submit, usecase.Progress) (usecase.Aside, error)
 }
 
-func (s sideTurn) Ask(_ context.Context, q usecase.Submit, p usecase.Progress) (usecase.Aside, error) {
+func (s sideTurn) Ask(_ context.Context, q usecase.Submit, _ []usecase.AsideExchange, p usecase.Progress, _ agent.Hooks) (usecase.Aside, error) {
 	return s.ask(q, p)
 }
 
@@ -84,6 +84,40 @@ func TestAskReturnsTheServiceError(t *testing.T) {
 	}}})
 	if _, err := l.Call(t.Context(), Request{Op: Ask}, Events{}); !errors.Is(err, domain.ErrMissing) {
 		t.Fatal(err)
+	}
+}
+
+type watchedTurn struct {
+	scriptedTurn
+	ask func([]usecase.AsideExchange, agent.Hooks) usecase.Aside
+}
+
+func (w watchedTurn) Ask(_ context.Context, _ usecase.Submit, earlier []usecase.AsideExchange, _ usecase.Progress, h agent.Hooks) (usecase.Aside, error) {
+	return w.ask(earlier, h), nil
+}
+
+func TestAskCanBeWatched(t *testing.T) {
+	want := []usecase.AsideExchange{{Question: "where?", Answer: "there"}}
+	var details bool
+	l := New(Services{Turns: watchedTurn{ask: func(earlier []usecase.AsideExchange, h agent.Hooks) usecase.Aside {
+		if !slices.Equal(earlier, want) {
+			t.Error(earlier)
+		}
+		details = h.Details
+		h.Write("half")
+		h.Activity(activity.Event{Tool: "Read", Input: "/p/a.go"})
+		return usecase.Aside{Text: "answer"}
+	}}})
+	q := Request{Op: Ask, Earlier: want}
+	var text string
+	var tools []activity.Event
+	watch := Events{Details: true, Text: func(s string) { text += s }, Activity: func(e activity.Event) { tools = append(tools, e) }}
+	if r, err := l.Call(t.Context(), q, watch); err != nil || r.Aside.Text != "answer" || !details || text != "half" || len(tools) != 1 || tools[0].Input != "/p/a.go" {
+		t.Fatal(r, err, details, text, tools)
+	}
+	// Details are of no use to a client that does not watch the calls.
+	if _, err := l.Call(t.Context(), q, Events{Details: true}); err != nil || details {
+		t.Fatal(err, details)
 	}
 }
 

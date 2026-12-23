@@ -23,6 +23,12 @@ const (
 type busyComposer struct {
 	mu             sync.Mutex
 	form           *lineinput.Pending
+	card           *lineinput.Pending // takes the place of form while asides is open
+	view           *lineinput.Pending // the one on the screen
+	asides         *asides
+	asideStamp     [2]int
+	cardOnly       bool   // leaves the keys after the card to the next prompt
+	client         Client // renders the card
 	keys           *lineinput.KeyDecoder
 	out            io.Writer
 	st             style
@@ -75,8 +81,10 @@ func (c Client) withComposerChrome(ed *lineinput.Editor, contextBar, limits func
 	b := &busyComposer{
 		form: ed.BeginPending(c.composerPrompt(dialogue{}, statusSummary{activeRun: "busy"}), "Type a follow-up"),
 		keys: ed.KeyDecoder(), out: c.Out, st: c.style(), width: c.width, contextBar: contextBar, limits: limits,
-		raw: ed.Raw, restore: restore, interrupt: make(chan struct{}, 1),
+		raw: ed.Raw, restore: restore, interrupt: make(chan struct{}, 1), client: c,
 	}
+	b.card = ed.BeginCard()
+	b.view = b.form
 	b.draw()
 	b.stdout = &busyOutput{panel: b, dst: c.Out}
 	b.stderr = &busyOutput{panel: b, dst: c.Err}
@@ -109,7 +117,37 @@ func (b *busyComposer) isTyping() bool {
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.form.Typing()
+	return b.form.Typing() || b.asides.isOpen()
+}
+
+// isPasting reports whether the rest of a paste is still to come.
+func (b *busyComposer) isPasting() bool {
+	if b == nil {
+		return false
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.form.Pasting() || b.asides.isPasting()
+}
+
+// endPaste ends a paste whose end went to a dialog.
+func (b *busyComposer) endPaste() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.form.Pasting() {
+		b.form.Press(lineinput.Key{Kind: lineinput.KeyPasteEnd})
+	}
+	b.asides.endPaste()
+}
+
+// attach shows an open card from now on.
+func (b *busyComposer) attach(a *asides) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.asides = a
+	if b.restore != nil && a.isOpen() {
+		b.draw()
+	}
 }
 
 func (b *busyComposer) syncQueueLocked(count int, preview string) {
@@ -177,34 +215,65 @@ func (b *busyComposer) draw() {
 	if b.form.Recalling() {
 		hint = "Editing · Enter requeue · Esc discard"
 	}
-	footer := b.st.dim(truncateCells(hint, width))
-	if b.queued > 0 {
-		preview := fmt.Sprintf("↳ %d queued · %s", b.queued, b.preview)
-		footer = b.st.cyan(truncateCells(preview, width)) + "\n" + footer
+	var rows []string
+	for _, line := range b.workerLines {
+		rows = append(rows, truncateANSI(line, width))
 	}
-	if b.limits != nil {
-		footer = b.limits(width) + "\n" + footer
+	if b.stepLine != "" {
+		rows = append(rows, truncateANSI(b.stepLine, width))
+	}
+	if b.status != "" {
+		rows = append(rows, truncateANSI(b.status, width))
 	}
 	if b.contextBar != nil {
 		if bar := b.contextBar(width); bar != "" {
-			footer = bar + "\n" + footer
+			rows = append(rows, bar)
 		}
 	}
-	if b.status != "" {
-		footer = truncateANSI(b.status, width) + "\n" + footer
+	if b.limits != nil {
+		rows = append(rows, b.limits(width))
 	}
-	if b.stepLine != "" {
-		footer = truncateANSI(b.stepLine, width) + "\n" + footer
+	if b.queued > 0 {
+		preview := fmt.Sprintf("↳ %d queued · %s", b.queued, b.preview)
+		rows = append(rows, b.st.cyan(truncateCells(preview, width)))
 	}
-	if len(b.workerLines) > 0 {
-		footer = strings.Join(b.workerLines, "\n") + "\n" + footer
+	b.lastStatus, b.asideStamp = b.status, b.asides.stamp()
+	next := b.form
+	if b.asides.isOpen() {
+		// Leave at least half of the screen to the conversation. On a small
+		// one the card needs the rows of the status.
+		const frame, least = 6, 3 // unfinished line, title between two rules, hint and a spare row
+		height := b.height()
+		rows = rows[max(0, len(rows)-max(0, height-frame-least)):]
+		var question string
+		var card []string
+		question, card, hint = b.asides.card(b.client, width, min(height/2, height-frame-len(rows)))
+		b.card.Reflow(width) // measures the old title
+		const title = "? btw "
+		b.card.SetTitle(b.st.boldCyan(title), truncateCells(question, max(0, width-1-len(title))))
+		next, rows = b.card, append(card, rows...)
 	}
-	b.lastStatus = b.status
+	rows = append(rows, b.st.dim(truncateCells(hint, width)))
 	unfinished := b.unfinished
 	if !b.st.on && b.stdout != nil {
 		unfinished = lineTail(string(b.stdout.partial)) // unstyled text has no Markdown buffer
 	}
-	b.form.DrawUnder(b.out, width, b.st.dim(tailCells(unfinished, width)), footer)
+	if next != b.view {
+		io.WriteString(b.out, syncStart)
+		defer io.WriteString(b.out, syncEnd)
+		b.view.Clear(b.out, width)
+		b.view = next
+	}
+	next.DrawUnder(b.out, width, b.st.dim(tailCells(unfinished, width)), strings.Join(rows, "\n"))
+}
+
+func (b *busyComposer) height() int {
+	if b.client.Height != nil {
+		if rows := b.client.Height(); rows > 0 {
+			return rows
+		}
+	}
+	return 24
 }
 
 func (b *busyComposer) suspend() {
@@ -212,7 +281,7 @@ func (b *busyComposer) suspend() {
 	defer b.mu.Unlock()
 	b.seq++ // a dialog prints next
 	if b.restore != nil {
-		b.form.Clear(b.out, b.width())
+		b.view.Clear(b.out, b.width())
 		b.flush()
 		for _, w := range []*busyOutput{b.stdout, b.stderr} {
 			if len(w.partial) > 0 {
@@ -242,12 +311,15 @@ func (b *busyComposer) poll(ready func() bool, resize bool, q *busyQueue) {
 	if b.restore == nil {
 		return
 	}
-	redraw := resize || b.dirty || b.status != b.lastStatus || len(b.lines) > 0
+	redraw := resize || b.dirty || b.status != b.lastStatus || b.asides.stamp() != b.asideStamp || len(b.lines) > 0
 	b.dirty = false
 	if resize {
-		b.form.Reflow(b.width())
+		b.view.Reflow(b.width())
 	}
 	for range 4096 {
+		if b.cardOnly && !b.asides.isOpen() {
+			break
+		}
 		k, ok, _ := b.keys.Poll(ready)
 		if !ok {
 			break
@@ -256,6 +328,13 @@ func (b *busyComposer) poll(ready func() bool, resize bool, q *busyQueue) {
 			continue
 		}
 		redraw = true
+		if b.asides.isOpen() {
+			if text := b.asides.press(k, b.client.CopySelection); text != "" {
+				b.queued = q.push(text)
+				b.preview = q.latest()
+			}
+			continue
+		}
 		if k.Kind == lineinput.KeyUp && q.recall() {
 			b.queued--
 			b.preview = q.latest()
@@ -277,7 +356,7 @@ func (b *busyComposer) poll(ready func() bool, resize bool, q *busyQueue) {
 	if redraw {
 		if len(b.lines) > 0 {
 			io.WriteString(b.out, syncStart)
-			b.form.Clear(b.out, b.width())
+			b.view.Clear(b.out, b.width())
 			b.flush()
 			b.draw()
 			io.WriteString(b.out, syncEnd)
@@ -357,7 +436,7 @@ func (b *busyComposer) replace(p passage) bool {
 		return false
 	}
 	io.WriteString(b.out, syncStart)
-	b.form.Clear(b.out, b.width())
+	b.view.Clear(b.out, b.width())
 	b.flush()
 	moved, ok := b.out.(*selectionWriter).replace(p.from.first, p.to.end, p.from.render(p.text))
 	b.draw()

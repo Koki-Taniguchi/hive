@@ -592,9 +592,9 @@ func (e endpoints) run(ctx context.Context, args []string, in *os.File, out, std
 		defer stop()
 		ui.Raw = term.Raw
 		ui.Width = term.Width
+		ui.Height = term.Height
 		// Rows written elsewhere must not count as rows on this screen.
 		if os.Getenv("HIVE_COPY_ON_SELECT") != "0" && term.Height() > 0 && sameFile(out, stderr) {
-			ui.Height = term.Height
 			ui.CopySelection = term.CopySelection
 		}
 		ui.Resize = resize

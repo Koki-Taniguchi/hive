@@ -184,8 +184,11 @@ func (s *Server) handle(ctx context.Context, c net.Conn) {
 			send(frame{GoalNotice: notice, GoalReason: reason, GoalRevision: revision})
 		}
 	}
-	if cmd.Progress && !detach && (cmd.Request.Op == host.Send || cmd.Request.Op == host.Follow) {
-		sink := host.Events{Details: cmd.Details && cmd.Request.Op == host.Send, Activity: func(e activity.Event) { send(frame{Activity: &e}) }}
+	if cmd.Request.Op == host.Ask && !cmd.Progress {
+		events.Text = nil // older clients accept only the result
+	}
+	if cmd.Progress && !detach && (cmd.Request.Op == host.Send || cmd.Request.Op == host.Follow || cmd.Request.Op == host.Ask) {
+		sink := host.Events{Details: cmd.Details && cmd.Request.Op != host.Follow, Activity: func(e activity.Event) { send(frame{Activity: &e}) }}
 		events.Details, events.Activity = sink.Details, sink.Report
 		if cmd.Request.Op == host.Send {
 			events.Thinking = func(text string) {
@@ -232,8 +235,10 @@ func (r Remote) Call(ctx context.Context, q host.Request, h host.Events) (host.R
 	defer stop()
 	enc, input := json.NewEncoder(c), bufio.NewReader(c)
 	c.SetWriteDeadline(time.Now().Add(ioTimeout))
-	progress := h.Activity != nil && !q.Detach && (q.Op == host.Send || q.Op == host.Follow)
-	h.Details = h.Details && progress && q.Op == host.Send
+	progress := h.Activity != nil && !q.Detach && (q.Op == host.Send || q.Op == host.Follow || q.Op == host.Ask)
+	h.Details = h.Details && progress && q.Op != host.Follow
+	// These operations report on work without starting a turn of their own.
+	watching := q.Op == host.Follow || q.Op == host.Ask && progress
 	wire := q
 	if q.Submit.InitialGoalCleared || q.Submit.SkipAutoGoal {
 		switch q.Op {
@@ -300,7 +305,7 @@ func (r Remote) Call(ctx context.Context, q host.Request, h host.Events) (host.R
 			goalCount++
 			goalRevision = m.GoalRevision
 		case m.Activity != nil:
-			if progress && (q.Op == host.Follow || started != nil) {
+			if progress && (watching || started != nil) {
 				h.Report(*m.Activity)
 			}
 		case m.Thinking != "":
@@ -314,7 +319,7 @@ func (r Remote) Call(ctx context.Context, q host.Request, h host.Events) (host.R
 				hooks.Think(m.Thinking)
 			}
 		case m.Text != "":
-			if started == nil && q.Op != host.Follow {
+			if started == nil && !watching {
 				return host.Response{}, errors.New("invalid server frame")
 			}
 			if h.Text != nil {

@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 
+	"github.com/Koki-Taniguchi/hive/internal/activity"
 	"github.com/Koki-Taniguchi/hive/internal/agent"
 	"github.com/Koki-Taniguchi/hive/internal/domain"
 	"github.com/Koki-Taniguchi/hive/internal/host"
@@ -87,5 +89,48 @@ func TestAskBesideADetachedTurn(t *testing.T) {
 	}
 	if v := call(t, ctx, r, host.Request{Op: host.Show, Thread: "live"}); v.Timeline == nil || len(v.Timeline.Turns) != 1 {
 		t.Fatal(v)
+	}
+}
+
+func TestAskStreamsOnlyToAClientThatWatches(t *testing.T) {
+	ctx, r := setup(t, func(_ context.Context, q agent.Request, h agent.Hooks) (agent.Result, error) {
+		if q.ReadOnly {
+			tr := activity.Trace{Observe: h.Activity, Details: h.Details}
+			tr.StartNamed("id", activity.Read, "Read", "/p/a.go")
+			h.Write("half")
+			tr.End("id", "", activity.Completed, nil, "", "")
+			h.Write(" way " + q.Prompt[strings.LastIndexByte(q.Prompt, '\n')+1:])
+		}
+		return agent.Result{Text: "answer"}, nil
+	})
+	call(t, ctx, r, start("live"))
+	q := sideQuestion("why?")
+	q.Earlier = []usecase.AsideExchange{{Question: "where?", Answer: "there"}}
+
+	var seen strings.Builder
+	watch := host.Events{Details: true, Text: func(s string) { seen.WriteString(s) }, Activity: func(e activity.Event) {
+		seen.WriteString("[" + string(e.Item.State) + e.Input + "]")
+	}}
+	v, err := r.Call(ctx, q, watch)
+	if err != nil || v.Aside == nil || v.Aside.Text != "answer" {
+		t.Fatal(v, err)
+	}
+	if got, want := seen.String(), `[running/p/a.go]half[completed] way [{"question":"where?","answer":"there"}]`; got != want {
+		t.Fatal(got)
+	}
+
+	// A client from before the card takes only the result, so nothing else may
+	// reach the connection.
+	c, err := r.dial(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if err := json.NewEncoder(c).Encode(command{Version: version, Token: r.token, Request: sideQuestion("why?")}); err != nil {
+		t.Fatal(err)
+	}
+	var first frame
+	if err := json.NewDecoder(c).Decode(&first); err != nil || first.Result == nil || first.Result.Aside == nil {
+		t.Fatalf("%+v %v", first, err)
 	}
 }

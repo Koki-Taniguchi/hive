@@ -225,7 +225,7 @@ func TestLargeProjectMemoryNeverBlocksImplicitTurns(t *testing.T) {
 	if handoff.Turn.Route != policy.Handoff || handoff.Turn.DeferredNotes != 2 || !strings.Contains(reqs[len(reqs)-1].Context, `"project_note_index"`) {
 		t.Fatalf("handoff turn: %+v ctx=%s", handoff.Turn, reqs[len(reqs)-1].Context)
 	}
-	aside, err := s.Ask(ctx, usecase.Submit{Thread: "auto", Key: "btw", Text: "quick question"}, usecase.Progress{})
+	aside, err := s.Ask(ctx, usecase.Submit{Thread: "auto", Key: "btw", Text: "quick question"}, nil, usecase.Progress{}, agent.Hooks{})
 	if err != nil || aside.Text != "ok" {
 		t.Fatalf("aside failed: %+v err=%v", aside, err)
 	}

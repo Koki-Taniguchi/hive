@@ -161,7 +161,7 @@ The read-only `planner` receives your message and the current goal in a separate
 | `/bg` · `/follow` · `/stop` · `/steer` · `/queue` · `/busy` | Run turns in background, steer active runs, manage turn queue and busy-input mode |
 | `! <command>` · `/shell [--show N\|--remove N\|--clear]` | Run a local `/bin/sh` command (2m limit, `Ctrl+C` to abort) in the working directory and attach its output once to your next prompt |
 | `/language [code\|none]` | Replace live reasoning with a translation from the `fast` role as soon as it is ready (off by default) |
-| `/btw <question>` | Ask about the conversation or the running work without stopping it |
+| `/btw [question]` | Ask about the conversation or the running work without stopping it. Without a question, reopen the last answer |
 | `/schedule` · `/pr` · `/webhook` | Manage scheduled tasks, PR watchers, and HMAC webhooks |
 | `/help [all]` · `/exit` | Show commands or exit |
 
@@ -172,7 +172,7 @@ Use `hive usage --since all` for totals by CLI, model and profile. Add `--group-
 Press `Enter` during a response to queue a follow-up. After about a second, Hive sends it to the active Codex or Pi turn when supported. Other CLIs receive it on the next turn. Use `/busy queue` to always wait for the next turn. Hive avoids automatic retries when delivery is uncertain.
 Press `↑` to edit the last queued message, then `Enter` to requeue or `Esc` to discard. `Ctrl+C` stops the current turn and sends the remaining messages together.
 
-Type `/btw <question>` to ask something, even during a response. A separate read-only run of the same model answers from the conversation, the current checklist, recent actions and the reply so far. Claude and Codex can also read files in the workspace. The running turn is not stopped, steered or delayed. The question and answer are not added to the conversation, and `/usage` does not count their tokens. Answer a pending approval or question first.
+Type `/btw <question>` to ask something, even during a response. A card takes the place of the input and shows the answer as it is written, while the turn goes on above it. `Esc` closes the card, `↑` `↓` scroll, `←` `→` step through earlier answers, `c` copies the answer and `f` sends the question to the conversation instead. A separate read-only run of the same model answers from the conversation, the current checklist, recent actions, the reply so far and your latest side questions. Claude and Codex can also read files in the workspace. The running turn is not stopped, steered or delayed. The question and answer are not added to the conversation, and `/usage` does not count their tokens. Answer a pending approval or question first.
 
 If Claude, Codex or Pi loses its network connection, Hive keeps the turn running and reconnects. It waits 2 seconds, doubles the wait up to 5 minutes, and gives up after 2 hours without progress. A retry after partial work starts a new CLI session with a record of what was already done. Press `Ctrl+C` to stop waiting.
 
