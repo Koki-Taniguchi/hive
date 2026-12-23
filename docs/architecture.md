@@ -125,7 +125,7 @@ hk は各ステップを別のプロセスグループで起動します。hk �
 
 ### CLI の事前起動と終了
 
-入力欄に依頼を書き始めると、`usecase.Service.PrepareTurn` が Claude、Codex、Antigravity を先に起動します。依頼の本文は送信するまで渡しません。先に起動した CLI には hive の道具の一覧だけを見せ、ターンが始まるまで呼び出しを拒否します。起動条件が送信時と異なるプロセスは使わず、通常どおり起動し直します。待機は最大3個、5分までです。Pi、子の実行、専用 worktree、計画モード、読み取り専用、hive に外部 MCP サーバーを設定している場合は対象外です。
+入力欄に依頼を書き始めると、`usecase.Service.PrepareTurn` が Claude、Codex、Antigravity を先に起動します。依頼の本文は送信するまで渡しません。先に起動した CLI には hive の道具の一覧だけを見せ、ターンが始まるまで呼び出しを拒否します。起動条件が送信時と異なるプロセスは使わず、通常どおり起動し直します。待機は最大3個、5分までです。Pi、子の実行、専用 worktree、計画モード、読み取り専用の実行は対象外です。hive に登録した外部 MCP サーバーには CLI の起動時に接続し、登録内容が送信時と異なればそのプロセスは使いません。
 
 ターンは CLI が結果を返した時点で完了し、プロセスの終了は待ちません。残ったプロセスは3秒後に強制終了し、hive は自身の終了前と再起動前にすべての終了を待ちます。1回の応答で終わる読み取り専用の実行、Pi、一時ディレクトリを使う実行では、従来どおり終了まで待ちます。
 
@@ -163,11 +163,17 @@ hive の子プロセスは [MCP の stdio 通信](https://modelcontextprotocol.i
 
 `infra/mcpauth` は [MCP の認可手順](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization) に沿って保護リソース情報と発行元を検証し、PKCE S256 で認可コードを交換します。事前発行されたクライアント ID と公開クライアントの動的登録に対応します。トークンの有効期限が近づいたら、設定と対象プロジェクトから決めた認証ファイルをロックし、最新の値を読み直してから更新します。許可はサーバーの URL と設定に紐付きます。
 
+### CLI 独自の MCP とスキル
+
+MCP とスキルは hive だけが渡します。Claude Code は `--strict-mcp-config` と `--disable-slash-commands` で起動します。Codex は `plugins`、`apps`、`skill_mcp_dependency_install` とスキルの指示を起動時に無効にし、`config/read` で反映を確かめてから、設定にある MCP サーバーを `thread/start` で名前ごとに停止します。確認できないときは送信しません。Antigravity は `--gemini-dir` で設定ディレクトリごと切り替えます。Pi は以前から専用の設定だけを読みます。
+
+Codex は外部ツールの実行前に `mcpServer/elicitation/request` で確認を求めます。hive が渡したサーバーの、入力欄のない1回分の実行だけを承認画面に出し、それ以外は断ります。
+
 ## 文脈と承認
 
 hive が起動する4つの CLI では `Resumable` が常に偽です。既存のジャーナルに再開 ID があっても参照しません。`--continue` と `--resume` はスレッドを選択し、毎回 `history.ForTurn` で最初の依頼と直近の会話を予算内で選びます。直前のターンが入らないときは、各抜粋の先頭、末尾、省いたバイト数を分け、終了状態、取り込みの有無、追加指示の受付状態と一緒に渡します。抜粋に置き換えたターンも全文を省いた件数に含めます。実行中の一時 ID は応答や承認の対応付けに使い、成功時も中断時も履歴には保存しません。
 
-文脈の容量は同じプロファイルとモデルによる直近の観測値から決めます。既に使用した量は引き継ぎません。履歴の受け渡しに失敗したら停止します。Antigravity は認証ファイルだけをリンクした専用ディレクトリを使います。実行元と子プロセスが同じロックを持ち、異常終了後の回収時に他の実行と区別します。
+文脈の容量は同じプロファイルとモデルによる直近の観測値から決めます。既に使用した量は引き継ぎません。履歴の受け渡しに失敗したら停止します。Antigravity は認証ファイルと、MCP・プラグイン・スキル以外の設定をリンクした専用ディレクトリを使います。実行元と子プロセスが同じロックを持ち、異常終了後の回収時に他の実行と区別します。
 
 `policy.SelectPermission` は実行のたびに送信先と明示指定を検証します。実行時の値は `Turn.At` に残し、完了時に `Turn.NextPermission` で次回の候補を決めます。キューに登録した依頼は前の依頼の権限を引き継ぎません。別の端末が表示後に権限を変更した場合、再開元が把握していない強い権限での送信を拒否します。
 
@@ -179,7 +185,7 @@ Codex は `thread/start` 応答の `sandbox`、`approvalPolicy`、`approvalsRevi
 | --- | --- | --- |
 | Codex | `app-server --stdio`、`thread/start` で `ephemeral` を指定。履歴は `thread/inject_items` のユーザー発言。`turn/start` は現在の依頼だけ | 同じ thread・turn の単発コマンドと、item ID も一致するファイル変更に対応。継続的な権限やネットワークの承認は拒否。セッション累計と直近の文脈、枠の通知を分離 |
 | Claude Code | `stream-json` と `--no-session-persistence`。履歴を現在の発言の前に付ける | `can_use_tool` を個別確認。`result` のトークンと `rate_limit_event` の観測値を保存 |
-| Antigravity | `agy acp --app-data-dir` と `session/new` | `allow_once` と `reject_once` を選択。`usage_update` の文脈とプロンプト応答のトークンを分離 |
+| Antigravity | `agy acp --gemini-dir` と `session/new` | `allow_once` と `reject_once` を選択。`usage_update` の文脈とプロンプト応答のトークンを分離 |
 | Pi | `--mode rpc` と `--no-session`。`get_state`、`prompt`、`agent_settled` | 既定でツール・拡張は無効。MCP 使用時は一時設定と許可した道具の一覧を指定。応答末尾の使用量を記録し、未取得の枠は不明とする |
 
 Codex のファイル変更は `item/started` と `item/fileChange/patchUpdated` の変更内容を記憶し、`item/fileChange/requestApproval` で提示します。差分が更新できなければ古い値も破棄し、拒否・承認・完了の後は同じ項目を再利用しません。端末には今回の差分だけを送り、hive が作業ディレクトリの変更を寄せ集めて補う処理はありません。

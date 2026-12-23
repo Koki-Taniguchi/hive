@@ -235,7 +235,7 @@ func (w *probeWire) Send(packet any) error {
 			return w.Wire.Send(packet)
 		}
 		if msg.Method == "session/new" {
-			matches, err := filepath.Glob(filepath.Join(w.probe.store, "agy-run-*", "log", "acp-server-*.log"))
+			matches, err := filepath.Glob(filepath.Join(w.probe.store, "agy-run-*", "antigravity-cli", "log", "acp-server-*.log"))
 			if err != nil || len(matches) != 1 {
 				return errors.New("agy profile location could not be verified")
 			}

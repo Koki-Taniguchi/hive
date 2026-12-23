@@ -43,7 +43,7 @@ var subcommandCandidates = map[string][]string{
 	"/resume":        {"--all"},
 	"/schedule":      {"add", "delete", "edit", "list", "pause", "resume", "run", "show"},
 	"/shell":         {"--clear", "--list", "--remove", "--show"},
-	"/skills":        {"agents", "check", "list", "show"},
+	"/skills":        {"agents", "check", "disable", "enable", "list", "show"},
 	"/snooze":        {"30m", "2h", "forever", "reset"},
 	"/team":          {"list", "reset", "set", "use"},
 	"/thinking":      {"off", "on"},

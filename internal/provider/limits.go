@@ -29,7 +29,7 @@ func (a adapter) probeLaunch() (Launch, error) {
 	case "codex":
 		cfg.Args = codexArgs(agent.Request{Ephemeral: true})
 	case "claude":
-		cfg.Args = append(claudeArgs(agent.Request{Ephemeral: true}), "--strict-mcp-config", "--setting-sources", "", "--settings", `{"disableAllHooks":true}`)
+		cfg.Args = append(claudeArgs(agent.Request{Ephemeral: true}), "--setting-sources", "", "--settings", `{"disableAllHooks":true}`)
 		cfg.Env = append(claudeTemporaryEnv(cfg.Env), "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1")
 	}
 	return cfg, nil

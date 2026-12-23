@@ -69,7 +69,7 @@ func TestDependencyDirection(t *testing.T) {
 		"infra/workflows":   {"infra/automation", "infra/private", "workflow"},
 		"infra/acpstore":    {"acpclient", "infra/private"},
 		"infra/memimport":   {"domain", "host", "infra/native", "memimport", "transcript", "usecase"},
-		"infra/skillsfs":    {"skills"},
+		"infra/skillsfs":    {"skills", "infra/private"},
 		"infra/checks":      {"check", "infra/private"},
 		"infra/shell":       {"shell"},
 	}

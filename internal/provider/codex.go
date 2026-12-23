@@ -20,11 +20,11 @@ func codexArgs(r agent.Request) []string {
 		// leave project instructions and the user's on-disk config intact.
 		args = append(args, "-c", "features.memories=false", "-c", "memories.generate_memories=false", "-c", "memories.use_memories=false", "-c", `history.persistence="none"`)
 	}
-	if r.Plan || r.ReadOnly {
-		for _, key := range planFeatures {
-			args = append(args, "-c", "features."+key+"=false")
-		}
+	// MCP servers and skills come from hive, never from the user's Codex settings.
+	for _, key := range codexExtensions(r) {
+		args = append(args, "-c", "features."+key+"=false")
 	}
+	args = append(args, "-c", "skills.include_instructions=false", "-c", "skills.bundled.enabled=false")
 	if r.Servers != nil {
 		for _, name := range slices.Sorted(maps.Keys(r.Servers.Servers)) {
 			server := r.Servers.Servers[name]
@@ -42,6 +42,7 @@ type codexTurn struct {
 	req        agent.Request
 	hooks      agent.Hooks
 	out        *answer
+	servers    map[string]bool // provided by hive for this process
 	thread     string
 	turn       string
 	status     string
@@ -72,6 +73,12 @@ func codexRun(w Wire, req agent.Request, h agent.Hooks, out *answer) error {
 // connects to its service in the background.
 func openCodex(w Wire, req agent.Request, h agent.Hooks, out *answer) (opened, error) {
 	s := &codexTurn{req: req, hooks: h, out: out, streamed: map[string]bool{}, outputSent: map[string]bool{}}
+	if req.Servers != nil && !req.Plan && !req.ReadOnly {
+		s.servers = map[string]bool{}
+		for name := range req.Servers.Servers {
+			s.servers[name] = true
+		}
+	}
 	c := &rpc{w: w, request: s.approval, notify: s.notice}
 	if err := initializeCodex(c, req.Plan); err != nil {
 		return opened{}, err
@@ -91,13 +98,11 @@ func openCodex(w Wire, req agent.Request, h agent.Hooks, out *answer) (opened, e
 		params["ephemeral"] = true
 		params["approvalsReviewer"] = access.reviewer
 	}
-	if req.Plan || req.ReadOnly {
-		config, err := planConfig(c, req)
-		if err != nil {
-			return opened{}, err
-		}
-		params["config"] = config
+	config, err := codexOwnTools(c, req)
+	if err != nil {
+		return opened{}, err
 	}
+	params["config"] = config
 	if req.Model != "" {
 		params["model"] = req.Model
 	}
@@ -250,11 +255,32 @@ func (s *codexTurn) approval(p packet) (any, bool) {
 	case "item/permissions/requestApproval":
 		return object{"permissions": object{}, "scope": "turn"}, true
 	case "mcpServer/elicitation/request":
+		if ok && s.allowTool(p.Params) {
+			return object{"action": "accept", "content": object{}}, true
+		}
 		return object{"action": "decline", "content": nil}, true
 	case "item/tool/requestUserInput":
 		return s.questions(p.Params, ok && strings.TrimSpace(a.ItemID) != ""), true
 	}
 	return nil, false
+}
+
+// Codex asks through an elicitation before it calls an MCP tool. Confirm that one
+// call only: never a form, a link, a lasting approval or an unknown server.
+func (s *codexTurn) allowTool(raw json.RawMessage) bool {
+	var q struct {
+		ServerName, Mode string
+		RequestedSchema  struct{ Properties map[string]json.RawMessage }
+		Meta             struct {
+			Kind   string          `json:"codex_approval_kind"`
+			Tool   string          `json:"tool_name"`
+			Params json.RawMessage `json:"tool_params"`
+		} `json:"_meta"`
+	}
+	if decode(raw, &q) != nil || !s.servers[q.ServerName] || q.Mode != "form" || len(q.RequestedSchema.Properties) != 0 || q.Meta.Kind != "mcp_tool_call" || strings.TrimSpace(q.Meta.Tool) == "" || len(q.Meta.Params) == 0 {
+		return false
+	}
+	return s.hooks.Ask(s.req.Key, "codex mcp__"+q.ServerName+"__"+q.Meta.Tool, string(q.Meta.Params))
 }
 
 func (s *codexTurn) notice(p packet) error {

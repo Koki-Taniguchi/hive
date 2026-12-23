@@ -93,7 +93,7 @@ func TestCodexPlanning(t *testing.T) {
 	if err != nil || out.Text != "thinking\n\n提案" || out.Text != b.String() || out.FinalText() != "提案" || out.Session != "" {
 		t.Fatal(out, b.String(), err)
 	}
-	if !slices.Equal(f.launch.Args, append(temporaryCodexArgs(), "-c", "features.hooks=false", "-c", "features.plugins=false", "-c", "features.apps=false", "-c", "features.skill_mcp_dependency_install=false")) {
+	if !slices.Equal(f.launch.Args, readOnlyCodexArgs()) {
 		t.Fatal(f.launch.Args)
 	}
 	checkWire(t, f.sent, `
@@ -142,7 +142,7 @@ func TestClaudePlanOnlyAllowsQuestions(t *testing.T) {
 	if err != nil || out.Text != "proposal" || count != 2 {
 		t.Fatal(out, err, count)
 	}
-	if !slices.Equal(f.launch.Args, []string{"-p", "--input-format", "stream-json", "--output-format", "stream-json", "--include-partial-messages", "--verbose", "--permission-prompt-tool", "stdio", "--permission-mode", "plan", "--thinking-display", "summarized", "--tools", "Read,Grep,Glob,AskUserQuestion", "--strict-mcp-config", "--setting-sources", "", "--settings", `{"disableAllHooks":true}`, "--no-session-persistence"}) {
+	if !slices.Equal(f.launch.Args, []string{"-p", "--input-format", "stream-json", "--output-format", "stream-json", "--include-partial-messages", "--verbose", "--permission-prompt-tool", "stdio", "--permission-mode", "plan", "--thinking-display", "summarized", "--strict-mcp-config", "--disable-slash-commands", "--tools", "Read,Grep,Glob,AskUserQuestion", "--setting-sources", "", "--settings", `{"disableAllHooks":true}`, "--no-session-persistence"}) {
 		t.Fatal(f.launch.Args)
 	}
 	for i, want := range []string{"deny", "allow"} {

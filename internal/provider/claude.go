@@ -21,7 +21,10 @@ func claudeArgs(r agent.Request) []string {
 	if r.Plan {
 		mode = "plan"
 	}
-	args := []string{"-p", "--input-format", "stream-json", "--output-format", "stream-json", "--include-partial-messages", "--verbose", "--permission-prompt-tool", "stdio", "--permission-mode", mode, "--thinking-display", "summarized"}
+	args := []string{"-p", "--input-format", "stream-json", "--output-format", "stream-json", "--include-partial-messages", "--verbose", "--permission-prompt-tool", "stdio", "--permission-mode", mode, "--thinking-display", "summarized",
+		// MCP servers and skills come from hive, never from the user's Claude settings.
+		"--strict-mcp-config", "--disable-slash-commands"}
+	settings := object{}
 	if r.Plan || r.ReadOnly {
 		tools := "Read,Grep,Glob"
 		if r.Plan {
@@ -29,7 +32,15 @@ func claudeArgs(r agent.Request) []string {
 		} else if r.Dir == "" {
 			tools = ""
 		}
-		args = append(args, "--tools", tools, "--strict-mcp-config", "--setting-sources", "", "--settings", `{"disableAllHooks":true}`)
+		args = append(args, "--tools", tools, "--setting-sources", "")
+		settings["disableAllHooks"] = true
+	}
+	if allow := claudeSkillRules(r.SkillDirs); len(allow) > 0 {
+		settings["permissions"] = object{"allow": allow}
+	}
+	if len(settings) > 0 {
+		data, _ := json.Marshal(settings)
+		args = append(args, "--settings", string(data))
 	}
 	if r.Ephemeral {
 		args = append(args, "--no-session-persistence")
@@ -48,6 +59,18 @@ func claudeArgs(r agent.Request) []string {
 		args = append(args, "--effort", string(r.Effort))
 	}
 	return args
+}
+
+// Claude asks before it reads outside the workspace. The skills that hive
+// listed are the exception. Names that would change the rule keep the prompt.
+func claudeSkillRules(dirs []string) []string {
+	var rules []string
+	for _, dir := range dirs {
+		if strings.HasPrefix(dir, "/") && !strings.ContainsAny(dir, `()[]{}*?!\`) {
+			rules = append(rules, "Read(/"+dir+"/**)")
+		}
+	}
+	return rules
 }
 
 type claudeEnvelope struct {

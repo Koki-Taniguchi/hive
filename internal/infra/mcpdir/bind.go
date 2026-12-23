@@ -37,8 +37,10 @@ type Binder struct {
 
 // Prepare binds the tools of a turn that does not exist yet. The grant on disk
 // is a placeholder: it only identifies the session, and authorizes nothing.
+// The external servers that the user registered start with the CLI. Access
+// identifies them, so a turn with other servers does not match.
 func (b Binder) Prepare(ctx context.Context, r agent.Request, binary string, env []string) (*agent.ToolSet, func(agent.Request) error, func(), error) {
-	if b.OwnLater == nil || r.Upstreams != nil || r.Delegate != nil {
+	if b.OwnLater == nil || r.Delegate != nil {
 		return nil, nil, nil, errUnavailable
 	}
 	owner, activate := b.OwnLater(r.Access)
@@ -48,7 +50,7 @@ func (b Binder) Prepare(ctx context.Context, r agent.Request, binary string, env
 		return nil, nil, nil, err
 	}
 	return set, func(turn agent.Request) error {
-		if turn.Grant.Run != turn.Key || turn.Grant.Secret == "" || turn.Access != r.Access || turn.Upstreams != nil {
+		if turn.Grant.Run != turn.Key || turn.Grant.Secret == "" || turn.Access != r.Access {
 			return errUnavailable
 		}
 		activate(turn.Grant, turn.Delegate)

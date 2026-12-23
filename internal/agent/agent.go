@@ -45,6 +45,8 @@ type Request struct {
 	// Instructions rarely change between turns. Send them before Context, which
 	// always changes, so that the provider can reuse its cached prefix.
 	Instructions string
+	// SkillDirs hold the user's skills that Instructions list. They may be read.
+	SkillDirs []string
 	// Context is a bounded JSON snapshot. Never put it into system instructions.
 	Context string
 	Prompt  string

@@ -42,8 +42,8 @@ func TestProcessHelper(t *testing.T) {
 			os.Exit(5)
 		}
 	case "agyWait":
-		i := slices.Index(os.Args, "--app-data-dir")
-		path := filepath.Join(os.Getenv("HOME"), ".gemini", os.Args[i+1], "log")
+		i := slices.Index(os.Args, "--gemini-dir")
+		path := filepath.Join(os.Getenv("HOME"), os.Args[i+1], agyData, "log")
 		if os.Mkdir(path, 0700) != nil || os.WriteFile(filepath.Join(path, "acp-server-test.log"), nil, 0600) != nil {
 			os.Exit(96)
 		}

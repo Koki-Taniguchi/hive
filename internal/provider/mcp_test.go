@@ -116,3 +116,61 @@ func TestTemporaryRequestOverridesRegistry(t *testing.T) {
 		}
 	}
 }
+
+// Skill folders may be read without a prompt. A path that could change the
+// meaning of the rule keeps the prompt.
+func TestClaudeMayReadOfferedSkills(t *testing.T) {
+	r := request()
+	r.SkillDirs = []string{"/h/skills/a", "relative", "/h/skills/b)*", "/h/my skills/c"}
+	want := `{"permissions":{"allow":["Read(//h/skills/a/**)","Read(//h/my skills/c/**)"]}}`
+	args := claudeArgs(r)
+	if i := slices.Index(args, "--settings"); i < 0 || args[i+1] != want {
+		t.Fatal(args)
+	}
+}
+
+func TestCodexAsksBeforeAnExternalTool(t *testing.T) {
+	const call = `{"id":"e","method":"mcpServer/elicitation/request","params":{"threadId":"x","turnId":"t","serverName":"docs","mode":"form","_meta":{"codex_approval_kind":"mcp_tool_call","persist":["session","always"],"tool_name":"find","tool_params":{"q":"go"}},"message":"Allow?","requestedSchema":{"type":"object","properties":{}}}}`
+	run := func(raw string, change func(*agent.Request), allow bool) (string, int) {
+		r := request()
+		r.Servers = &agent.ToolSet{Servers: map[string]agent.ToolCommand{"docs": {Command: "/hive"}}}
+		if change != nil {
+			change(&r)
+		}
+		var asked []agent.Approval
+		w := script(`{"id":1,"result":{}}{"id":2,"result":{"thread":{"id":"x"}}}{"id":3,"result":{"turn":{"id":"t"}}}` + raw + `{"method":"turn/completed","params":{"threadId":"x","turn":{"id":"t","status":"completed"}}}`)
+		if err := codexRun(w, r, agent.Hooks{Confirm: func(a agent.Approval) agent.Decision {
+			asked = append(asked, a)
+			return agent.Decision{Allow: allow}
+		}}, &answer{}); err != nil {
+			t.Fatal(err)
+		}
+		if len(asked) == 1 && (asked[0].Action != "codex mcp__docs__find" || asked[0].Details != `{"q":"go"}` || asked[0].Run != r.Key) {
+			t.Fatal(asked)
+		}
+		last := w.sent[len(w.sent)-1]
+		data, _ := json.Marshal(last["result"])
+		return string(data), len(asked)
+	}
+	const accept, decline = `{"action":"accept","content":{}}`, `{"action":"decline","content":null}`
+	for _, allow := range []bool{true, false} {
+		want := decline
+		if allow {
+			want = accept
+		}
+		if got, asked := run(call, nil, allow); got != want || asked != 1 {
+			t.Fatal(allow, got, asked)
+		}
+	}
+	for _, pair := range [][2]string{
+		{`"docs"`, `"theirs"`}, {`"form"`, `"url"`}, {`"properties":{}`, `"properties":{"token":{"type":"string"}}`}, {`"mcp_tool_call"`, `"other"`},
+		{`"find"`, `""`}, {`"turnId":"t"`, `"turnId":"old"`}, {`,"tool_params":{"q":"go"}`, ``},
+	} {
+		if got, asked := run(strings.Replace(call, pair[0], pair[1], 1), nil, true); got != decline || asked != 0 {
+			t.Fatal(pair, got, asked)
+		}
+	}
+	if got, asked := run(call, func(r *agent.Request) { r.Servers = nil }, true); got != decline || asked != 0 {
+		t.Fatal(got, asked)
+	}
+}

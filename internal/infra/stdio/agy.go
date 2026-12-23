@@ -38,7 +38,7 @@ func (w *agyStartup) Receive(msg any) error {
 		return err
 	}
 	if w.dir != "" {
-		if !hasACPLog(w.dir) {
+		if !hasACPLog(filepath.Join(w.dir, agyData)) {
 			return errors.New("agy did not confirm the temporary profile, refusing to start a session")
 		}
 		w.dir = ""
@@ -68,10 +68,13 @@ func hasACPLog(path string) bool {
 	return false
 }
 
-// agy acp 1.5 resolves --app-data-dir *relative to* $HOME/.gemini, even
-// when given an absolute path. Keep HOME unchanged so ordinary workspace
-// commands still resolve the user's home. Never run against the default
-// profile or issue a destructive "conversations clean" command.
+// Inside the run directory, laid out like ~/.gemini.
+const agyData = "antigravity-cli"
+
+// agy acp resolves --gemini-dir *relative to* $HOME, even when given an
+// absolute path. Keep HOME unchanged so ordinary workspace commands still
+// resolve the user's home. Never run against the default profile or issue a
+// destructive "conversations clean" command.
 func isolateAgy(root string, cmd *exec.Cmd) (*agyProfile, error) {
 	var home string
 	for _, entry := range cmd.Env {
@@ -82,48 +85,81 @@ func isolateAgy(root string, cmd *exec.Cmd) (*agyProfile, error) {
 	if !filepath.IsAbs(root) || filepath.Clean(root) != root || !filepath.IsAbs(home) {
 		return nil, errors.New("agy requires absolute HOME and hive data directories")
 	}
-	base := filepath.Join(home, ".gemini")
 	dir, err := os.MkdirTemp(root, "agy-run-")
 	if err != nil {
 		return nil, err
 	}
-	lease, err := prepareAgyProfile(base, dir, cmd)
+	lease, err := prepareAgyProfile(filepath.Clean(home), dir, cmd)
 	if err != nil {
 		_ = os.RemoveAll(dir)
 		return nil, err
 	}
 	return &agyProfile{dir: dir, lease: lease}, nil
 }
-func prepareAgyProfile(base, dir string, cmd *exec.Cmd) (*os.File, error) {
-	run, err := filepath.Rel(base, dir)
-	if err != nil || filepath.Join(base, run) != dir || !strings.HasPrefix(filepath.Base(run), "agy-run-") {
+
+func prepareAgyProfile(home, dir string, cmd *exec.Cmd) (*os.File, error) {
+	run, err := filepath.Rel(home, dir)
+	if err != nil || filepath.Join(home, run) != dir || !strings.HasPrefix(filepath.Base(run), "agy-run-") {
 		return nil, errors.New("cannot isolate agy conversation storage")
 	}
 	lease, err := private.LeaseRun(dir)
 	if err != nil {
 		return nil, err
 	}
-	// Reuse only the native sign-in. No tokens are read or copied by hive.
-	// In particular, never link conversations, summaries, logs or history.
-	const auth = "antigravity-oauth-token"
-	source := filepath.Join(base, "antigravity-cli", auth)
-	info, err := os.Stat(source)
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-		err = nil
-	case err == nil && info.Mode().IsRegular():
-		err = os.Symlink(source, filepath.Join(dir, auth))
-	case err == nil:
-		err = errors.New("invalid agy sign-in file")
-	}
-	if err != nil {
+	if err := linkAgyProfile(filepath.Join(home, ".gemini"), dir); err != nil {
 		lease.Close()
 		return nil, err
 	}
 	// The child also holds the lease. If hive crashes, another invocation
 	// cannot collect the profile while its original worker is alive.
 	cmd.ExtraFiles = append(cmd.ExtraFiles, lease)
-	cmd.Args = append(cmd.Args, "--app-data-dir", run, "--disable-telemetry")
+	cmd.Args = append(cmd.Args, "--gemini-dir", run, "--app-data-dir", agyData, "--disable-telemetry")
 	cmd.Env = slices.DeleteFunc(cmd.Env, func(pair string) bool { return strings.HasPrefix(pair, "ANTIGRAVITY_DATA_DIR=") })
 	return lease, nil
+}
+
+// linkAgyProfile reuses the native sign-in and settings. No tokens are read or
+// copied by hive. Never link conversations, summaries, logs or history, nor
+// anything that brings in MCP servers or skills: those come from hive.
+func linkAgyProfile(base, dir string) error {
+	const auth, config = "antigravity-oauth-token", "config"
+	for _, name := range []string{agyData, config} {
+		if err := os.Mkdir(filepath.Join(dir, name), 0700); err != nil {
+			return err
+		}
+	}
+	source := filepath.Join(base, agyData, auth)
+	info, err := os.Stat(source)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+	case err != nil:
+		return err
+	case !info.Mode().IsRegular():
+		return errors.New("invalid agy sign-in file")
+	default:
+		if err := os.Symlink(source, filepath.Join(dir, agyData, auth)); err != nil {
+			return err
+		}
+	}
+	links := []string{"GEMINI.md"}
+	entries, err := os.ReadDir(filepath.Join(base, config))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	for _, entry := range entries {
+		switch entry.Name() {
+		case "mcp_config.json", "plugins", "skills", "skills.json", "plugins.json":
+		default:
+			links = append(links, filepath.Join(config, entry.Name()))
+		}
+	}
+	for _, name := range links {
+		if _, err := os.Stat(filepath.Join(base, name)); err != nil {
+			continue
+		}
+		if err := os.Symlink(filepath.Join(base, name), filepath.Join(dir, name)); err != nil {
+			return err
+		}
+	}
+	return nil
 }

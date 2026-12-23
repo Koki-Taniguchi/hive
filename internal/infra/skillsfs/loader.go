@@ -27,16 +27,23 @@ type Issue struct {
 // Loader implements workspace AGENTS.md + Agent Skills discovery for hive turns.
 type Loader struct {
 	Getenv func(string) string
+	// Home is the hive home that records which skills are off.
+	Home string
 }
 
-// LoadWorkspace returns merged AGENTS.md instructions and all discovered skills
-// for projectDir.
+// LoadWorkspace returns merged AGENTS.md instructions and the enabled skills for
+// projectDir. Without a project, only the user's own skills apply. No skill is
+// offered while the choices of the user cannot be read.
 func (l Loader) LoadWorkspace(projectDir string) (string, []skills.Skill) {
-	if strings.TrimSpace(projectDir) == "" {
-		return "", nil
+	var docs []skills.InstructionDoc
+	if projectDir != "" {
+		docs = DiscoverInstructions(projectDir, l.Getenv)
 	}
-	docs := DiscoverInstructions(projectDir, l.Getenv)
-	avail, _ := DiscoverSkills(projectDir, l.Getenv)
+	var avail []skills.Skill
+	if choices, err := LoadChoices(l.Home); err == nil {
+		found, _ := DiscoverSkills(projectDir, l.Getenv)
+		avail = choices.Filter(projectDir, found)
+	}
 	return skills.MergeInstructions(docs, skills.DefaultAgentsBudget), avail
 }
 
@@ -166,6 +173,12 @@ func DiscoverSkills(projectDir string, getenv func(string) string) ([]skills.Ski
 			info, err := os.Stat(skillDir)
 			if err != nil || !info.IsDir() {
 				continue
+			}
+			// Agents receive the real location: a CLI may refuse to follow a link.
+			if ent.Type()&os.ModeSymlink != 0 {
+				if skillDir, err = filepath.EvalSymlinks(skillDir); err != nil {
+					continue
+				}
 			}
 			skillFile := filepath.Join(skillDir, "SKILL.md")
 			data, err := readOwnedFile(skillFile, maxSkillFileBytes)

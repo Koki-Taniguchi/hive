@@ -1,19 +1,21 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/Koki-Taniguchi/hive/internal/infra/skillsfs"
 	"github.com/Koki-Taniguchi/hive/internal/skills"
 )
 
-const skillsHelp = `Usage: hive skills <list|show|check|agents> [options]
+const skillsHelp = `Usage: hive skills <list|show|enable|disable|check|agents> [options]
 
 Discover and inspect Agent Skills (SKILL.md) and AGENTS.md instruction files
 shared across Claude Code, Codex, Antigravity, Pi, and ACP agents.
@@ -21,13 +23,18 @@ shared across Claude Code, Codex, Antigravity, Pi, and ACP agents.
 Subcommands:
   list [--project DIR] [--json]       List discovered project and user skills
   show <name> [--project DIR]         Display a skill's metadata and SKILL.md body
+  enable <name> [--scope project|user]
+  disable <name> [--scope project|user]
+                                      Offer or hide a skill in this project, or in
+                                      all projects. The project setting wins.
   check [--project DIR] [--json]      Validate SKILL.md and AGENTS.md files
   agents [--project DIR] [--json]     Show active AGENTS.md files for this folder
 
+hive is the only source of skills: the CLIs do not load their own.
 Invoke a skill inside any prompt with $skill-name or /skill <name> [prompt].
 `
 
-func manageSkills(args []string, out io.Writer) error {
+func manageSkills(ctx context.Context, args []string, out io.Writer) error {
 	if len(args) == 0 {
 		args = []string{"list"}
 	}
@@ -44,10 +51,11 @@ func manageSkills(args []string, out io.Writer) error {
 
 	fs := flag.NewFlagSet("skills "+op, flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	var project string
+	var project, scope string
 	var asJSON bool
 	fs.StringVar(&project, "project", "", "project directory")
 	fs.BoolVar(&asJSON, "json", false, "JSON output")
+	fs.StringVar(&scope, "scope", "project", "project or user")
 	if err := fs.Parse(tail); err != nil {
 		return fmt.Errorf("%w (run hive skills --help)", err)
 	}
@@ -55,14 +63,59 @@ func manageSkills(args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
+	dir, err := home()
+	if err != nil {
+		return err
+	}
 
 	switch op {
+	case "enable", "disable":
+		// The flag package stops at the name, so options may also follow it.
+		name := strings.TrimPrefix(fs.Arg(0), "$")
+		if fs.NArg() > 1 {
+			if err := fs.Parse(fs.Args()[1:]); err != nil {
+				return fmt.Errorf("%w (run hive skills --help)", err)
+			}
+			if fs.NArg() > 0 {
+				name = ""
+			}
+			if resolved, err = (localProjects{}).Resolve(project); err != nil {
+				return err
+			}
+		}
+		if name == "" || scope != "project" && scope != "user" {
+			return fmt.Errorf("usage: hive skills %s <name> [--scope project|user] [--project DIR]", op)
+		}
+		found, _ := skillsfs.DiscoverSkills(resolved, os.Getenv)
+		if !slices.ContainsFunc(found, func(s skills.Skill) bool { return s.Name == name }) {
+			return fmt.Errorf("skill %q not found (run `hive skills list`)", name)
+		}
+		target := resolved
+		if scope == "user" {
+			target = ""
+		}
+		if err := skillsfs.Choose(ctx, dir, target, name, op == "enable"); err != nil {
+			return err
+		}
+		_, err := fmt.Fprintf(out, "Skill %s  %sd  (%s)\n", name, op, scope)
+		return err
+
 	case "list":
 		found, issues := skillsfs.DiscoverSkills(resolved, os.Getenv)
+		choices, err := skillsfs.LoadChoices(dir)
+		if err != nil {
+			return err
+		}
+		disabled := []string{}
+		for _, sk := range found {
+			if !choices.Enabled(resolved, sk.Name) {
+				disabled = append(disabled, sk.Name)
+			}
+		}
 		if asJSON {
 			enc := json.NewEncoder(out)
 			enc.SetIndent("", "  ")
-			return enc.Encode(map[string]any{"project": resolved, "skills": found, "issues": issues})
+			return enc.Encode(map[string]any{"project": resolved, "skills": found, "disabled": disabled, "issues": issues})
 		}
 		if len(found) == 0 {
 			fmt.Fprintf(out, "No Agent Skills found for %s\n", resolved)
@@ -73,6 +126,9 @@ func manageSkills(args []string, out io.Writer) error {
 				desc := sk.Description
 				if runes := []rune(desc); len(runes) > 90 {
 					desc = string(runes[:89]) + "…"
+				}
+				if slices.Contains(disabled, sk.Name) {
+					desc = "(disabled) " + desc
 				}
 				fmt.Fprintf(out, "  $%-20s [%-7s %-17s]  %s\n", sk.Name, sk.Scope, sk.Source, desc)
 			}

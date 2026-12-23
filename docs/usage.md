@@ -633,9 +633,9 @@ hive で終了したターンの記録を、CLI、モデル、設定別にまと
 | Claude Code | `-p --no-session-persistence` と [`CLAUDE_CODE_SKIP_PROMPT_HISTORY=1`](https://code.claude.com/docs/en/cli-reference) を指定します。 |
 | Codex | `thread/start` に `ephemeral: true` を指定します。一時スレッドと確認できなければ、履歴も質問も送りません。 |
 | Pi | `--no-session` を指定します。`get_state` で保存先がなく、過去の発言や待機メッセージもないことを確認してから送ります。 |
-| Antigravity | `agy acp --app-data-dir` で hive 配下の専用ディレクトリを指定し、終了時に削除します。 |
+| Antigravity | `agy acp --gemini-dir` で hive 配下の専用ディレクトリを指定し、終了時に削除します。 |
 
-Antigravity は実行中に一時ファイルを作ります。初期化時に専用ディレクトリへの ACP ログの作成を確認できなければ、セッションを作らずに停止します。ログ本文は読みません。通常のプロファイルからサインイン用ファイルだけをリンクします。通常の設定や過去の会話は取り込みません。強制終了で残った一時領域は、MCP の権限ファイルや Pi の一時設定も含め、次のローカル起動時に確認し、使用中のものを除いて回収します。
+Antigravity は実行中に一時ファイルを作ります。初期化時に専用ディレクトリへの ACP ログの作成を確認できなければ、セッションを作らずに停止します。ログ本文は読みません。通常のプロファイルからは、サインイン用ファイル、`GEMINI.md`、`config` 内の設定をリンクします。MCP サーバー、プラグイン、スキルの設定と過去の会話は取り込みません。強制終了で残った一時領域は、MCP の権限ファイルや Pi の一時設定も含め、次のローカル起動時に確認し、使用中のものを除いて回収します。
 
 切り替え前に各 CLI で作った会話は削除しません。各社のサーバー側の保持、診断ログ、作業ファイルは別に管理されます。履歴の再送で入力トークンが増えることがあり、CLI 内部のツールの途中状態は復元しません。
 
@@ -763,7 +763,23 @@ hive mcp remove docs
 - `--scope user` で全プロジェクトに登録できます。同名のプロジェクト設定を優先します。`disable` はこのプロジェクトだけで全体設定を止める場合にも使えます。コマンドはシェルを介さず、対象スレッドの作業先で起動します。信頼できる実行ファイルと接続先だけを登録してください。
 - 設定は `$HIVE_HOME/mcp.json` に置きます。変更は次の送信から有効です。`hive serve` の場合はサーバー起動時の環境変数を参照します。変数が不足しているサーバーは除外し、その名前を表示します。一覧は設定を検査するだけで、接続は行いません。
 - HTTP は Streamable HTTP の JSON 応答と SSE に対応しています。HTTPS を使い、ローカルのループバックだけ HTTP も許可します。CLI からは一時的な stdio の中継コマンドが見えます。Bearer トークンは hive が上流への HTTP リクエストに付けます。
-- 登録した外部ツールは通常の送信に自動で追加されます。委任先には引き継ぎません。CLI 独自の設定やアクセス権は引き続き別に管理されます。
+- 登録した外部ツールは通常の送信に自動で追加されます。委任先には引き継ぎません。外部ツールの実行には、CLI からの確認要求に応じて hive の承認画面で回答します。
+- hive から起動した Claude Code、Codex、Antigravity、Pi は、CLI 自身に設定された MCP サーバー（プラグイン、Claude のコネクタ、Codex のアプリを含む）を読み込みません。使うものは hive に登録してください。CLI を直接起動した場合の動作と、CLI の設定ファイルは変わりません。汎用の ACP エージェントが独自に読み込む設定は止められません。
+
+### スキルを管理する
+
+```sh
+hive skills list
+hive skills show rex
+hive skills disable aws-iam
+hive skills disable aws-iam --scope user
+hive skills enable aws-iam
+```
+
+- hive は `.agents/skills`、`.hive/skills`、`.claude/skills` と、ホームの `~/.agents/skills`、`~/.hive/skills`、`~/.claude/skills`、`~/.codex/skills` からスキルを探し、どの CLI にも同じ一覧を渡します。同名ならプロジェクト側と、先に挙げた場所を優先します。
+- `disable` は現在のプロジェクトの一覧から外します。`--scope user` で全プロジェクトに適用します。プロジェクトの設定を優先します。設定は `$HIVE_HOME/skills.json` に置き、次の送信から有効です。このファイルを読めないときはスキルを渡しません。
+- Claude Code と Codex は、自身のスキル一覧を使いません。プラグインに含まれるスキルも対象外です。使う場合は、スキルのフォルダを `~/.hive/skills` に置くか、リンクしてください。Antigravity では、組み込みのスキルと作業先の `.agents/skills` を止める設定がないため、これらは残ります。
+- Claude Code は、一覧にあるユーザーのスキルのフォルダを確認なしで読めます。Antigravity は作業先の外にある `SKILL.md` を読む前に確認を求めます。
 
 #### OAuth でサインインする
 

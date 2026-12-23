@@ -71,8 +71,20 @@ func fakeCodex() int {
 		return 30
 	}
 	args = append(args[:2:2], args[10:]...)
-	if len(args) >= 10 && strings.Join(args[2:10], " ") == "-c features.hooks=false -c features.plugins=false -c features.apps=false -c features.skill_mcp_dependency_install=false" {
-		args = append(args[:2:2], args[10:]...)
+	for _, part := range []struct {
+		flags    string
+		optional bool
+	}{
+		{"-c features.plugins=false -c features.apps=false -c features.skill_mcp_dependency_install=false", false},
+		{"-c features.hooks=false", true},
+		{"-c skills.include_instructions=false -c skills.bundled.enabled=false", false},
+	} {
+		n := 2 + len(strings.Fields(part.flags))
+		if len(args) >= n && strings.Join(args[2:n], " ") == part.flags {
+			args = append(args[:2:2], args[n:]...)
+		} else if !part.optional {
+			return 30
+		}
 	}
 	if len(args) == 6 && args[2] == "-c" && args[4] == "-c" && strings.HasPrefix(args[3], "mcp_servers.hive.command=") && strings.HasPrefix(args[5], `mcp_servers.hive.args=["mcp","serve","--session",`) {
 		args = args[:2]

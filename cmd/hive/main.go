@@ -194,7 +194,7 @@ func (e endpoints) run(ctx context.Context, args []string, in *os.File, out, std
 			}
 			return 0
 		case "skills":
-			if err := manageSkills(args[1:], out); err != nil {
+			if err := manageSkills(ctx, args[1:], out); err != nil {
 				return fail(err)
 			}
 			return 0
@@ -667,7 +667,7 @@ func (e endpoints) run(ctx context.Context, args []string, in *os.File, out, std
 		case "memory-import":
 			return manageMemoryImport(ctx, subArgs, exec, w)
 		case "skills":
-			return manageSkills(subArgs, w)
+			return manageSkills(ctx, subArgs, w)
 		default:
 			return fmt.Errorf("unknown management command %q", kind)
 		}
@@ -746,7 +746,7 @@ func localService(db *journal.DB, dir, exe string) *usecase.Service {
 		},
 		Installed:     func(name string) bool { _, e := exec.LookPath(name); return e == nil },
 		Settings:      func() (domain.Settings, error) { return readSettings(dir) },
-		ContextLoader: skillsfs.Loader{Getenv: os.Getenv},
+		ContextLoader: skillsfs.Loader{Getenv: os.Getenv, Home: dir},
 		Prices: func() (meter.Prices, error) {
 			var p meter.Prices
 			err := (private.Store{Dir: dir}).Read("pricing.json", &p)
@@ -794,10 +794,10 @@ func ownToolsLater(service *usecase.Service) func(policy.Tools) (mcpdir.Owner, f
 				return (mcp.Server{API: late}).Serve(ctx, in, out)
 			},
 			Authorize: func(ctx context.Context, server string) error {
-				if server != "hive" {
-					return usecase.ErrToolDenied
+				access, err := late.ToolAccess(ctx, agent.Grant{})
+				if err == nil && server != "hive" && access.UpstreamID == "" {
+					err = usecase.ErrToolDenied
 				}
-				_, err := late.ToolAccess(ctx, agent.Grant{})
 				return err
 			},
 		}

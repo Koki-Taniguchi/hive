@@ -80,11 +80,12 @@ func TestLiveSteering(t *testing.T) {
 				h := agent.Hooks{Steering: func(f agent.SteerFunc) { hook <- f }}
 				out := &answer{}
 				req := agent.Request{Key: "original", Dir: "/project", Prompt: "work"}
-				run, prelude := codexRun, 4
+				run, prelude := codexRun, 5
 				if tc.provider == "codex" {
 					w.input <- `{"id":1,"result":{"userAgent":"codex"}}`
-					w.input <- `{"id":2,"result":{"thread":{"id":"native"}}}`
-					w.input <- `{"id":3,"result":{"turn":{"id":"T"}}}`
+					w.input <- codexConfig
+					w.input <- `{"id":3,"result":{"thread":{"id":"native"}}}`
+					w.input <- `{"id":4,"result":{"turn":{"id":"T"}}}`
 				} else {
 					run, prelude = piRun, 2
 					w.input <- `{"type":"response","id":"state","success":true}`

@@ -57,7 +57,7 @@ func TestClaudeReadOnlyRun(t *testing.T) {
 	if err != nil || out.Text != "answer" || out.Session != "" {
 		t.Fatal(out, err)
 	}
-	if !slices.Equal(f.launch.Args, []string{"-p", "--input-format", "stream-json", "--output-format", "stream-json", "--include-partial-messages", "--verbose", "--permission-prompt-tool", "stdio", "--permission-mode", "default", "--thinking-display", "summarized", "--tools", "Read,Grep,Glob", "--strict-mcp-config", "--setting-sources", "", "--settings", `{"disableAllHooks":true}`, "--no-session-persistence"}) {
+	if !slices.Equal(f.launch.Args, []string{"-p", "--input-format", "stream-json", "--output-format", "stream-json", "--include-partial-messages", "--verbose", "--permission-prompt-tool", "stdio", "--permission-mode", "default", "--thinking-display", "summarized", "--strict-mcp-config", "--disable-slash-commands", "--tools", "Read,Grep,Glob", "--setting-sources", "", "--settings", `{"disableAllHooks":true}`, "--no-session-persistence"}) {
 		t.Fatal(f.launch.Args)
 	}
 	checkWire(t, f.sent[2:], `
@@ -82,7 +82,7 @@ func TestCodexReadOnlyRun(t *testing.T) {
 	if err != nil || out.Text != "answer" || out.Session != "" {
 		t.Fatal(out, err)
 	}
-	if !slices.Equal(f.launch.Args, append(temporaryCodexArgs(), "-c", "features.hooks=false", "-c", "features.plugins=false", "-c", "features.apps=false", "-c", "features.skill_mcp_dependency_install=false")) {
+	if !slices.Equal(f.launch.Args, readOnlyCodexArgs()) {
 		t.Fatal(f.launch.Args)
 	}
 	// The complete list also shows that collaborationMode/list is never called.

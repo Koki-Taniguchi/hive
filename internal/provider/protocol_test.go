@@ -15,7 +15,9 @@ import (
 )
 
 // These synthetic edge cases supplement the real, redacted replay fixtures.
-func script(s string) *replay { return &replay{in: json.NewDecoder(strings.NewReader(s))} }
+func script(s string) *replay {
+	return &replay{in: json.NewDecoder(strings.NewReader(s)), config: strings.Contains(s, `"features":`) || strings.Contains(s, `"mcp_servers"`)}
+}
 
 func TestCodexBidirectionalRPC(t *testing.T) {
 	f := script(`

@@ -11,7 +11,11 @@ import (
 )
 
 func temporaryCodexArgs() []string {
-	return []string{"app-server", "--stdio", "-c", "features.memories=false", "-c", "memories.generate_memories=false", "-c", "memories.use_memories=false", "-c", `history.persistence="none"`}
+	return []string{"app-server", "--stdio", "-c", "features.memories=false", "-c", "memories.generate_memories=false", "-c", "memories.use_memories=false", "-c", `history.persistence="none"`, "-c", "features.plugins=false", "-c", "features.apps=false", "-c", "features.skill_mcp_dependency_install=false", "-c", "skills.include_instructions=false", "-c", "skills.bundled.enabled=false"}
+}
+
+func readOnlyCodexArgs() []string {
+	return slices.Insert(temporaryCodexArgs(), 16, "-c", "features.hooks=false")
 }
 func TestTemporaryByDefault(t *testing.T) {
 	for _, tc := range []struct{ name, raw, reply string }{

@@ -62,14 +62,15 @@ func fakeConversation(provider string) int {
  }`)
 			return 0
 		}
-		i := slices.Index(os.Args, "--app-data-dir")
+		i := slices.Index(os.Args, "--gemini-dir")
 		if i < 0 || i+1 == len(os.Args) {
 			return 34
 		}
-		data := filepath.Join(os.Getenv("HOME"), ".gemini", os.Args[i+1])
-		if filepath.Dir(data) != filepath.Join(os.Getenv("HOME"), "store") || !strings.HasPrefix(filepath.Base(data), "agy-run-") {
+		run := filepath.Join(os.Getenv("HOME"), os.Args[i+1])
+		if filepath.Dir(run) != filepath.Join(os.Getenv("HOME"), "store") || !strings.HasPrefix(filepath.Base(run), "agy-run-") {
 			return 35
 		}
+		data := filepath.Join(run, "antigravity-cli")
 		if os.Mkdir(filepath.Join(data, "log"), 0700) != nil || os.WriteFile(filepath.Join(data, "log", "acp-server-test.log"), nil, 0600) != nil {
 			return 36
 		}

@@ -70,7 +70,8 @@ hive providers [--verbose | --json]        Show installed CLIs and capabilities
 hive providers --models [--provider NAME] [--refresh] [--json]
                                            List selectable models
 hive import --help                         Import past sessions from a CLI
-hive skills list|show|check|agents         Discover & validate Agent Skills and AGENTS.md
+hive skills list|show|enable|disable|check|agents
+                                           Manage Agent Skills and AGENTS.md
 hive mcp --help                            Manage external MCP servers
 hive upgrade [--dry-run] [--json] [name...] Upgrade installed CLIs
 hive thread start [options] [path] <prompt>

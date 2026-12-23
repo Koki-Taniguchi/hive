@@ -25,13 +25,15 @@ func (s *Service) PrepareTurn(ctx context.Context, c Submit) error {
 		return err
 	}
 	driver, ok := d.connection.Driver.(agent.Preparer)
-	// The user's own MCP servers must not start without an authorized turn.
-	if !ok || d.request.Upstreams != nil {
+	if !ok {
 		return nil
 	}
 	if d.request.Access.Enabled {
 		// Placeholder: the turn brings its own grant, and this one is never valid.
 		d.request.Grant = agent.Grant{Run: c.Key, Secret: rand.Text()}
+	}
+	if d.contextLoader = s.ContextLoader; d.contextLoader != nil {
+		d.loadWorkspace()
 	}
 	driver.Prepare(d.request)
 	return nil

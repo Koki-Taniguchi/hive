@@ -37,7 +37,11 @@ func runDir(t *testing.T, cmd *exec.Cmd, home string) string {
 	if i < 0 || i+1 == len(cmd.Args) || !slices.Contains(cmd.Args, "--disable-telemetry") || slices.Contains(cmd.Env, "ANTIGRAVITY_DATA_DIR=/prior") {
 		t.Fatal(cmd)
 	}
-	return filepath.Join(home, ".gemini", cmd.Args[i+1])
+	j := slices.Index(cmd.Args, "--gemini-dir")
+	if j < 0 || cmd.Args[i+1] != agyData {
+		t.Fatal(cmd)
+	}
+	return filepath.Join(home, cmd.Args[j+1])
 }
 
 func TestTemporaryAgyIsolationAndRecovery(t *testing.T) {
@@ -61,14 +65,14 @@ func TestTemporaryAgyIsolationAndRecovery(t *testing.T) {
 			t.Fatal(dir)
 		}
 		profileDirs = append(profileDirs, dir)
-		target, err := os.Readlink(filepath.Join(dir, token))
+		target, err := os.Readlink(filepath.Join(dir, agyData, token))
 		if err != nil || target != filepath.Join(profile, token) {
 			t.Fatal(err, target)
 		}
-		if _, err = os.Stat(filepath.Join(dir, "settings.json")); !os.IsNotExist(err) {
+		if _, err = os.Stat(filepath.Join(dir, agyData, "settings.json")); !os.IsNotExist(err) {
 			t.Fatal(err)
 		}
-		if err = os.WriteFile(filepath.Join(dir, "history.jsonl"), []byte("temporary"), 0600); err != nil {
+		if err = os.WriteFile(filepath.Join(dir, agyData, "history.jsonl"), []byte("temporary"), 0600); err != nil {
 			t.Fatal(err)
 		}
 		if i == 0 {
@@ -115,8 +119,37 @@ func TestTemporaryAgyIsolationAndRecovery(t *testing.T) {
 	}
 }
 
+// Settings still apply, but nothing that starts MCP servers or adds skills.
+func TestTemporaryAgyKeepsSettingsWithoutTools(t *testing.T) {
+	home, root, _ := agyFixture(t)
+	base := filepath.Join(home, ".gemini")
+	for _, name := range []string{"GEMINI.md", "config/config.json", "config/hooks.json", "config/mcp_config.json", "config/skills/a/SKILL.md", "config/plugins/b/mcp_config.json"} {
+		path := filepath.Join(base, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("{}"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run, err := isolateAgy(root, commandAgy(home))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer run.release()
+	for name, kept := range map[string]bool{"GEMINI.md": true, "config/config.json": true, "config/hooks.json": true, "config/mcp_config.json": false, "config/skills": false, "config/plugins": false} {
+		if _, err := os.Stat(filepath.Join(run.dir, name)); (err == nil) != kept {
+			t.Error(name, err)
+		}
+	}
+}
+
 func TestAgyRequiresFreshLocalEvidence(t *testing.T) {
-	profile, other := t.TempDir(), t.TempDir()
+	root, other := t.TempDir(), t.TempDir()
+	profile := filepath.Join(root, agyData)
+	if err := os.Mkdir(profile, 0700); err != nil {
+		t.Fatal(err)
+	}
 	if hasACPLog(filepath.Join(profile, "missing")) {
 		t.Fatal("missing profile")
 	}
@@ -154,7 +187,7 @@ func TestAgyRequiresFreshLocalEvidence(t *testing.T) {
 	if err := os.WriteFile(log, nil, 0); err != nil {
 		t.Fatal(err)
 	}
-	wire := agyStartup{Wire: NewLines(strings.NewReader("{}\n{}\n"), io.Discard), dir: profile}
+	wire := agyStartup{Wire: NewLines(strings.NewReader("{}\n{}\n"), io.Discard), dir: root}
 	if err := wire.Receive(new(any)); err != nil || wire.dir != "" {
 		t.Fatal(err)
 	}
@@ -273,7 +306,7 @@ func TestReadOnlyAgyRunsInAnEmptyDirectory(t *testing.T) {
 func TestAgyLeasePublication(t *testing.T) {
 	home, root, _ := agyFixture(t)
 	for _, bad := range []string{root, filepath.Join(root, "agy-run-missing")} {
-		if _, err := prepareAgyProfile(filepath.Join(home, ".gemini"), bad, commandAgy(home)); err == nil {
+		if _, err := prepareAgyProfile(home, bad, commandAgy(home)); err == nil {
 			t.Fatal("unsafe or absent profile")
 		}
 	}

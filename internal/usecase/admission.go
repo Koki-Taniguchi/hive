@@ -193,6 +193,21 @@ func (c Submit) selectRoute(at policy.Anchor, prev policy.Session, resumable, co
 	return route, window
 }
 
+// loadWorkspace also tells the CLI which skill folders it may read.
+func (d *dispatch) loadWorkspace() (string, []skills.Skill) {
+	project := d.before.Project
+	if d.before.Workspace.Scratch {
+		project = "" // only the user's own skills
+	}
+	doc, avail := d.contextLoader.LoadWorkspace(project)
+	for _, s := range avail {
+		if s.Scope == skills.ScopeUser && s.Dir != "" {
+			d.request.SkillDirs = append(d.request.SkillDirs, s.Dir)
+		}
+	}
+	return doc, avail
+}
+
 // Selecting, escaping and measuring a long history must not block unrelated
 // transactions. Drop the large working set before calling the provider.
 func (d *dispatch) buildContext(c Submit) error {
@@ -222,8 +237,8 @@ func (d *dispatch) buildContext(c Submit) error {
 	d.outcome.Turn.UserInstructions, d.outcome.Turn.ProjectInstructions = user != "", project != ""
 	d.outcome.Turn.SettingsWarning = d.settingsWarning
 	combinedProject := project
-	if d.contextLoader != nil && !d.before.Workspace.Scratch && d.before.Project != "" {
-		agentsDoc, avail := d.contextLoader.LoadWorkspace(d.before.Project)
+	if d.contextLoader != nil {
+		agentsDoc, avail := d.loadWorkspace()
 		activated := skills.ResolveMentions(guides+d.request.Prompt, avail)
 		var parts []string
 		if combinedProject != "" {

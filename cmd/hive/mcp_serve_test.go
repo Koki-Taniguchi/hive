@@ -309,7 +309,7 @@ func TestPreparedToolsWaitForTheTurn(t *testing.T) {
 			func(r *agent.Request) { r.Grant.Run = "other" },
 			func(r *agent.Request) { r.Grant.Secret = "" },
 			func(r *agent.Request) { r.Access.Write = !r.Access.Write },
-			func(r *agent.Request) { r.Upstreams = &agent.Upstreams{} },
+			func(r *agent.Request) { r.Access.UpstreamID = "other" },
 		} {
 			other := r
 			change(&other)

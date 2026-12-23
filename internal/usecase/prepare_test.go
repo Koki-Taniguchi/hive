@@ -3,11 +3,13 @@ package usecase_test
 import (
 	"context"
 	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/Koki-Taniguchi/hive/internal/agent"
 	"github.com/Koki-Taniguchi/hive/internal/domain"
 	"github.com/Koki-Taniguchi/hive/internal/policy"
+	"github.com/Koki-Taniguchi/hive/internal/skills"
 	"github.com/Koki-Taniguchi/hive/internal/usecase"
 )
 
@@ -33,6 +35,10 @@ func TestPreparedTurnMatchesTheRealOne(t *testing.T) {
 		return agent.Result{Text: "ok"}, nil
 	}}
 	s.Agents = agents
+	s.ContextLoader = stubWorkspaceContext{list: []skills.Skill{{Name: "own", Description: "d", Scope: skills.ScopeUser, Dir: "/skills/own"}, {Name: "repo", Description: "d", Scope: skills.ScopeProject, Dir: "/project/repo"}}}
+	s.Upstreams = &snapshots{choose: func(string, string) *agent.Upstreams {
+		return &agent.Upstreams{Identity: "x", Servers: map[string]agent.Upstream{"docs": nil}}
+	}}
 	send(t, s, follow("one"))
 	for i, c := range []usecase.Submit{
 		{Thread: "root"},
@@ -49,7 +55,7 @@ func TestPreparedTurnMatchesTheRealOne(t *testing.T) {
 		}
 		c.Key, c.Text = fmt.Sprintf("real%d", i), "go"
 		send(t, s, c)
-		if early.Dir != ran.Dir || early.Model != ran.Model || early.Effort != ran.Effort || early.Permission != ran.Permission || early.Access != ran.Access || (early.Grant.Secret == "") != (ran.Grant.Secret == "") {
+		if early.Dir != ran.Dir || early.Model != ran.Model || early.Effort != ran.Effort || early.Permission != ran.Permission || early.Access != ran.Access || early.Upstreams == nil || !slices.Equal(early.SkillDirs, []string{"/skills/own"}) || !slices.Equal(ran.SkillDirs, early.SkillDirs) || (early.Grant.Secret == "") != (ran.Grant.Secret == "") {
 			t.Fatalf("%+v\n%+v", early, ran)
 		}
 		if _, err := s.ToolAccess(t.Context(), early.Grant); err == nil {
@@ -77,13 +83,7 @@ func TestPrepareTurnDeclines(t *testing.T) {
 	if err := s.PrepareTurn(t.Context(), usecase.Submit{Thread: "missing"}); err == nil {
 		t.Fatal("prepared a missing thread")
 	}
-	s.Upstreams = &snapshots{choose: func(string, string) *agent.Upstreams {
-		return &agent.Upstreams{Identity: "x", Servers: map[string]agent.Upstream{"docs": nil}}
-	}}
-	if err := s.PrepareTurn(t.Context(), usecase.Submit{Thread: "root"}); err != nil {
-		t.Fatal(err)
-	}
-	s.Upstreams, s.Agents = nil, runFunc(nil)
+	s.Agents = runFunc(nil)
 	if err := s.PrepareTurn(t.Context(), usecase.Submit{Thread: "root"}); err != nil {
 		t.Fatal(err)
 	}

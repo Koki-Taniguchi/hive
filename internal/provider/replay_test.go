@@ -4,7 +4,9 @@ import (
 	"context"
 	"embed"
 	"encoding/json"
+	"errors"
 	"io"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -20,11 +22,18 @@ type replay struct {
 	launch Launch
 	calls  int
 	ended  bool
+	// Most recordings of Codex leave out its configuration. Answer for a user
+	// with one MCP server, and hide the exchange from the recording.
+	config  bool // the recording has its own answer
+	pending bool
+	shifted bool
 }
+
+const codexConfig = `{"id":2,"result":{"config":{"features":{"hooks":false,"plugins":false,"apps":false,"skill_mcp_dependency_install":false},"mcp_servers":{"theirs":{"url":"private"}}}}}`
 
 func (f *replay) Exchange(_ context.Context, l Launch, fn func(Wire) error) error {
 	f.calls++
-	f.ended = false
+	f.ended, f.pending, f.shifted = false, false, false
 	f.launch = l
 	return fn(f)
 }
@@ -41,6 +50,22 @@ func (f *replay) Send(msg any) error {
 	if err := json.Unmarshal(b, &decoded); err != nil {
 		return err
 	}
+	if decoded["method"] == "config/read" && !f.config {
+		f.pending, f.shifted = true, true
+		return nil
+	}
+	if f.shifted && decoded["method"] != nil {
+		if id, ok := decoded["id"].(float64); ok {
+			decoded["id"] = id - 1
+		}
+		if params, ok := decoded["params"].(object); ok && params["config"] != nil {
+			servers := params["config"].(object)["mcp_servers"].(object)
+			if !reflect.DeepEqual(servers["theirs"], object{"enabled": false}) {
+				return errors.New("codex kept an MCP server of the user")
+			}
+			delete(params, "config")
+		}
+	}
 	f.sent = append(f.sent, decoded)
 	return nil
 }
@@ -50,7 +75,24 @@ func (f *replay) Receive(msg any) error {
 	if f.ended {
 		panic("provider read past the end of its response stream")
 	}
-	err := f.in.Decode(msg)
+	if f.pending {
+		f.pending = false
+		return json.Unmarshal([]byte(codexConfig), msg)
+	}
+	var err error
+	if f.shifted {
+		var v map[string]json.RawMessage
+		if err = f.in.Decode(&v); err == nil {
+			var id int
+			if v["method"] == nil && json.Unmarshal(v["id"], &id) == nil {
+				v["id"], _ = json.Marshal(id + 1)
+			}
+			data, _ := json.Marshal(v)
+			err = json.Unmarshal(data, msg)
+		}
+	} else {
+		err = f.in.Decode(msg)
+	}
 	f.ended = err != nil
 	return err
 }
@@ -144,7 +186,7 @@ func TestRecordedCLI(t *testing.T) {
 				if out.Session != "thread-recorded" {
 					t.Fatal(out)
 				}
-				if !slices.Equal(f.launch.Args, []string{"app-server", "--stdio"}) {
+				if !slices.Equal(f.launch.Args, codexArgs(agent.Request{})) {
 					t.Fatal(f.launch)
 				}
 				p := f.sent[2]["params"].(object)

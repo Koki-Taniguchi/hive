@@ -276,6 +276,8 @@ var commandOptions = map[string][]optionDoc{
 	"/skills": {
 		{"list", "List discovered Agent Skills", true},
 		{"show", "Show a skill's SKILL.md body", false},
+		{"enable", "Offer a skill to the agents of this project", false},
+		{"disable", "Hide a skill from the agents of this project", false},
 		{"check", "Validate skill frontmatter", true},
 		{"agents", "Show loaded AGENTS.md hierarchy", true},
 	},

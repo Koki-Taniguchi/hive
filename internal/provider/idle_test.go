@@ -111,6 +111,8 @@ func (w *idleWire) Send(v any) error {
 		w.out <- `{"type":"result","subtype":"success","session_id":"s","result":"done"}`
 	case "initialize":
 		reply(`{"protocolVersion":1}`)
+	case "config/read":
+		reply(`{"config":{"features":{"plugins":false,"apps":false,"skill_mcp_dependency_install":false},"mcp_servers":{}}}`)
 	case "thread/start":
 		reply(`{"model":"m","approvalPolicy":"on-request","approvalsReviewer":"user","sandbox":{"type":"readOnly","networkAccess":false},"thread":{"id":"s","ephemeral":true}}`)
 	case "session/new":
@@ -148,7 +150,7 @@ func idleDriver(t *testing.T, cli *idleCLI, name string, tools ToolBinder) (adap
 
 func TestPreparedCLIRunsTheNextTurn(t *testing.T) {
 	for name, want := range map[string][2]string{
-		"codex":  {"initialize initialized thread/start", " thread/inject_items turn/start"},
+		"codex":  {"initialize initialized config/read thread/start", " thread/inject_items turn/start"},
 		"agy":    {"initialize session/new", " session/prompt"},
 		"claude": {"control_request", " user"},
 	} {
@@ -301,7 +303,6 @@ func TestOnlyOrdinaryTurnsArePrepared(t *testing.T) {
 			"read only": func(r *agent.Request) { r.ReadOnly = true },
 			"quick":     func(r *agent.Request) { r.Quick = true },
 			"resume":    func(r *agent.Request) { r.ResumeID = "native" },
-			"upstreams": func(r *agent.Request) { r.Upstreams = &agent.Upstreams{} },
 			"model":     func(r *agent.Request) { r.Model = "--flag" },
 			"no bridge": func(r *agent.Request) { r.Grant.Secret = "s" },
 		} {

@@ -8,12 +8,21 @@ import (
 	"github.com/Koki-Taniguchi/hive/internal/agent"
 )
 
-// TOML layers merge individual MCP entries. An empty mcp_servers table
-// does not turn off inherited servers. Disable them by name on this thread,
-// without echoing their launch details or changing the user's profile.
-var planFeatures = []string{"hooks", "plugins", "apps", "skill_mcp_dependency_install"}
+// codexExtensions lists the features that bring in other tools and skills.
+// Hooks are the user's own checks, so only read-only runs turn them off.
+func codexExtensions(r agent.Request) []string {
+	keys := []string{"plugins", "apps", "skill_mcp_dependency_install"}
+	if r.Plan || r.ReadOnly {
+		keys = append(keys, "hooks")
+	}
+	return keys
+}
 
-func planConfig(c *rpc, r agent.Request) (object, error) {
+// codexOwnTools leaves only the MCP servers that hive provides. TOML layers
+// merge individual MCP entries, so an empty mcp_servers table does not turn off
+// inherited servers. Disable them by name on this thread, without echoing their
+// launch details or changing the user's profile.
+func codexOwnTools(c *rpc, r agent.Request) (object, error) {
 	var current struct {
 		Config struct {
 			Features map[string]*bool
@@ -23,23 +32,24 @@ func planConfig(c *rpc, r agent.Request) (object, error) {
 	if err := c.call("config/read", object{"cwd": r.Dir, "includeLayers": false}, &current); err != nil {
 		return nil, err
 	}
-	for _, key := range planFeatures {
+	for _, key := range codexExtensions(r) {
 		if set := current.Config.Features[key]; set == nil || *set {
-			return nil, errors.New("codex did not disable extensions for a read-only run")
+			return nil, errors.New("codex did not disable its own extensions")
 		}
 	}
 	if current.Config.Servers == nil {
-		return nil, errors.New("codex did not report its MCP configuration for a read-only run")
+		return nil, errors.New("codex did not report its MCP configuration")
 	}
 	servers := object{}
 	for name := range current.Config.Servers {
 		servers[name] = object{"enabled": false}
 	}
 	// A thread-level mcp_servers table replaces the app-server command
-	// line's table. Restore only this turn's own read-only bridge.
+	// line's table. Restore only this turn's own servers.
 	if r.Servers != nil {
-		hive := r.Servers.Servers["hive"]
-		servers["hive"] = object{"enabled": true, "command": hive.Command, "args": hive.Args}
+		for name, server := range r.Servers.Servers {
+			servers[name] = object{"enabled": true, "command": server.Command, "args": server.Args}
+		}
 	}
 	return object{"mcp_servers": servers}, nil
 }
