@@ -49,6 +49,7 @@ func TestContainsSecretChecksHeadersAndLiteralValues(t *testing.T) {
 		`DB_PASSWORD="` + `one two three four"`,
 		`DB_PASSWORD="` + `I'm here"`,
 		`DB_PASSWORD='` + `a "b" c'`,
+		`DB_PASSWORD='` + `a \z'`,
 		`DB_PASSWORD="` + `a \"b\" c"`,
 		"API_KEY=\u200e" + `"dummyvalue"`,
 		"API_KEY=\ufffd" + `"dummyvalue"`,

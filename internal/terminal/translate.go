@@ -18,6 +18,7 @@ const (
 	translationBatch = 600     // bytes that start a call before the reasoning ends
 	maxTranslation   = 6 << 10 // bytes in one call
 	secretWindow     = 4 << 10 // bytes checked together for secrets
+	secretPieces     = 8       // pieces of one word to put together
 )
 
 // A passage is a run of reasoning lines from one agent.
@@ -38,7 +39,7 @@ type translator struct {
 	jobs   sync.WaitGroup
 
 	mu       sync.Mutex
-	recent   map[int][2]string // the end of the reasoning so far, by stream
+	recent   map[int][]string // the last lines of reasoning, by stream
 	waiting  []passage
 	size     int
 	sent     int
@@ -51,7 +52,7 @@ type translator struct {
 
 func newTranslator(ctx context.Context, lang domain.Language, call func(context.Context, string) (string, error), notify func()) *translator {
 	ctx, cancel := context.WithCancel(ctx)
-	return &translator{lang: lang, call: call, notify: notify, ctx: ctx, cancel: cancel, recent: map[int][2]string{}, done: map[int]passage{}}
+	return &translator{lang: lang, call: call, notify: notify, ctx: ctx, cancel: cancel, recent: map[int][]string{}, done: map[int]passage{}}
 }
 
 // add queues text unless it is already in the chosen language. Agents that
@@ -65,14 +66,10 @@ func (t *translator) add(stream int, p passage) {
 	// The server checks each call, but a label and its value can end up in
 	// different calls, or the label can already be in the chosen language.
 	// Without line breaks, a header matches its value on the next line.
-	line, recent, secret := strings.ReplaceAll(p.text, "\n", " "), t.recent[stream], false
-	for i, sep := range []string{" ", ""} { // other events can cut a word anywhere
-		seen := recent[i] + sep + line
-		secret = secret || domain.ContainsSecret(seen)
-		recent[i] = seen[max(0, len(seen)-secretWindow):]
-	}
-	t.recent[stream] = recent
-	if t.off != nil || len(p.text) > maxTranslation || t.lang.Wrote(p.text) || secret {
+	lines := append(t.recent[stream], strings.ReplaceAll(p.text, "\n", " "))
+	skip := t.off != nil || len(p.text) > maxTranslation || t.lang.Wrote(p.text) || secretAcross(lines)
+	t.recent[stream] = lastBytes(lines, secretWindow)
+	if skip {
 		return
 	}
 	t.waiting = append(t.waiting, p)
@@ -80,6 +77,33 @@ func (t *translator) add(stream int, p passage) {
 	if t.size >= translationBatch {
 		t.startLocked()
 	}
+}
+
+// secretAcross checks the lines together. Other events can cut a line inside a
+// word, so the last ones are also joined directly, from each possible start.
+func secretAcross(lines []string) bool {
+	last := len(lines) - 1
+	before := strings.Join(lines[:last], " ")
+	if domain.ContainsSecret(before+" "+lines[last]) || domain.ContainsSecret(before+lines[last]) {
+		return true
+	}
+	for i := max(0, last-secretPieces+1); i < last; i++ {
+		if domain.ContainsSecret(strings.Join(lines[i:], "")) {
+			return true
+		}
+	}
+	return false
+}
+
+// lastBytes keeps the end of lines, counting a separator after each one.
+func lastBytes(lines []string, limit int) []string {
+	extra := len(strings.Join(lines, " ")) - limit
+	for extra > len(lines[0]) {
+		extra -= len(lines[0]) + 1
+		lines = lines[1:]
+	}
+	lines[0] = lines[0][max(0, extra):]
+	return lines
 }
 
 // flush starts on what is queued, at the end of a block of reasoning.

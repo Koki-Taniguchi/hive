@@ -49,7 +49,7 @@ var (
 	basicAuth     = regexp.MustCompile(`(?i)\bbasic[ \t]+["']?([a-z0-9+/]{2,})`)
 	secretToken   = regexp.MustCompile(`\b(?:sk-(?:proj-|svcacct-|ant-)[\w-]{16,}|sk-\w{16,}|[sr]k_(?:live|test)_\w{16,}|gh[pousr]_\w{20,}|github_pat_\w{20,}|glpat-[\w-]{16,}|npm_\w{30,}|xox[a-z]-[\w-]{10,}|A(?:KIA|SIA)[0-9A-Z]{16}|AIza[\w-]{30,}|eyJ[\w-]{10,}\.[\w-]{10,}|(?i:bearer)[ \t]+\w{16,})`)
 	possibleToken = regexp.MustCompile(`\b(?:sk-[\w-]{16,}|(?i:bearer)\s+[\w.~+/=-]{16,})`)
-	secretValue   = regexp.MustCompile(`(?i)(?:passw(?:or)?d|passphrase|secret|token|credentials?|api[ _-]?key|access[ _-]?key|private[ _-]?key|secret[ _-]?key|パスワード|トークン|シークレット|APIキー)["']?\s*([:=：＝])\s*(?:(["']?)([!#-&(-+\--:<-~]{4,})|("(?:\\.|[^"\\\n]){4,}|'(?:\\.|[^'\\\n]){4,}))`)
+	secretValue   = regexp.MustCompile(`(?i)(?:passw(?:or)?d|passphrase|secret|token|credentials?|api[ _-]?key|access[ _-]?key|private[ _-]?key|secret[ _-]?key|パスワード|トークン|シークレット|APIキー)["']?\s*([:=：＝])\s*(?:(["']?)([!#-&(-+\--:<-~]{4,})|("(?:\\.|[^"\n]){4,}|'(?:\\.|[^'\n]){4,}))`)
 	secretWord    = regexp.MustCompile(`[\w+=-]{32,}`)
 )
 

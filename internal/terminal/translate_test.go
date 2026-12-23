@@ -217,6 +217,9 @@ func TestTranslatorChecksSecretsPerStream(t *testing.T) {
 		{{7, "Cookie: "}, {8, "Reading."}, {7, "session=exampleOnly"}},
 		{{0, "ghp_0123456789"}, {7, "Reading."}, {0, "abcdefghijABCDEFGHIJ"}},
 		{{0, "DB_PASS"}, {7, "Reading."}, {0, "WORD="}, {7, "Reading."}, {0, "exampleOnly"}},
+		{{0, "See"}, {0, "ghp_0123456789"}, {7, "Reading."}, {0, "abcdefghijABCDEFGHIJ"}},
+		{{0, "See"}, {0, "ghp_0123"}, {7, "Reading."}, {0, "456789abcd"}, {7, "Reading."}, {0, "efghijABCD"}},
+		{{0, "Basic"}, {0, "ZGVt"}, {7, "Reading."}, {0, "bzpkdW1teQ=="}},
 	} {
 		tr, calls, _ := startTranslator(t)
 		for _, l := range lines {
@@ -231,6 +234,14 @@ func TestTranslatorChecksSecretsPerStream(t *testing.T) {
 		}
 		if all := strings.Join(sent, "\n"); !strings.Contains(all, "Reading.") || strings.Contains(all, lines[len(lines)-1].text) {
 			t.Errorf("%+v: %q", lines, sent)
+		}
+	}
+}
+
+func TestLastBytes(t *testing.T) {
+	for limit, want := range map[int]string{9: "abc|de|fg", 8: "bc|de|fg", 6: "|de|fg", 5: "de|fg", 4: "e|fg", 1: "g"} {
+		if got := strings.Join(lastBytes([]string{"abc", "de", "fg"}, limit), "|"); got != want {
+			t.Errorf("%d: %q", limit, got)
 		}
 	}
 }
