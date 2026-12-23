@@ -13,7 +13,7 @@ func TestExternalMCPCommands(t *testing.T) {
 	t.Chdir(w.dir)
 	t.Setenv("HIVE_TEST_MCP_VALUE", "opaque-example-value")
 	for _, tt := range []struct{ line, want string }{
-		{"--help", "--scope"}, {"list", "未登録"},
+		{"--help", "--scope"}, {"list", "No external MCP servers configured"},
 		{"add --env TOKEN=HIVE_TEST_MCP_VALUE local -- tool --stdio", "local"},
 		{"add web --scope user --url https://example.invalid/mcp --bearer-token-env-var HIVE_TEST_MCP_VALUE", "web"},
 		{"add oauth --url https://example.invalid/mcp --oauth --oauth-scope read --client-id public", "oauth"},

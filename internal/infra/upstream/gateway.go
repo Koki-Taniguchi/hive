@@ -40,7 +40,7 @@ func (g Gateway) Snapshot() agent.SelectUpstreams {
 	lookup := func(k string) (string, bool) { v, ok := env[k]; return v, ok }
 	return func(project, dir string) *agent.Upstreams {
 		if loadErr != nil {
-			return &agent.Upstreams{Warning: "MCP の設定を読み込めません。hive mcp list で確認してください"}
+			return &agent.Upstreams{Warning: "cannot load MCP settings; check with hive mcp list"}
 		}
 		servers := catalog.Effective(project)
 		result := &agent.Upstreams{Servers: map[string]agent.Upstream{}}
@@ -77,7 +77,7 @@ func (g Gateway) Snapshot() agent.SelectUpstreams {
 			io.WriteString(hash, spec.ID(name))
 		}
 		if len(warnings) > 0 {
-			result.Warning = "MCP から除外しました " + strings.Join(warnings, ", ")
+			result.Warning = "excluded from MCP: " + strings.Join(warnings, ", ")
 		}
 		if len(result.Servers) > 0 {
 			result.Identity = hex.EncodeToString(hash.Sum(nil))

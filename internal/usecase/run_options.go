@@ -8,14 +8,14 @@ import (
 	"github.com/Koki-Taniguchi/hive/internal/policy"
 )
 
-var ErrPlanUnavailable = errors.New("この CLI は計画モードに対応していません")
+var ErrPlanUnavailable = errors.New("this CLI does not support plan mode")
 
 // A normal send may explicitly return to work with a permission selection.
 // A queue must never silently turn pending questions into executable tasks,
 // including when another queued request is moved to the front.
 func (c Submit) planning(t domain.Thread, caps agent.Capabilities, queued bool) (bool, error) {
 	if (c.Plan || t.Plan && queued) && c.Permission != "" {
-		return false, errors.New("計画中の権限変更は待機列を空にして通常の送信で指定してください")
+		return false, errors.New("to change permissions during plan mode, empty the queue and use a normal send")
 	}
 	if !c.Plan && (!t.Plan || c.Permission != "") {
 		return false, nil
@@ -24,7 +24,7 @@ func (c Submit) planning(t domain.Thread, caps agent.Capabilities, queued bool) 
 		return false, ErrPlanUnavailable
 	}
 	if c.WriteMemory {
-		return false, errors.New("計画モードではメモリを書き込めません")
+		return false, errors.New("cannot write memory in plan mode")
 	}
 	return true, nil
 }

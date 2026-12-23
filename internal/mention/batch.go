@@ -91,7 +91,7 @@ func (b Batch) Attach(ctx context.Context, files Reader, dir, arg string) (Batch
 		return b, ErrLimit
 	}
 	if files == nil {
-		return b, errors.New("ファイル読み取りを利用できません")
+		return b, errors.New("file reading is unavailable")
 	}
 	if err := ctx.Err(); err != nil {
 		return b, err

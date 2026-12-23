@@ -95,7 +95,7 @@ func verifySocketUnavailable(t *testing.T, dir string) {
 	t.Setenv("HIVE_HOME", dir)
 	t.Setenv("HIVE_NO_SERVER", "")
 	out := invoke(t, 1, "thread", "start", "--detach", w.dir, "never delivered")
-	if !strings.Contains(out, "ソケット") || !strings.Contains(out, "requires") {
+	if !strings.Contains(out, "Unix socket") || !strings.Contains(out, "requires") {
 		t.Fatal(out)
 	}
 	if got := invoke(t, 0, "thread", "list", "--json"); got != "[]\n" {

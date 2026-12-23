@@ -171,7 +171,7 @@ func (l *Local) follow(ctx context.Context, e domain.Effect, emit Events) (Respo
 		return Response{}, err
 	}
 	if t.Status == domain.Running {
-		return Response{}, errors.New("実行中の応答に接続できません。実行元の端末か thread status で確認してください")
+		return Response{}, errors.New("cannot attach to the running response; check the originating terminal or run thread status")
 	}
 	if !t.Status.Finished() {
 		return Response{}, domain.ErrStale

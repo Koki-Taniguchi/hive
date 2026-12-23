@@ -17,8 +17,8 @@ type Reader struct{}
 var _ mention.Reader = Reader{}
 
 var (
-	errType    = errors.New("シンボリックリンクや特殊ファイルは添付できません")
-	errChanged = errors.New("添付中にファイルが変わりました。選び直してください")
+	errType    = errors.New("cannot attach symlinks or special files")
+	errChanged = errors.New("file changed while attaching; select it again")
 )
 
 // Open each path component relative to the pinned parent. Never resolve a

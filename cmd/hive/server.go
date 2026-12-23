@@ -170,7 +170,7 @@ func sameProfile(ctx context.Context, server host.Executor) error {
 
 func controlServer(ctx context.Context, server host.Executor, op host.Op, out io.Writer) error {
 	if server == nil {
-		fmt.Fprintln(out, "hive server  停止中")
+		fmt.Fprintln(out, "hive server  stopped")
 		return nil
 	}
 	v, err := serverCommand(ctx, server, op)
@@ -178,17 +178,17 @@ func controlServer(ctx context.Context, server host.Executor, op host.Op, out io
 		return err
 	}
 	if op == host.Shutdown {
-		fmt.Fprintf(out, "hive server  PID %d に停止を要求しました\n", v.PID)
+		fmt.Fprintf(out, "hive server  PID %d  stop requested\n", v.PID)
 		return nil
 	}
-	fmt.Fprintf(out, "hive server  PID %d  実行中 %d  キュー処理 %d  通信中 %d\n", v.PID, v.Running, v.Workers, v.Calls)
+	fmt.Fprintf(out, "hive server  PID %d  running %d  queue workers %d  active calls %d\n", v.PID, v.Running, v.Workers, v.Calls)
 	if v.IdleSeconds > 0 {
-		fmt.Fprintf(out, "自動停止までの待機時間  %s\n", time.Duration(v.IdleSeconds)*time.Second)
+		fmt.Fprintf(out, "Idle shutdown wait  %s\n", time.Duration(v.IdleSeconds)*time.Second)
 	}
 	if profile := serverProfile(); profile == "" || v.Profile != profile {
 		fmt.Fprintln(out, "Server and CLI configuration paths differ.")
 	} else if v.Build != "" && v.Build != serverBuild() {
-		fmt.Fprintln(out, "サーバーのバイナリがこの CLI と異なります（hive serve stop で再起動できます）")
+		fmt.Fprintln(out, "Server binary differs from this CLI (run hive serve stop to restart).")
 	}
 	return nil
 }

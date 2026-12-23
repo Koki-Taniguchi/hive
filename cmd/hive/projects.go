@@ -34,7 +34,7 @@ func (localProjects) Resolve(path string) (string, error) {
 		return "", err
 	}
 	if !info.IsDir() || !utf8.ValidString(abs) {
-		return "", errors.New("有効なプロジェクトディレクトリを指定してください")
+		return "", errors.New("specify a valid project directory")
 	}
 	return abs, nil
 }

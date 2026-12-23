@@ -24,7 +24,7 @@ func TestProviderFeaturesDoNotRequireLoginOrLaunch(t *testing.T) {
 		}
 	}
 	out := invoke(t, 0, "providers", "--verbose")
-	for label, count := range map[string]int{"一時実行": 4, "権限": 4, "質問": 2, "/plan": 2, "/steer": 2, "/usage --refresh": 3, "/model --refresh": 4, "acceptEdits": 1, "workspace-write": 1, "未検出": 3} {
+	for label, count := range map[string]int{"temporary": 4, "permissions": 4, "questions": 2, "/plan": 2, "/steer": 2, "/usage --refresh": 3, "/model --refresh": 4, "acceptEdits": 1, "workspace-write": 1, "not found": 3} {
 		if strings.Count(out, label) != count {
 			t.Fatal(out)
 		}

@@ -206,7 +206,7 @@ func (e endpoints) run(ctx context.Context, args []string, in *os.File, out, std
 		case "upgrade":
 			return upgradeCLI(ctx, args[1:], out, stderr)
 		case "update":
-			return fail(errors.New("CLI の一括更新には hive upgrade を使ってください。hive 本体の更新は未実装です"))
+			return fail(errors.New("use hive upgrade to update provider CLIs; self-updating hive is not implemented"))
 		case "providers":
 			if len(args) > 1 && args[1] == "--models" {
 				break
@@ -437,7 +437,7 @@ func (e endpoints) run(ctx context.Context, args []string, in *os.File, out, std
 			return nil, err
 		}
 		if err := private.ReapRuns(dir); err != nil {
-			fmt.Fprintln(stderr, "hive: CLI の一時領域を整理できませんでした")
+			fmt.Fprintln(stderr, "hive: failed to clean up temporary CLI directories")
 		}
 		service := localService(db, dir, exe)
 		return service, service.Recover(ctx)

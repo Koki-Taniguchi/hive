@@ -93,7 +93,7 @@ func TestAuthenticatedStatusAndStop(t *testing.T) {
 	if v == nil || v.PID != os.Getpid() || v.Profile != "settings" || v.Version != "1.2.3" || v.IdleSeconds != 60 || v.Calls != 1 || v.Running != 1 || v.Workers != 0 {
 		t.Fatal(v)
 	}
-	if _, err := r.Call(ctx, stop, host.Events{}); err == nil || !strings.Contains(err.Error(), "作業中") {
+	if _, err := r.Call(ctx, stop, host.Events{}); err == nil || !strings.Contains(err.Error(), "busy") {
 		t.Fatal(err)
 	}
 	close(release)

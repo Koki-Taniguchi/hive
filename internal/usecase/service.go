@@ -85,7 +85,7 @@ type Outcome struct {
 	Replayed bool        `json:"replayed,omitempty"`
 }
 
-var ErrAttachmentDelivery = errors.New("添付は通常の送信で使用できます。キューや追加指示に送る場合は /mention --clear で外してください")
+var ErrAttachmentDelivery = errors.New("attachments can only be used with normal sends; run /mention --clear before queueing or steering")
 
 // ThreadID returns the conversation reserved for this request. New threads,
 // including forks and workspace-only children, use the request key as their ID.

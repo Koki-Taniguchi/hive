@@ -64,7 +64,7 @@ func (f loginFlow) authorize(ctx context.Context, q mcpOptions, login func(conte
 		var err error
 		listener, err = f.listen("tcp4", listen)
 		if err != nil {
-			return errors.New("ログイン用のローカルポートを開けません。--no-browser を使えます")
+			return errors.New("cannot open local port for login; use --no-browser instead")
 		}
 		defer listener.Close()
 		listen = listener.Addr().String()
@@ -75,16 +75,16 @@ func (f loginFlow) authorize(ctx context.Context, q mcpOptions, login func(conte
 	}
 	redirect := "http://" + listen + "/callback"
 	return login(ctx, redirect, func(ctx context.Context, a mcpauth.Authorization) (string, error) {
-		fmt.Fprintln(f.out, "認可サーバー", terminal.Safe(a.Issuer))
-		fmt.Fprintln(f.out, "トークン交換先", terminal.Safe(a.TokenEndpoint))
+		fmt.Fprintln(f.out, "Authorization server:", terminal.Safe(a.Issuer))
+		fmt.Fprintln(f.out, "Token endpoint:", terminal.Safe(a.TokenEndpoint))
 		if q.headless {
-			fmt.Fprintln(f.out, "ブラウザで次の URL を開いてください。")
+			fmt.Fprintln(f.out, "Open the following URL in your browser:")
 			fmt.Fprintln(f.out, terminal.Safe(a.URL))
-			fmt.Fprintln(f.out, "認可後に表示されたリダイレクト先の URL 全体を貼り付けてください。")
+			fmt.Fprintln(f.out, "Paste the full redirect URL shown after authorization:")
 			return readCallback(ctx, f.in)
 		}
 		if err := f.open(ctx, a.URL); err != nil {
-			return "", errors.New("ブラウザを起動できません。--no-browser を使えます")
+			return "", errors.New("cannot launch browser; use --no-browser instead")
 		}
 		return waitCallback(ctx, listener, a)
 	})
@@ -141,7 +141,7 @@ func waitCallback(ctx context.Context, l net.Listener, a mcpauth.Authorization) 
 	case <-ctx.Done():
 		return "", ctx.Err()
 	case <-ended:
-		return "", errors.New("ログイン用の受信を終了しました")
+		return "", errors.New("login callback listener closed")
 	case result := <-accepted:
 		drain, cancel := context.WithTimeout(ctx, time.Second)
 		defer cancel()

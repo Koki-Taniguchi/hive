@@ -75,7 +75,7 @@ func TestPrivateSettingsWithEveryCLI(t *testing.T) {
 			t.Fatal(want, a)
 		}
 	}
-	if logs := invoke(t, 1, "-p", "--provider", "antigravity", "ask"); !strings.Contains(logs, "無効") {
+	if logs := invoke(t, 1, "-p", "--provider", "antigravity", "ask"); !strings.Contains(logs, "disabled") {
 		t.Fatal(logs)
 	}
 	for _, bad := range []string{`{"defaults":{"instructions":"not leaked"},"unknown":true}`, `{"projects":{"relative":{}}}`} {

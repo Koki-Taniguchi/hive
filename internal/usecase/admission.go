@@ -287,7 +287,7 @@ func (d *dispatch) buildContext(c Submit) error {
 	return err
 }
 
-var ErrProviderDisabled = errors.New("このプロジェクトでは指定の CLI が無効です。userdata/settings.json を確認してください")
+var ErrProviderDisabled = errors.New("specified CLI is disabled for this project; check userdata/settings.json")
 
 var ErrChanged = errors.New("thread or notes changed while preparing the turn, retry with current state")
 

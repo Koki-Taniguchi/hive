@@ -19,14 +19,14 @@ import (
 )
 
 const mcpHelp = `hive mcp list [--json] [--scope user|project]
-hive mcp get 名前
-hive mcp add [--scope user|project] [--env 名前=環境変数名] 名前 -- コマンド [引数...]
-hive mcp add 名前 --url URL [--bearer-token-env-var 名前 | --oauth]
-  --client-id ID --client-secret-env-var 環境変数名 --oauth-scope 権限（複数指定可）
-hive mcp login 名前 [--no-browser] [--callback-port ポート]
-hive mcp logout 名前
-hive mcp enable|disable|remove 名前
-設定は標準で今のプロジェクトが対象です。--scope user は全プロジェクトに適用します。
+hive mcp get <name>
+hive mcp add [--scope user|project] [--env KEY=ENV_VAR] <name> -- <command> [args...]
+hive mcp add <name> --url <url> [--bearer-token-env-var <env-var> | --oauth]
+  --client-id <id> --client-secret-env-var <env-var> --oauth-scope <scope> (repeatable)
+hive mcp login <name> [--no-browser] [--callback-port <port>]
+hive mcp logout <name>
+hive mcp enable|disable|remove <name>
+Settings apply to the current project by default. Use --scope user for all projects.
 `
 
 type mcpOptions struct {
@@ -38,7 +38,7 @@ type mcpOptions struct {
 
 func parseMCP(args []string) (mcpOptions, error) {
 	var q mcpOptions
-	bad := errors.New("引数を確認してください。hive mcp --help で設定方法を表示します")
+	bad := errors.New("invalid arguments; run hive mcp --help for usage")
 	if len(args) == 0 {
 		return q, bad
 	}
@@ -164,7 +164,7 @@ func manageMCP(ctx context.Context, args []string, in io.Reader, out io.Writer) 
 	if q.name != "" {
 		i := slices.IndexFunc(rows, func(v upstream.Info) bool { return v.Name == q.name })
 		if i < 0 {
-			return errors.New("MCP サーバーが見つかりません")
+			return errors.New("MCP server not found")
 		}
 		rows = rows[i : i+1]
 	}
@@ -175,7 +175,7 @@ func manageMCP(ctx context.Context, args []string, in io.Reader, out io.Writer) 
 		return json.NewEncoder(out).Encode(rows)
 	}
 	if len(rows) == 0 {
-		fmt.Fprintln(out, "外部 MCP サーバーは未登録です")
+		fmt.Fprintln(out, "No external MCP servers configured.")
 	}
 	for _, v := range rows {
 		fmt.Fprintln(out, strings.TrimSpace(fmt.Sprintf("%s  %s  %s  %s  %s", v.Name, v.Scope, v.Transport, v.State, terminal.Safe(v.Problem))))

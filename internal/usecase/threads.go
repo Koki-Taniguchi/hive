@@ -155,7 +155,7 @@ func (s *Service) CompactWithSummary(ctx context.Context, id, through, summary s
 			return err
 		}
 		if len(items) == 0 {
-			return errors.New("圧縮できる会話がありません")
+			return errors.New("no conversation to compact")
 		}
 		if last := items[len(items)-1].Key; through != "" && through != last {
 			return ErrCompactStale

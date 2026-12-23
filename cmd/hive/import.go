@@ -55,7 +55,7 @@ func importCLI(ctx context.Context, args []string, out, stderr io.Writer) error 
 			return err
 		}
 		if preview.Skipped != 0 {
-			fmt.Fprintf(stderr, "候補から除外したファイル %d 件（形式、重複、容量など）\n", preview.Skipped)
+			fmt.Fprintf(stderr, "Skipped %d candidate files (format, duplicate, size, etc.)\n", preview.Skipped)
 		}
 	}
 	dir, err := home()
@@ -76,7 +76,7 @@ func importCLI(ctx context.Context, args []string, out, stderr io.Writer) error 
 		}
 		results = append(results, r)
 		if !q.JSON {
-			fmt.Fprintf(out, "[%s] 追加 %d 件  省略 %d 件  再開は hive --resume %s\n", r.Thread, r.Added, r.Omitted, r.Thread)
+			fmt.Fprintf(out, "[%s] added %d  omitted %d  resume with: hive --resume %s\n", r.Thread, r.Added, r.Omitted, r.Thread)
 		}
 		return nil
 	}
@@ -109,10 +109,10 @@ func selectEntries(q terminal.ImportOptions, entries []native.Entry) ([]native.E
 			}
 		}
 		if len(out) == 0 {
-			return nil, errors.New("最近の候補がありません。--list で一覧を確認してください")
+			return nil, errors.New("no recent candidates; use --list to view available sessions")
 		}
 		if len(out) > 100 {
-			return nil, errors.New("一度に取り込める会話は100件です。ID で選んでください")
+			return nil, errors.New("at most 100 conversations can be imported at once; select by ID")
 		}
 		return out, nil
 	}
@@ -123,7 +123,7 @@ func selectEntries(q terminal.ImportOptions, entries []native.Entry) ([]native.E
 	for _, id := range q.IDs {
 		e, ok := index[id]
 		if !ok {
-			return nil, errors.New("指定した候補がありません。--list の ID を指定してください")
+			return nil, errors.New("specified candidate not found; pass an ID from --list")
 		}
 		out = append(out, e)
 	}
@@ -134,20 +134,20 @@ func printPreview(q terminal.ImportOptions, v native.Preview, w io.Writer) error
 	if q.JSON {
 		return json.NewEncoder(w).Encode(v)
 	}
-	fmt.Fprintf(w, "%s  %s  候補 %d 件  除外 %d 件\n", q.Provider, terminal.Safe(q.Project), len(v.Entries), v.Skipped)
+	fmt.Fprintf(w, "%s  %s  candidates %d  skipped %d\n", q.Provider, terminal.Safe(q.Project), len(v.Entries), v.Skipped)
 	for _, e := range v.Entries {
-		at := "時刻不明"
+		at := "unknown time"
 		if !e.Updated.IsZero() {
 			at = e.Updated.Local().Format("2006-01-02 15:04")
 		}
 		label := ""
 		if e.Recent {
-			label = "  最近"
+			label = "  recent"
 		}
-		fmt.Fprintf(w, "%s  %s  %d 件%s  %s\n", e.ID, at, e.Messages, label, terminal.Safe(e.Title))
+		fmt.Fprintf(w, "%s  %s  %d msgs%s  %s\n", e.ID, at, e.Messages, label, terminal.Safe(e.Title))
 	}
 	if len(v.Entries) > 0 {
-		fmt.Fprintf(w, "取り込むには hive import --provider %s ID を実行してください。\n", q.Provider)
+		fmt.Fprintf(w, "To import, run: hive import --provider %s <id>\n", q.Provider)
 	}
 	return nil
 }

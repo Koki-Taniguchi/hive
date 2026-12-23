@@ -59,7 +59,7 @@ func (s *Service) Organize(ctx context.Context, id string, change ThreadChange) 
 					return err
 				}
 				if until, ok = limit.Reset(); !ok || !until.After(now) {
-					return errors.New("この会話を止めた利用枠の次のリセット時刻が不明です。期間を指定してください")
+					return errors.New("next reset time for the quota that paused this conversation is unknown; specify a duration")
 				}
 			} else if change.Action == "snooze" {
 				until, err = catalog.Deadline(change.Value, now)

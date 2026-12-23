@@ -48,7 +48,7 @@ func TestLocalEntry(t *testing.T) {
 		t.Fatal("wrong update command")
 	}
 	out := invoke(t, 0, "providers")
-	if !strings.Contains(out, w.bin) || strings.Count(out, "未検出") != 3 {
+	if !strings.Contains(out, w.bin) || strings.Count(out, "not found") != 3 {
 		t.Fatal(out)
 	}
 	invoke(t, 1, "serve", "bad")

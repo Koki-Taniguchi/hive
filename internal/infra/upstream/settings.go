@@ -74,7 +74,7 @@ func (s Settings) Account(project, name string, lookup mcpconfig.Lookup) (mcpaut
 	}
 	spec := c.Effective(project)[name]
 	if spec.OAuth == nil {
-		return mcpauth.Account{}, errors.New("OAuth 対応の MCP サーバーが見つかりません")
+		return mcpauth.Account{}, errors.New("OAuth-enabled MCP server not found")
 	}
 	v := mcpconfig.Resolved{Spec: spec}
 	// Logout also works after a credential's environment variable was unset.

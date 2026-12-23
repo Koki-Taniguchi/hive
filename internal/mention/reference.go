@@ -19,14 +19,14 @@ const (
 )
 
 var (
-	ErrIndex     = errors.New("一覧にある添付の番号を指定してください")
-	ErrPath      = errors.New("作業先からの相対パスを指定してください")
-	ErrLines     = errors.New("行は #L12 または #L12-L30 の形でファイル名に続けて指定してください")
-	ErrSize      = errors.New("添付は合計64,000バイトまでです。行範囲を絞ってください")
-	ErrLimit     = errors.New("添付は1回の送信につき100件までです")
-	ErrText      = errors.New("UTF-8のテキストファイルかフォルダを指定してください")
-	ErrNote      = errors.New("コメントは1行4,096バイト以内で指定してください")
-	ErrDirectory = errors.New("添付時と作業先が違います。添付を解除して選び直してください")
+	ErrIndex     = errors.New("specify an attachment number from the list")
+	ErrPath      = errors.New("specify a path relative to the workspace")
+	ErrLines     = errors.New("specify lines after the filename as #L12 or #L12-L30")
+	ErrSize      = errors.New("attachments cannot exceed 64,000 bytes total; narrow the line range")
+	ErrLimit     = errors.New("at most 100 attachments per message")
+	ErrText      = errors.New("specify a UTF-8 text file or directory")
+	ErrNote      = errors.New("comment must be a single line within 4,096 bytes")
+	ErrDirectory = errors.New("workspace changed since attaching; clear attachments and select again")
 )
 
 // First and Last are inclusive and one-based. Two zeros select the whole file.

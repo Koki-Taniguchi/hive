@@ -64,7 +64,7 @@ func (v Comparison) Request(original Submit, m Member) Submit {
 	return original
 }
 
-var errComparisonOptions = errors.New("比較には新しい会話で --provider CLI[/モデル] を2〜8件指定してください。再開・分岐・委任・--model・--branch・--scratch との併用はできません")
+var errComparisonOptions = errors.New("comparison requires a new conversation with 2-8 --provider CLI[/model] targets; cannot be combined with resume, fork, delegate, --model, --branch, or --scratch")
 
 func (s *Service) members(c Submit, choices []string) (Comparison, error) {
 	if len(choices) < 2 || len(choices) > 8 || c.Thread != "" || c.Parent != "" || c.Scratch || c.Branch != "" || c.Model != "" || c.Provider != "" || c.Delegate {
@@ -80,7 +80,7 @@ func (s *Service) members(c Submit, choices []string) (Comparison, error) {
 	for i, choice := range choices {
 		name, model, explicit := strings.Cut(choice, "/")
 		if name == "" || name != strings.TrimSpace(name) || explicit && strings.TrimSpace(model) == "" {
-			return Comparison{}, errors.New("--provider CLI[/モデル] を指定してください")
+			return Comparison{}, errors.New("specify --provider CLI[/model]")
 		}
 		selected := cfg.Choose(c.Project, name)
 		if model == "" {
@@ -98,7 +98,7 @@ func (s *Service) members(c Submit, choices []string) (Comparison, error) {
 			return Comparison{}, ErrProviderDisabled
 		}
 		if seen[target] {
-			return Comparison{}, errors.New("同じ CLI とモデルが複数指定されています")
+			return Comparison{}, errors.New("duplicate CLI and model specified")
 		}
 		seen[target] = true
 		if s.Installed != nil && !s.Installed(target.Provider) {
@@ -115,7 +115,7 @@ func (s *Service) members(c Submit, choices []string) (Comparison, error) {
 			m.Model = "Default"
 		}
 		if !domain.ValidKey(m.Key) {
-			return Comparison{}, errors.New("比較のリクエスト ID は126文字以内で指定してください")
+			return Comparison{}, errors.New("comparison request ID must be at most 126 characters")
 		}
 		v.Members = append(v.Members, m)
 	}

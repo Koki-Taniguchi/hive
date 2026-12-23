@@ -33,7 +33,7 @@ func TestServerOptionsAndConfiguration(t *testing.T) {
 		}
 	}
 	for _, action := range []string{"status", "stop"} {
-		if s := invoke(t, 0, "serve", action); !strings.Contains(s, "停止中") {
+		if s := invoke(t, 0, "serve", action); !strings.Contains(s, "stopped") {
 			t.Fatal(s)
 		}
 	}
@@ -76,7 +76,7 @@ func TestServerOptionsAndConfiguration(t *testing.T) {
 	if strings.Contains(out.String(), "profile-name") || strings.Contains(out.String(), cfg.Profile) {
 		t.Fatal("location disclosed")
 	}
-	for _, s := range []string{"PID 42", "実行中 2", "キュー処理 1", "1m0s", "configuration paths differ", "停止を要求"} {
+	for _, s := range []string{"PID 42", "running 2", "queue workers 1", "1m0s", "configuration paths differ", "stop requested"} {
 		if !strings.Contains(out.String(), s) {
 			t.Fatal(out.String())
 		}
@@ -93,7 +93,7 @@ func TestServerOptionsAndConfiguration(t *testing.T) {
 	if err = controlServer(t.Context(), stalePeer, host.ServerStatus, &out); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out.String(), "バイナリ") {
+	if !strings.Contains(out.String(), "binary differs") {
 		t.Fatalf("expected binary mismatch notice, got %q", out.String())
 	}
 	binDir := t.TempDir()

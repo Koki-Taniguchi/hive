@@ -17,10 +17,10 @@ import (
 )
 
 const upgradeHelp = `hive upgrade [--dry-run] [--json] [claude codex agy pi ...]
-  指定なしで4つの CLI を順番に更新。hive 本体は対象外です。
-  --dry-run   更新コマンドの確認のみ。外部プログラムは起動しません。
-  --json      結果の配列を標準出力に書きます。
-  未導入・導入元不明・使用中の CLI は見送り、残りの更新を続けます。
+  With no arguments, updates all 4 CLIs in order. Does not update hive itself.
+  --dry-run   Show upgrade commands without running external programs.
+  --json      Write the result array as JSON to stdout.
+  Not-installed, unknown-origin, or busy CLIs are skipped; remaining updates continue.
 `
 
 func describe(p upgrade.Plan) string {
@@ -81,7 +81,7 @@ func upgradeCLI(ctx context.Context, args []string, out, stderr io.Writer) int {
 		case upgrade.Planned:
 			detail = describe(r.Plan)
 		case upgrade.OK:
-			detail = "更新コマンドが完了しました"
+			detail = "upgrade command completed"
 		default:
 			status = 1
 		}

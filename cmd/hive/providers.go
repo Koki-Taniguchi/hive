@@ -42,12 +42,12 @@ func providers(args []string, w io.Writer) error {
 	for _, item := range rows {
 		path := item.Path
 		if path == "" {
-			path = "未検出"
+			path = "not found"
 		}
 		fmt.Fprintf(w, "%-8s %s\n", item.Name, terminal.Safe(path))
 		if len(args) == 1 {
 			c := item.Capabilities
-			choices := []string{"一時実行"}
+			choices := []string{"temporary"}
 			if c.Plan {
 				choices = append(choices, "/plan")
 			}
@@ -55,7 +55,7 @@ func providers(args []string, w io.Writer) error {
 				choices = append(choices, "/steer")
 			}
 			if c.Questions {
-				choices = append(choices, "質問")
+				choices = append(choices, "questions")
 			}
 			if c.Models {
 				choices = append(choices, "/model --refresh")
@@ -63,7 +63,7 @@ func providers(args []string, w io.Writer) error {
 			if c.Limits {
 				choices = append(choices, "/usage --refresh")
 			}
-			fmt.Fprintf(w, "         対応  %s\n         権限  %v\n", strings.Join(choices, "、"), item.Permissions)
+			fmt.Fprintf(w, "         features     %s\n         permissions  %v\n", strings.Join(choices, ", "), item.Permissions)
 		}
 	}
 	return nil

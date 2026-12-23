@@ -13,7 +13,7 @@ import (
 	"github.com/Koki-Taniguchi/hive/internal/transcript"
 )
 
-var ErrDiverged = errors.New("hive または元の履歴が分岐しています。別の会話にするには --fork-session を付けてください")
+var ErrDiverged = errors.New("hive or source history has diverged; pass --fork-session to import as a separate conversation")
 
 type ImportResult struct {
 	Thread  string `json:"thread"`

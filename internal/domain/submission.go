@@ -21,7 +21,7 @@ func HistoryBudget(size int) (int, error) {
 	return size, nil
 }
 
-var ErrAttachmentWorkspace = errors.New("作業先を作成してから /mention でファイルを指定してください")
+var ErrAttachmentWorkspace = errors.New("create a workspace before attaching files with /mention")
 
 // Validate checks the unmodified request without a receipt lookup or lock.
 // Rules that depend on a stored thread or an agent run belong in the caller.

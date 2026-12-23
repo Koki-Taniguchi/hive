@@ -55,7 +55,7 @@ func concurrentReaders(t *testing.T) {
 			t.Fatal(bad, err)
 		}
 	}
-	if _, err := New(l.s).Call(ctx, q, Events{}); err == nil || !strings.Contains(err.Error(), "接続") {
+	if _, err := New(l.s).Call(ctx, q, Events{}); err == nil || !strings.Contains(err.Error(), "attach") {
 		t.Fatal(err)
 	}
 	canceled, cancel := context.WithCancel(ctx)

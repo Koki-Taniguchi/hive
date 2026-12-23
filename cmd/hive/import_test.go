@@ -58,7 +58,7 @@ func TestImportLocalCLIAndResume(t *testing.T) {
 		t.Fatal(list)
 	}
 	id := preview.Entries[0].ID
-	if got := importArgs(0); !strings.Contains(got, id) || !strings.Contains(got, "/clear") || !strings.Contains(got, "2 件") {
+	if got := importArgs(0); !strings.Contains(got, id) || !strings.Contains(got, "/clear") || !strings.Contains(got, "2 msgs") {
 		t.Fatal(got)
 	}
 	importArgs(1, id, "missing")
@@ -66,7 +66,7 @@ func TestImportLocalCLIAndResume(t *testing.T) {
 	if _, err := os.Stat(os.Getenv("HIVE_HOME")); !os.IsNotExist(err) {
 		t.Fatal("created hive db during preview", err)
 	}
-	if got := importArgs(0, id); !strings.Contains(got, "追加 2 件") || !strings.Contains(got, "--resume "+id) {
+	if got := importArgs(0, id); !strings.Contains(got, "added 2") || !strings.Contains(got, "--resume "+id) {
 		t.Fatal(got)
 	}
 	if got := importArgs(0, "--json", id); !strings.Contains(got, `"added":0`) {
@@ -106,7 +106,7 @@ func TestImportOtherCLIFormats(t *testing.T) {
 		t.Setenv(tc.key, root)
 		path := filepath.Join(root, tc.sub, "cwd", "session.jsonl")
 		writeLog(t, path, fmt.Sprintf(tc.raw, w.dir))
-		if got := invoke(t, 0, "import", "--provider", tc.provider); !strings.Contains(got, "時刻不明") || !strings.Contains(got, "hello") {
+		if got := invoke(t, 0, "import", "--provider", tc.provider); !strings.Contains(got, "unknown time") || !strings.Contains(got, "hello") {
 			t.Fatal(got)
 		}
 		invoke(t, 1, "import", "--provider", tc.provider, "--file", path, "--project", t.TempDir())
@@ -127,7 +127,7 @@ func TestBatchImportAndValidation(t *testing.T) {
 		tag := fmt.Sprint(i)
 		writeLog(t, filepath.Join(root, tag+".jsonl"), codexLog(w, tag))
 	}
-	if got := invoke(t, 0, "import", "--provider", "codex", "--list"); !strings.Contains(got, "最近") {
+	if got := invoke(t, 0, "import", "--provider", "codex", "--list"); !strings.Contains(got, "recent") {
 		t.Fatal(got)
 	}
 	if got := invoke(t, 0, "import", "--provider", "codex", "--recent", "--json"); strings.Count(got, `"added":2`) != 3 {

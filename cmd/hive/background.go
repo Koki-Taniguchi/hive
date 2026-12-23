@@ -19,7 +19,7 @@ import (
 // could possibly have submitted work. No other failure permits fallback.
 const noSocketExit = 69
 
-var errNoSocket = errors.New("Unix ソケットを作れません。対話はこの端末内で実行します。バックグラウンド送信とキューの実行は使えません")
+var errNoSocket = errors.New("cannot create Unix socket; running directly in this terminal without background sends or queue execution")
 
 func bindUnavailable(err error) bool {
 	op, ok := errors.AsType[*net.OpError](err)
@@ -149,7 +149,7 @@ func (b bootstrap) acquire(ctx context.Context) (host.Executor, error) {
 			if e, ok := errors.AsType[*exec.ExitError](cause); ok && e.ExitCode() == noSocketExit {
 				return nil, errNoSocket
 			}
-			return nil, fmt.Errorf("サーバーを起動できませんでした (%v)。hive serve で詳細を確認できます。直接実行は HIVE_NO_SERVER=1 hive を使ってください", cause)
+			return nil, fmt.Errorf("failed to start server (%v); run hive serve for details, or HIVE_NO_SERVER=1 hive to run directly", cause)
 		case <-time.After(startupRetry):
 		}
 	}

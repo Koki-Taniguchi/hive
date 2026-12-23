@@ -75,7 +75,7 @@ func (l *lifecycle) inspect(stop bool) (host.ServerInfo, error) {
 	v := l.info()
 	if stop {
 		if busy(v) {
-			return v, errors.New("作業中のため停止できません。実行とキューの完了を待ってください")
+			return v, errors.New("cannot stop while busy; wait for active runs and queued tasks to finish")
 		}
 		l.closing = true
 	}
