@@ -10,6 +10,7 @@ import (
 	"github.com/Koki-Taniguchi/hive/internal/agent"
 	"github.com/Koki-Taniguchi/hive/internal/catalog"
 	"github.com/Koki-Taniguchi/hive/internal/domain"
+	"github.com/Koki-Taniguchi/hive/internal/policy"
 	"github.com/Koki-Taniguchi/hive/internal/usecase"
 )
 
@@ -154,15 +155,22 @@ func TestTemporaryRunNeverEntersTheThreadList(t *testing.T) {
 	run := func(ctx context.Context, q agent.Request, h agent.Hooks) (agent.Result, error) {
 		assertFind(t, peer, catalog.Query{})
 		assertFind(t, peer, catalog.Query{State: "running"}, q.Key)
+		if !q.ReadOnly || !q.Ephemeral || q.Permission != "" {
+			t.Error("a temporary run can change the workspace", q.ReadOnly, q.Ephemeral, q.Permission)
+		}
 		return agent.Result{Text: "summary"}, fail
 	}
 	s := open(t, fixture, run)
 	peer = open(t, fixture, run)
-	for key, err := range map[string]error{"done": nil, "stopped": context.Canceled} {
-		fail = err
+	for key, want := range map[string]domain.Status{"done": domain.Completed, "stopped": domain.Interrupted} {
+		fail = nil
+		if want == domain.Interrupted {
+			fail = context.Canceled
+		}
 		c := first(key)
 		c.Temporary = true
-		if o := send(t, s, c); o.Turn.Status.Finished() != true || (o.Turn.Status == domain.Completed) != (err == nil) {
+		c.Provider, c.Permission = "claude", policy.AcceptEdits
+		if o := send(t, s, c); o.Turn.Status != want {
 			t.Fatal(key, o.Turn.Status)
 		}
 		assertFind(t, peer, catalog.Query{})
