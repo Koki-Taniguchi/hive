@@ -2,6 +2,7 @@ package domain
 
 import (
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -345,7 +346,7 @@ func ClassifyRoleWithMode(roles []RoleSpec, prompt string, plan bool, prevRole s
 	}
 	trimmed := strings.TrimSpace(prompt)
 	lower := strings.ToLower(trimmed)
-	if id, reason, ok := matchRequestedRole(roles, trimmed, lower); ok {
+	if id, reason, ok := matchRequestedRole(roles, lower); ok {
 		return id, reason
 	}
 	if strings.EqualFold(strings.TrimSpace(mode), OrchDirect) {
@@ -417,40 +418,113 @@ func isSimpleWebLookup(trimmed, lower string) bool {
 	return !containsAny(lower, nonLookupSubstrings) && !containsAnyWord(lower, nonLookupWords)
 }
 
-func containsWord(lower, token string) bool {
-	for start := 0; start < len(lower); {
+func containsWord(lower, token string) bool { return indexWord(lower, token, 0) >= 0 }
+
+func indexWord(lower, token string, start int) int {
+	for start < len(lower) {
 		idx := strings.Index(lower[start:], token)
 		if idx < 0 {
-			return false
+			return -1
 		}
 		pos := start + idx
 		end := pos + len(token)
 		leftOK := pos == 0 || !isASCIIWord(lower[pos-1])
 		rightOK := end == len(lower) || !isASCIIWord(lower[end])
 		if leftOK && rightOK {
-			return true
+			return pos
 		}
 		start = pos + len(token)
 	}
-	return false
+	return -1
 }
 
 func isASCIIWord(b byte) bool {
 	return (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '_'
 }
 
-func hasDelegationCue(lower string) bool {
-	cues := []string{
-		"任せて", "まかせて", "お願い", "おねがい", "でやって", "で進めて", "ですすめて",
-		"で書いて", "使って", "にして", "に切替", "に切り替", "に頼", "に振",
-		"delegate", "hand off", "handoff", "switch to", "use ", "ask ", "let ",
-	}
-	for _, c := range cues {
-		if strings.Contains(lower, c) {
+// A request puts the model name right next to the verb and ends as a request:
+// "opusに任せて" or "ask opus to". A question, a report, or pasted output does
+// not. Missing a request is harmless, because the model still reads it.
+const (
+	nameTail    = `^(?:-[0-9]+(?:[-.][0-9]+)*)?(?:-(?:low|medium|x?high|max))?(?: code| cli)?`
+	honorific   = `\s*(?:さん|くん|君|ちゃん)?\s*`
+	sentenceEnd = `\s*(?:$|[\n。.!！])`
+	polite      = `(?:ください|下さい|くれ|(?:ほし|欲し|もらいた|いただきた|頂きた)い(?:です)?|もらおう|みよう|` +
+		`(?:くれ|もらえ|いただけ|頂け)(?:る|ない|ます|ません)(?:か|かな|でしょうか|[?？])[?？]?)(?:ね|よ|んだけど|んですが|のですが)?`
+	requestLead = `(?:(?:(?:^|[.!?;]\s+|\n\s*)(?:(?:ok|okay|now|then|next|also|so|and|hey)[, ]\s*)*(?:(?:let's|(?:can|could|would|will) you)\s+)?|,\s*then\s+)(?:please\s+)?|,\s*please\s+)`
+	// Long pastes can repeat a name thousands of times. Only the text around
+	// each one matters.
+	maxLead, maxTail = 64, 600
+)
+
+var (
+	quotedName   = regexp.MustCompile("[`\"“「『]([-./a-z0-9]+)[`\"”」』]")
+	quotedBlock  = regexp.MustCompile("(?s)(?:^|\\n)[ \\t]*```.*?(?:\\n[ \\t]*```|$)|(?:^|\\n)[ \\t]*>[^\\n]*")
+	quotedText   = regexp.MustCompile("`[^`\\n]*`|\"[^\"\\n]*\"|“[^”\\n]*”|「[^」\\n]*」|『[^』\\n]*』")
+	modelIDStart = regexp.MustCompile(`(?:\b(?:claude|codex|agy|pi)/)?(?:\b(?:claude|gpt|gemini)-(?:[0-9.]+-)?)?$`)
+	bareName     = regexp.MustCompile(nameTail + `[\s。.!！]*$`)
+
+	// "opusに任せて", then nothing, a polite ending, or more requests.
+	requestVerb = regexp.MustCompile(nameTail + honorific + `(?:[にへ]\s*(?:(?:[^。！？!?\n、るたて]{1,30}を\s*)?(?:任せて|まかせて|頼んで|依頼して|振って|投げて|渡して|やらせて|(?:やって|して)もらって|[^。！？!?\n、るたて]{0,12}(?:させて|してもらって))|切り?替えて|変えて|変更して|戻して|して)|を?\s*使って|` +
+		`で\s*(?:[^。！？!?\n、るたて]{1,30}を\s*)?(?:やって|やり直して|進めて|すすめて|続けて|書いて|作って|立てて|直して|試して|調べて|見て|(?:実装|修正|レビュー|確認|検証|検索|翻訳)して|まとめて))` +
+		`(?:から、)?([^。！？!?\n]*(?:[^く]て|[んい]で))?(?:` + polite + `(?:` + sentenceEnd + `|、[^とっ])|(?:ね|よ|よね)?` + sentenceEnd + `)`)
+	// What follows the verb describes something instead of asking for it.
+	described   = regexp.MustCompile(`^[いきはも]|た(?:$|[^ら])|る|な[いくか]|ので|のに|けど|から|以[来降]|て[いはも]|問題`)
+	requestNoun = regexp.MustCompile(nameTail + honorific + `(?:[にへで]\s*(?:(?:お願い|おねがい)(?:し(?:ます|たい(?:です)?)|いたします|致します|です|でき(?:ますか|ませんか|るかな?|ないかな?|る[?？])[?？]?)?|よろしく(?:お願いします)?|頼む)(?:ね|よ)?(?:` + sentenceEnd + `|、[^とっ])|` +
+		`(?:[にへ]\s*(?:任せる|まかせる|任せたい)|で(?:いい|良い)?(?:です)?)[よね]*` + sentenceEnd + `)`)
+
+	// "名前をopusにして" sets something other than the model.
+	setTo      = regexp.MustCompile(nameTail + `\s*に\s*(?:して|切り?替えて|変えて|変更して|戻して)`)
+	setsObject = regexp.MustCompile(`(?:を|名前?は|色は)\s*$`)
+	setsModel  = regexp.MustCompile(`(?:^|[\s、。])(?:モデル|model|これ|それ|担当|実装|レビュー|調査|検索|翻訳|確認|検証|修正|設計|作業|続き|残り)を\s*$`)
+
+	requestTo     = regexp.MustCompile(requestLead + `(?:use|switch to|(?:delegate|hand|hand ?off)(?: this| it| that)?(?: off| over)? to)\s+$`)
+	requestToTail = regexp.MustCompile(nameTail + `(?:\s*(?:[.,!?]+(?:\s|$)|\n|$)|\s+(?:instead|now|and|please|only|immediately|again|from|until|on\s+(?:this|that|it)|for\s+(?:the\s+(?:rest|next|review|remaining|following)|reviews?|coding|writing|planning)|to\s+(?:review|check|verify|fix|implement|write|plan|search|refactor|investigate|debug|test|finish|do|handle|translate|summari[sz]e))\b|\s+for\s+(?:this|that|these|it|now)(?:\s+(?:task|turn|change|step|part|one|review))?\s*(?:[.,!?\n]|$))`)
+	question      = regexp.MustCompile(nameTail + `[^.!?\n]*\?`)
+	politeLead    = regexp.MustCompile(`\b(?:(?:can|could|would|will) you|please)\s[^.!?\n]*$`)
+	requestAsk    = regexp.MustCompile(requestLead + `(?:ask|let)\s+$`)
+	requestDo     = regexp.MustCompile(nameTail + `\s+[a-z]`)
+)
+
+// requests reports whether prose, in lower case and without quotations, asks
+// for the model or CLI called name.
+func requests(prose, name string) bool {
+	for start := 0; ; {
+		pos := indexWord(prose, name, start)
+		if pos < 0 {
+			return false
+		}
+		start = pos + len(name)
+		before, after := prose[:pos], prose[start:]
+		// A cut end must not look like the start or the end of the prompt.
+		if cut := len(before) - maxLead; cut > 0 {
+			before = "x" + before[cut:]
+		}
+		if len(after) > maxTail {
+			after = after[:maxTail] + "x"
+		}
+		// The name can be a part of a model ID, such as claude-haiku-5-5, or of
+		// something else, such as ~/.codex.
+		if strings.HasSuffix(before, "-") || strings.HasSuffix(before, "/") {
+			before = before[:modelIDStart.FindStringIndex(before)[0]]
+		}
+		if before != "" && strings.ContainsRune("-./", rune(before[len(before)-1])) {
+			continue
+		}
+		if strings.TrimSpace(before) == "" && bareName.MatchString(after) || requestNoun.MatchString(after) {
+			return true
+		}
+		if verb := requestVerb.FindStringSubmatch(after); verb != nil && !described.MatchString(verb[1]) &&
+			(!setTo.MatchString(after) || !setsObject.MatchString(before) || setsModel.MatchString(before)) {
+			return true
+		}
+		if requestTo.MatchString(before) && requestToTail.MatchString(after) && (!question.MatchString(after) || politeLead.MatchString(before)) {
+			return true
+		}
+		if requestAsk.MatchString(before) && requestDo.MatchString(after) {
 			return true
 		}
 	}
-	return false
 }
 
 func findRoleByModel(roles []RoleSpec, needle, fallbackRole string) string {
@@ -477,11 +551,9 @@ func findRoleByProvider(roles []RoleSpec, provider, fallbackRole string) string 
 	return fallbackRole
 }
 
-func matchRequestedRole(roles []RoleSpec, trimmed, lower string) (string, string, bool) {
-	shortOrCue := hasDelegationCue(lower) || utf8.RuneCountInString(trimmed) <= 40
-	if !shortOrCue {
-		return "", "", false
-	}
+func matchRequestedRole(roles []RoleSpec, lower string) (string, string, bool) {
+	prose := quotedBlock.ReplaceAllString(quotedName.ReplaceAllString(lower, "$1"), "\n")
+	prose = quotedText.ReplaceAllString(prose, "…") // not the end of a sentence
 	modelAliases := []struct {
 		token    string
 		needle   string
@@ -502,12 +574,9 @@ func matchRequestedRole(roles []RoleSpec, trimmed, lower string) (string, string
 		{"luna", "luna", "search"},
 	}
 	for _, alias := range modelAliases {
-		if containsWord(lower, alias.token) {
+		if requests(prose, alias.token) {
 			return findRoleByModel(roles, alias.needle, alias.fallback), "requested " + alias.token, true
 		}
-	}
-	if !hasDelegationCue(lower) {
-		return "", "", false
 	}
 	providerAliases := []struct {
 		token    string
@@ -521,7 +590,7 @@ func matchRequestedRole(roles []RoleSpec, trimmed, lower string) (string, string
 		{"pi", "pi", "search"},
 	}
 	for _, alias := range providerAliases {
-		if containsWord(lower, alias.token) {
+		if requests(prose, alias.token) {
 			return findRoleByProvider(roles, alias.provider, alias.fallback), "requested " + alias.token, true
 		}
 	}

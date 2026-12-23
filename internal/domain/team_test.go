@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Koki-Taniguchi/hive/internal/policy"
 )
@@ -323,6 +324,124 @@ func TestClassifyRoleSupervisorDefault(t *testing.T) {
 	longPrompt := "これは長い相談でcatastropheについて話しているが、全体的な構成と今後の進め方と運用方針を落ち着いて検討したいと思っています"
 	if got, _ := ClassifyRoleInContext(roles, longPrompt, false, "", false); got != "orchestrator" {
 		t.Fatalf("long prompt = %q, want orchestrator", got)
+	}
+}
+
+// Only a direct request may switch models. Each mention below has switched, or
+// could switch, a conversation that never asked for it.
+func TestModelMentionIsNotARequest(t *testing.T) {
+	roles := DefaultTeam()
+	for _, prompt := range []string{
+		"翻訳だけだったら LLM呼び出し必要なのかな？依存をなくせるからhaikuにしているけどplamoとかでもいいのかな？サーバーに常駐させておけば",
+		"/usageの表示を直して使ってみたい\n\nModels\n  Orchestrator  42%\n  codex 5h 64%",
+		"limitsの表示、claude / codex / agy の残り時間を日数にして",
+		"opusの料金は？", "codexのログを見て", "codexで失敗したログを見て", "codexは使わないで", "Codexに任せないで",
+		"haikuにしてるけど遅い", "haikuにしてたのを戻して", "opusにしても同じ？", "Codexに任せていたけど止まった", "Neonに任せてみたけど駄目だった",
+		"codexを使っている部分を直して", "codexを使って作ったツールがある", "haikuでいいのかな", "codexで動かしてログを見て",
+		"「Codexに任せて」と書くと切り替わるのを直して", "> Codexに任せて\nこの行は何？", "```\nCodexに任せて\n```\nこれを直して", "```\nopusでやって",
+		"I use codex every day, let me know what to fix", "we should not use opus here", "use codex limits from the cache", "ask about haiku pricing",
+		"haikuにしてほしくない", "haikuでお願いしましたが失敗しました", "haikuでお願いしていた件", "haikuにしてもらったけど遅い", "haikuにしても",
+		"Have Codex and Claude changed their pricing?", "use codex.json for this config",
+		"haikuでお願いしないで", "haikuでお願いしません", "haikuにお願いされた件", "haikuにしてもらいたくない", "haikuにしてもらわないで", "haikuにしてもらう必要はない",
+		"haikuにしてもらえなかった", "haikuにしてくれたけど遅い", "haikuにしてほしかった", "opusに任せてはいけない", "codexを使ってもらう必要はない", "codexを使ってレビューしないで", "codexを使って作らないでください",
+		"use codex-config.json for this config", "use .codex for this", ".codexを使って", "~/.codexを使って", "docs/codexを使って", "my-codexに任せて", "codex-pluginに任せて",
+		"Haikuにしてほしくありません", "Haikuにして問題ないですか？", "Haikuにして以来ずっと遅い", "haikuにして以来の差分を見て", "haikuにして遅いので設定を戻して", "haikuにして、遅くなった", "haikuにしてからの差分を見て",
+		"I now use Haiku for every task.", "Use Haiku?", "Do not, under any circumstances, use Haiku for this.", "error: use codex instead", "How can you use haiku for this?",
+		"この文を直して: `Haikuにして`", "What does “please use Haiku for this” mean?", `explain "use opus for this"`, "『opusに任せて』の意味は？", "haikuにしてください、と書いてある箇所は？",
+		"このファイルの名前をhaikuにしてください", "テーマをneonにして", "fastロールのモデルをhaikuにして", "ブランチ名はopusにして", "use neon for the accent color",
+		"Haikuで `context window exceeded` が出る原因を調べて", "The error says please use Haiku instead. What does that mean?",
+		"Use Neon for this Postgres database.", "Use Neon to store the sessions", "use neon for caching",
+		"limits  claude 5h 83%(2h24m) · codex 7d 56%(127h02m)＜ーlimitsの単位は最大単位を日数にして欲しい。",
+		"● Bash(git diff) · claude/opus＜ーこういうのbashの全スクリプトを履歴側で保持してみれるようにして欲しいな。",
+		"codexを使ってみたけど遅い", "haikuにして大丈夫？", "haikuを使って翻訳する処理を直して", "opusに任せてよかった",
+	} {
+		if role, reason := ClassifyRoleInContext(roles, prompt, false, "coding", true); role != "coding" || reason != "continuing coding" {
+			t.Errorf("%q switched to %s (%s)", prompt, role, reason)
+		}
+	}
+	for prompt, want := range map[string]string{
+		"Haiku": "requested haiku",
+		"Hydrogenで日本語の文章を書いて":    "requested hydrogen",
+		"opusに任せる":               "requested opus",
+		"haikuでいい":               "requested haiku",
+		"claude-opus-5-6でレビューして": "requested opus",
+		"これは長い相談です。背景を順に説明するので最後まで読んでから、実装は gemini-4-neon に任せて。よろしくね": "requested gemini-4-neon",
+		"Claude Code にお願いします":                  "requested claude",
+		"codexではなくopusに切り替えて":                  "requested opus",
+		"haikuにしてください":                         "requested haiku",
+		"Codexさんに頼んで、結果を教えて":                   "requested codex",
+		"codexを使ってください":                        "requested codex",
+		"codexを使って":                            "requested codex",
+		"codexを使ってこの差分をレビューして":                 "requested codex",
+		"最初の話。\nopusにして":                       "requested opus",
+		"haikuにしてもらえますか":                       "requested haiku",
+		"codexを使ってもらえますか？":                     "requested codex",
+		"opusにお願いしたい":                          "requested opus",
+		"opusでお願いします。":                         "requested opus",
+		"Please use claude-haiku-5-5 for this": "requested haiku",
+		"use claude/opus":                      "requested opus",
+		"use agy/gemini-4-neon-high for this":  "requested gemini-4-neon",
+		"codex/gpt-6.3-astraに任せて":              "requested gpt-6.3-astra",
+		"opus-4-7に任せて":                         "requested opus",
+		"haikuでお願い":                            "requested haiku",
+		"Haikuを使って書いた関数をCodexでレビューして":          "requested codex",
+		"Haikuに切り替えてから、この差分をレビューしてください":      "requested haiku",
+		"Haikuを使ってまとめてください":                  "requested haiku",
+		"Please use Haiku only.":             "requested haiku",
+		"Switch to Haiku immediately.":       "requested haiku",
+		"Can you use opus for this?":         "requested opus",
+		"モデルをhaikuにして":                       "requested haiku",
+		"実装をopusに任せて":                        "requested opus",
+		"`haiku`にして":                         "requested haiku",
+		"「opus」に任せて":                         "requested opus",
+		"opusに任せて進めて":                        "requested opus",
+		"opusで `make race` の失敗を直して":          "requested opus",
+		"use opus for this task":             "requested opus",
+		"It is slow, please switch to haiku": "requested haiku",
+		"codexにレビューを頼んで":                     "requested codex",
+		"Codexにレビューさせて":                      "requested codex",
+		"codexにやってもらって":                      "requested codex",
+		"opusに変更して":                          "requested opus",
+		"astraで計画を立てて":                       "requested astra",
+		"opusに任せて、終わったら教えて":                  "requested opus",
+		"この件はopusに任せてほしいんだけど":                "requested opus",
+		"codexを使って差分を確認して、テストを直してください。": "requested codex",
+		"haikuにしておいて":                               "requested haiku",
+		"haikuでお願いできますか？":                           "requested haiku",
+		"haikuにしてもらいたい":                             "requested haiku",
+		"haikuにしてもらえないかな":                           "requested haiku",
+		"haikuにしてくれない？":                             "requested haiku",
+		"haikuにしてほしい":                               "requested haiku",
+		"use codex.":                                "requested codex",
+		"use opus":                                  "requested opus",
+		"Please use codex to review this":           "requested codex",
+		"The log is long. Switch to haiku for this": "requested haiku",
+		"let codex handle the rest":                 "requested codex",
+		"can you ask opus to check it":              "requested opus",
+		"hand this off to neon, then report back":   "requested neon",
+		"delegate it to agy":                        "requested agy",
+	} {
+		if _, reason := ClassifyRoleInContext(roles, prompt, false, "search", true); reason != want {
+			t.Errorf("%q = %q, want %q", prompt, reason, want)
+		}
+	}
+}
+
+// The longest accepted prompt can repeat a name on one line.
+func TestModelRequestInALongPaste(t *testing.T) {
+	roles := DefaultTeam()
+	start := time.Now()
+	for _, text := range []string{"haiku ", "use haiku x ", "haikuを使ってx"} {
+		long := strings.Repeat(text, 120_000/len(text))
+		if _, reason := ClassifyRoleInContext(roles, long, false, "coding", true); reason != "continuing coding" {
+			t.Errorf("%q repeated: %s", text, reason)
+		}
+	}
+	if took := time.Since(start); took > 30*time.Second { // under a second without -race
+		t.Errorf("took %v", took)
+	}
+	if _, reason := ClassifyRoleInContext(roles, strings.Repeat("説明。", 5000)+"opusに任せて", false, "coding", true); reason != "requested opus" {
+		t.Error("missed the request after a long text:", reason)
 	}
 }
 
