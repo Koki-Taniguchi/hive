@@ -182,14 +182,17 @@ func TestAgyQuotaAppearsWhileEditing(t *testing.T) {
 	})
 }
 
-func TestWeeklyResetInHours(t *testing.T) {
+func TestWeeklyResetInDays(t *testing.T) {
 	now := time.Unix(200, 0)
 	for _, tc := range []struct {
 		d    time.Duration
 		want string
-	}{{164*time.Hour + 12*time.Minute, "(in 164h12m)"}, {48 * time.Hour, "(in 48h)"}} {
-		if !strings.HasSuffix(resetTime(new(now.Add(tc.d)), now), tc.want) {
-			t.Fatal(tc)
+	}{
+		{48 * time.Hour, "(in 2d)"},
+		{164*time.Hour + 12*time.Minute, "(in 6d20h12m)"},
+	} {
+		if got := resetTime(new(now.Add(tc.d)), now); !strings.HasSuffix(got, tc.want) {
+			t.Fatalf("resetTime(%v) = %q, want suffix %q", tc.d, got, tc.want)
 		}
 	}
 }

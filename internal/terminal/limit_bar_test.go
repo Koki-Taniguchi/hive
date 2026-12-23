@@ -267,7 +267,15 @@ func TestLimitFormattingAndWidthAdaptation(t *testing.T) {
 		{75 * time.Minute, "1h15m"},
 		{2 * time.Hour, "2h"},
 		{12*time.Hour + 30*time.Minute, "12h30m"},
-		{48 * time.Hour, "48h"},
+		{23*time.Hour + 59*time.Minute, "23h59m"},
+		{23*time.Hour + 59*time.Minute + time.Second, "1d"},
+		{24 * time.Hour, "1d"},
+		{24*time.Hour + time.Second, "1d00h01m"},
+		{24*time.Hour + 5*time.Minute, "1d00h05m"},
+		{26 * time.Hour, "1d02h"},
+		{48 * time.Hour, "2d"},
+		{127*time.Hour + 2*time.Minute, "5d07h02m"},
+		{136*time.Hour + 44*time.Minute, "5d16h44m"},
 	} {
 		if got := formatLimitDuration(tc.d); got != tc.want {
 			t.Errorf("formatLimitDuration(%v) = %q, want %q", tc.d, got, tc.want)
@@ -599,10 +607,10 @@ func TestCountdownsAdaptToWidth(t *testing.T) {
 	}, true)
 	items := s.limitSummaries(now)
 	for width, want := range map[int]string{
-		95: "limits  claude 5h 64%(2h05m) 7d 90%(96h) · codex 7d 64%(120h) · agy 5h 98%(4h49m) 7d 25%(18h)",
-		89: "claude 5h 64%(2h05m) 7d 90%(96h) · codex 7d 64%(120h) · agy 5h 98%(4h49m) 7d 25%(18h)",
-		80: "claude 5h 64%(2h05m) 7d 90% · codex 7d 64%(120h) · agy 5h 98% 7d 25%(18h)",
-		60: "claude 64%(2h05m)/90% · codex 64%(120h) · agy 98%/25%(18h)",
+		95: "limits  claude 5h 64%(2h05m) 7d 90%(4d) · codex 7d 64%(5d) · agy 5h 98%(4h49m) 7d 25%(18h)",
+		89: "claude 5h 64%(2h05m) 7d 90%(4d) · codex 7d 64%(5d) · agy 5h 98%(4h49m) 7d 25%(18h)",
+		80: "claude 5h 64%(2h05m) 7d 90% · codex 7d 64%(5d) · agy 5h 98% 7d 25%(18h)",
+		60: "claude 64%(2h05m)/90% · codex 64%(5d) · agy 98%/25%(18h)",
 		55: "claude 5h 64% 7d 90% · codex 7d 64% · agy 5h 98% 7d 25%",
 		45: "claude 64%/90% · codex 64% · agy 98%/25%",
 		30: "cl:64/90 cx:64 agy:98/25",
@@ -621,7 +629,7 @@ func TestCountdownsAdaptToWidth(t *testing.T) {
 	for _, tc := range []struct{ got, want string }{
 		{mixed(quota("gemini-5h", 50, -time.Minute), quota("gemini-weekly", 20, 0)), "agy 7d 80%"},
 		{mixed(quota("gemini-5h", 50, -time.Minute)), "agy stale"},
-		{mixed(quota("gemini-5h", 100, time.Hour), quota("gemini-weekly", 100, 48*time.Hour)), "agy 5h 0% 7d 0%(48h)"},
+		{mixed(quota("gemini-5h", 100, time.Hour), quota("gemini-weekly", 100, 48*time.Hour)), "agy 5h 0% 7d 0%(2d)"},
 		{mixed(quota("gemini-5h", 100, time.Hour), quota("gemini-weekly", 20, 48*time.Hour)), "agy 5h 0%(1h) 7d 80%"},
 		{mixed(quota("other", 40, 30*time.Minute)), "agy 60% left (30m)"},
 		{mixed(quota("other", 40, 0)), "agy 60% left"},

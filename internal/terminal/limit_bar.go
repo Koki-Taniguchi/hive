@@ -449,10 +449,21 @@ func formatLimitDuration(d time.Duration) string {
 	}
 	hours := mins / 60
 	remMins := mins % 60
-	if remMins > 0 {
-		return fmt.Sprintf("%dh%02dm", hours, remMins)
+	if hours < 24 {
+		if remMins > 0 {
+			return fmt.Sprintf("%dh%02dm", hours, remMins)
+		}
+		return fmt.Sprintf("%dh", hours)
 	}
-	return fmt.Sprintf("%dh", hours)
+	days := hours / 24
+	remHours := hours % 24
+	if remMins > 0 {
+		return fmt.Sprintf("%dd%02dh%02dm", days, remHours, remMins)
+	}
+	if remHours > 0 {
+		return fmt.Sprintf("%dd%02dh", days, remHours)
+	}
+	return fmt.Sprintf("%dd", days)
 }
 
 type limitDensity uint8
