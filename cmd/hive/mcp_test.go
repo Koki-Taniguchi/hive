@@ -79,10 +79,10 @@ func TestLiveMemoryAcrossProcesses(t *testing.T) {
 		if len(lines) != 10 {
 			t.Fatalf("expected 10 replies, got %d:\n%s", len(lines), got)
 		}
-		if !strings.Contains(lines[2], `\"revision\":2`) || !strings.Contains(lines[2], `\"used\":21`) || !strings.Contains(lines[2], `\"limit\":32768`) || strings.Contains(lines[2], `"isError":true`) {
+		if !strings.Contains(lines[2], `\"revision\":2`) || !strings.Contains(lines[2], `\"used\":21`) || !strings.Contains(lines[2], `\"limit\":131072`) || strings.Contains(lines[2], `"isError":true`) {
 			t.Fatal("write reply:", lines[2])
 		}
-		if !strings.Contains(lines[3], "run go test first") || !strings.Contains(lines[3], `\"limit\":32768`) || strings.Contains(lines[3], `\"authors\"`) {
+		if !strings.Contains(lines[3], "run go test first") || !strings.Contains(lines[3], `\"limit\":131072`) || strings.Contains(lines[3], `\"authors\"`) {
 			t.Fatal("read reply:", lines[3])
 		}
 		if !strings.Contains(lines[4], `\"names\":{\"rule\":17}`) || strings.Contains(lines[4], "run go test first") || strings.Contains(lines[4], `\"authors\"`) {
@@ -100,7 +100,7 @@ func TestLiveMemoryAcrossProcesses(t *testing.T) {
 		if !strings.Contains(lines[8], "Empty or invalid note text") {
 			t.Fatal("empty body reply:", lines[8])
 		}
-		if !strings.Contains(lines[9], "/32768 bytes") || !strings.Contains(lines[9], `\"replaces\"`) {
+		if !strings.Contains(lines[9], "/131072 bytes") || !strings.Contains(lines[9], `\"replaces\"`) {
 			t.Fatal("full reply:", lines[9])
 		}
 		if strings.Contains(got, r.Grant.Secret) {

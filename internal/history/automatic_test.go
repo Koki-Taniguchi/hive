@@ -81,6 +81,27 @@ func TestAutomaticMemoryPlanning(t *testing.T) {
 	}
 }
 
+func TestAutomaticLongIndexYieldsToLatestExchange(t *testing.T) {
+	for _, tc := range []struct{ budget, global, first, latest, notes, name int }{
+		{1024, 600, 350, 200, 1, 100},
+		{16000, 1, 10, 13000, 100, 40},
+	} {
+		notes := map[string]string{}
+		for i := range tc.notes {
+			notes[fmt.Sprintf("%0*d", tc.name, i)] = strings.Repeat("b", 200)
+		}
+		turns := []Exchange{
+			{User: strings.Repeat("f", tc.first), Assistant: "ok", Outcome: "completed"},
+			{User: "last", Assistant: strings.Repeat("z", tc.latest), Outcome: "completed"},
+		}
+		h, err := ForAutomatic("p", turns, notes, map[string]string{"g": strings.Repeat("g", tc.global)}, 0, tc.budget)
+		var got Snapshot
+		if err != nil || json.Unmarshal([]byte(h.Context), &got) != nil || !reflect.DeepEqual(got.Recent, turns[1:]) || got.Index == nil || got.Index.Total != tc.notes {
+			t.Fatalf("budget %d: %v %s", tc.budget, err, h.Context)
+		}
+	}
+}
+
 func TestAutomaticIndexNeverCrowdsOutTheOnlyUsableExcerpt(t *testing.T) {
 	global := map[string]string{"shared": strings.Repeat("s", 650)}
 	turns := []Exchange{{User: "last", Assistant: strings.Repeat("x", 4096), Outcome: "completed"}}
@@ -139,7 +160,7 @@ func TestAutomaticDoesNotEvictLatestProperty(t *testing.T) {
 		}
 		if out.Index != nil {
 			data, _ := json.Marshal(Snapshot{Index: out.Index})
-			if out.Index.Total != len(notes) || !slices.IsSorted(out.Index.Names) || len(data) > min(2048, limit/8) {
+			if out.Index.Total != len(notes) || !slices.IsSorted(out.Index.Names) || len(data) > min(4096, limit/4) {
 				return false
 			}
 			for _, k := range out.Index.Names {
@@ -153,10 +174,10 @@ func TestAutomaticDoesNotEvictLatestProperty(t *testing.T) {
 }
 
 func TestAutomaticIndexRespectsBothCeilings(t *testing.T) {
-	for _, tc := range []struct{ budget, ceiling int }{{8192, 1024}, {16384, 2048}, {64000, 2048}} {
+	for _, tc := range []struct{ budget, ceiling int }{{8192, 2048}, {16384, 4096}, {64000, 4096}} {
 		for _, over := range []int{-1, 0, 1} {
 			t.Run(fmt.Sprintf("budget_%d/index_%d", tc.budget, tc.ceiling+over), func(t *testing.T) {
-				names := make([]string, 16)
+				names := make([]string, 40)
 				for i := range names {
 					names[i] = fmt.Sprintf("%02d", i)
 				}

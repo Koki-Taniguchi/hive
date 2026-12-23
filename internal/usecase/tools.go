@@ -233,13 +233,13 @@ func (s *Service) CallTool(ctx context.Context, g agent.Grant, tool string, a ag
 			if err != nil {
 				return err
 			}
-			if tool == "memory_search" && a.Query == "" {
-				result = memoryIndexView(m)
-				return nil
-			}
 			selected, err := m.Select(a.Name, a.Query)
 			if err != nil {
 				return err
+			}
+			if tool == "memory_search" && (a.Query == "" || selected.UsedBytes() > maxSearchBytes) {
+				result = memoryIndexView(m, selected)
+				return nil
 			}
 			result = memoryNotesView(m, selected)
 			return nil

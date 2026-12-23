@@ -27,7 +27,7 @@ func TestCompactMemoryToolViewsAndWriteReceipt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(emptyJSON) != `{"revision":0,"used":0,"limit":32768,"names":{}}` {
+	if string(emptyJSON) != `{"revision":0,"used":0,"limit":131072,"names":{}}` {
 		t.Fatalf("unexpected empty search JSON: %s", emptyJSON)
 	}
 
@@ -189,7 +189,7 @@ func TestMemoryWriteReturnsTypedValidationSensitiveAndFullErrors(t *testing.T) {
 		t.Fatalf("got %v, want ErrInvalidNoteBody", err)
 	}
 
-	// Exceeding the 32 KiB project scope returns ErrMemoryFull with exact numbers.
+	// Exceeding the 128 KiB project scope returns ErrMemoryFull with exact numbers.
 	pad := strings.Repeat("a", domain.ProjectMemoryLimit-len("pad"))
 	if err := s.EditNote(ctx, "/project", "pad", &pad); err != nil {
 		t.Fatal(err)
@@ -200,5 +200,41 @@ func TestMemoryWriteReturnsTypedValidationSensitiveAndFullErrors(t *testing.T) {
 	if !errors.Is(err, domain.ErrMemoryFull) || !errors.As(err, &mf) ||
 		mf.Bytes != domain.ProjectMemoryLimit+len("extra")+len("boom") || mf.ByteLimit != domain.ProjectMemoryLimit || mf.Notes != 2 || mf.NoteLimit != domain.MaxMemoryNotes {
 		t.Fatalf("unexpected full error: %v (%+v)", err, mf)
+	}
+}
+
+func TestBroadMemorySearchListsNamesInsteadOfBodies(t *testing.T) {
+	ctx := t.Context()
+	s, g := toolService(t, policy.Tools{Enabled: true, Project: true})
+	// Two matches total exactly 32 KiB, names included. The other note never matches.
+	first, second := strings.Repeat("k", 16<<10-1), strings.Repeat("k", 16<<10-1)
+	other := "unrelated"
+	for name, body := range map[string]string{"a": first, "b": second, "z": other} {
+		if err := s.EditNote(ctx, "/project", name, &body); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := s.CallTool(ctx, g, "memory_search", agent.ToolInput{Query: "k"})
+	if view, ok := got.(usecase.MemoryView); err != nil || !ok || !maps.Equal(view.Notes, map[string]string{"a": first, "b": second}) {
+		t.Fatalf("matches at the ceiling must keep their bodies: %T %v", got, err)
+	}
+	second += "k"
+	if err := s.EditNote(ctx, "/project", "b", &second); err != nil {
+		t.Fatal(err)
+	}
+	got, err = s.CallTool(ctx, g, "memory_search", agent.ToolInput{Query: "k"})
+	list, ok := got.(usecase.MemoryIndex)
+	if err != nil || !ok || !maps.Equal(list.Names, map[string]int{"a": len(first), "b": len(second)}) || !slices.Equal(list.ReadOnly, []string{"a", "b"}) ||
+		list.Revision != 4 || list.Used != len("abz")+len(first)+len(second)+len(other) || list.Limit != domain.ProjectMemoryLimit {
+		t.Fatalf("matches over the ceiling must list names only: %T %v", got, err)
+	}
+	// A direct read still returns the whole body, even one over the ceiling.
+	large := strings.Repeat("k", 32<<10+1)
+	if err := s.EditNote(ctx, "/project", "b", &large); err != nil {
+		t.Fatal(err)
+	}
+	got, err = s.CallTool(ctx, g, "memory_read", agent.ToolInput{Name: "b"})
+	if view, ok := got.(usecase.MemoryView); err != nil || !ok || view.Notes["b"] != large {
+		t.Fatalf("read must return the body: %T %v", got, err)
 	}
 }

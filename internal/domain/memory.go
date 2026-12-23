@@ -17,7 +17,7 @@ const GlobalMemory = "@global"
 const (
 	MaxMemoryNotes     = 128
 	GlobalMemoryLimit  = 8 << 10
-	ProjectMemoryLimit = 32 << 10
+	ProjectMemoryLimit = 128 << 10
 )
 
 func ValidMemoryScope(scope string) bool {

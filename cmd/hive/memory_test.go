@@ -22,14 +22,14 @@ func TestMemoryThroughCommand(t *testing.T) {
 		t.Fatal(v)
 	}
 	invoke(t, 1, "memory", "undo", "--global")
-	// Project scope allows up to 32 KiB while global scope stays capped at 8 KiB.
-	big := strings.Repeat("p", 16<<10)
+	// Project scope allows up to 128 KiB while global scope stays capped at 8 KiB.
+	big := strings.Repeat("p", 64<<10)
 	invoke(t, 0, "memory", "set", "large", big)
 	if v := invoke(t, 1, "memory", "set", "--global", "too-big", big); !strings.Contains(v, "8192") {
 		t.Fatal(v)
 	}
-	tooBigProject := strings.Repeat("q", 20<<10)
-	if v := invoke(t, 1, "memory", "set", "overflow", tooBigProject); !strings.Contains(v, "32768") {
+	tooBigProject := strings.Repeat("q", 80<<10)
+	if v := invoke(t, 1, "memory", "set", "overflow", tooBigProject); !strings.Contains(v, "131072") {
 		t.Fatal(v)
 	}
 }

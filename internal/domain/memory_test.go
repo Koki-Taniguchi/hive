@@ -160,19 +160,19 @@ func TestProjectMemoryLimitAndOverLimitOperations(t *testing.T) {
 	if m.ByteLimit() != ProjectMemoryLimit || m.UsedBytes() != 0 {
 		t.Fatalf("project limit=%d used=%d", m.ByteLimit(), m.UsedBytes())
 	}
-	// Project scope accepts up to 32 KiB total (names + bodies).
+	// Project scope accepts up to 128 KiB total (names + bodies).
 	key := "a"
 	atCap := strings.Repeat("x", ProjectMemoryLimit-len(key))
 	full, err := m.Change(key, &atCap, agentBy, false)
 	if err != nil || full.UsedBytes() != ProjectMemoryLimit {
-		t.Fatalf("project 32 KiB write failed: %v (used=%d)", err, full.UsedBytes())
+		t.Fatalf("project 128 KiB write failed: %v (used=%d)", err, full.UsedBytes())
 	}
 	overCap := atCap + "y"
 	if _, err := full.Change(key, &overCap, agentBy, false); !errors.Is(err, ErrMemoryFull) {
-		t.Fatalf("accepted 32769 bytes in project scope: %v", err)
+		t.Fatalf("accepted 131073 bytes in project scope: %v", err)
 	} else {
 		var mf MemoryFullError
-		if !errors.As(err, &mf) || mf.Bytes != 32769 || mf.ByteLimit != 32768 || mf.Notes != 1 || mf.NoteLimit != 128 {
+		if !errors.As(err, &mf) || mf.Bytes != 131073 || mf.ByteLimit != 131072 || mf.Notes != 1 || mf.NoteLimit != 128 {
 			t.Fatalf("unexpected MemoryFullError: %+v", mf)
 		}
 	}
@@ -189,7 +189,7 @@ func TestProjectMemoryLimitAndOverLimitOperations(t *testing.T) {
 		t.Fatalf("accepted 129 notes: %v", err)
 	} else {
 		var mf MemoryFullError
-		if !errors.As(err, &mf) || mf.Notes != 129 || mf.NoteLimit != 128 || mf.ByteLimit != 32768 {
+		if !errors.As(err, &mf) || mf.Notes != 129 || mf.NoteLimit != 128 || mf.ByteLimit != 131072 {
 			t.Fatalf("unexpected MemoryFullError for count: %+v", mf)
 		}
 	}
@@ -197,17 +197,17 @@ func TestProjectMemoryLimitAndOverLimitOperations(t *testing.T) {
 	oversized := Memory{
 		Project: "/app",
 		Notes: map[string]string{
-			"big":   strings.Repeat("a", 20000),
-			"other": strings.Repeat("b", 20000),
+			"big":   strings.Repeat("a", 80000),
+			"other": strings.Repeat("b", 80000),
 		},
 		Authors: map[string]Author{"big": agentBy, "other": agentBy},
 	}
-	smaller := strings.Repeat("a", 15000)
+	smaller := strings.Repeat("a", 60000)
 	if _, err := oversized.Change("big", &smaller, agentBy, false); !errors.Is(err, ErrMemoryFull) {
 		t.Fatalf("shrinking write still over limit must fail: %v", err)
 	} else {
 		var mf MemoryFullError
-		if !errors.As(err, &mf) || mf.Bytes != 35008 || mf.ByteLimit != 32768 {
+		if !errors.As(err, &mf) || mf.Bytes != 140008 || mf.ByteLimit != 131072 {
 			t.Fatalf("unexpected MemoryFullError: %+v", mf)
 		}
 	}
@@ -372,7 +372,7 @@ func TestConsolidateAndUndo(t *testing.T) {
 	// Consolidate frees space before checking size and entry limits.
 	nearFull := Memory{
 		Project: "/app",
-		Notes:   map[string]string{"a": strings.Repeat("x", 16383), "b": strings.Repeat("y", 16383)},
+		Notes:   map[string]string{"a": strings.Repeat("x", ProjectMemoryLimit/2-1), "b": strings.Repeat("y", ProjectMemoryLimit/2-1)},
 		Authors: map[string]Author{"a": autoBy, "b": agentBy},
 	}
 	shrunk, err := nearFull.Consolidate("merged", strings.Repeat("z", ProjectMemoryLimit-len("merged")), []string{"a", "b"}, agentBy)

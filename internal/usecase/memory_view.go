@@ -16,7 +16,11 @@ type MemoryView struct {
 	ReadOnly []string          `json:"read_only,omitempty"`
 }
 
-// MemoryIndex is the compact agent payload for an unfiltered memory_search.
+// maxSearchBytes keeps a broad memory_search within one agent tool result.
+const maxSearchBytes = 32 << 10
+
+// MemoryIndex is the compact agent payload for an unfiltered memory_search,
+// or for one whose matches exceed maxSearchBytes.
 type MemoryIndex struct {
 	Revision uint64         `json:"revision"`
 	Used     int            `json:"used"`
@@ -52,9 +56,9 @@ func memoryNotesView(full, selected domain.Memory) MemoryView {
 	}
 }
 
-func memoryIndexView(full domain.Memory) MemoryIndex {
-	names := make(map[string]int, len(full.Notes))
-	for k, v := range full.Notes {
+func memoryIndexView(full, selected domain.Memory) MemoryIndex {
+	names := make(map[string]int, len(selected.Notes))
+	for k, v := range selected.Notes {
 		names[k] = len(v)
 	}
 	return MemoryIndex{
@@ -62,7 +66,7 @@ func memoryIndexView(full domain.Memory) MemoryIndex {
 		Used:     full.UsedBytes(),
 		Limit:    full.ByteLimit(),
 		Names:    names,
-		ReadOnly: readOnlyNames(full.Notes, full.Authors),
+		ReadOnly: readOnlyNames(selected.Notes, full.Authors),
 	}
 }
 

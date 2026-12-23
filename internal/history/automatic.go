@@ -62,9 +62,14 @@ func optionalWithin(turns []Exchange, notes, global map[string]string, budget in
 	}
 	base := Snapshot{Global: global}
 	if withIndex {
-		base.Index = noteIndex(notes, min(2048, budget/8))
+		base.Index = noteIndex(notes, min(4096, budget/4))
 	}
 	p, err := whole(turns, base, budget)
+	if withIndex && (err != nil || p.missingLatest) {
+		// A long index must not cost the latest exchange. Retry with a short one.
+		base.Index = noteIndex(notes, min(2048, budget/8))
+		p, err = whole(turns, base, budget)
+	}
 	if base.Index != nil && (err != nil || p.missingLatest) {
 		// Prefer a full last exchange to an index. If both choices require
 		// excerpts we still have room for a small index in most cases.

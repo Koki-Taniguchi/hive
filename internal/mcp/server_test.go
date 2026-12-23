@@ -35,7 +35,7 @@ func (b *backend) CallTool(_ context.Context, g agent.Grant, tool string, input 
 	case "protected":
 		return nil, domain.ErrProtectedNote
 	case "full":
-		return nil, domain.MemoryFullError{Bytes: 33000, ByteLimit: 32768, Notes: 42, NoteLimit: 128}
+		return nil, domain.MemoryFullError{Bytes: 132000, ByteLimit: 131072, Notes: 42, NoteLimit: 128}
 	case "full-sentinel":
 		return nil, domain.ErrMemoryFull
 	case "secret":
@@ -115,7 +115,7 @@ func TestToolRPC(t *testing.T) {
 		"hive", "memory_write", "memory_search", "memory_write",
 		"Note not found", "Revision changed",
 		"Cannot overwrite or remove user-authored or imported notes",
-		`33000/32768 bytes, 42/128 notes`,
+		`132000/131072 bytes, 42/128 notes`,
 		"Memory scope full.",
 		"secret or credential",
 		"Invalid note name",
