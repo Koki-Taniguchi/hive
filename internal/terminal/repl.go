@@ -33,7 +33,7 @@ const commands = `/resume [id|title]   Resume a conversation (--all for other pr
 /persistent [on|off] Guardian shadow review and goal checks (default on)
 /goal                Review the automatic goal (set|check|clear) and changes (accept|reject)
 /thinking [on|off]   Toggle live agent reasoning display
-/language [code]     Translate live agent reasoning (none to disable)
+/language [code]     Translate live agent reasoning (none to disable, local for a local model)
 /team [set|use]      View or edit specialist role roster
 /mention path[#L]    Attach file or line range to next prompt
 /permissions         View or change permission mode (/auto · /dangerous)

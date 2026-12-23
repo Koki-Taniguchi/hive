@@ -198,30 +198,32 @@ func TestProgressHoldsNoRawDetails(t *testing.T) {
 
 type translatingTurn struct {
 	scriptedTurn
-	translate func(thread, project, language, text string) (usecase.Translation, error)
+	translate func(thread, project, language, text string, localOnly bool) (usecase.Translation, error)
 }
 
-func (s translatingTurn) Translate(_ context.Context, thread, project, language, text string) (usecase.Translation, error) {
-	return s.translate(thread, project, language, text)
+func (s translatingTurn) Translate(_ context.Context, thread, project, language, text string, localOnly bool) (usecase.Translation, error) {
+	return s.translate(thread, project, language, text, localOnly)
 }
 
 func TestTranslate(t *testing.T) {
-	l := New(Services{Turns: translatingTurn{translate: func(thread, project, language, text string) (usecase.Translation, error) {
+	l := New(Services{Turns: translatingTurn{translate: func(thread, project, language, text string, localOnly bool) (usecase.Translation, error) {
 		if text == "bad" {
 			return usecase.Translation{}, domain.ErrMissing
 		}
-		return usecase.Translation{Text: strings.Join([]string{thread, project, language, text}, " ")}, nil
+		return usecase.Translation{Text: fmt.Sprint(strings.Join([]string{thread, project, language, text}, " "), " ", localOnly)}, nil
 	}}})
-	ask := func(text *string) (Response, error) {
-		return l.Call(t.Context(), Request{Op: Translate, Thread: "t", Project: "/p", Language: "ja", Value: text}, Events{})
-	}
-	if r, err := ask(new("why")); err != nil || r.Translation == nil || r.Translation.Text != "t /p ja why" {
-		t.Fatal(r, err)
-	}
-	if _, err := ask(new("bad")); !errors.Is(err, domain.ErrMissing) {
-		t.Fatal(err)
-	}
-	if r, err := ask(nil); err == nil || r.Translation != nil {
-		t.Fatal(r, err)
+	for _, op := range []Op{Translate, TranslateLocal} {
+		ask := func(text *string) (Response, error) {
+			return l.Call(t.Context(), Request{Op: op, Thread: "t", Project: "/p", Language: "ja", Value: text}, Events{})
+		}
+		if r, err := ask(new("why")); err != nil || r.Translation == nil || r.Translation.Text != fmt.Sprint("t /p ja why ", op == TranslateLocal) {
+			t.Fatal(op, r, err)
+		}
+		if _, err := ask(new("bad")); !errors.Is(err, domain.ErrMissing) {
+			t.Fatal(op, err)
+		}
+		if r, err := ask(nil); err == nil || r.Translation != nil {
+			t.Fatal(op, r, err)
+		}
 	}
 }

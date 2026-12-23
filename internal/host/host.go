@@ -49,6 +49,9 @@ const (
 	Queue        Op = "queue"
 	ChangeQueue  Op = "change_queue"
 	Translate    Op = "translate"
+	// TranslateLocal never sends the text to a provider. A server that does not
+	// know about local models refuses the operation.
+	TranslateLocal Op = "translate_local"
 )
 
 type Request struct {
@@ -244,11 +247,11 @@ func (l *Local) Call(ctx context.Context, q Request, events Events) (r Response,
 	case Ask:
 		v, e := l.s.Ask(ctx, q.Submit, l.progress(q.Submit.Thread))
 		r.Aside, err = &v, e
-	case Translate:
+	case Translate, TranslateLocal:
 		if q.Value == nil {
 			return r, errors.New("nothing to translate")
 		}
-		v, e := l.s.Translate(ctx, q.Thread, q.Project, q.Language, *q.Value)
+		v, e := l.s.Translate(ctx, q.Thread, q.Project, q.Language, *q.Value, q.Op == TranslateLocal)
 		r.Translation, err = &v, e
 	case Enqueue:
 		v, e := l.s.Enqueue(ctx, q.Submit, l.server)

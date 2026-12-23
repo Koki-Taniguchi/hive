@@ -233,21 +233,32 @@ var (
 	errOldServer = errors.New("the running hive server is too old to translate; it is replaced once no turn is running")
 )
 
-// CanTranslate checks that the server behind api knows about translation. An
-// older one rejects the whole settings file over the unknown language field.
-func CanTranslate(ctx context.Context, api host.Executor) error {
+// CanTranslate checks that the server behind api knows about op, one of the
+// translations. An older one rejects the whole settings file over the unknown
+// language field.
+func CanTranslate(ctx context.Context, api host.Executor, op host.Op) error {
 	english, _ := domain.LanguageByCode("en")
-	_, err := Client{API: api}.translate("", "", english)(ctx, "")
+	_, err := Client{API: api}.translateWith(op, "", "", english)(ctx, "")
 	if err != nil && err.Error() == usecase.ErrTranslateBlank.Error() {
 		return nil
 	}
 	return err
 }
 
-// translate asks the server, which picks the light model.
+// translate asks the server, which picks the model.
 func (c Client) translate(thread, project string, lang domain.Language) func(context.Context, string) (string, error) {
+	op := host.Translate
+	if c.LocalModel != nil {
+		if model, err := c.LocalModel(); model != "" || err != nil {
+			op = host.TranslateLocal
+		}
+	}
+	return c.translateWith(op, thread, project, lang)
+}
+
+func (c Client) translateWith(op host.Op, thread, project string, lang domain.Language) func(context.Context, string) (string, error) {
 	return func(ctx context.Context, text string) (string, error) {
-		r, err := c.API.Call(ctx, host.Request{Op: host.Translate, Thread: thread, Project: project, Language: lang.Code, Value: &text}, host.Events{})
+		r, err := c.API.Call(ctx, host.Request{Op: op, Thread: thread, Project: project, Language: lang.Code, Value: &text}, host.Events{})
 		switch {
 		case err != nil && err.Error() == "unknown operation":
 			return "", errOldServer

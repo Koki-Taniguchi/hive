@@ -30,7 +30,7 @@
 | `internal/managed` | 管理ポリシー JSON の厳格な検証、権限上限・プロバイダ制限・ロック項目の強制、テンプレート生成を外部入出力なしで行う |
 | `internal/workflow` | 多段階ワークフロー（agent/code/approval）の定義検証、同時実行制御、リトライ・失敗ポリシー、承認再開、サーバー再起動後の回復対象抽出を外部入出力なしで行う |
 | `internal/acpclient` | 汎用 ACP Registry、コマンド/チェックサム検証、プロトコル版ネゴシエーション（v2-preview → v1）、権限モード別の承認判定（ACP-07）を外部入出力なしで行う |
-| `internal/infra` | ファイル、Unix ソケット、子プロセス、更新プログラム、SCM（`infra/scm`）、予約・PR監視・Webhook（`infra/automation`）、リモート HTTP/MCP（`infra/remote`）、OS 常駐サービスと診断（`infra/sysservice`）、管理ポリシー読込（`infra/managed`）、ワークフロー永続化と実行（`infra/workflows`）、ACP 設定保存（`infra/acpstore`）、変更後のチェック（`infra/checks`）を扱う |
+| `internal/infra` | ファイル、Unix ソケット、子プロセス、更新プログラム、SCM（`infra/scm`）、予約・PR監視・Webhook（`infra/automation`）、リモート HTTP/MCP（`infra/remote`）、OS 常駐サービスと診断（`infra/sysservice`）、管理ポリシー読込（`infra/managed`）、ワークフロー永続化と実行（`infra/workflows`）、ACP 設定保存（`infra/acpstore`）、変更後のチェック（`infra/checks`）、手元のモデルでの翻訳（`infra/localmt`）を扱う |
 
 `host.Services` は利用する操作を送信、待機列、会話、作業先、メモ、使用量、モデル照会の7つに分けます。通常は `host.Bind` が同じユースケースへ接続します。サーバー単体の検証では、例えば待機列の操作だけを差し替えて、再試行と停止の順序を検証できます。
 

@@ -71,7 +71,7 @@ func newTranslateBench(t *testing.T, reply string) *translateBench {
 func (b *translateBench) translate(t *testing.T, code, text string) (Translation, error) {
 	t.Helper()
 	before := b.fixture.Records(t)
-	got, err := b.Translate(t.Context(), "", "/project", code, text)
+	got, err := b.Translate(t.Context(), "", "/project", code, text, false)
 	if after := b.fixture.Records(t); after != before {
 		t.Fatal("translator wrote to the journal")
 	}
@@ -167,6 +167,55 @@ func TestTranslateRefusesBeforeDriverCall(t *testing.T) {
 	}
 }
 
+// Whoever chose a local model does not expect the text to leave the computer.
+func TestLocalTranslationNeverReachesAProvider(t *testing.T) {
+	const good = "設定ファイルを確認します。"
+	b := newTranslateBench(t, tagged("クラウドの翻訳です。"))
+	var asked []string
+	reply, fail := good, error(nil)
+	b.LocalTranslate = func(ctx context.Context, language, text string) (string, string, error) {
+		if limit, ok := ctx.Deadline(); !ok || time.Until(limit) > translateTimeout {
+			t.Error("no deadline")
+		}
+		asked = append(asked, language+" "+text)
+		return "plamo.gguf", reply, fail
+	}
+	want := Translation{Target: policy.Target{Provider: "local", Model: "plamo.gguf"}, Text: good}
+	if got, err := b.translate(t, "ja", sampleThought); err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v, %v", got, err)
+	}
+	if !slices.Equal(asked, []string{"ja " + sampleThought}) {
+		t.Fatalf("asked %q", asked)
+	}
+	for _, reply = range []string{"", "Checking the settings file, not translated at all into the language.", strings.Repeat(good, 200), "鍵は " + fakeSecret} {
+		if _, err := b.translate(t, "ja", sampleThought); !errors.Is(err, ErrTranslateRejected) {
+			t.Errorf("accepted %.40q: %v", reply, err)
+		}
+	}
+	fail = errors.New("llama-server stopped")
+	if _, err := b.translate(t, "ja", sampleThought); !errors.Is(err, fail) {
+		t.Fatal(err)
+	}
+	asked = nil
+	if _, err := b.translate(t, "ja", "Checking token "+fakeSecret); !errors.Is(err, errTranslateSecret) || len(asked) != 0 {
+		t.Fatal("offered a secret", err, asked)
+	}
+	if len(b.asked) != 0 {
+		t.Fatalf("a provider was asked %d times", len(b.asked))
+	}
+	fail = ErrNoLocalModel
+	if got, err := b.translate(t, "ja", sampleThought); err != nil || got.Target.Provider != "claude" || len(b.asked) != 1 {
+		t.Fatalf("got %+v, %v after %d calls", got, err, len(b.asked))
+	}
+	// The model was turned off during a turn that counts on it.
+	for range 2 {
+		if got, err := b.Translate(t.Context(), "", "/project", "ja", sampleThought, true); !errors.Is(err, ErrNoLocalModel) || len(b.asked) != 1 {
+			t.Fatalf("got %+v, %v after %d calls", got, err, len(b.asked))
+		}
+		b.LocalTranslate = nil
+	}
+}
+
 // Another client can move the conversation to a project that wants no translation.
 func TestTranslateFollowsTheConversationProject(t *testing.T) {
 	const reply = "設定ファイルを確認します。"
@@ -180,18 +229,18 @@ func TestTranslateFollowsTheConversationProject(t *testing.T) {
 		}
 	}
 	save()
-	if got, err := b.Translate(t.Context(), "t", "/private", "ja", sampleThought); err != nil || got.Text != reply {
+	if got, err := b.Translate(t.Context(), "t", "/private", "ja", sampleThought, false); err != nil || got.Text != reply {
 		t.Fatal(got, err)
 	}
 	thread.Project = "/private"
 	save()
 	b.asked = nil
 	for id, want := range map[string]error{"t": ErrTranslateOff, "missing": domain.ErrMissing} {
-		if _, err := b.Translate(t.Context(), id, "/project", "ja", sampleThought); !errors.Is(err, want) {
+		if _, err := b.Translate(t.Context(), id, "/project", "ja", sampleThought, false); !errors.Is(err, want) {
 			t.Fatal(id, err)
 		}
 	}
-	if _, err := b.Translate(t.Context(), "", "/private", "ja", sampleThought); !errors.Is(err, ErrTranslateOff) || len(b.asked) != 0 {
+	if _, err := b.Translate(t.Context(), "", "/private", "ja", sampleThought, false); !errors.Is(err, ErrTranslateOff) || len(b.asked) != 0 {
 		t.Fatal(err, b.asked)
 	}
 }
@@ -319,7 +368,7 @@ func TestTranslateTimeoutAndCancellation(t *testing.T) {
 		cancel()
 		return agent.Result{Text: "設定ファイルを確認します。"}, nil
 	}
-	if _, err := b.Translate(ctx, "", "/project", "ja", sampleThought); !errors.Is(err, context.Canceled) {
+	if _, err := b.Translate(ctx, "", "/project", "ja", sampleThought, false); !errors.Is(err, context.Canceled) {
 		t.Fatalf("err=%v, want context.Canceled", err)
 	}
 }

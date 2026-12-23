@@ -628,6 +628,8 @@ func (e endpoints) run(ctx context.Context, args []string, in *os.File, out, std
 		}
 		return saveLanguage(ctx, dir, code)
 	}
+	ui.LocalModel = func() (string, error) { v, err := readTranslator(dir); return v.Model, err }
+	ui.SaveLocalModel = func(ctx context.Context, path string) (string, error) { return saveTranslator(ctx, dir, path) }
 	ui.Checks = checks.Runner{Home: dir}
 	ui.Shell = shellinfra.Runner{}
 	ui.ShellPolicy = func() (shell.PolicyState, error) {
@@ -736,9 +738,10 @@ func localService(db *journal.DB, dir, exe string) *usecase.Service {
 			}
 			return modelcache.Revision(name)
 		},
-		Installed:     func(name string) bool { _, e := exec.LookPath(name); return e == nil },
-		Settings:      func() (domain.Settings, error) { return readSettings(dir) },
-		ContextLoader: skillsfs.Loader{Getenv: os.Getenv},
+		Installed:      func(name string) bool { _, e := exec.LookPath(name); return e == nil },
+		Settings:       func() (domain.Settings, error) { return readSettings(dir) },
+		LocalTranslate: localTranslate(dir),
+		ContextLoader:  skillsfs.Loader{Getenv: os.Getenv},
 		Prices: func() (meter.Prices, error) {
 			var p meter.Prices
 			err := (private.Store{Dir: dir}).Read("pricing.json", &p)
