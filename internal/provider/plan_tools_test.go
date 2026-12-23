@@ -48,7 +48,7 @@ func TestPlanToolConfiguration(t *testing.T) {
 	box := &toolbox{}
 	reg.Tools = box
 	conn, _ := reg.Resolve("codex", "")
-	if _, err := conn.Driver.Run(t.Context(), r, agent.Hooks{}); err != nil || !box.closed {
+	if _, err := conn.Driver.Run(t.Context(), r, agent.Hooks{}); err != nil || !box.closed.Load() {
 		t.Fatal(err, box)
 	}
 	checkWire(t, f.sent[4:5], `{"id":4,"method":"thread/start","params":{"config":{"mcp_servers":{"abc":{"enabled":false},"hive":{"enabled":true,"command":"/apps/hi ve","args":["mcp","serve","--session","/a"]}}},"cwd":"/workspace","ephemeral":true,"approvalPolicy":"on-request","approvalsReviewer":"user","sandbox":"read-only"}}`)

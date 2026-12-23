@@ -7,6 +7,7 @@ import (
 	"io"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/Koki-Taniguchi/hive/internal/agent"
@@ -16,11 +17,11 @@ type toolbox struct {
 	err    error
 	refuse error // returned when a turn adopts prepared tools
 	turn   agent.Request
-	closed bool
+	closed atomic.Bool
 }
 
 func (b *toolbox) Bind(_ context.Context, q agent.Request, _ string, _ []string) (*agent.ToolSet, func(), error) {
-	return &agent.ToolSet{Servers: map[string]agent.ToolCommand{"hive": {Command: "/apps/hi ve", Args: []string{"mcp", "serve", "--session", "/a"}}}, PiDir: "/temp", SessionDir: "/sessions"}, func() { b.closed = true }, b.err
+	return &agent.ToolSet{Servers: map[string]agent.ToolCommand{"hive": {Command: "/apps/hi ve", Args: []string{"mcp", "serve", "--session", "/a"}}}, PiDir: "/temp", SessionDir: "/sessions"}, func() { b.closed.Store(true) }, b.err
 }
 
 func (b *toolbox) Prepare(ctx context.Context, q agent.Request, name string, env []string) (*agent.ToolSet, func(agent.Request) error, func(), error) {
@@ -44,7 +45,7 @@ func TestBoundMCPAdapters(t *testing.T) {
 			t.Fatal(err)
 		}
 		_, err = conn.Driver.Run(t.Context(), r, agent.Hooks{})
-		if !errors.Is(err, io.EOF) || !box.closed {
+		if !errors.Is(err, io.EOF) || !box.closed.Load() {
 			t.Fatal(name, err, box)
 		}
 		argv := strings.Join(f.launch.Args, " ")

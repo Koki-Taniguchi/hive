@@ -177,7 +177,7 @@ func TestPreparedCLIRunsTheNextTurn(t *testing.T) {
 				t.Fatal(name, calls, methods, cli.prompts, box.turn.Grant)
 			}
 			idle.Close()
-			if !box.closed {
+			if !box.closed.Load() {
 				t.Fatal("kept the tools of a finished turn")
 			}
 			// A prepared CLI serves one turn only.
