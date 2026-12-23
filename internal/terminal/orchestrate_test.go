@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/Koki-Taniguchi/hive/internal/agent"
@@ -165,12 +166,12 @@ func TestEffortAndOrchFlagsAndCommands(t *testing.T) {
 func TestOrchestratedRoutingQuotaFallbackAndREPLFlow(t *testing.T) {
 	var out, errOut bytes.Buffer
 	var calls []usecase.Submit
-	usageErr := false
-	disabled := false
+	// A prepared start may still be reading when the REPL has returned.
+	var usageErr, disabled atomic.Bool
 	api := fakeAPI(func(_ context.Context, q host.Request, _ host.Events) (host.Response, error) {
 		switch q.Op {
 		case host.Usage:
-			if usageErr {
+			if usageErr.Load() {
 				return host.Response{}, errors.New("no usage")
 			}
 			// Mark agy as saturated (98% used) and claude as rate-limited to exercise fallback chain.
@@ -198,7 +199,7 @@ func TestOrchestratedRoutingQuotaFallbackAndREPLFlow(t *testing.T) {
 		Interactive:  true,
 		Capabilities: func(p string) agent.Capabilities { return agent.Capabilities{Plan: p == "codex" || p == "claude"} },
 		Settings: func() (domain.Settings, error) {
-			if !disabled {
+			if !disabled.Load() {
 				return domain.Settings{}, nil
 			}
 			off := false
@@ -241,8 +242,8 @@ func TestOrchestratedRoutingQuotaFallbackAndREPLFlow(t *testing.T) {
 	}
 
 	// Edge cases: disabled all -> falls back to primary; usage error; plan mode drops delegation; rate-limit stop.
-	disabled = true
-	usageErr = true
+	disabled.Store(true)
+	usageErr.Store(true)
 	orch := newOrchestratorState([]domain.RoleSpec{{ID: "only", Primary: domain.MemberSpec{Provider: "pi", Model: "deepseek/deepseek-chat", Effort: policy.EffortLow}}}, true)
 	d := dialogue{dir: "/repo", access: permissionChoice{plan: true}}
 	_, targets, guide := c.routeOrchestrated(context.Background(), &d, &orch, "review this")
