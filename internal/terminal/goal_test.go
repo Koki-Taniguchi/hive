@@ -188,7 +188,7 @@ func TestWeeklyResetInDays(t *testing.T) {
 		d    time.Duration
 		want string
 	}{
-		{48 * time.Hour, "(in 2d)"},
+		{48 * time.Hour, "(in 2d00h00m)"},
 		{164*time.Hour + 12*time.Minute, "(in 6d20h12m)"},
 	} {
 		if got := resetTime(new(now.Add(tc.d)), now); !strings.HasSuffix(got, tc.want) {

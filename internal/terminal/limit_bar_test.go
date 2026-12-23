@@ -265,15 +265,15 @@ func TestLimitFormattingAndWidthAdaptation(t *testing.T) {
 		{25 * time.Second, "<1m"},
 		{12 * time.Minute, "12m"},
 		{75 * time.Minute, "1h15m"},
-		{2 * time.Hour, "2h"},
+		{2 * time.Hour, "2h00m"},
 		{12*time.Hour + 30*time.Minute, "12h30m"},
 		{23*time.Hour + 59*time.Minute, "23h59m"},
-		{23*time.Hour + 59*time.Minute + time.Second, "1d"},
-		{24 * time.Hour, "1d"},
+		{23*time.Hour + 59*time.Minute + time.Second, "1d00h00m"},
+		{24 * time.Hour, "1d00h00m"},
 		{24*time.Hour + time.Second, "1d00h01m"},
 		{24*time.Hour + 5*time.Minute, "1d00h05m"},
-		{26 * time.Hour, "1d02h"},
-		{48 * time.Hour, "2d"},
+		{26 * time.Hour, "1d02h00m"},
+		{48 * time.Hour, "2d00h00m"},
 		{127*time.Hour + 2*time.Minute, "5d07h02m"},
 		{136*time.Hour + 44*time.Minute, "5d16h44m"},
 	} {
@@ -363,7 +363,7 @@ func TestComposerFooterIncludesLimitsRowWhenEnabled(t *testing.T) {
 	if len(rows) != 3 {
 		t.Fatalf("expected 3 footer rows, got %d:\n%s", len(rows), footer)
 	}
-	if rows[0] != "claude/opus" || rows[1] != "limits  claude 5h 70%(1h) · codex 7d 20%(1h) · agy 7d 50%(1h)" || !strings.Contains(rows[2], "default mode") {
+	if rows[0] != "claude/opus" || rows[1] != "limits  claude 5h 70%(1h00m) · codex 7d 20%(1h00m) · agy 7d 50%(1h00m)" || !strings.Contains(rows[2], "default mode") {
 		t.Fatalf("unexpected rows:\n%q", rows)
 	}
 
@@ -498,9 +498,9 @@ func TestREPLStatusBarLimitsCacheFirstAndUpdates(t *testing.T) {
 	}
 	plain := withoutSGR(out.String())
 	for _, want := range []string{
-		"limits  claude 5h 75%(2h) · codex 5h 0%(10m) · agy --",
-		"limits  claude 5h 75%(2h) · codex 5h 0%(10m) · agy 60% left (2h)",
-		"limits  claude 5h 45%(2h) · codex 5h 0%(10m) · agy 60% left (2h)",
+		"limits  claude 5h 75%(2h00m) · codex 5h 0%(10m) · agy --",
+		"limits  claude 5h 75%(2h00m) · codex 5h 0%(10m) · agy 60% left (2h00m)",
+		"limits  claude 5h 45%(2h00m) · codex 5h 0%(10m) · agy 60% left (2h00m)",
 	} {
 		if !strings.Contains(plain, want) {
 			t.Errorf("missing expected status bar update %q in output", want)
@@ -538,7 +538,7 @@ func TestREPLStatusBarLimitsCacheFirstAndUpdates(t *testing.T) {
 	if cacheReads != 2 {
 		t.Fatalf("expected initial read + 1 TTL retry after expiry, got %d", cacheReads)
 	}
-	if !strings.Contains(withoutSGR(out.String()), "limits  claude 5h 45%(2h) · codex 5h 0%(10m) · agy 60% left (2h)") {
+	if !strings.Contains(withoutSGR(out.String()), "limits  claude 5h 45%(2h00m) · codex 5h 0%(10m) · agy 60% left (2h00m)") {
 		t.Fatalf("transient error wiped prior limits: %q", withoutSGR(out.String()))
 	}
 }
@@ -607,13 +607,13 @@ func TestCountdownsAdaptToWidth(t *testing.T) {
 	}, true)
 	items := s.limitSummaries(now)
 	for width, want := range map[int]string{
-		95: "limits  claude 5h 64%(2h05m) 7d 90%(4d) · codex 7d 64%(5d) · agy 5h 98%(4h49m) 7d 25%(18h)",
-		89: "claude 5h 64%(2h05m) 7d 90%(4d) · codex 7d 64%(5d) · agy 5h 98%(4h49m) 7d 25%(18h)",
-		80: "claude 5h 64%(2h05m) 7d 90% · codex 7d 64%(5d) · agy 5h 98% 7d 25%(18h)",
-		60: "claude 64%(2h05m)/90% · codex 64%(5d) · agy 98%/25%(18h)",
-		55: "claude 5h 64% 7d 90% · codex 7d 64% · agy 5h 98% 7d 25%",
-		45: "claude 64%/90% · codex 64% · agy 98%/25%",
-		30: "cl:64/90 cx:64 agy:98/25",
+		110: "limits  claude 5h 64%(2h05m) 7d 90%(4d00h00m) · codex 7d 64%(5d00h00m) · agy 5h 98%(4h49m) 7d 25%(18h00m)",
+		104: "claude 5h 64%(2h05m) 7d 90%(4d00h00m) · codex 7d 64%(5d00h00m) · agy 5h 98%(4h49m) 7d 25%(18h00m)",
+		89:  "claude 5h 64%(2h05m) 7d 90% · codex 7d 64%(5d00h00m) · agy 5h 98% 7d 25%(18h00m)",
+		69:  "claude 64%(2h05m)/90% · codex 64%(5d00h00m) · agy 98%/25%(18h00m)",
+		55:  "claude 5h 64% 7d 90% · codex 7d 64% · agy 5h 98% 7d 25%",
+		45:  "claude 64%/90% · codex 64% · agy 98%/25%",
+		30:  "cl:64/90 cx:64 agy:98/25",
 	} {
 		if got := formatLimitsRow(style{}, items, width); got != want {
 			t.Errorf("width %d = %q, want %q", width, got, want)
@@ -629,11 +629,11 @@ func TestCountdownsAdaptToWidth(t *testing.T) {
 	for _, tc := range []struct{ got, want string }{
 		{mixed(quota("gemini-5h", 50, -time.Minute), quota("gemini-weekly", 20, 0)), "agy 7d 80%"},
 		{mixed(quota("gemini-5h", 50, -time.Minute)), "agy stale"},
-		{mixed(quota("gemini-5h", 100, time.Hour), quota("gemini-weekly", 100, 48*time.Hour)), "agy 5h 0% 7d 0%(2d)"},
-		{mixed(quota("gemini-5h", 100, time.Hour), quota("gemini-weekly", 20, 48*time.Hour)), "agy 5h 0%(1h) 7d 80%"},
+		{mixed(quota("gemini-5h", 100, time.Hour), quota("gemini-weekly", 100, 48*time.Hour)), "agy 5h 0% 7d 0%(2d00h00m)"},
+		{mixed(quota("gemini-5h", 100, time.Hour), quota("gemini-weekly", 20, 48*time.Hour)), "agy 5h 0%(1h00m) 7d 80%"},
 		{mixed(quota("other", 40, 30*time.Minute)), "agy 60% left (30m)"},
 		{mixed(quota("other", 40, 0)), "agy 60% left"},
-		{mixed(quota("other", 100, time.Hour), quota("more", 40, 30*time.Minute)), "agy limit (1h)"},
+		{mixed(quota("other", 100, time.Hour), quota("more", 40, 30*time.Minute)), "agy limit (1h00m)"},
 	} {
 		if tc.got != tc.want {
 			t.Errorf("got %q, want %q", tc.got, tc.want)
