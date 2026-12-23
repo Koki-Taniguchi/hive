@@ -48,6 +48,7 @@ const (
 	Enqueue      Op = "enqueue"
 	Queue        Op = "queue"
 	ChangeQueue  Op = "change_queue"
+	Translate    Op = "translate"
 )
 
 type Request struct {
@@ -80,6 +81,7 @@ type Request struct {
 	Provider        string               `json:"provider,omitempty"`
 	Model           string               `json:"model,omitempty"`
 	Summary         string               `json:"summary,omitempty"`
+	Language        string               `json:"language,omitempty"`
 }
 
 // MatchesStart binds the first event and subsequent approval prompts to
@@ -100,24 +102,25 @@ type ServerInfo struct {
 }
 
 type Response struct {
-	Models     *models.Catalog        `json:"models,omitempty"`
-	Comparison *usecase.Comparison    `json:"comparison,omitempty"`
-	Compacted  int                    `json:"compacted,omitempty"`
-	Server     *ServerInfo            `json:"server,omitempty"`
-	Pending    *domain.Turn           `json:"pending,omitempty"`
-	Report     *meter.Report          `json:"report,omitempty"`
-	Output     string                 `json:"output,omitempty"`
-	Status     *usecase.ThreadStatus  `json:"status,omitempty"`
-	Steered    *SteerResult           `json:"steered,omitempty"`
-	Accepted   *domain.Effect         `json:"accepted,omitempty"`
-	Outcome    *usecase.Outcome       `json:"outcome,omitempty"`
-	Aside      *usecase.Aside         `json:"aside,omitempty"`
-	Threads    []domain.Thread        `json:"threads,omitempty"`
-	Timeline   *usecase.Timeline      `json:"timeline,omitempty"`
-	Memory     *domain.Memory         `json:"memory,omitempty"`
-	Usage      []usecase.Observation  `json:"usage,omitempty"`
-	Enqueued   *usecase.EnqueueResult `json:"enqueued,omitempty"`
-	Queue      *usecase.QueueView     `json:"queue,omitempty"`
+	Models      *models.Catalog        `json:"models,omitempty"`
+	Comparison  *usecase.Comparison    `json:"comparison,omitempty"`
+	Compacted   int                    `json:"compacted,omitempty"`
+	Server      *ServerInfo            `json:"server,omitempty"`
+	Pending     *domain.Turn           `json:"pending,omitempty"`
+	Report      *meter.Report          `json:"report,omitempty"`
+	Output      string                 `json:"output,omitempty"`
+	Status      *usecase.ThreadStatus  `json:"status,omitempty"`
+	Steered     *SteerResult           `json:"steered,omitempty"`
+	Accepted    *domain.Effect         `json:"accepted,omitempty"`
+	Outcome     *usecase.Outcome       `json:"outcome,omitempty"`
+	Aside       *usecase.Aside         `json:"aside,omitempty"`
+	Translation *usecase.Translation   `json:"translation,omitempty"`
+	Threads     []domain.Thread        `json:"threads,omitempty"`
+	Timeline    *usecase.Timeline      `json:"timeline,omitempty"`
+	Memory      *domain.Memory         `json:"memory,omitempty"`
+	Usage       []usecase.Observation  `json:"usage,omitempty"`
+	Enqueued    *usecase.EnqueueResult `json:"enqueued,omitempty"`
+	Queue       *usecase.QueueView     `json:"queue,omitempty"`
 }
 
 type SteerResult struct {
@@ -135,8 +138,10 @@ type Events struct {
 	Goal     func(notice, reason string, revision uint64)
 	Text     func(string)
 	Thinking func(string)
-	Confirm  func(context.Context, agent.Approval) agent.Decision
-	Input    func(context.Context, agent.Question) []string
+	// Narration receives complete progress notes. See agent.Hooks.
+	Narration func(string)
+	Confirm   func(context.Context, agent.Approval) agent.Decision
+	Input     func(context.Context, agent.Question) []string
 }
 
 // Report filters at both ends of IPC. A viewer can subscribe to progress
@@ -239,6 +244,12 @@ func (l *Local) Call(ctx context.Context, q Request, events Events) (r Response,
 	case Ask:
 		v, e := l.s.Ask(ctx, q.Submit, l.progress(q.Submit.Thread))
 		r.Aside, err = &v, e
+	case Translate:
+		if q.Value == nil {
+			return r, errors.New("nothing to translate")
+		}
+		v, e := l.s.Translate(ctx, q.Project, q.Language, *q.Value)
+		r.Translation, err = &v, e
 	case Enqueue:
 		v, e := l.s.Enqueue(ctx, q.Submit, l.server)
 		r.Enqueued, err = &v, e
@@ -427,7 +438,8 @@ func (l *Local) execute(ctx context.Context, events Events, attempt func(context
 				events.Text(text)
 			}
 		},
-		Thinking: events.Thinking,
+		Thinking:  events.Thinking,
+		Narration: events.Narration,
 		Steering: func(send agent.SteerFunc) {
 			l.mu.Lock()
 			if handle, ok := l.running[owned]; ok {

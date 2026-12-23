@@ -1,11 +1,13 @@
 package terminal
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/Koki-Taniguchi/hive/internal/domain"
@@ -88,9 +90,137 @@ func (c Client) handleCompactCommand(ctx context.Context, d dialogue, orch *orch
 	c.runCompaction(ctx, d, orch, arg)
 }
 
+type compactionSpec struct {
+	thread       string
+	dir          string
+	boundaryOnly bool
+	role         domain.RoleSpec
+	cfg          domain.Settings
+}
+
+// autoCompactJob runs one automatic compaction in the background while the
+// interactive editor owns the screen. All methods are called on the REPL
+// goroutine; only the background goroutine writes to buf until done closes.
+type autoCompactJob struct {
+	cancelFn context.CancelFunc
+	done     chan struct{}
+	buf      bytes.Buffer
+}
+
+func (j *autoCompactJob) pending() bool {
+	return j != nil && j.done != nil
+}
+
+func (j *autoCompactJob) start(ctx context.Context, c Client, spec compactionSpec) {
+	j.cancel()
+	jobCtx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	j.cancelFn = cancel
+	j.done = done
+
+	bg := c
+	bg.Out = &j.buf
+	bg.Err = &j.buf
+	bg.Interrupts = nil
+	bg.OnSteps = nil
+	bg.OnREPL = nil
+	bg.Settings = nil
+	bg.Width = nil
+	bg.now = nil
+	bg.Interactive = false
+	bg.modelWatch = nil
+	bg.catalog = nil
+
+	go func() {
+		defer close(done)
+		defer cancel()
+		bg.executeCompaction(jobCtx, spec)
+	}()
+}
+
+func (j *autoCompactJob) cancel() {
+	if j == nil || j.done == nil {
+		return
+	}
+	j.cancelFn()
+	<-j.done
+	j.clear()
+}
+
+func (j *autoCompactJob) join(ctx context.Context, c Client) {
+	if j == nil || j.done == nil {
+		return
+	}
+	done := j.done
+	select {
+	case <-done:
+		j.flush(c)
+		return
+	default:
+	}
+
+	// Ctrl+C belongs to this wait only, neither to the editor nor to the next turn.
+	drainInterrupts(c.Interrupts)
+	defer drainInterrupts(c.Interrupts)
+
+	spin := startSpinnerWithWidth(c.Err, c.style(), c.ANSI, "Compacting", 0, c.Width)
+	cancelled := false
+	select {
+	case <-done:
+	case <-c.Interrupts:
+		cancelled = true
+		j.cancelFn()
+		<-done
+	case <-ctx.Done():
+		j.cancelFn()
+		<-done
+	}
+	spin.stop()
+
+	if cancelled {
+		j.clear()
+		fmt.Fprintln(c.Err, c.style().dim("Cancelled auto-compaction."))
+		return
+	}
+	if ctx.Err() != nil {
+		j.clear()
+		return
+	}
+	j.flush(c)
+}
+
+// usesConversation reports whether a line must wait for a compaction of the
+// conversation that still runs in the background.
+func usesConversation(line string) bool {
+	switch cmd, _ := split(line); cmd {
+	case "/quit", "/exit", "/btw", "/help", "/thinking", "/language", "/usage":
+		return false
+	}
+	return !strings.HasPrefix(line, "!")
+}
+
+func (j *autoCompactJob) flush(c Client) {
+	out := j.buf.String()
+	j.clear()
+	if out != "" {
+		fmt.Fprint(c.Err, out)
+	}
+}
+
+func (j *autoCompactJob) clear() {
+	j.cancelFn()
+	j.cancelFn = nil
+	j.done = nil
+	j.buf.Reset()
+}
+
 // maybeAutoCompact runs automatic context compaction via the compactor role
 // when a completed turn's reported context usage reaches the configured threshold.
 func (c Client) maybeAutoCompact(ctx context.Context, d dialogue, orch *orchestratorState, ac *autoCompactState, turn domain.Turn) {
+	c.maybeAutoCompactAsync(ctx, d, orch, ac, turn, nil)
+}
+
+func (c Client) maybeAutoCompactAsync(ctx context.Context, d dialogue, orch *orchestratorState, ac *autoCompactState, turn domain.Turn, bg *autoCompactJob) {
 	if ac == nil || !ac.enabled || d.id == "" || d.fork || turn.Status != domain.Completed {
 		return
 	}
@@ -107,8 +237,15 @@ func (c Client) maybeAutoCompact(ctx context.Context, d dialogue, orch *orchestr
 	}
 	ac.lastTurnKey = turn.Key
 	st := c.style()
-	fmt.Fprintln(c.Err, st.cyan(fmt.Sprintf("✦ Context reached %d%% (%s/%s tokens) — auto-compacting...", pct, number(u.Context), number(u.Capacity))))
-	c.runCompaction(ctx, d, orch, "")
+	if bg == nil {
+		fmt.Fprintln(c.Err, st.cyan(fmt.Sprintf("✦ Context reached %d%% (%s/%s tokens) — auto-compacting...", pct, number(u.Context), number(u.Capacity))))
+		c.runCompaction(ctx, d, orch, "")
+		return
+	}
+	fmt.Fprintln(c.Err, st.cyan(fmt.Sprintf("✦ Context reached %d%% (%s/%s tokens) — auto-compacting in background...", pct, number(u.Context), number(u.Capacity))))
+	if spec, ok := c.prepareCompaction(d, orch, ""); ok {
+		bg.start(ctx, c, spec)
+	}
 }
 
 // resolveCompactorRole returns the configured compactor role (which defaults to
@@ -126,14 +263,10 @@ func (c Client) resolveCompactorRole(orch *orchestratorState, dir string) domain
 	return domain.DefaultTeam()[0]
 }
 
-// runCompaction compacts the active thread using the configured compactor
-// agent/model (defaulting to orchestrator). Passing "--boundary" or "--no-llm"
-// performs deterministic boundary-only compaction without an LLM call.
-func (c Client) runCompaction(ctx context.Context, d dialogue, orch *orchestratorState, arg string) {
-	st := c.style()
+func (c Client) prepareCompaction(d dialogue, orch *orchestratorState, arg string) (compactionSpec, bool) {
 	if d.id == "" || d.fork {
 		fmt.Fprintln(c.Err, "open a conversation before running /compact")
-		return
+		return compactionSpec{}, false
 	}
 	arg = strings.TrimSpace(arg)
 	boundaryOnly := false
@@ -143,38 +276,62 @@ func (c Client) runCompaction(ctx context.Context, d dialogue, orch *orchestrato
 		boundaryOnly = true
 	default:
 		fmt.Fprintln(c.Err, "/compact [--boundary | --no-llm | auto on|off [50-99]]")
-		return
+		return compactionSpec{}, false
 	}
 	if c.API == nil {
 		fmt.Fprintln(c.Err, "compact unavailable")
-		return
+		return compactionSpec{}, false
 	}
+	spec := compactionSpec{
+		thread:       d.id,
+		dir:          d.dir,
+		boundaryOnly: boundaryOnly || (!orch.enabled && c.Settings == nil),
+	}
+	if !spec.boundaryOnly {
+		spec.role = c.resolveCompactorRole(orch, d.dir)
+		spec.role.Fallback = slices.Clone(spec.role.Fallback)
+		spec.cfg = c.settings(false)
+	}
+	return spec, true
+}
 
-	if boundaryOnly || (!orch.enabled && c.Settings == nil) {
-		if _, err := c.call(ctx, host.Request{Op: host.Compact, Thread: d.id}, false, nil); err != nil {
+// runCompaction compacts the active thread using the configured compactor
+// agent/model (defaulting to orchestrator). Passing "--boundary" or "--no-llm"
+// performs deterministic boundary-only compaction without an LLM call.
+func (c Client) runCompaction(ctx context.Context, d dialogue, orch *orchestratorState, arg string) {
+	if spec, ok := c.prepareCompaction(d, orch, arg); ok {
+		c.executeCompaction(ctx, spec)
+	}
+}
+
+func (c Client) executeCompaction(ctx context.Context, spec compactionSpec) {
+	st := c.style()
+	if spec.boundaryOnly {
+		if _, err := c.call(ctx, host.Request{Op: host.Compact, Thread: spec.thread}, false, nil); err != nil {
 			fmt.Fprintln(c.Err, st.errorLine(err.Error()))
 		}
 		return
 	}
 
-	tlRes, err := c.API.Call(ctx, host.Request{Op: host.Context, Thread: d.id}, host.Events{})
+	tlRes, err := c.API.Call(ctx, host.Request{Op: host.Context, Thread: spec.thread}, host.Events{})
 	if err != nil {
 		fmt.Fprintln(c.Err, st.errorLine(err.Error()))
 		return
 	}
 	if tlRes.Timeline == nil || len(tlRes.Timeline.Turns) == 0 {
 		// Fall back cleanly to standard Compact (which returns the empty-thread error or compacts).
-		if _, err := c.call(ctx, host.Request{Op: host.Compact, Thread: d.id}, false, nil); err != nil {
+		if _, err := c.call(ctx, host.Request{Op: host.Compact, Thread: spec.thread}, false, nil); err != nil {
 			fmt.Fprintln(c.Err, st.errorLine(err.Error()))
 		}
 		return
 	}
 
-	role := c.resolveCompactorRole(orch, d.dir)
-	cfg := c.settings(false)
 	blocked := c.saturatedProviders(ctx)
-	chosen, note := blocked.pickMember(role, cfg, d.dir)
-	candidates := append([]domain.MemberSpec{chosen}, role.Fallback...)
+	if ctx.Err() != nil {
+		return
+	}
+	chosen, note := blocked.pickMember(spec.role, spec.cfg, spec.dir)
+	candidates := append([]domain.MemberSpec{chosen}, spec.role.Fallback...)
 	prompt := buildCompactionPrompt(tlRes.Timeline.Turns)
 
 	infoLine := fmt.Sprintf("✦ Compacting %d turn(s) with %s (compactor)...", len(tlRes.Timeline.Turns), chosen.String())
@@ -191,14 +348,14 @@ func (c Client) runCompaction(ctx context.Context, d dialogue, orch *orchestrato
 	for _, m := range candidates {
 		p := policy.CanonicalProvider(m.Provider)
 		key := p + "/" + m.Model
-		if tried[key] || blocked.skips(m) || cfg.Choose(d.dir, p).Disabled {
+		if tried[key] || blocked.skips(m) || spec.cfg.Choose(spec.dir, p).Disabled {
 			continue
 		}
 		tried[key] = true
 		req := host.Request{
 			Op: host.Send,
 			Submit: usecase.Submit{
-				Project:    d.dir,
+				Project:    spec.dir,
 				Key:        newID(),
 				Provider:   p,
 				Model:      m.Model,
@@ -207,14 +364,16 @@ func (c Client) runCompaction(ctx context.Context, d dialogue, orch *orchestrato
 				SkipMemory: true,
 			},
 		}
-		res, sendErr := c.API.Call(ctx, req, host.Events{})
+		res, sendErr := c.sendStoppable(ctx, req)
 		if res.Outcome != nil && res.Outcome.Turn.At.Thread != "" {
 			// Archive the temporary summarization thread so /threads stays clean.
-			_, _ = c.API.Call(ctx, host.Request{
+			clean, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+			_, _ = c.API.Call(clean, host.Request{
 				Op:     host.Organize,
 				Thread: res.Outcome.Turn.At.Thread,
 				Edit:   usecase.ThreadChange{Action: "archive"},
 			}, host.Events{})
+			cancel()
 		}
 		if sendErr == nil && res.Outcome != nil && strings.TrimSpace(res.Outcome.Turn.Reply.Text) != "" {
 			summary = truncateSummary(strings.TrimSpace(res.Outcome.Turn.Reply.Text), maxCompactionSummaryBytes)
@@ -229,22 +388,48 @@ func (c Client) runCompaction(ctx context.Context, d dialogue, orch *orchestrato
 		fmt.Fprintln(c.Err, st.yellow(fmt.Sprintf("↻ compactor %s unavailable/limited, trying fallback...", field(m.String()))))
 	}
 
+	if ctx.Err() != nil {
+		return
+	}
 	if summary == "" {
 		if lastErr != nil {
 			fmt.Fprintln(c.Err, st.yellow("Compactor LLM failed ("+Safe(lastErr.Error())+"); falling back to boundary compaction."))
 		}
-		if _, err := c.call(ctx, host.Request{Op: host.Compact, Thread: d.id}, false, nil); err != nil {
+		if _, err := c.call(ctx, host.Request{Op: host.Compact, Thread: spec.thread}, false, nil); err != nil {
 			fmt.Fprintln(c.Err, st.errorLine(err.Error()))
 		}
 		return
 	}
 
-	compactRes, err := c.API.Call(ctx, host.Request{Op: host.Compact, Thread: d.id, Summary: summary}, host.Events{})
+	compactRes, err := c.API.Call(ctx, host.Request{Op: host.Compact, Thread: spec.thread, Summary: summary}, host.Events{})
 	if err != nil {
 		fmt.Fprintln(c.Err, st.errorLine(err.Error()))
 		return
 	}
 	fmt.Fprintf(c.Out, "%s\n", st.green(fmt.Sprintf("Compacted %d turn(s) via %s (compactor)", compactRes.Compacted, used.String())))
+}
+
+// sendStoppable ends the run itself when ctx is done. The server finishes an
+// admitted turn even after its client disconnects.
+func (c Client) sendStoppable(ctx context.Context, q host.Request) (host.Response, error) {
+	call, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	defer cancel()
+	defer context.AfterFunc(ctx, func() {
+		grace, done := context.WithTimeout(call, 1500*time.Millisecond)
+		defer done()
+		for grace.Err() == nil {
+			if _, err := c.API.Call(grace, host.Request{Op: host.Stop, Thread: q.Submit.ThreadID(), Key: q.Submit.Key}, host.Events{}); err == nil {
+				break
+			}
+			select { // the run may not be admitted yet
+			case <-grace.Done():
+			case <-time.After(100 * time.Millisecond):
+			}
+		}
+		<-grace.Done()
+		cancel()
+	})()
+	return c.API.Call(call, q, host.Events{})
 }
 
 func buildCompactionPrompt(turns []domain.Turn) string {

@@ -185,12 +185,14 @@ func (a adapter) Run(ctx context.Context, r agent.Request, h agent.Hooks) (agent
 	out.trace = activity.Trace{Observe: h.Activity, Details: h.Details}
 	// Record provider reasoning into the saved activity log even when the
 	// caller has no live Thinking hook (print mode, queue, background, children).
-	origThinking := h.Thinking
+	live := h
 	h.Thinking = func(text string) {
 		out.trace.Think(text)
-		if origThinking != nil {
-			origThinking(text)
-		}
+		live.Think(text)
+	}
+	h.Narration = func(text string) {
+		out.trace.Narrate(text)
+		live.Narrate(text)
 	}
 	cfg := Launch{TemporaryAgy: r.Ephemeral && a.binary == "agy", Binary: a.binary, Dir: r.Dir, Args: a.args(r), Env: slices.Clone(a.env)}
 	if r.Ephemeral && a.binary == "claude" {

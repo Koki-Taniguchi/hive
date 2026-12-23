@@ -33,6 +33,7 @@ var popupCommands = []commandDoc{
 	{"/goal", "Manage the goal and review planner suggestions", true},
 	{"/team", "View or edit specialist role roster", true},
 	{"/thinking", "Toggle inline agent thinking display (on/off)", true},
+	{"/language", "Set reasoning translation language (none/ja/en/...)", true},
 	{"/resume", "Resume a saved conversation", true},
 	{"/status", "Show active run, workspace, and quota", true},
 	{"/usage", "Show token usage and rate limits", true},
@@ -188,6 +189,7 @@ var commandOptions = map[string][]optionDoc{
 	"/help": {
 		{"all", "Show full command reference", true},
 	},
+	"/language": languageOptions(),
 	"/memory": {
 		{"list", "List project memory notes", true},
 		{"on", "Enable project memory", true},

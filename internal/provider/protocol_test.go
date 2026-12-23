@@ -357,7 +357,7 @@ func TestCodexReasoningSummaryPartsAndItemsSeparated(t *testing.T) {
 `
 	var live strings.Builder
 	out, err := script(stream).run(t, "codex", request(), agent.Hooks{Thinking: func(s string) { live.WriteString(s) }})
-	want := "**A**\n**B**\n**C**\n"
+	want := "**A**\n\n**B**\n\n**C**\n\n"
 	if err != nil || live.String() != want {
 		t.Fatalf("err=%v live=%q want=%q", err, live.String(), want)
 	}
@@ -395,7 +395,7 @@ func TestCodexReasoningPartsStaySeparateAroundParallelTools(t *testing.T) {
 {"method":"turn/completed","params":{"threadId":"n","turn":{"id":"T","status":"completed"}}}
 `
 	out, err := script(stream).run(t, "codex", request(), agent.Hooks{})
-	if err != nil || len(out.Activity.Thoughts) != 1 || out.Activity.Thoughts[0] != (activity.Thought{After: 1, Text: "A\nB"}) {
+	if err != nil || len(out.Activity.Thoughts) != 1 || out.Activity.Thoughts[0] != (activity.Thought{After: 1, Text: "A\n\nB"}) {
 		t.Fatalf("err=%v thoughts=%#v", err, out.Activity.Thoughts)
 	}
 }

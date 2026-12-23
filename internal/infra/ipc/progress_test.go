@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Koki-Taniguchi/hive/internal/activity"
 	"github.com/Koki-Taniguchi/hive/internal/agent"
@@ -75,5 +76,52 @@ func TestIPCProgressNotRequested(t *testing.T) {
 	}
 	if _, err = r.Call(ctx, start("silent"), host.Events{Details: true}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestProgressNotesThroughIPC(t *testing.T) {
+	ctx, r := setup(t, func(_ context.Context, _ agent.Request, h agent.Hooks) (agent.Result, error) {
+		h.Think("why ")
+		h.Narrate("note ")
+		return agent.Result{Text: "done"}, nil
+	})
+	var got strings.Builder
+	think := func(s string) { got.WriteString("thinking:" + s) }
+	if _, err := r.Call(ctx, start("notes"), host.Events{Details: true, Activity: func(activity.Event) {}, Thinking: think, Narration: func(s string) { got.WriteString("note:" + s) }}); err != nil {
+		t.Fatal(err)
+	}
+	// Without a listener for notes they stay visible as reasoning.
+	if _, err := r.Call(ctx, start("plain"), host.Events{Details: true, Activity: func(activity.Event) {}, Thinking: think}); err != nil {
+		t.Fatal(err)
+	}
+	if got.String() != "thinking:why note:note thinking:why thinking:note " {
+		t.Fatal(got.String())
+	}
+}
+
+func TestDisconnectStopsATranslation(t *testing.T) {
+	started, stopped := make(chan struct{}), make(chan struct{})
+	l := listener()
+	s := &Server{token: secret(), api: stubExecutor(func(ctx context.Context, _ host.Request, _ host.Events) (host.Response, error) {
+		close(started)
+		<-ctx.Done()
+		close(stopped)
+		return host.Response{}, ctx.Err()
+	})}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	go s.serve(ctx, l)
+	client, disconnect := context.WithCancel(ctx)
+	go func() { <-started; disconnect() }()
+	if _, err := (Remote{dial: l.dial, token: s.token}).Call(client, host.Request{Op: host.Translate, Value: new("why")}, host.Events{}); err == nil {
+		t.Fatal("no error after disconnecting")
+	}
+	select {
+	case <-stopped:
+	case <-ctx.Done():
+		t.Fatal("translation kept running")
+	}
+	if ctx.Err() != nil {
+		t.Fatal(ctx.Err())
 	}
 }

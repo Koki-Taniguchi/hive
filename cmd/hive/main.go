@@ -608,6 +608,9 @@ func (e endpoints) run(ctx context.Context, args []string, in *os.File, out, std
 	ui.SaveRole = func(ctx context.Context, roleID string, spec *domain.MemberSpec) error {
 		return saveTeamRole(ctx, dir, roleID, spec)
 	}
+	ui.SaveLanguage = func(ctx context.Context, code string) error {
+		return saveLanguage(ctx, dir, code)
+	}
 	ui.Checks = checks.Runner{Home: dir}
 	ui.Shell = shellinfra.Runner{}
 	ui.ShellPolicy = func() (shell.PolicyState, error) {

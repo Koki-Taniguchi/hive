@@ -165,6 +165,7 @@ type Client struct {
 	Files                      mention.Reader
 	ListFiles                  func(dir string) []string
 	SaveRole                   func(ctx context.Context, roleID string, spec *domain.MemberSpec) error
+	SaveLanguage               func(ctx context.Context, code string) error
 	Checks                     Checks
 	Shell                      ShellRunner
 	ShellPolicy                ShellPolicyCheck
@@ -187,6 +188,7 @@ type Client struct {
 	Activity                   string
 	Verbose                    bool
 	HideThinking               bool
+	project                    string // of the open conversation, for its settings
 	OnSteps                    func([]activity.Step)
 	ReloadIfUpdated            func(ReloadState) error
 	ReloadNotice               bool

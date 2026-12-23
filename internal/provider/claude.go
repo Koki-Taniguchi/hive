@@ -187,8 +187,8 @@ func claudeRun(w Wire, r agent.Request, h agent.Hooks, out *answer) (err error) 
 			var msg struct {
 				Model   string
 				Content []struct {
-					Type, Text, Thinking, ID, Name string
-					Input                          json.RawMessage
+					Type, Text, Thinking, Signature, ID, Name string
+					Input                                     json.RawMessage
 				}
 			}
 			if err := decode(m.Message, &msg); err != nil {
@@ -207,7 +207,7 @@ func claudeRun(w Wire, r agent.Request, h agent.Hooks, out *answer) (err error) 
 			}
 			for _, chunk := range msg.Content {
 				if chunk.Type == "thinking" && chunk.Thinking != "" {
-					stream.completeThought(chunk.Thinking)
+					stream.completeThought(chunk.Thinking, chunk.Signature)
 				}
 				if chunk.Type == "tool_use" {
 					startTool(&out.trace, chunk.ID, chunk.Name, chunk.Input)

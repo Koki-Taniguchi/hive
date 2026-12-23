@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -112,7 +113,7 @@ func TestClaudePartialMessages(t *testing.T) {
 		{name: "other events", wire: `{"type":"system","subtype":"ui_invalidate","event":"ui.render"}{"type":"stream_event","event":"odd"}{"type":"stream_event"}` + start + text("Hi") + `{"type":"stream_event","event":{"type":"message_delta","delta":{"stop_reason":"end_turn"}}}` + said("Hi") + claudeDone("Hi"),
 			live: "Hi", body: "Hi", last: "Hi"},
 		{name: "thinking", wire: start + think("a") + think("b") + thought("ab") + stop + think("c\n\n") + thought("c\n\n") + stop + text("x") + said("x") + claudeDone("x"),
-			live: "x", body: "x", last: "x", thoughts: "a|b|\n|c\n\n"},
+			live: "x", body: "x", last: "x", thoughts: "ab|\n|c\n\n"},
 		{name: "thinking confirmed after its block", wire: start + think("a") + stop + think("b") + stop + thought("a") + thought("b") + said("x") + claudeDone("x"),
 			live: "x", body: "x", last: "x", thoughts: "a|\n|b|\n"},
 		{name: "different thinking", wire: start + think("a") + thought("b") + said("x") + claudeDone("x"),
@@ -142,6 +143,67 @@ func TestClaudePartialMessages(t *testing.T) {
 				t.Errorf("saved %q, final %q", out.Text, out.FinalText())
 			}
 		})
+	}
+}
+
+// claudeSignature starts like a real one, which names the kind of its block.
+func claudeSignature(kind string) string {
+	return base64.StdEncoding.EncodeToString([]byte("\x08\x04\x12\x88\x07\x0a\x11\x08\x24\x18\x02\x38\x01\x42" + string(rune(len(kind))) + kind + strings.Repeat("\x12\xff", 40)))
+}
+
+func TestClaudeProgressNotesAreSeparateFromReasoning(t *testing.T) {
+	think := func(v string) string { return claudeDelta("thinking", v) }
+	estimated := func(v string) string {
+		return strings.Replace(think(v), `"thinking_delta",`, `"thinking_delta","estimated_tokens":50,`, 1)
+	}
+	signed := func(kind string) string { return claudeDelta("signature", claudeSignature(kind)) }
+	block := func(kind, v string) string {
+		return strings.Replace(claudeBlock("thinking", v), `"type":"thinking",`, `"type":"thinking","signature":"`+claudeSignature(kind)+`",`, 1)
+	}
+	note := think("次に") + think("読みます。\n\n") + signed("narration")
+	reason := estimated("") + think("I'm ") + think("checking.\n\n") + signed("thinking")
+	const start, stop = claudeStart, claudeStop
+	long := strings.Repeat("x", maxNote+1)
+	for _, tt := range []struct{ name, wire, want string }{
+		{"note after reasoning", reason + block("thinking", "I'm checking.\n\n") + stop + note + block("narration", "次に読みます。\n\n") + stop,
+			"T:|T:I'm |T:checking.\n\n|N:次に読みます。\n\n"},
+		{"note alone", note + block("narration", "次に読みます。\n\n") + stop, "N:次に読みます。\n\n"},
+		{"confirmed after the block", note + stop + reason + stop + block("narration", "次に読みます。\n\n") + block("thinking", "I'm checking.\n\n"),
+			"N:次に読みます。\n\n|T:I'm |T:checking.\n\n"},
+		{"no partial events", block("thinking", "why") + block("narration", "next"), "T:why\n|N:next\n"},
+		{"unfinished line before a note", estimated("why") + stop + note + stop, "T:why|T:\n|N:次に読みます。\n\n"},
+		{"unterminated note", think("next") + signed("narration") + stop, "N:next\n"},
+		{"unknown signature", think("next") + claudeDelta("signature", "?") + stop, "T:next|T:\n"},
+		{"short reasoning without an estimate", think("ok\n\n") + signed("thinking") + stop, "T:ok\n\n"},
+		{"too long for a note", think(long) + think("!") + signed("narration") + block("narration", long+"!") + stop, "T:" + long + "|T:!|T:\n"},
+		{"no end of the block", think("cut"), "T:cut|T:\n"},
+		{"another complete note", think("A") + block("narration", "B"), "T:A|T:\n|N:B\n"},
+		{"retry", think("nex") + start + note + block("narration", "次に読みます。\n\n") + stop, "T:nex|T:\n|N:次に読みます。\n\n"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var got []string
+			hooks := agent.Hooks{
+				Thinking:  func(v string) { got = append(got, "T:"+v) },
+				Narration: func(v string) { got = append(got, "N:"+v) },
+			}
+			out, err := script(claudeOpen+start+tt.wire+claudeBlock("text", "x")+claudeDone("x")).run(t, "claude", request(), hooks)
+			want := strings.TrimPrefix(tt.want, "T:|")
+			if err != nil || strings.Join(got, "|") != want {
+				t.Fatalf("%v\n got %q\nwant %q", err, strings.Join(got, "|"), want)
+			}
+			// The saved record tells them apart, with or without a listener.
+			for _, v := range out.Activity.Thoughts {
+				if v.Narration != strings.Contains(want, "N:"+v.Text) {
+					t.Errorf("saved %+v", v)
+				}
+			}
+		})
+	}
+	// An interrupted block is still shown and saved, as reasoning.
+	var got string
+	out, err := script(claudeOpen+start+think("cut")).run(t, "claude", request(), agent.Hooks{Thinking: func(v string) { got += v }})
+	if !errors.Is(err, io.EOF) || got != "cut" || len(out.Activity.Thoughts) != 1 || out.Activity.Thoughts[0].Text != "cut" {
+		t.Fatal(err, got, out.Activity.Thoughts)
 	}
 }
 

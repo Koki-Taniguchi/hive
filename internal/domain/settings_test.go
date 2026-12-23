@@ -133,3 +133,50 @@ func TestSettingsChoosePerProviderAndField(t *testing.T) {
 		}
 	}
 }
+
+func TestSettingsLanguageValidationAndResolution(t *testing.T) {
+	for _, valid := range []string{"", "none", "ja", "en", "zh", "ko", "es", "fr", "de", "pt"} {
+		s := Settings{Defaults: Preferences{Language: valid}, Projects: map[string]Preferences{"/p": {Language: valid}}}
+		if err := s.Validate(); err != nil {
+			t.Fatalf("valid language %q rejected: %v", valid, err)
+		}
+	}
+	for _, bad := range []string{"jp", "JA", "NONE", "ja ", "unknown", "en-US"} {
+		if (Settings{Defaults: Preferences{Language: bad}}).Validate() != ErrSettings {
+			t.Fatalf("bad default language %q accepted", bad)
+		}
+		if (Settings{Projects: map[string]Preferences{"/p": {Language: bad}}}).Validate() != ErrSettings {
+			t.Fatalf("bad project language %q accepted", bad)
+		}
+	}
+
+	s := Settings{
+		Defaults: Preferences{Language: "ja"},
+		Projects: map[string]Preferences{
+			"/en":   {Language: "en"},
+			"/off":  {Language: "none"},
+			"/same": {Provider: "claude"},
+		},
+	}
+	if err := s.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := s.Language("/en"); !ok || got.Code != "en" {
+		t.Fatalf("/en = (%+v, %v)", got, ok)
+	}
+	if got, ok := s.Language("/off"); ok || got.Code != "" {
+		t.Fatalf("/off = (%+v, %v)", got, ok)
+	}
+	if got, ok := s.Language("/same"); !ok || got.Code != "ja" {
+		t.Fatalf("/same = (%+v, %v)", got, ok)
+	}
+	if got, ok := s.Language("/en/child"); !ok || got.Code != "ja" {
+		t.Fatalf("/en/child = (%+v, %v)", got, ok)
+	}
+	if got, ok := (Settings{}).Language("/any"); ok || got.Code != "" {
+		t.Fatalf("empty = (%+v, %v)", got, ok)
+	}
+	if got, ok := (Settings{Defaults: Preferences{Language: "none"}, Projects: map[string]Preferences{"/ko": {Language: "ko"}}}).Language("/ko"); !ok || got.Code != "ko" {
+		t.Fatalf("project override over none = (%+v, %v)", got, ok)
+	}
+}

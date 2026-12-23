@@ -535,8 +535,33 @@ func TestThoughtsStaySeparateAroundCallsPastTheLimit(t *testing.T) {
 	tr.Start("past", Read, "")
 	tr.Think("after")
 	log := tr.Close()
-	if want := []Thought{{MaxCalls, "before"}, {MaxCalls, "after"}}; !log.Limited || !slices.Equal(log.Thoughts, want) {
+	if want := []Thought{{After: MaxCalls, Text: "before"}, {After: MaxCalls, Text: "after"}}; !log.Limited || !slices.Equal(log.Thoughts, want) {
 		t.Fatalf("%+v", log.Thoughts)
+	}
+}
+
+func TestNarrationIsRecordedApartFromReasoning(t *testing.T) {
+	var tr Trace
+	tr.Think("why")
+	tr.Narrate("next: tests\n")
+	tr.Narrate(" \n")
+	tr.Think("more")
+	tr.Start("a", Read, "")
+	tr.Narrate("done")
+	first := tr.Close()
+	want := []Thought{{Text: "why"}, {Text: "next: tests\n", Narration: true}, {Text: "more"}, {After: 1, Text: "done", Narration: true}}
+	if !slices.Equal(first.Thoughts, want) {
+		t.Fatalf("%+v", first.Thoughts)
+	}
+	// A reconnected run keeps the marks.
+	if got := (Log{Thoughts: []Thought{{Text: "lost"}}}).Append(first).Thoughts; !slices.Equal(got[1:], want) {
+		t.Fatalf("%+v", got)
+	}
+	var full Trace
+	full.Think(strings.Repeat("x", MaxHistory+1))
+	full.Narrate("dropped")
+	if got := full.Close(); len(got.Thoughts) != 1 || got.Thoughts[0].Narration || !got.Clipped {
+		t.Fatalf("%d thoughts", len(got.Thoughts))
 	}
 }
 

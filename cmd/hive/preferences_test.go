@@ -140,3 +140,50 @@ func TestSaveTeamRolePersistence(t *testing.T) {
 		t.Fatalf("after reset = %+v, err=%v", got, err)
 	}
 }
+
+func TestSaveLanguagePersistence(t *testing.T) {
+	home := t.TempDir()
+	ctx := context.Background()
+	dir := filepath.Join(home, "userdata")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	initial := `{"defaults":{"instructions":"keep me","provider":"claude"},"projects":{"/repo":{"language":"en","provider":"codex"}}}`
+	file := filepath.Join(dir, "settings.json")
+	if err := os.WriteFile(file, []byte(initial), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := saveLanguage(ctx, home, "ja"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := readSettings(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Defaults.Language != "ja" || got.Defaults.Instructions != "keep me" || got.Defaults.Provider != "claude" || got.Projects["/repo"].Language != "en" || got.Projects["/repo"].Provider != "codex" {
+		t.Fatalf("unexpected settings after save: %+v", got)
+	}
+	// Unknown language must fail without modifying existing settings.
+	if err := saveLanguage(ctx, home, "jp"); !errors.Is(err, domain.ErrSettings) {
+		t.Fatalf("expected ErrSettings, got %v", err)
+	}
+	got, err = readSettings(home)
+	if err != nil || got.Defaults.Language != "ja" {
+		t.Fatalf("settings changed after rejected save: %+v, err=%v", got, err)
+	}
+	// "none" clears Defaults.Language while keeping everything else intact.
+	if err := saveLanguage(ctx, home, "none"); err != nil {
+		t.Fatal(err)
+	}
+	got, err = readSettings(home)
+	if err != nil || got.Defaults.Language != "" || got.Defaults.Instructions != "keep me" || got.Projects["/repo"].Language != "en" {
+		t.Fatalf("after none = %+v, err=%v", got, err)
+	}
+	raw, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), `"defaults":{"instructions":"keep me","provider":"claude","language"`) {
+		t.Fatalf("expected Defaults.Language to be omitted, got %s", raw)
+	}
+}

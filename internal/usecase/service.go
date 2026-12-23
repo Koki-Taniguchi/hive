@@ -176,13 +176,17 @@ func (s *Service) execute(ctx context.Context, c Submit, h agent.Hooks, d dispat
 		d.origin.Key != "" || d.before.DelegatedBy != "" || d.before.GoalCleared || d.before.GoalProposal != "" || !safeGoalPrompt(c.Text) {
 		d.planner = nil
 	}
-	reply, runErr := s.runInWorkspace(ctx, &d, c, h, &turn)
-	if err := ctx.Err(); err != nil {
+	planCtx, cancelPlan := context.WithCancel(ctx)
+	goals := newGoalRun(s, &d, &turn)
+	defer goals.wait()
+	defer cancelPlan()
+	reply, runErr := s.runInWorkspace(planCtx, &d, c, h, &turn, goals)
+	if err := ctx.Err(); err != nil && runErr != nil {
 		runErr = err
 	}
-	// Cancelling the optional steering review cannot interrupt a finished run.
+	goals.waitOpening()
 	turn = turn.WithResult(reply, runErr, d.request.Ephemeral)
-	steered := d.steerGoal(ctx, &turn)
+	steered := goals.steerGoal(planCtx)
 	// Stopping the provider cannot cancel the transaction recording that stop.
 	commitCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()

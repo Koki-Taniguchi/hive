@@ -113,6 +113,9 @@ type Hooks struct {
 	Input    func(Question) []string
 	Text     func(string)
 	Thinking func(string)
+	// Narration receives one complete progress note, which a model writes for
+	// the user between tool calls. Without it the note counts as thinking.
+	Narration func(string)
 }
 
 func (h Hooks) Ask(key, action, details string) bool {
@@ -136,6 +139,14 @@ func (h Hooks) Think(s string) {
 	if s != "" && h.Thinking != nil {
 		h.Thinking(s)
 	}
+}
+
+func (h Hooks) Narrate(s string) {
+	if s != "" && h.Narration != nil {
+		h.Narration(s)
+		return
+	}
+	h.Think(s)
 }
 
 type Quota struct {

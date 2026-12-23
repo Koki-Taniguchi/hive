@@ -428,13 +428,19 @@ func (c Client) pastActivity(w io.Writer, log activity.Log, show bool) {
 			return
 		}
 		for ti < len(log.Thoughts) && until(log.Thoughts[ti].After) {
-			text := log.Thoughts[ti].Text
+			v := log.Thoughts[ti]
 			ti++
-			if st.on {
-				thoughts.write(text, nil)
+			thoughts.separate()
+			switch {
+			case st.on && v.Narration:
+				thoughts.narrate(v.Text, nil)
+			case st.on:
+				thoughts.write(v.Text, nil)
 				thoughts.flush(nil)
-			} else {
-				writePlainThought(w, text)
+			case v.Narration:
+				writePlainThought(w, "progress", v.Text)
+			default:
+				writePlainThought(w, "thinking", v.Text)
 			}
 		}
 	}

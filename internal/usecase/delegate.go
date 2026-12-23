@@ -66,6 +66,9 @@ func serializeHooks(h agent.Hooks, ioGate sync.Locker) agent.Hooks {
 	if think := h.Thinking; think != nil {
 		h.Thinking = func(msg string) { ioGate.Lock(); defer ioGate.Unlock(); think(msg) }
 	}
+	if narrate := h.Narration; narrate != nil {
+		h.Narration = func(msg string) { ioGate.Lock(); defer ioGate.Unlock(); narrate(msg) }
+	}
 	if emit := h.Activity; emit != nil {
 		h.Activity = func(e activity.Event) { ioGate.Lock(); defer ioGate.Unlock(); emit(e) }
 	}
@@ -163,6 +166,14 @@ func (s *Service) bindDelegationWithCleanup(ctx context.Context, d *dispatch, h 
 			var warnings []string
 			if turn.Shadow {
 				goal := thread.Goal
+				// The opening plan can set the goal after the run starts.
+				_ = s.Tx.RunReadOnly(run, func(r tx.ReadOnlyTx) error {
+					current, ok, err := s.Threads.Thread(run, r, turn.At.Thread)
+					if err == nil && ok {
+						goal = current.Goal
+					}
+					return err
+				})
 				if goal == "" {
 					goal = turn.Prompt
 				}
@@ -339,7 +350,7 @@ func childHooksFor(h agent.Hooks, approval agent.Approval, parentNum int, target
 		var relay *childThoughtRelay
 		if h.Details {
 			relay = newChildThoughtRelay(parentNum, target, h.Activity)
-			hooks.Thinking = relay.think
+			hooks.Thinking, hooks.Narration = relay.think, relay.narrate
 			hooks.Text = func(string) { relay.flush() }
 		}
 		hooks.Activity = func(e activity.Event) {
@@ -394,7 +405,7 @@ func (r *childThoughtRelay) think(delta string) {
 	s := r.buf.String()
 	for {
 		if idx := strings.IndexByte(s, '\n'); idx >= 0 {
-			r.emitLineLocked(s[:idx])
+			r.emitLineLocked(s[:idx], false)
 			s = s[idx+1:]
 			continue
 		}
@@ -403,7 +414,7 @@ func (r *childThoughtRelay) think(delta string) {
 			if len(chunk) == 0 {
 				chunk = s[:maxChildThoughtBuffer]
 			}
-			r.emitLineLocked(chunk)
+			r.emitLineLocked(chunk, false)
 			s = s[len(chunk):]
 			continue
 		}
@@ -420,12 +431,22 @@ func (r *childThoughtRelay) flush() {
 	defer r.mu.Unlock()
 	s := r.buf.String()
 	r.buf.Reset()
-	r.emitLineLocked(s)
+	r.emitLineLocked(s, false)
 	// The same words after a tool call are new reasoning, not a repeat.
 	r.last = ""
 }
 
-func (r *childThoughtRelay) emitLineLocked(raw string) {
+func (r *childThoughtRelay) narrate(text string) {
+	r.flush()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for line := range strings.Lines(text) {
+		r.emitLineLocked(line, true)
+	}
+	r.last = ""
+}
+
+func (r *childThoughtRelay) emitLineLocked(raw string, narration bool) {
 	line := cleanThoughtLine(raw)
 	if line == "" || line == r.last {
 		return
@@ -438,6 +459,8 @@ func (r *childThoughtRelay) emitLineLocked(raw string) {
 		Agent:  r.target,
 		Delta:  true,
 		Output: line,
+
+		Narration: narration,
 	})
 }
 

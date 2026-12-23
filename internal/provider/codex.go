@@ -38,18 +38,18 @@ func codexArgs(r agent.Request) []string {
 }
 
 type codexTurn struct {
-	patches     patchPreviews
-	req         agent.Request
-	hooks       agent.Hooks
-	out         *answer
-	thread      string
-	turn        string
-	status      string
-	failedBy    agent.LimitKind
-	lost        bool
-	streamed    map[string]bool
-	outputSent  map[string]bool
-	thoughtLine bool
+	patches    patchPreviews
+	req        agent.Request
+	hooks      agent.Hooks
+	out        *answer
+	thread     string
+	turn       string
+	status     string
+	failedBy   agent.LimitKind
+	lost       bool
+	streamed   map[string]bool
+	outputSent map[string]bool
+	thoughtGap string // what still separates the reasoning so far from the next part
 }
 
 func initializeCodex(c *rpc, experimental bool) error {
@@ -317,23 +317,21 @@ func (s *codexTurn) notice(p packet) error {
 	case "item/reasoning/summaryTextDelta", "item/reasoning/textDelta":
 		if n.Delta != "" {
 			s.hooks.Think(n.Delta)
-			if strings.HasSuffix(n.Delta, "\n") {
-				s.thoughtLine = false
-			} else if strings.TrimSpace(n.Delta) != "" {
-				s.thoughtLine = true
+			if strings.TrimSpace(n.Delta) != "" {
+				s.thoughtGap = "\n\n"
 			}
+			newlines := len(n.Delta) - len(strings.TrimRight(n.Delta, "\n"))
+			s.thoughtGap = s.thoughtGap[min(newlines, len(s.thoughtGap)):]
 		}
 	case "item/reasoning/summaryPartAdded":
 		// Separate reasoning summary parts so consecutive parts do not run together.
-		if s.thoughtLine {
-			s.hooks.Think("\n")
-			s.thoughtLine = false
-		}
+		s.hooks.Think(s.thoughtGap)
+		s.thoughtGap = ""
 	case "item/completed":
-		if n.Item.Type == "reasoning" && s.thoughtLine {
+		if n.Item.Type == "reasoning" {
 			// Separate consecutive reasoning items without emitting a blank thought.
-			s.hooks.Think("\n")
-			s.thoughtLine = false
+			s.hooks.Think(s.thoughtGap)
+			s.thoughtGap = ""
 		}
 		s.activityItem(n.Item, true)
 		s.patches.take(n.Item.ID)

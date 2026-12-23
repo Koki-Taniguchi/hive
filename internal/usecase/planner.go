@@ -82,15 +82,6 @@ func (s *Service) runPlanner(ctx context.Context, settings domain.Settings, t do
 	if !ok {
 		role, _ = domain.RoleByID(roles, "orchestrator")
 	}
-	var quotas []domain.QuotaSnapshot
-	if s.Quotas != nil {
-		if err := s.Tx.RunReadOnly(ctx, func(r tx.ReadOnlyTx) (err error) {
-			quotas, err = s.Quotas.Quotas(ctx, r)
-			return err
-		}); err != nil {
-			return goalDraft{}, false
-		}
-	}
 	request := agent.Request{ReadOnly: true, Ephemeral: true, Key: "goal-" + rand.Text(),
 		// Omit Dir to request an isolated workspace, even for a local model.
 		Instructions: planCreate, Prompt: "User message:\n" + guardian.WrapUntrusted(boundPlanPrompt(text))}
@@ -99,10 +90,46 @@ func (s *Service) runPlanner(ctx context.Context, settings domain.Settings, t do
 		request.Prompt = "Current goal:\n" + guardian.WrapUntrusted(boundGoal(t.Goal)) + "\n\n" + request.Prompt
 	}
 	var draft goalDraft
+	var parsed bool
+	if err := s.runRoleCandidates(ctx, settings, t.Project, role, request, func(target policy.Target, result agent.Result, err error) bool {
+		draft.Calls = append(draft.Calls, plannerCall{Target: target, Usage: result.Usage})
+		if err == nil && ctx.Err() == nil {
+			draft.Goal, draft.Reason, parsed = parsePlan(result.FinalText(), text, t.Goal)
+			return true
+		}
+		return false
+	}); err != nil {
+		return goalDraft{}, false
+	}
+	return draft, parsed
+}
+
+// runRoleCandidates runs request across role's primary and fallback candidates,
+// skipping disabled, policy-denied, quota-limited, or busy providers.
+// handle is invoked after each completed attempt (once the provider lease is
+// released); returning true stops iteration, while returning false continues
+// to the next candidate on a fallback-eligible error or a rejected reply.
+func (s *Service) runRoleCandidates(
+	ctx context.Context,
+	settings domain.Settings,
+	project string,
+	role domain.RoleSpec,
+	request agent.Request,
+	handle func(target policy.Target, result agent.Result, err error) bool,
+) error {
+	var quotas []domain.QuotaSnapshot
+	if s.Quotas != nil {
+		if err := s.Tx.RunReadOnly(ctx, func(r tx.ReadOnlyTx) (err error) {
+			quotas, err = s.Quotas.Quotas(ctx, r)
+			return err
+		}); err != nil {
+			return err
+		}
+	}
 	tried := make(map[string]bool)
 	for _, m := range append([]domain.MemberSpec{role.Primary}, role.Fallback...) {
 		m.Provider = policy.CanonicalProvider(m.Provider)
-		if tried[m.Target()] || settings.Choose(t.Project, m.Provider).Disabled {
+		if tried[m.Target()] || settings.Choose(project, m.Provider).Disabled {
 			continue
 		}
 		tried[m.Target()] = true
@@ -120,16 +147,14 @@ func (s *Service) runPlanner(ctx context.Context, settings domain.Settings, t do
 		request.Model, request.Effort = conn.Target.Model, m.Effort
 		result, err := conn.Driver.Run(ctx, request, agent.Hooks{})
 		unlock()
-		draft.Calls = append(draft.Calls, plannerCall{Target: conn.Target, Usage: result.Usage})
-		if err == nil && ctx.Err() == nil {
-			draft.Goal, draft.Reason, ok = parsePlan(result.FinalText(), text, t.Goal)
-			return draft, ok
+		if handle(conn.Target, result, err) {
+			return nil
 		}
-		if ctx.Err() != nil || !shouldFallbackChild(Outcome{}, err) {
+		if ctx.Err() != nil || (err != nil && !shouldFallbackChild(Outcome{}, err)) {
 			break
 		}
 	}
-	return draft, false
+	return nil
 }
 
 // planLimited applies the stored account limits and pauses to one target.

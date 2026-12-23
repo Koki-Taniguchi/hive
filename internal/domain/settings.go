@@ -20,6 +20,7 @@ type Settings struct {
 type Preferences struct {
 	Instructions  string                         `json:"instructions,omitempty"`
 	Provider      string                         `json:"provider,omitempty"`
+	Language      string                         `json:"language,omitempty"`
 	HistoryBudget int                            `json:"history_budget,omitempty"`
 	Providers     map[string]ProviderPreferences `json:"providers,omitempty"`
 	Team          TeamConfig                     `json:"team"`
@@ -58,6 +59,11 @@ func (v Preferences) valid() bool {
 	text := v.Instructions
 	if len(text) > 8192 || !utf8.ValidString(text) || strings.ContainsRune(text, 0) || v.Provider != "" && !known(v.Provider) {
 		return false
+	}
+	if v.Language != "" && v.Language != "none" {
+		if lang, ok := LanguageByCode(v.Language); !ok || lang.Code != v.Language {
+			return false
+		}
 	}
 	if _, err := HistoryBudget(v.HistoryBudget); err != nil {
 		return false
@@ -143,4 +149,18 @@ func (s Settings) ModelNames(project, provider string) map[string]string {
 // selected project's exact key, even though the command runs elsewhere.
 func (s Settings) Instructions(project string) (string, string) {
 	return strings.TrimSpace(s.Defaults.Instructions), strings.TrimSpace(s.Projects[project].Instructions)
+}
+
+// Language resolves the reasoning translation language for project.
+// Defaults apply first; a non-empty project value overrides, and "none" or
+// empty disables translation.
+func (s Settings) Language(project string) (Language, bool) {
+	code := s.Defaults.Language
+	if local := s.Projects[project].Language; local != "" {
+		code = local
+	}
+	if code == "" || code == "none" {
+		return Language{}, false
+	}
+	return LanguageByCode(code)
 }

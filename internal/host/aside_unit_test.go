@@ -195,3 +195,33 @@ func TestProgressHoldsNoRawDetails(t *testing.T) {
 		t.Fatal(got.Actions)
 	}
 }
+
+type translatingTurn struct {
+	scriptedTurn
+	translate func(project, language, text string) (usecase.Translation, error)
+}
+
+func (s translatingTurn) Translate(_ context.Context, project, language, text string) (usecase.Translation, error) {
+	return s.translate(project, language, text)
+}
+
+func TestTranslate(t *testing.T) {
+	l := New(Services{Turns: translatingTurn{translate: func(project, language, text string) (usecase.Translation, error) {
+		if text == "bad" {
+			return usecase.Translation{}, domain.ErrMissing
+		}
+		return usecase.Translation{Text: strings.Join([]string{project, language, text}, " ")}, nil
+	}}})
+	ask := func(text *string) (Response, error) {
+		return l.Call(t.Context(), Request{Op: Translate, Project: "/p", Language: "ja", Value: text}, Events{})
+	}
+	if r, err := ask(new("why")); err != nil || r.Translation == nil || r.Translation.Text != "/p ja why" {
+		t.Fatal(r, err)
+	}
+	if _, err := ask(new("bad")); !errors.Is(err, domain.ErrMissing) {
+		t.Fatal(err)
+	}
+	if r, err := ask(nil); err == nil || r.Translation != nil {
+		t.Fatal(r, err)
+	}
+}

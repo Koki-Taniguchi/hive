@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/Koki-Taniguchi/hive/internal/agent"
@@ -78,7 +79,7 @@ func (s *Service) planWorkspace(t *domain.Thread, c Submit) error {
 
 // All Git I/O is outside journal transactions, but inside the thread and
 // directory leases. A failed post-run snapshot must never replay the turn.
-func (s *Service) runInWorkspace(ctx context.Context, d *dispatch, c Submit, h agent.Hooks, turn *domain.Turn) (agent.Result, error) {
+func (s *Service) runInWorkspace(ctx context.Context, d *dispatch, c Submit, h agent.Hooks, turn *domain.Turn, goals *goalRun) (agent.Result, error) {
 	t := d.before
 	create := c.Thread == "" && (c.Parent == "" || c.Worktree)
 	if s.Workspaces != nil {
@@ -100,29 +101,39 @@ func (s *Service) runInWorkspace(ctx context.Context, d *dispatch, c Submit, h a
 			return agent.Result{}, err
 		}
 	}
-	// A manual goal skips only the opening prompt. Steering can still prompt a proposal.
-	if c.InitialGoal == "" {
-		if err := s.prepareGoal(ctx, d, h, turn); err != nil {
-			return agent.Result{}, err
-		}
-	}
 	if err := ctx.Err(); err != nil {
 		return agent.Result{}, err
 	}
-	result, err := s.invoke(ctx, d, h, turn)
+	// A manual goal skips only the opening prompt. Steering can still prompt a proposal.
+	if c.InitialGoal == "" {
+		if d.planner != nil {
+			h = serializeTurnHooks(h, new(sync.Mutex))
+		}
+		goals.startOpening(ctx, h)
+	} else {
+		goals.markOpeningDone()
+	}
+	result, err := s.invoke(ctx, d, h, turn, goals)
+	// A stop during the steps below cannot interrupt a finished run.
+	if stopped := ctx.Err(); stopped != nil {
+		err = stopped
+	}
+	goals.markRunDone()
 	if t.Workspace.Captures() {
 		save, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 		defer cancel()
-		after, captureErr := s.Workspaces.Capture(save, t, turn.Key, "after")
+		after, captureErr := s.Workspaces.Capture(save, t, d.outcome.Turn.Key, "after")
+		goals.mu.Lock()
 		if captureErr != nil {
 			turn.CaptureError = captureErr.Error()
 		} else {
 			turn.After = after
 		}
+		goals.mu.Unlock()
 		// Automatically clean up disposable child worktrees that produced zero
 		// file or commit changes (e.g. quota-denied, failed, or read-only runs).
 		if d.origin.Key != "" && create && t.Workspace.Branch != "" && captureErr == nil &&
-			turn.Before.Head != "" && turn.Before == turn.After {
+			turn.Before.Head != "" && turn.Before == after {
 			if remover, ok := s.Workspaces.(WorkspaceRemover); ok {
 				_ = remover.Remove(save, t)
 			}

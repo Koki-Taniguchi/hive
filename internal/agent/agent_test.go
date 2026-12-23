@@ -36,10 +36,15 @@ func TestInputAndHooks(t *testing.T) {
 	h.Write("two")
 	h.Think("")
 	h.Think("plan")
+	h.Narrate(" then note") // no listener of its own
+	var note string
+	h.Narration = func(s string) { note += s }
+	h.Narrate("")
+	h.Narrate("next")
 	h.Confirm = func(a Approval) Decision {
 		return Decision{Allow: a == (Approval{Run: "k", Action: "tool", Details: "run"})}
 	}
-	if !h.Ask("k", "tool", "run") || h.Ask("other", "tool", "run") || text.String() != "onetwo" || thought.String() != "plan" {
+	if !h.Ask("k", "tool", "run") || h.Ask("other", "tool", "run") || text.String() != "onetwo" || thought.String() != "plan then note" || note != "next" {
 		t.Fatal("hook payload mismatch")
 	}
 }

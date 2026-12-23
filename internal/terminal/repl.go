@@ -33,6 +33,7 @@ const commands = `/resume [id|title]   Resume a conversation (--all for other pr
 /persistent [on|off] Guardian shadow review and goal checks (default on)
 /goal                Review the automatic goal (set|check|clear) and changes (accept|reject)
 /thinking [on|off]   Toggle live agent reasoning display
+/language [code]     Translate live agent reasoning (none to disable)
 /team [set|use]      View or edit specialist role roster
 /mention path[#L]    Attach file or line range to next prompt
 /permissions         View or change permission mode (/auto · /dangerous)
@@ -301,6 +302,11 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 			ed.AddHistory(p)
 		}
 	}
+	var bgCompact *autoCompactJob
+	if ed != nil {
+		bgCompact = &autoCompactJob{}
+		defer bgCompact.cancel()
+	}
 	limitsDirty := true
 	var admitted atomic.Value
 	beginTurn := func(opts busyQueueOptions) (Client, host.Events, busyQueueControl) {
@@ -318,6 +324,7 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 		dSnap, infoSnap, orchSnap := d, info, orch
 		contextFn := func(width int) string { return c.busyContextRow(dSnap, infoSnap, orchSnap, width) }
 		turn := c.withComposerChrome(ed, contextFn, limitsFn)
+		turn.project = d.modelProject()
 		base := events
 		// Following a parent's run must not seed a pending fork.
 		if !d.fork || opts.run == "" {
@@ -455,7 +462,7 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 			d.applied(host.Send, v)
 			if v.Outcome != nil {
 				info.observeTurn(v.Outcome.Turn)
-				c.maybeAutoCompact(ctx, d, &orch, &autoCompact, v.Outcome.Turn)
+				c.maybeAutoCompactAsync(ctx, d, &orch, &autoCompact, v.Outcome.Turn, bgCompact)
 			}
 			if ed != nil && !strings.HasPrefix(initial.prompt, "!") {
 				ed.AddHistory(initial.prompt)
@@ -471,7 +478,7 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 		if len(queued) == 0 && checks.repair == "" {
 			c.finishAsides(ctx, side)
 		}
-		if c.ReloadIfUpdated != nil && len(queued) == 0 && nextInitial == "" && checks.attempts == 0 &&
+		if c.ReloadIfUpdated != nil && !bgCompact.pending() && len(queued) == 0 && nextInitial == "" && checks.attempts == 0 &&
 			info.activeRun == "" && d.shells.Empty() && d.files.Empty() && !d.scratch && !d.worktree && !d.fork && !(d.id == "" && (pg.goal != "" || pg.goalCleared)) {
 			state := ReloadState{
 				Dir:          d.dir,
@@ -579,6 +586,12 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 		}
 		if strings.TrimSpace(line) == "" {
 			continue
+		}
+		if usesConversation(line) {
+			bgCompact.join(ctx, c)
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
 		}
 		if strings.HasPrefix(line, "!") {
 			if c.handleShellBang(ctx, &d, in, line, shellSource) && shellSource == shellTyped && ed != nil && !shell.HasSensitive(line) {
@@ -752,6 +765,9 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 			continue
 		case "/thinking":
 			c.handleThinking(arg)
+			continue
+		case "/language":
+			c.handleLanguage(ctx, d.modelProject(), arg)
 			continue
 		case "/team":
 			c.handleTeam(ctx, &orch, &d, arg)
@@ -1012,7 +1028,7 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 				d.applied(q.Op, r)
 				if r.Outcome != nil {
 					info.observeTurn(r.Outcome.Turn)
-					c.maybeAutoCompact(ctx, d, &orch, &autoCompact, r.Outcome.Turn)
+					c.maybeAutoCompactAsync(ctx, d, &orch, &autoCompact, r.Outcome.Turn, bgCompact)
 				}
 				continue
 			}
@@ -1084,7 +1100,7 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 		if r.Outcome != nil {
 			info.observeTurn(r.Outcome.Turn)
 			if q.Op == host.Send && !q.Detach {
-				c.maybeAutoCompact(ctx, d, &orch, &autoCompact, r.Outcome.Turn)
+				c.maybeAutoCompactAsync(ctx, d, &orch, &autoCompact, r.Outcome.Turn, bgCompact)
 			}
 		}
 		if r.Status != nil {

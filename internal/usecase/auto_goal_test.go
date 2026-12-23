@@ -5,6 +5,8 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/Koki-Taniguchi/hive/internal/activity"
 	"github.com/Koki-Taniguchi/hive/internal/agent"
@@ -31,19 +33,27 @@ func TestAutoGoalLifecycle(t *testing.T) {
 	const initial, proposed, reason = "No push", "Ship the lexer", "The user switched to the lexer"
 	var last agent.Request
 	var notices []string
-	var calls, runs int
+	var calls, runs, prepared int
+	var firstWarnings []string
+	firstGoal := make(chan struct{})
 	s := open(t, fixture, func(ctx context.Context, r agent.Request, h agent.Hooks) (agent.Result, error) {
 		last = r
 		runs++
 		if r.Key == "root" {
-			if r.Prompt != autoRoot().Text || r.Permission != "" || len(notices) != 1 || r.Delegate == nil {
-				t.Fatal(r, notices)
+			if r.Prompt != autoRoot().Text || r.Permission != "" || r.Delegate == nil {
+				t.Fatal(r)
+			}
+			select {
+			case <-firstGoal:
+			case <-time.After(10 * time.Second):
+				t.Fatal("no goal")
 			}
 			other.Relay = *r.Delegate
 			got, err := other.CallTool(ctx, r.Grant, "update_steps", agent.ToolInput{Steps: []activity.Step{{Title: "git push", Status: activity.StepInProgress}}})
 			if err != nil || got.(map[string]any)["goal_source"] != "auto_goal" || got.(map[string]any)["goal"] != guardian.WrapUntrusted(initial) {
 				t.Fatal(got, err)
 			}
+			firstWarnings, _ = got.(map[string]any)["warnings"].([]string)
 		}
 		return agent.Result{Session: "native-" + r.Key, Text: "done"}, nil
 	})
@@ -60,12 +70,15 @@ func TestAutoGoalLifecycle(t *testing.T) {
 				t.Fatal(err)
 			}
 			notices = append(notices, goal)
+			if rev == 1 {
+				close(firstGoal)
+			}
 		},
 	}
 	planner := func(ctx context.Context, _ domain.Settings, th domain.Thread, prompt string) usecase.DraftForTest {
 		calls++
 		saved := readThread(t, other, th.ID)
-		if saved.Active == "" || len(work.prepared) != runs+1 || th.Target != saved.Target {
+		if saved.Active == "" || len(work.prepared) != prepared || th.Target != saved.Target {
 			t.Fatal(saved, work)
 		}
 		draft := usecase.DraftForTest{Calls: []usecase.PlannerCallForTest{{Target: policy.Target{Provider: "claude", Model: "default", Profile: "test"}, Usage: agent.Usage{Model: "planner", Breakdown: &meter.Tokens{Input: 3, Output: 2}}}}}
@@ -82,15 +95,19 @@ func TestAutoGoalLifecycle(t *testing.T) {
 	}
 	run := func(c usecase.Submit) usecase.Outcome {
 		t.Helper()
+		prepared++
 		v, err := s.SendWithPlanner(ctx, c, h, planner)
 		if err != nil || v.Turn.Status != domain.Completed || v.Turn.Prompt != c.Text {
 			t.Fatal(v, err)
 		}
+		if v.Replayed {
+			prepared--
+		}
 		return v
 	}
 	firstTurn := run(autoRoot()).Turn
-	if firstTurn.GoalNotice != initial || firstTurn.GoalReason != "" || firstTurn.GoalRevision != 1 || len(firstTurn.PlannerUsage) != 1 || firstTurn.PlannerUsage[0].Tokens != 5 || !strings.Contains(warning, "rules out pushes") {
-		t.Fatal(firstTurn, warning)
+	if firstTurn.GoalNotice != initial || firstTurn.GoalReason != "" || firstTurn.GoalRevision != 1 || len(firstTurn.PlannerUsage) != 1 || firstTurn.PlannerUsage[0].Tokens != 5 || !strings.Contains(strings.Join(firstWarnings, "\n"), "rules out pushes") || !strings.Contains(warning, "rules out pushes") {
+		t.Fatal(firstTurn, firstWarnings, warning)
 	}
 	if th := readThread(t, other, "root"); !th.GoalAuto || th.GoalDelivered != 0 || th.GoalRevision != 1 {
 		t.Fatal(th)
@@ -146,6 +163,7 @@ func TestAutoGoalLifecycle(t *testing.T) {
 func TestAutoGoalSteersAndCompaction(t *testing.T) {
 	ctx, fixture := t.Context(), newStore(t)
 	var last agent.Request
+	steersDone := make(chan struct{})
 	s := open(t, fixture, func(ctx context.Context, r agent.Request, h agent.Hooks) (agent.Result, error) {
 		last = r
 		if r.Key == "root" {
@@ -163,6 +181,7 @@ func TestAutoGoalSteersAndCompaction(t *testing.T) {
 			}
 		},
 		Steering: func(f agent.SteerFunc) {
+			defer close(steersDone)
 			for _, d := range []agent.Delivery{agent.Accepted, agent.Rejected, agent.Unknown, agent.Queued} {
 				if got, err := f(ctx, string(d), string(d)+" instruction"); err != nil || got != d {
 					t.Fatal(got, err)
@@ -173,12 +192,14 @@ func TestAutoGoalSteersAndCompaction(t *testing.T) {
 	n := int64(7)
 	plan := func(_ context.Context, _ domain.Settings, th domain.Thread, prompt string) usecase.DraftForTest {
 		draft := usecase.DraftForTest{Goal: "Original", Calls: []usecase.PlannerCallForTest{{Target: policy.Target{Provider: "codex", Model: "planner"}, Usage: agent.Usage{Tokens: &n}}}}
-		if th.Goal != "" {
-			if th.Goal != "Original" || prompt != "accepted instruction\nqueued instruction" {
-				t.Fatal(th, prompt)
-			}
-			draft.Goal, draft.Reason = "Proposed", "Steered"
+		if th.Goal == "" {
+			<-steersDone
+			return draft
 		}
+		if th.Goal != "Original" || prompt != "accepted instruction\nqueued instruction" {
+			t.Fatal(th, prompt)
+		}
+		draft.Goal, draft.Reason = "Proposed", "Steered"
 		return draft
 	}
 	v, err := s.SendWithPlanner(ctx, autoRoot(), h, plan)
@@ -202,60 +223,74 @@ func TestAutoGoalSteersAndCompaction(t *testing.T) {
 func TestAutoGoalSteeringOnFirstTurn(t *testing.T) {
 	const original, steer, revised = "Ship the parser", "Switch to the lexer", "Ship the lexer"
 	for _, tc := range []struct {
-		name, initial string
-		cancelReview  bool
+		name, initial             string
+		cancelReview, cancelDraft bool
 	}{
 		{name: "manual goal", initial: original},
 		{name: "cancel during revision", cancelReview: true},
+		{name: "cancel during the opening plan", cancelDraft: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			ctx, cancel := context.WithCancel(t.Context())
-			defer cancel()
-			c := autoRoot()
-			c.InitialGoal = tc.initial
-			s := open(t, newStore(t), func(_ context.Context, r agent.Request, h agent.Hooks) (agent.Result, error) {
-				if c.InitialGoal != "" && !strings.Contains(r.Prompt, c.InitialGoal) {
-					t.Fatal(r.Prompt)
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				c := autoRoot()
+				c.InitialGoal = tc.initial
+				driverDone := make(chan struct{})
+				s := open(t, newStore(t), func(_ context.Context, r agent.Request, h agent.Hooks) (agent.Result, error) {
+					defer close(driverDone)
+					if c.InitialGoal != "" && !strings.Contains(r.Prompt, c.InitialGoal) {
+						t.Fatal(r.Prompt)
+					}
+					h.Steering(func(context.Context, string, string) (agent.Delivery, error) { return agent.Accepted, nil })
+					return agent.Result{Session: "native", Text: "done"}, nil
+				})
+				s.Settings = autoGoalTestSettings
+				h := agent.Hooks{Steering: func(f agent.SteerFunc) {
+					if got, err := f(ctx, "switch", steer); err != nil || got != agent.Accepted {
+						t.Fatal(got, err)
+					}
+				}}
+				var reviewed bool
+				plan := func(_ context.Context, _ domain.Settings, th domain.Thread, prompt string) usecase.DraftForTest {
+					if th.Goal == "" && prompt == c.Text && c.InitialGoal == "" {
+						if tc.initial == "" {
+							<-driverDone
+							synctest.Wait() // the finished run now waits for this plan
+						}
+						if tc.cancelDraft {
+							reviewed = true
+							cancel()
+							return usecase.DraftForTest{}
+						}
+						return usecase.DraftForTest{Goal: original}
+					}
+					if reviewed || th.Goal != original || prompt != steer {
+						t.Fatal(th, prompt)
+					}
+					reviewed = true
+					if tc.cancelReview {
+						cancel()
+						return usecase.DraftForTest{}
+					}
+					return usecase.DraftForTest{Goal: revised, Reason: steer}
 				}
-				h.Steering(func(context.Context, string, string) (agent.Delivery, error) { return agent.Accepted, nil })
-				return agent.Result{Session: "native", Text: "done"}, nil
+				v, err := s.SendWithPlanner(ctx, c, h, plan)
+				if err != nil || !reviewed || v.Turn.Status != domain.Completed || v.Turn.Reply.Text != "done" {
+					t.Fatal(v, reviewed, err)
+				}
+				th := readThread(t, s, "root")
+				if (th.Goal != original) != tc.cancelDraft || th.Active != "" {
+					t.Fatal(th)
+				}
+				if tc.initial == "" {
+					if replay := send(t, s, c); !replay.Replayed || replay.Turn.Status != domain.Completed || th.GoalProposal != "" {
+						t.Fatal(replay, th)
+					}
+				} else if th.GoalAuto || th.GoalProposal != revised || v.Turn.GoalNotice != revised || v.Turn.GoalReason != steer {
+					t.Fatal(v, th)
+				}
 			})
-			s.Settings = autoGoalTestSettings
-			h := agent.Hooks{Steering: func(f agent.SteerFunc) {
-				if got, err := f(ctx, "switch", steer); err != nil || got != agent.Accepted {
-					t.Fatal(got, err)
-				}
-			}}
-			var reviewed bool
-			plan := func(_ context.Context, _ domain.Settings, th domain.Thread, prompt string) usecase.DraftForTest {
-				if th.Goal == "" && prompt == c.Text && c.InitialGoal == "" {
-					return usecase.DraftForTest{Goal: original}
-				}
-				if reviewed || th.Goal != original || prompt != steer {
-					t.Fatal(th, prompt)
-				}
-				reviewed = true
-				if tc.cancelReview {
-					cancel()
-					return usecase.DraftForTest{}
-				}
-				return usecase.DraftForTest{Goal: revised, Reason: steer}
-			}
-			v, err := s.SendWithPlanner(ctx, c, h, plan)
-			if err != nil || !reviewed || v.Turn.Status != domain.Completed || v.Turn.Reply.Text != "done" {
-				t.Fatal(v, reviewed, err)
-			}
-			th := readThread(t, s, "root")
-			if th.Goal != original || th.Active != "" {
-				t.Fatal(th)
-			}
-			if tc.cancelReview {
-				if replay := send(t, s, c); !replay.Replayed || replay.Turn.Status != domain.Completed || th.GoalProposal != "" {
-					t.Fatal(replay, th)
-				}
-			} else if th.GoalAuto || th.GoalProposal != revised || v.Turn.GoalNotice != revised || v.Turn.GoalReason != steer {
-				t.Fatal(v, th)
-			}
 		})
 	}
 }
@@ -276,10 +311,10 @@ func TestAutoGoalDraftCannotOverwriteANewerGoal(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return usecase.DraftForTest{Goal: "Stale"}
+		return usecase.DraftForTest{Goal: "Stale", Calls: plannerTokens(4)}
 	}
 	v, err := s.SendWithPlanner(ctx, autoRoot(), agent.Hooks{}, plan)
-	if err != nil || v.Turn.Status != domain.Failed || v.Turn.GoalNotice != "" || readThread(t, s, "root").Goal != "Newer" {
+	if err != nil || v.Turn.Status != domain.Completed || v.Turn.GoalNotice != "" || len(v.Turn.PlannerUsage) != 1 || v.Turn.PlannerUsage[0].Tokens != 4 || readThread(t, s, "root").Goal != "Newer" {
 		t.Fatal(v, err)
 	}
 }
@@ -359,10 +394,10 @@ func TestAutoGoalAtomicNotice(t *testing.T) {
 			broken := inject(s, tc.method, tc.n)
 			h := agent.Hooks{Goal: func(string, string, uint64) { t.Fatal("published before commit") }}
 			plan := func(context.Context, domain.Settings, domain.Thread, string) usecase.DraftForTest {
-				return usecase.DraftForTest{Goal: "Rolled back"}
+				return usecase.DraftForTest{Goal: "Rolled back", Calls: plannerTokens(5)}
 			}
 			v, err := broken.SendWithPlanner(t.Context(), autoRoot(), h, plan)
-			if err != nil || v.Turn.Status != domain.Failed || last.Key != "" || v.Turn.GoalNotice != "" {
+			if err != nil || v.Turn.Status != domain.Completed || last.Key != "root" || v.Turn.GoalNotice != "" || len(v.Turn.PlannerUsage) != 1 || v.Turn.PlannerUsage[0].Tokens != 5 {
 				t.Fatal(v, err, last)
 			}
 			if th := readThread(t, s, "root"); th.GoalRevision != 0 || th.Goal != "" || th.Active != "" {

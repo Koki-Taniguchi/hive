@@ -1,6 +1,7 @@
 package terminal
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -81,6 +82,11 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 	var thoughts *thoughtPrinter
 	var md *markdownStream
 	var workers *workerTracker
+	// Finished translations print beside the events, which are serial.
+	var screen sync.Mutex
+	var translations *translator
+	var streaming, ended bool
+	var heldGoals []func()
 	turnStarted := c.currentTime()
 	// The call whose line is the latest output, so its result can hang under it.
 	var last int
@@ -88,6 +94,49 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 	flushText := func() {
 		md.Flush()
 		panel.setUnfinished("")
+	}
+	showBeside := func(agent, label, text string) {
+		p := newThoughtPrinter(c.Err, c.style(), agent, c.width, true)
+		p.label, p.below = label, true
+		p.write(text, nil)
+		p.flush(nil)
+		thoughts.resetBlock()
+		needDivider, last = true, 0
+	}
+	showProblem := func() {
+		if err := translations.problem(); err != nil {
+			showBeside("", "Translation stopped", err.Error())
+		}
+	}
+	showTranslations := func() {
+		if streaming || ended || translations == nil {
+			return
+		}
+		spin.pause()
+		for _, p := range translations.take() {
+			showBeside(p.agent, "thinking ("+translations.lang.Name+")", p.text)
+		}
+		showProblem()
+		spin.resume("")
+	}
+	showGoals := func() {
+		for _, show := range heldGoals {
+			show()
+		}
+		heldGoals = nil
+	}
+	// settle ends a piece of the reply. Notices and translations wait for it,
+	// so that they never split a paragraph, a table or a code block.
+	settle := func() {
+		if streaming {
+			if c.style().on {
+				flushText()
+			}
+			streaming = false
+			thoughts.resetBlock()
+		}
+		showGoals()
+		showTranslations()
 	}
 	emitDivider := func() {
 		if !needDivider || !c.style().on {
@@ -138,7 +187,7 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 		}
 		if interactive != nil {
 			if interactive.Goal != nil && waiting {
-				h.Goal = func(notice, reason string, revision uint64) {
+				announce := func(notice, reason string, revision uint64) {
 					spin.pause()
 					if streamed.Len() != 0 {
 						flushText()
@@ -146,6 +195,13 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 					interactive.Goal(notice, reason, revision)
 					announced = goalNotice{notice, reason, revision}
 					spin.resume("")
+				}
+				h.Goal = func(notice, reason string, revision uint64) {
+					if streaming && !ended {
+						heldGoals = append(heldGoals, func() { announce(notice, reason, revision) })
+						return
+					}
+					announce(notice, reason, revision)
 				}
 			}
 			if interactive.Confirm != nil {
@@ -228,12 +284,35 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 			}
 			thoughts = newThoughtPrinter(c.Err, st, runner, c.width, !c.HideThinking)
 			if st.on && !c.HideThinking {
+				// Without the project, its own setting for this is unknown. A new
+				// scratch project has none.
+				project := cmp.Or(c.project, q.Submit.Project)
+				if lang, ok := c.settings(false).Language(project); ok && (project != "" || q.Submit.Scratch) && q.Op == host.Send {
+					translations = newTranslator(ctx, lang, c.translate(project, lang), func() {
+						screen.Lock()
+						defer screen.Unlock()
+						showTranslations()
+					})
+					thoughts.printed = func(line string, paragraph bool) {
+						translations.add(passage{thoughts.agent, line, paragraph})
+					}
+				}
 				h.Thinking = func(delta string) {
+					settle()
 					if thoughts.write(delta, spin.pause) {
 						needDivider = true
 						last = 0
 					}
 					spin.addThought(delta)
+				}
+				h.Narration = func(text string) {
+					settle()
+					if thoughts.narrate(text, spin.pause) {
+						needDivider = true
+						last = 0
+					}
+					translations.flush()
+					spin.resume("")
 				}
 			}
 			var activeAgents, doneAgents int
@@ -338,9 +417,10 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 						if thoughts.flush(nil) {
 							needDivider = true
 						}
-						if writeChildThought(c.Err, st, e.Agent, e.Output, c.width()) {
+						if writeChildThought(c.Err, st, e.Agent, e.Output, e.Narration, c.width()) {
 							needDivider = true
 							last = e.Parent
+							translations.add(passage{field(e.Agent), e.Output, true})
 						}
 						spin.resume("")
 					}
@@ -374,11 +454,13 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 					needDivider = true
 					last = 0
 				}
+				translations.flush()
+				// A child can finish at any time, even inside a reply.
+				if e.Parent == 0 && e.Item.Kind != activity.Delegate {
+					settle()
+				}
 				thoughts.resetBlock()
 				spin.pause()
-				if st.on && streamed.Len() != 0 {
-					flushText()
-				}
 				progress = true
 				tagTarget := e.Parent
 				if e.Item.Kind == activity.Delegate {
@@ -447,8 +529,10 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 				}
 				spin.pause()
 				last = 0
+				translations.flush()
 				if text != "" {
 					emitDivider()
+					streaming = true
 				}
 				spin.addOutputBytes(len(text))
 				streamed.WriteString(text)
@@ -528,7 +612,16 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 			drainInterrupts(c.Interrupts)
 		}()
 	}
+	if translations != nil {
+		h = lockEvents(h, &screen)
+	}
+	defer translations.wait()
 	r, err := c.API.Call(callCtx, q, h)
+	screen.Lock()
+	showTranslations()
+	ended = true
+	screen.Unlock()
+	translations.stop()
 	spin.stop()
 	if thoughts.flush(nil) {
 		needDivider = true
@@ -536,6 +629,8 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 	if streamed.Len() != 0 {
 		flushText()
 	}
+	showGoals()
+	showProblem()
 	if err != nil {
 		if !machine && (q.Op == host.Send && !q.Detach || q.Op == host.Follow) {
 			statusMu.Lock()

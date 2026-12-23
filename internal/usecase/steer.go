@@ -27,7 +27,7 @@ func hasStepRelay(turn domain.Turn) bool {
 
 // End the provider's ability to ask questions and delegate before the
 // post-run checkpoint or completion transaction starts.
-func (s *Service) invoke(ctx context.Context, d *dispatch, h agent.Hooks, turn *domain.Turn) (agent.Result, error) {
+func (s *Service) invoke(ctx context.Context, d *dispatch, h agent.Hooks, turn *domain.Turn, goals *goalRun) (agent.Result, error) {
 	live, stop := context.WithCancel(ctx)
 	var stopChildren func()
 	defer func() {
@@ -36,16 +36,17 @@ func (s *Service) invoke(ctx context.Context, d *dispatch, h agent.Hooks, turn *
 			stopChildren()
 		}
 	}()
-	h = h.ForTurn(live, turn.Key, turn.Plan)
-	if hasStepRelay(*turn) {
+	h = h.ForTurn(live, d.outcome.Turn.Key, d.outcome.Turn.Plan)
+	if hasStepRelay(d.outcome.Turn) {
 		h, stopChildren = s.bindDelegationWithCleanup(live, d, h, new(sync.Mutex))
 	}
 	driver, request := d.connection.Driver, d.request
-	// The gate guards the journaled snapshot across steering calls.
-	var gate sync.Mutex
+	// steerGate rejects overlapping steering calls with TryLock; goals.mu
+	// guards the journaled turn across steering and the opening goal planner.
+	var steerGate sync.Mutex
 	steers := func() []domain.Steer {
-		gate.Lock()
-		defer gate.Unlock()
+		goals.mu.Lock()
+		defer goals.mu.Unlock()
 		return slices.Clone(turn.Steers)
 	}
 	publish := h.Steering
@@ -58,28 +59,36 @@ func (s *Service) invoke(ctx context.Context, d *dispatch, h agent.Hooks, turn *
 			return
 		}
 		publish(func(call context.Context, key, text string) (agent.Delivery, error) {
-			if !gate.TryLock() {
+			if !steerGate.TryLock() {
 				return "", ErrSteerBusy
 			}
-			defer gate.Unlock()
-			if live.Err() != nil {
-				return "", domain.ErrStale
+			defer steerGate.Unlock()
+			delivery, err := func() (agent.Delivery, error) {
+				goals.mu.Lock()
+				defer goals.mu.Unlock()
+				if live.Err() != nil {
+					return "", domain.ErrStale
+				}
+				limited, cancel := context.WithTimeout(call, 20*time.Second)
+				// The host can outlive its driver. A pending steering call
+				// must stop as soon as either the caller or driver is done.
+				detach := context.AfterFunc(live, cancel)
+				defer detach()
+				defer cancel()
+				return s.steer(limited, turn, key, text, send)
+			}()
+			if delivery == agent.Accepted || delivery == agent.Queued {
+				goals.maybeStartEarlySteer(ctx)
 			}
-			limited, cancel := context.WithTimeout(call, 20*time.Second)
-			// The host can outlive its driver. A pending steering call
-			// must stop as soon as either the caller or driver is done.
-			detach := context.AfterFunc(live, cancel)
-			defer detach()
-			defer cancel()
-			return s.steer(limited, turn, key, text, send)
+			return delivery, err
 		})
 	}
 	result, err := runConnected(live, driver, request, h, steers)
 	stop()
 	// The driver closes its control channel on exit. Join the outstanding
 	// acknowledgement before finish can replace the running turn.
-	gate.Lock()
-	gate.Unlock()
+	steerGate.Lock()
+	steerGate.Unlock()
 	return result, err
 }
 

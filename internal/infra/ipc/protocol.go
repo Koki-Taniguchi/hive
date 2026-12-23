@@ -48,6 +48,7 @@ type frame struct {
 	GoalRevision uint64          `json:"goal_revision,omitempty"`
 	Text         string          `json:"text,omitempty"`
 	Thinking     string          `json:"thinking,omitempty"`
+	Narration    bool            `json:"narration,omitempty"` // marks Thinking; older clients show it as such
 	Question     *agent.Question `json:"question,omitempty"`
 	Ask          *agent.Approval `json:"ask,omitempty"`
 	Nonce        string          `json:"nonce,omitempty"`
@@ -192,12 +193,13 @@ func (s *Server) handle(ctx context.Context, c net.Conn) {
 					send(frame{Thinking: text})
 				}
 			}
+			events.Narration = func(text string) { send(frame{Thinking: text, Narration: true}) }
 		}
 	}
-	// Followers, side questions and background catalog checks have no
+	// Followers, side questions, translations and catalog checks have no
 	// responses to send. Disconnecting releases their work without
 	// interrupting admitted turns.
-	if cmd.Request.Op == host.Follow || cmd.Request.Op == host.Ask || cmd.Request.Op == host.CheckModels || cmd.Request.Op == host.Usage && cmd.Request.Refresh {
+	if cmd.Request.Op == host.Follow || cmd.Request.Op == host.Ask || cmd.Request.Op == host.Translate || cmd.Request.Op == host.CheckModels || cmd.Request.Op == host.Usage && cmd.Request.Refresh {
 		client, cancel := context.WithCancel(ctx)
 		defer cancel()
 		go func() { scanner.Scan(); cancel() }()
@@ -302,8 +304,14 @@ func (r Remote) Call(ctx context.Context, q host.Request, h host.Events) (host.R
 				h.Report(*m.Activity)
 			}
 		case m.Thinking != "":
-			if started != nil && h.Thinking != nil {
-				h.Thinking(m.Thinking)
+			if started == nil {
+				break
+			}
+			hooks := agent.Hooks{Thinking: h.Thinking, Narration: h.Narration}
+			if m.Narration {
+				hooks.Narrate(m.Thinking)
+			} else {
+				hooks.Think(m.Thinking)
 			}
 		case m.Text != "":
 			if started == nil && q.Op != host.Follow {

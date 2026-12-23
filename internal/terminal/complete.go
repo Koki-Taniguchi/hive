@@ -11,7 +11,7 @@ import (
 
 var slashCommands = []string{
 	"/archive", "/auto", "/bg", "/btw", "/busy", "/check", "/clear", "/compact", "/context", "/dangerous", "/diff", "/draft", "/effort", "/exit",
-	"/follow", "/fork", "/git", "/global-memory", "/goal", "/help", "/history", "/memory", "/mention",
+	"/follow", "/fork", "/git", "/global-memory", "/goal", "/help", "/history", "/language", "/memory", "/mention",
 	"/model", "/new", "/orch", "/permissions", "/persistent", "/pin", "/plan", "/pr", "/queue", "/rename",
 	"/restore", "/resume", "/retitle", "/rewind", "/schedule", "/scratch", "/search", "/settle", "/shell",
 	"/skill", "/skills", "/snooze", "/status", "/steer", "/steps", "/stop", "/team", "/thinking", "/threads", "/undo-state", "/unpin",
@@ -33,6 +33,7 @@ var subcommandCandidates = map[string][]string{
 	"/global-memory": {"list", "off", "on", "remove", "search", "set", "show", "undo"},
 	"/goal":          {"accept", "check", "clear", "reject", "set", "status"},
 	"/help":          {"all"},
+	"/language":      languageCandidates(),
 	"/memory":        {"auto", "import", "list", "off", "on", "remove", "search", "set", "show", "undo"},
 	"/mention":       {"--clear", "--remove", "--show"},
 	"/orch":          {"mode", "off", "on"},

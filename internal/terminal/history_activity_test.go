@@ -129,7 +129,7 @@ func TestHistoryScriptsThoughtsInterleavingAndModes(t *testing.T) {
 
 	// Check strict interleaving order across thoughts, scripts and collapsed anonymous calls.
 	ordered := []string{
-		"💭 Thinking\n  │ initial plan\n  │ second intro line\n",
+		"💭 Thinking\n  │ initial plan\n  │\n  │ second intro line\n",
 		"● Bash\nfor i in 1 2; do\n  echo \"$i\" \ufffd[31mred\ufffd[0m\n\ndone\n  ⎿ done\n",
 		"💭 Thinking\n  │ 日本語の思考を狭い幅で折り返\n  │ すテスト\ufffd[31m!\n",
 		"● Bash\n" + wideScript + "\n  ⎿ done\n",
@@ -251,7 +251,7 @@ func TestHistoryReasoningOnlyTurnAndThoughtBoundaryCollapse(t *testing.T) {
 	var b strings.Builder
 	Client{ANSI: true, Interactive: true}.pastActivity(&b, onlyThoughts, true)
 	got := withoutSGR(b.String())
-	want := "💭 Thinking\n  │ thinking without tools\n  │ second line\n  │ trailing thought\n  history text limit reached; later scripts or reasoning are cut\n"
+	want := "💭 Thinking\n  │ thinking without tools\n  │\n  │ second line\n  │\n  │ trailing thought\n  history text limit reached; later scripts or reasoning are cut\n"
 	if got != want {
 		t.Fatalf("styled reasoning-only got:\n%q\nwant:\n%q", got, want)
 	}
@@ -298,7 +298,7 @@ func TestHistoryReasoningOnlyTurnAndThoughtBoundaryCollapse(t *testing.T) {
 	}
 	b.Reset()
 	Client{ANSI: true, Interactive: true}.pastActivity(&b, anon, true)
-	wantSplit := "● Bash  done\n💭 Thinking\n  │ after one\n#2–3 Command ×2  done\n💭 Thinking\n  │ after three\n● Bash  done\n"
+	wantSplit := "● Bash  done\n\n💭 Thinking\n  │ after one\n#2–3 Command ×2  done\n\n💭 Thinking\n  │ after three\n● Bash  done\n"
 	if got := withoutSGR(b.String()); got != wantSplit {
 		t.Fatalf("history collapse across thoughts got:\n%q\nwant:\n%q", got, wantSplit)
 	}

@@ -160,6 +160,7 @@ The read-only `planner` receives your message and the current goal in a separate
 | `/draft save\|pop` | Stash or restore your in-progress draft and file mentions |
 | `/bg` · `/follow` · `/stop` · `/steer` · `/queue` · `/busy` | Run turns in background, steer active runs, manage turn queue and busy-input mode |
 | `! <command>` · `/shell [--show N\|--remove N\|--clear]` | Run a local `/bin/sh` command (2m limit, `Ctrl+C` to abort) in the working directory and attach its output once to your next prompt |
+| `/language [code\|none]` | Translate live reasoning into your language with the `fast` role, in the background (off by default) |
 | `/btw <question>` | Ask about the conversation or the running work without stopping it |
 | `/schedule` · `/pr` · `/webhook` | Manage scheduled tasks, PR watchers, and HMAC webhooks |
 | `/help [all]` · `/exit` | Show commands or exit |

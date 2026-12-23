@@ -105,7 +105,7 @@ func TestChildThoughtWrapsWithoutOverflow(t *testing.T) {
 	// Normal narrow width wraps onto "  │ " continuation rows and keeps Japanese intact.
 	var b strings.Builder
 	const narrow = 34
-	if !writeChildThought(&b, style{on: true}, "agy/gemini-4-neon", "日本語のサブエージェント思考を最後まで表示する\x1b[31m!", narrow) {
+	if !writeChildThought(&b, style{on: true}, "agy/gemini-4-neon", "日本語のサブエージェント思考を最後まで表示する\x1b[31m!", false, narrow) {
 		t.Fatal("expected child thought to print")
 	}
 	if strings.Contains(b.String(), "\x1b[31m") {
@@ -139,7 +139,7 @@ func TestChildThoughtWrapsWithoutOverflow(t *testing.T) {
 	// Ultra-narrow width where even the first rune cannot sit beside the header puts text on gutter rows.
 	b.Reset()
 	const tiny = 16
-	if !writeChildThought(&b, style{on: true}, "agy/gemini-4-neon", "日本語テスト", tiny) {
+	if !writeChildThought(&b, style{on: true}, "agy/gemini-4-neon", "日本語テスト", false, tiny) {
 		t.Fatal("expected tiny child thought to print")
 	}
 	got = withoutSGR(b.String())
@@ -154,7 +154,7 @@ func TestChildThoughtWrapsWithoutOverflow(t *testing.T) {
 	}
 	// Blank input returns false and prints nothing.
 	b.Reset()
-	if writeChildThought(&b, style{on: true}, "agy/neon", "  \n\t ", 40) || b.Len() != 0 {
+	if writeChildThought(&b, style{on: true}, "agy/neon", "  \n\t ", false, 40) || b.Len() != 0 {
 		t.Fatalf("blank child thought should print nothing: %q", b.String())
 	}
 }
@@ -433,8 +433,65 @@ func TestReasoningKeepsSignsListsAndRepeatsAfterTools(t *testing.T) {
 	p.write("## Plan\n##\n-1 is the limit\n- item\n#12 is open\nsame\nsame\n", nil)
 	p.resetBlock()
 	p.write("same\n", nil)
-	want := "💭 Thinking\n  │ Plan\n  │ -1 is the limit\n  │ - item\n  │ #12 is open\n  │ same\n💭 Thinking\n  │ same\n"
+	want := "💭 Thinking\n  │ Plan\n  │\n  │ -1 is the limit\n  │ - item\n  │ #12 is open\n  │ same\n\n💭 Thinking\n  │ same\n"
 	if got := withoutSGR(b.String()); got != want {
 		t.Fatalf("got\n%s\nwant\n%s", got, want)
+	}
+}
+
+func TestProgressNotesAreUnderlinedApartFromReasoning(t *testing.T) {
+	const dimmed, underlined = "\x1b[2m", "\x1b[2;4m"
+	var b strings.Builder
+	p := newThoughtPrinter(&b, style{on: true}, "claude/opus", func() int { return 40 }, true)
+	if !p.write("First.\nSame paragraph.\n\n\nSecond.\n\nunfinished", nil) || !p.narrate("Now the tests.\n", nil) {
+		t.Fatal("nothing printed")
+	}
+	p.narrate("Then the docs.", nil)
+	p.write("Third.\n", nil)
+	want := "💭 claude/opus · thinking\n  │ First.\n  │ Same paragraph.\n  │\n  │ Second.\n  │\n  │ unfinished\n  │\n  │ Now the tests.\n  │\n  │ Then the docs.\n  │\n  │ Third.\n"
+	if got := withoutSGR(b.String()); got != want {
+		t.Fatalf("got\n%s\nwant\n%s", got, want)
+	}
+	for line, sgr := range map[string]string{"First.": dimmed, "unfinished": dimmed, "Third.": dimmed, "Now the tests.": underlined, "Then the docs.": underlined} {
+		if !strings.Contains(b.String(), sgr+line+"\x1b[") {
+			t.Fatalf("%q is not %q in %q", line, sgr, b.String())
+		}
+	}
+	// The same words are not a repeat when only one of them is a note.
+	b.Reset()
+	p.narrate("Third.", nil)
+	p.write("Third.\n", nil)
+	if got := withoutSGR(b.String()); got != "  │\n  │ Third.\n  │\n  │ Third.\n" {
+		t.Fatalf("%q", got)
+	}
+	// A note without reasoning before it starts its own block.
+	b.Reset()
+	p.resetBlock()
+	p.narrate("Alone.", nil)
+	if got := withoutSGR(b.String()); got != "\n💭 claude/opus · thinking\n  │ Alone.\n" {
+		t.Fatalf("%q", got)
+	}
+	b.Reset()
+	if writeChildThought(&b, style{on: true}, "claude/opus", "Child note.", true, 60); !strings.Contains(b.String(), underlined+"Child note.") {
+		t.Fatalf("%q", b.String())
+	}
+	var hidden *thoughtPrinter
+	hidden.separate()
+	if hidden.narrate("x", nil) {
+		t.Fatal("printed while hidden")
+	}
+}
+
+func TestSavedProgressNotes(t *testing.T) {
+	log := activity.Log{Thoughts: []activity.Thought{{Text: "Why.\n\nHow."}, {Text: "次に進みます。", Narration: true}, {Text: "More."}}}
+	var b strings.Builder
+	Client{ANSI: true, Interactive: true}.pastActivity(&b, log, true)
+	if got := withoutSGR(b.String()); got != "💭 Thinking\n  │ Why.\n  │\n  │ How.\n  │\n  │ 次に進みます。\n  │\n  │ More.\n" || !strings.Contains(b.String(), "\x1b[2;4m次に進みます。") {
+		t.Fatalf("%q", b.String())
+	}
+	b.Reset()
+	Client{Verbose: true}.pastActivity(&b, log, true)
+	if got := b.String(); got != "  thinking │ Why.\n  thinking │ How.\n  progress │ 次に進みます。\n  thinking │ More.\n" {
+		t.Fatalf("%q", got)
 	}
 }

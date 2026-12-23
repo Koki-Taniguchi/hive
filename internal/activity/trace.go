@@ -62,6 +62,8 @@ type Log struct {
 type Thought struct {
 	After int    `json:"after,omitempty"`
 	Text  string `json:"text"`
+	// Narration marks a progress note to the user instead of reasoning.
+	Narration bool `json:"narration,omitempty"`
 }
 
 func (l Log) Clone() Log {
@@ -127,7 +129,7 @@ func (l Log) Append(next Log) Log {
 	}
 	for _, v := range next.Thoughts {
 		if text := fit(v.Text, &thoughts); text != "" {
-			l.Thoughts = append(l.Thoughts, Thought{After: min(base+v.After, len(l.Items)), Text: text})
+			l.Thoughts = append(l.Thoughts, Thought{After: min(base+v.After, len(l.Items)), Text: text, Narration: v.Narration})
 			thoughts += thoughtFields
 		}
 	}
@@ -158,6 +160,8 @@ type Event struct {
 	Output       string `json:"output,omitempty"`
 	Delta        bool   `json:"delta,omitempty"`
 	Truncated    bool   `json:"truncated,omitempty"`
+	// Narration marks a child's progress note among its thinking events.
+	Narration bool `json:"narration,omitempty"`
 	// Heading is the label in the saved record. It is present without details
 	// and stays inside the host.
 	Heading Heading `json:"-"`
@@ -320,6 +324,17 @@ func (t *Trace) Think(text string) {
 		i += w
 	}
 	t.thought.WriteString(text)
+}
+
+// Narrate records a complete progress note apart from the reasoning around it.
+func (t *Trace) Narrate(text string) {
+	t.flushThought()
+	n := len(t.log.Thoughts)
+	t.Think(text)
+	t.flushThought()
+	if len(t.log.Thoughts) > n {
+		t.log.Thoughts[n].Narration = true
+	}
 }
 
 func (t *Trace) flushThought() {

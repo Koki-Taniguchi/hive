@@ -1,6 +1,7 @@
 package terminal
 
 import (
+	"cmp"
 	"fmt"
 	"io"
 	"strings"
@@ -20,8 +21,19 @@ type thoughtPrinter struct {
 
 	buf         strings.Builder
 	headerShown bool
+	gap         bool // a blank row precedes the next paragraph
+	below       bool // other output precedes the next header
 	lastLine    string
+	label       string // replaces "thinking" in the header
+	// printed receives each line, and whether a new paragraph starts with it.
+	printed func(line string, paragraph bool)
 }
+
+// A progress note keeps the dimmed color of the reasoning around it.
+const (
+	thoughtSGR = "2"
+	noteSGR    = "2;4"
+)
 
 func newThoughtPrinter(w io.Writer, st style, agent string, maxW func() int, enabled bool) *thoughtPrinter {
 	if !enabled || !st.on {
@@ -41,7 +53,7 @@ func (p *thoughtPrinter) write(delta string, beforePrint func()) bool {
 	}
 	var printed bool
 	consumeLines(&p.buf, delta, func(line string) {
-		if p.emitLine(line, beforePrint) {
+		if p.emitLine(line, thoughtSGR, beforePrint) {
 			printed = true
 		}
 	})
@@ -52,8 +64,26 @@ func (p *thoughtPrinter) flush(beforePrint func()) bool {
 	if p == nil || p.buf.Len() == 0 {
 		return false
 	}
-	printed := p.emitLine(p.buf.String(), beforePrint)
+	printed := p.emitLine(p.buf.String(), thoughtSGR, beforePrint)
 	p.buf.Reset()
+	return printed
+}
+
+// narrate prints one complete progress note, apart from the reasoning.
+func (p *thoughtPrinter) narrate(text string, beforePrint func()) bool {
+	if p == nil {
+		return false
+	}
+	printed := p.flush(beforePrint)
+	p.separate()
+	p.lastLine = "" // a note may repeat the reasoning, and the reverse
+	for line := range strings.Lines(text) {
+		if p.emitLine(line, noteSGR, beforePrint) {
+			printed = true
+		}
+	}
+	p.separate()
+	p.lastLine = ""
 	return printed
 }
 
@@ -61,32 +91,56 @@ func (p *thoughtPrinter) resetBlock() {
 	if p == nil {
 		return
 	}
-	p.headerShown = false
+	p.headerShown, p.gap, p.below = false, false, true
 	// The same words after a tool call are new reasoning, not a repeat.
 	p.lastLine = ""
 }
 
-func (p *thoughtPrinter) emitLine(raw string, beforePrint func()) bool {
+// separate starts the next line as a new paragraph.
+func (p *thoughtPrinter) separate() {
+	if p != nil {
+		p.gap = p.headerShown
+	}
+}
+
+func (p *thoughtPrinter) emitLine(raw, sgr string, beforePrint func()) bool {
 	line := normalizeThoughtLine(raw)
-	if line == "" || line == p.lastLine {
+	if line == "" {
+		p.separate()
+		return false
+	}
+	if line == p.lastLine {
 		return false
 	}
 	p.lastLine = line
+	paragraph := p.gap || !p.headerShown
 	width := lineinput.TerminalWidth(p.maxW)
 	if beforePrint != nil {
 		beforePrint()
 	}
+	gutter := "  " + p.st.dim("│")
 	if !p.headerShown {
 		p.headerShown = true
-		label := "Thinking"
-		if p.agent != "" {
-			label = p.agent + " · thinking"
+		if p.below {
+			fmt.Fprintln(p.w)
+		}
+		label := p.label
+		switch {
+		case p.agent != "":
+			label = p.agent + " · " + cmp.Or(label, "thinking")
+		case label == "":
+			label = "Thinking"
 		}
 		fmt.Fprintln(p.w, truncateANSI(p.st.dim("💭")+" "+p.st.dim(label), width))
+	} else if p.gap {
+		fmt.Fprintln(p.w, gutter)
 	}
-	gutter := "  " + p.st.dim("│") + " "
+	p.gap = false
 	for _, part := range wrapProse(line, width-4) {
-		fmt.Fprintln(p.w, gutter+p.st.dim(part))
+		fmt.Fprintln(p.w, gutter+" "+p.st.wrap(sgr, part))
+	}
+	if p.printed != nil {
+		p.printed(line, paragraph)
 	}
 	return true
 }
@@ -121,10 +175,14 @@ func wrapProse(s string, width int) []string {
 
 // writeChildThought prints a delegated subagent reasoning row, wrapping long
 // text onto "  │ " continuation rows instead of clipping at the width.
-func writeChildThought(w io.Writer, st style, agent, raw string, width int) bool {
+func writeChildThought(w io.Writer, st style, agent, raw string, note bool, width int) bool {
 	text := normalizeThoughtLine(raw)
 	if text == "" {
 		return false
+	}
+	sgr := thoughtSGR
+	if note {
+		sgr = noteSGR
 	}
 	agentLabel := shortTarget(field(agent))
 	head := fmt.Sprintf("  %s %s %s %s", st.dim("├─"), st.dim("💭"), st.provider(agentLabel), st.dim("· "))
@@ -133,7 +191,7 @@ func writeChildThought(w io.Writer, st style, agent, raw string, width int) bool
 	var rest string
 	if firstSpace >= max(1, lineinput.RuneWidth(firstRune)) {
 		first := wrapProse(text, firstSpace)[0]
-		fmt.Fprintln(w, head+st.dim(first))
+		fmt.Fprintln(w, head+st.wrap(sgr, first))
 		rest = strings.TrimPrefix(text[len(first):], " ")
 	} else {
 		fmt.Fprintln(w, truncateANSI(fmt.Sprintf("  %s %s %s", st.dim("├─"), st.dim("💭"), st.provider(agentLabel)), width))
@@ -142,7 +200,7 @@ func writeChildThought(w io.Writer, st style, agent, raw string, width int) bool
 	if rest != "" {
 		gutter := "  " + st.dim("│") + " "
 		for _, part := range wrapProse(rest, width-4) {
-			fmt.Fprintln(w, gutter+st.dim(part))
+			fmt.Fprintln(w, gutter+st.wrap(sgr, part))
 		}
 	}
 	return true
@@ -150,13 +208,13 @@ func writeChildThought(w io.Writer, st style, agent, raw string, width int) bool
 
 // writePlainThought renders stored reasoning for unstyled output such as piped
 // `hive thread show`, keeping every non-blank line safe.
-func writePlainThought(w io.Writer, raw string) {
+func writePlainThought(w io.Writer, label, raw string) {
 	for row := range strings.SplitSeq(strings.TrimSuffix(raw, "\n"), "\n") {
 		line := Safe(strings.TrimSuffix(row, "\r"))
 		if strings.TrimSpace(line) == "" {
 			continue
 		}
-		fmt.Fprintf(w, "  thinking │ %s\n", line)
+		fmt.Fprintf(w, "  %s │ %s\n", label, line)
 	}
 }
 
