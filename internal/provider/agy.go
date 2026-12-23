@@ -20,7 +20,16 @@ func agyArgs(r agent.Request) []string {
 }
 
 func agyRun(w Wire, r agent.Request, h agent.Hooks, out *answer) error {
-	c := rpc{w: w, versioned: true}
+	ready, err := openAgy(w, r, h, out)
+	if err != nil {
+		return err
+	}
+	return ready.run(r, h, out)
+}
+
+// openAgy signs in, loads the models and creates the session.
+func openAgy(w Wire, r agent.Request, h agent.Hooks, out *answer) (opened, error) {
+	c := &rpc{w: w, versioned: true}
 	prompting := false
 	c.request = func(p packet) (any, bool) {
 		if p.Method != "session/request_permission" {
@@ -39,10 +48,10 @@ func agyRun(w Wire, r agent.Request, h agent.Hooks, out *answer) error {
 		}
 	}
 	if err := c.call("initialize", object{"protocolVersion": 1, "clientCapabilities": object{}, "clientInfo": object{"name": "hive", "version": "0.1.0"}}, &hello); err != nil {
-		return err
+		return opened{}, err
 	}
 	if hello.ProtocolVersion != 1 {
-		return errors.New("unsupported ACP version")
+		return opened{}, errors.New("unsupported ACP version")
 	}
 	servers := []object{}
 	if r.Servers != nil {
@@ -57,30 +66,43 @@ func agyRun(w Wire, r agent.Request, h agent.Hooks, out *answer) error {
 		caps := hello.AgentCapabilities.SessionCapabilities
 		var capabilities object
 		if decode(caps.Resume, &capabilities) != nil {
-			return errors.New("agy cannot resume this session; retry with --handoff")
+			return opened{}, errors.New("agy cannot resume this session; retry with --handoff")
 		}
 		args["sessionId"] = r.ResumeID
 		if err := c.call("session/resume", args, &session); err != nil {
-			return err
+			return opened{}, err
 		}
 		out.Session = r.ResumeID
 	} else {
 		if err := c.call("session/new", args, &session); err != nil {
-			return err
+			return opened{}, err
 		}
 		if session.SessionID == "" {
-			return errors.New("agy did not return a session")
+			return opened{}, errors.New("agy did not return a session")
 		}
 		out.Session = session.SessionID
 	}
-	resolvedModel, err := session.configure(&c, out.Session, r.Model, r.Effort)
+	resolvedModel, err := session.configure(c, out.Session, r.Model, r.Effort)
 	if _, missing := errors.AsType[agyNoLevel](err); missing && r.Quick {
-		resolvedModel, err = session.configure(&c, out.Session, r.Model, "")
+		resolvedModel, err = session.configure(c, out.Session, r.Model, "")
 	}
 	if err != nil {
-		return err
+		return opened{}, err
 	}
 	out.Usage.Model = resolvedModel
+	return opened{
+		read: func() error { _, err := c.read(); return err },
+		run: func(now agent.Request, hooks agent.Hooks, result *answer) error {
+			if result != out {
+				result.Session, result.Usage = out.Session, out.Usage
+			}
+			r, h, out, prompting = now, hooks, result, true
+			return agyPrompt(c, r, h, out)
+		},
+	}, nil
+}
+
+func agyPrompt(c *rpc, r agent.Request, h agent.Hooks, out *answer) error {
 	c.notify = func(p packet) error {
 		if p.Method != "session/update" {
 			return nil
@@ -131,7 +153,6 @@ func agyRun(w Wire, r agent.Request, h agent.Hooks, out *answer) error {
 			CachedReadTokens, CachedWriteTokens    int64
 		}
 	}
-	prompting = true
 	if err := c.call("session/prompt", object{"sessionId": out.Session, "prompt": []object{{"type": "text", "text": r.Text()}}}, &end); err != nil {
 		return err
 	}

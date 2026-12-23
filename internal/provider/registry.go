@@ -49,6 +49,9 @@ type Transport interface {
 
 type ToolBinder interface {
 	Bind(context.Context, agent.Request, string, []string) (*agent.ToolSet, func(), error)
+	// Prepare offers the tools of a turn that does not exist yet. Calls fail
+	// until activate receives the turn with its real grant.
+	Prepare(context.Context, agent.Request, string, []string) (set *agent.ToolSet, activate func(agent.Request) error, release func(), err error)
 }
 
 type adapter struct {
@@ -59,11 +62,15 @@ type adapter struct {
 	args      func(agent.Request) []string
 	run       func(Wire, agent.Request, agent.Hooks, *answer) error
 	transport Transport
+	// Only a CLI that has open can be prepared. Pi starts fast enough without.
+	open func(Wire, agent.Request, agent.Hooks, *answer) (opened, error)
+	idle *Idle
 }
 
 type Registry struct {
 	adapters map[string]adapter
 	Tools    ToolBinder
+	Idle     *Idle
 }
 
 func New(t Transport, env []string) *Registry {
@@ -84,6 +91,11 @@ func New(t Transport, env []string) *Registry {
 	add("claude", "claude", claudeArgs, claudeRun, "CLAUDE_CONFIG_DIR")
 	add("agy", "agy", agyArgs, agyRun, "ANTIGRAVITY_DATA_DIR")
 	add("pi", "pi", piArgs, piRun, "PI_CODING_AGENT_DIR")
+	for name, open := range map[string]func(Wire, agent.Request, agent.Hooks, *answer) (opened, error){"codex": openCodex, "claude": openClaude, "agy": openAgy} {
+		a := r.adapters[name]
+		a.open = open
+		r.adapters[name] = a
+	}
 	return r
 }
 
@@ -113,7 +125,7 @@ func (r *Registry) Resolve(provider, model string) (agent.Connection, error) {
 	if !ok {
 		return agent.Connection{}, fmt.Errorf("unknown provider %q (codex, claude, agy, pi)", provider)
 	}
-	a.tools = r.Tools
+	a.tools, a.idle = r.Tools, r.Idle
 	// Deliberately conservative: switching profiles must not reuse native state.
 	// No environment values or credentials are written to the journal.
 	profile := fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join(a.env, "\x00"))))
@@ -163,29 +175,83 @@ func (a adapter) Run(ctx context.Context, r agent.Request, h agent.Hooks) (agent
 	if r.Quick {
 		r.Effort = policy.EffortLow
 	}
-	if err := r.Effort.ValidateFor(a.binary); err != nil {
+	if err := a.check(r); err != nil {
 		return agent.Result{}, err
+	}
+	var out answer
+	h = out.observe(h)
+	err := errNotAdopted
+	if a.preparable(r) {
+		if run := a.idle.take(a.idleKey(r)); run != nil {
+			err = run.adopt(ctx, r, h, &out)
+		}
+	}
+	if errors.Is(err, errNotAdopted) {
+		err = a.start(ctx, r, h, &out)
+	}
+	if r.Ephemeral {
+		// Provider IDs are only useful to correlate messages on this wire.
+		// Never return them to the journal, even on error or interruption.
+		out.Session = ""
+	}
+	var rpcErr rpcFailure
+	if errors.As(err, &rpcErr) && rpcErr.rate && (rpcErr.Method == "turn/start" || rpcErr.Method == "session/prompt") {
+		err = out.limited(agent.RateLimit, nil)
+	}
+	out.Activity = out.trace.Close()
+	out.Text = out.body.String()
+	return out.Result, err
+}
+
+func (a adapter) check(r agent.Request) error {
+	if err := r.Permission.Validate(a.binary); err != nil {
+		return err
+	}
+	if err := r.Effort.ValidateFor(a.binary); err != nil {
+		return err
 	}
 	for _, arg := range []string{r.ResumeID, r.Model} {
 		if strings.HasPrefix(arg, "-") || strings.ContainsAny(arg, "\x00\r\n") || len(arg) > 4096 {
-			return agent.Result{}, errors.New("invalid native session or model")
+			return errors.New("invalid native session or model")
 		}
 	}
+	return nil
+}
+
+// start runs the turn in a new process.
+func (a adapter) start(ctx context.Context, r agent.Request, h agent.Hooks, out *answer) error {
 	if r.Grant.Secret != "" {
 		if a.tools == nil {
-			return agent.Result{}, errors.New("MCP bridge is not configured")
+			return errors.New("MCP bridge is not configured")
 		}
 		servers, release, err := a.tools.Bind(ctx, r, a.binary, a.env)
 		if err != nil {
-			return agent.Result{}, err
+			return err
 		}
 		defer release()
 		if r.Plan && (servers == nil || len(servers.Servers) != 1 || servers.Servers["hive"].Command == "") {
-			return agent.Result{}, errors.New("plan mode only permits the local hive tools")
+			return errors.New("plan mode only permits the local hive tools")
 		}
 		r.Servers = servers
 	}
-	var out answer
+	cfg := a.launch(r)
+	if a.binary == "claude" && r.ReadOnly && r.Dir == "" {
+		r.Instructions = "" // sent as the system prompt
+	}
+	return a.transport.Exchange(ctx, cfg, func(w Wire) error {
+		if cfg.EmptyDir {
+			placed, ok := w.(interface{ Dir() string })
+			if !ok || !filepath.IsAbs(placed.Dir()) {
+				return fmt.Errorf("%s needs an empty directory for a read-only run", a.binary)
+			}
+			r.Dir = placed.Dir()
+		}
+		return a.run(w, r, h, out)
+	})
+}
+
+// observe also records what the hooks receive.
+func (out *answer) observe(h agent.Hooks) agent.Hooks {
 	out.trace = activity.Trace{Observe: h.Activity, Details: h.Details}
 	// Record provider reasoning into the saved activity log even when the
 	// caller has no live Thinking hook (print mode, queue, background, children).
@@ -198,6 +264,10 @@ func (a adapter) Run(ctx context.Context, r agent.Request, h agent.Hooks) (agent
 		out.trace.Narrate(text)
 		live.Narrate(text)
 	}
+	return h
+}
+
+func (a adapter) launch(r agent.Request) Launch {
 	cfg := Launch{TemporaryAgy: r.Ephemeral && a.binary == "agy", Binary: a.binary, Dir: r.Dir, Args: a.args(r), Env: slices.Clone(a.env)}
 	if r.Ephemeral && a.binary == "claude" {
 		cfg.Env = claudeTemporaryEnv(cfg.Env)
@@ -214,33 +284,11 @@ func (a adapter) Run(ctx context.Context, r agent.Request, h agent.Hooks) (agent
 		// Under the coding agent's own system prompt, small models refuse
 		// one-off work or answer as that agent.
 		cfg.Args = append(cfg.Args, "--system-prompt", r.Instructions)
-		r.Instructions = ""
 	}
 	// A read-only request without a project must never inherit hive's cwd.
 	// agy also needs isolation for asides: it allows writes without asking.
 	cfg.EmptyDir = r.ReadOnly && (r.Dir == "" || a.binary == "agy")
-	err := a.transport.Exchange(ctx, cfg, func(w Wire) error {
-		if cfg.EmptyDir {
-			placed, ok := w.(interface{ Dir() string })
-			if !ok || !filepath.IsAbs(placed.Dir()) {
-				return fmt.Errorf("%s needs an empty directory for a read-only run", a.binary)
-			}
-			r.Dir = placed.Dir()
-		}
-		return a.run(w, r, h, &out)
-	})
-	if r.Ephemeral {
-		// Provider IDs are only useful to correlate messages on this wire.
-		// Never return them to the journal, even on error or interruption.
-		out.Session = ""
-	}
-	var rpcErr rpcFailure
-	if errors.As(err, &rpcErr) && rpcErr.rate && (rpcErr.Method == "turn/start" || rpcErr.Method == "session/prompt") {
-		err = out.limited(agent.RateLimit, nil)
-	}
-	out.Activity = out.trace.Close()
-	out.Text = out.body.String()
-	return out.Result, err
+	return cfg
 }
 
 func (out *answer) final(text string) {

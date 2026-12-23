@@ -55,6 +55,9 @@ import (
 // exits tracks CLIs that are still shutting down after their turn completed.
 var exits sync.WaitGroup
 
+// idle holds CLIs that were started while the user is typing.
+var idle provider.Idle
+
 func main() {
 	os.Exit(execute(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }
@@ -62,7 +65,7 @@ func main() {
 func execute(args []string, in *os.File, out, stderr io.Writer) int {
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM)
 	defer cancel()
-	defer exits.Wait()
+	defer func() { idle.Close(); exits.Wait() }()
 	sigCh := make(chan os.Signal, 2)
 	signal.Notify(sigCh, os.Interrupt)
 	defer signal.Stop(sigCh)
@@ -730,7 +733,8 @@ func checkProvider(dir, name string) error {
 func localService(db *journal.DB, dir, exe string) *usecase.Service {
 	registry := provider.New(stdio.Process{PrivateDir: dir, Exits: &exits}, os.Environ())
 	service := &usecase.Service{}
-	registry.Tools = mcpdir.Binder{Home: dir, Executable: exe, Resolve: resolveExecutable, Own: ownTools(service)}
+	registry.Tools = mcpdir.Binder{Home: dir, Executable: exe, Resolve: resolveExecutable, Own: ownTools(service), OwnLater: ownToolsLater(service)}
+	registry.Idle = &idle
 	*service = usecase.Service{
 		ModelCache:    modelcache.Cache{Dir: filepath.Join(dir, "models")},
 		CheckProvider: func(name string) error { return checkProvider(dir, name) },
@@ -778,6 +782,32 @@ func ownTools(service *usecase.Service) func(agent.Grant, *agent.Delegate) mcpdi
 				}
 				return err
 			},
+		}
+	}
+}
+
+func ownToolsLater(service *usecase.Service) func(policy.Tools) (mcpdir.Owner, func(agent.Grant, *agent.Delegate)) {
+	return func(access policy.Tools) (mcpdir.Owner, func(agent.Grant, *agent.Delegate)) {
+		late := &mcp.Late{Access: access}
+		owner := mcpdir.Owner{
+			Tools: func(ctx context.Context, in io.ReadCloser, out io.WriteCloser) error {
+				return (mcp.Server{API: late}).Serve(ctx, in, out)
+			},
+			Authorize: func(ctx context.Context, server string) error {
+				if server != "hive" {
+					return usecase.ErrToolDenied
+				}
+				_, err := late.ToolAccess(ctx, agent.Grant{})
+				return err
+			},
+		}
+		return owner, func(g agent.Grant, delegate *agent.Delegate) {
+			own := *service
+			own.Relay = nil
+			if delegate != nil {
+				own.Relay = *delegate
+			}
+			late.Bind(mcp.Server{API: &own, Grant: g})
 		}
 	}
 }

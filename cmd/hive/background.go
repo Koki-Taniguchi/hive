@@ -192,7 +192,7 @@ func (b bootstrap) open(ctx context.Context) (host.Executor, error) {
 func (c persistentClient) Call(ctx context.Context, q host.Request, h host.Events) (host.Response, error) {
 	// A timer must never relaunch a stopped server or recycle a different
 	// build. An explicit command can still bring the server back as usual.
-	if q.Op == host.CheckModels && !q.Refresh || q.Op == host.Usage && q.Background {
+	if q.Op == host.CheckModels && !q.Refresh || (q.Op == host.Usage || q.Op == host.Prepare) && q.Background {
 		peer, err := c.connect(c.dir)
 		if err != nil || peer == nil {
 			return host.Response{}, err

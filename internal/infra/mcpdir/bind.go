@@ -15,6 +15,7 @@ import (
 	"github.com/Koki-Taniguchi/hive/internal/agent"
 	"github.com/Koki-Taniguchi/hive/internal/infra/private"
 	"github.com/Koki-Taniguchi/hive/internal/mcpconfig"
+	"github.com/Koki-Taniguchi/hive/internal/policy"
 )
 
 // Owner answers one session's tool requests in the process running its turn.
@@ -29,6 +30,30 @@ type Binder struct {
 	Resolve          func(string) string
 	// Without an owner, each MCP process opens the journal itself.
 	Own func(agent.Grant, *agent.Delegate) Owner
+	// OwnLater serves a CLI that starts before its turn. The owner allows no
+	// calls until activate receives the grant of the turn.
+	OwnLater func(policy.Tools) (owner Owner, activate func(agent.Grant, *agent.Delegate))
+}
+
+// Prepare binds the tools of a turn that does not exist yet. The grant on disk
+// is a placeholder: it only identifies the session, and authorizes nothing.
+func (b Binder) Prepare(ctx context.Context, r agent.Request, binary string, env []string) (*agent.ToolSet, func(agent.Request) error, func(), error) {
+	if b.OwnLater == nil || r.Upstreams != nil || r.Delegate != nil {
+		return nil, nil, nil, errUnavailable
+	}
+	owner, activate := b.OwnLater(r.Access)
+	b.Own = func(agent.Grant, *agent.Delegate) Owner { return owner }
+	set, release, err := b.Bind(ctx, r, binary, env)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return set, func(turn agent.Request) error {
+		if turn.Grant.Run != turn.Key || turn.Grant.Secret == "" || turn.Access != r.Access || turn.Upstreams != nil {
+			return errUnavailable
+		}
+		activate(turn.Grant, turn.Delegate)
+		return nil
+	}, release, nil
 }
 
 func (b Binder) Bind(ctx context.Context, r agent.Request, binary string, env []string) (*agent.ToolSet, func(), error) {

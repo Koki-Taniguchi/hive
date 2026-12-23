@@ -61,17 +61,27 @@ func initializeCodex(c *rpc, experimental bool) error {
 }
 
 func codexRun(w Wire, req agent.Request, h agent.Hooks, out *answer) error {
-	s := codexTurn{req: req, hooks: h, out: out, streamed: map[string]bool{}, outputSent: map[string]bool{}}
-	c := rpc{w: w, request: s.approval, notify: s.notice}
-	if err := initializeCodex(&c, req.Plan); err != nil {
+	ready, err := openCodex(w, req, h, out)
+	if err != nil {
 		return err
+	}
+	return ready.run(req, h, out)
+}
+
+// openCodex creates the thread. Codex then starts the user's MCP servers and
+// connects to its service in the background.
+func openCodex(w Wire, req agent.Request, h agent.Hooks, out *answer) (opened, error) {
+	s := &codexTurn{req: req, hooks: h, out: out, streamed: map[string]bool{}, outputSent: map[string]bool{}}
+	c := &rpc{w: w, request: s.approval, notify: s.notice}
+	if err := initializeCodex(c, req.Plan); err != nil {
+		return opened{}, err
 	}
 
 	var plan *codexPreset
 	if req.Plan {
 		var err error
-		if plan, err = planPreset(&c); err != nil {
-			return err
+		if plan, err = planPreset(c); err != nil {
+			return opened{}, err
 		}
 	}
 	method := "thread/start"
@@ -82,9 +92,9 @@ func codexRun(w Wire, req agent.Request, h agent.Hooks, out *answer) error {
 		params["approvalsReviewer"] = access.reviewer
 	}
 	if req.Plan || req.ReadOnly {
-		config, err := planConfig(&c, req)
+		config, err := planConfig(c, req)
 		if err != nil {
-			return err
+			return opened{}, err
 		}
 		params["config"] = config
 	}
@@ -106,18 +116,34 @@ func codexRun(w Wire, req agent.Request, h agent.Hooks, out *answer) error {
 		}
 	}
 	if err := c.call(method, params, &thread); err != nil {
-		return err
+		return opened{}, err
 	}
 	if req.Ephemeral && (!thread.Thread.Ephemeral || thread.Thread.Path != nil) {
-		return errors.New("codex did not create an ephemeral thread, refusing to send")
+		return opened{}, errors.New("codex did not create an ephemeral thread, refusing to send")
 	}
 	if req.Ephemeral && !access.matches(thread.codexEffectiveAccess) {
-		return errors.New("codex returned different or missing permission settings, refusing to send")
+		return opened{}, errors.New("codex returned different or missing permission settings, refusing to send")
 	}
 	id := thread.Thread.ID
 	if id == "" || (req.ResumeID != "" && req.ResumeID != id) {
-		return errors.New("codex returned a different thread")
+		return opened{}, errors.New("codex returned a different thread")
 	}
+	out.Session = id
+	out.Usage.Model = thread.Model
+	return opened{
+		read: func() error { _, err := c.read(); return err },
+		run: func(req agent.Request, h agent.Hooks, now *answer) error {
+			if now != out {
+				now.Session, now.Usage = out.Session, out.Usage
+			}
+			s.req, s.hooks, s.out = req, h, now
+			return s.start(c, id, plan)
+		},
+	}, nil
+}
+
+func (s *codexTurn) start(c *rpc, id string, plan *codexPreset) error {
+	req, h, out := s.req, s.hooks, s.out
 	prompt := req.Text()
 	if req.Context != "" {
 		prompt = req.Prompt // the rest is injected below
@@ -127,7 +153,7 @@ func codexRun(w Wire, req agent.Request, h agent.Hooks, out *answer) error {
 		start["effort"] = string(req.Effort)
 	}
 	if plan != nil {
-		if strings.TrimSpace(thread.Model) == "" {
+		if strings.TrimSpace(out.Usage.Model) == "" {
 			return errors.New("codex did not report a model for plan mode")
 		}
 		// The mode settings can override the top-level turn effort.
@@ -139,11 +165,9 @@ func codexRun(w Wire, req agent.Request, h agent.Hooks, out *answer) error {
 		// A null developer_instructions selects the server's built-in plan
 		// instructions. Use the actual thread model, including the default.
 		start["collaborationMode"] = object{"mode": "plan", "settings": object{
-			"model": thread.Model, "reasoning_effort": effort, "developer_instructions": nil,
+			"model": out.Usage.Model, "reasoning_effort": effort, "developer_instructions": nil,
 		}}
 	}
-	out.Session = id
-	out.Usage.Model = thread.Model
 	if req.Context != "" {
 		// Never override the user's developerInstructions. Historical input
 		// is a quoted user message. A transport error has ambiguous delivery.
@@ -167,7 +191,7 @@ func codexRun(w Wire, req agent.Request, h agent.Hooks, out *answer) error {
 		return errors.New("codex turn identity mismatch")
 	}
 	s.turn = accepted.Turn.ID
-	control := steering{wire: w, message: func(requestID, text string) object {
+	control := steering{wire: c.w, message: func(requestID, text string) object {
 		return object{"id": requestID, "method": "turn/steer", "params": object{
 			"threadId": id, "expectedTurnId": accepted.Turn.ID,
 			"input": []object{{"type": "text", "text": text}},

@@ -284,3 +284,57 @@ func TestPlanTurnUsesOwner(t *testing.T) {
 		}
 	})
 }
+
+// A CLI that starts while the user types can list the tools at once, but it
+// can call them only after the turn has brought its own grant.
+func TestPreparedToolsWaitForTheTurn(t *testing.T) {
+	w := setup(t)
+	isolate(t, w)
+	ownedTurn(t, w, nil, usecase.Submit{Text: "read", MCP: true}, func(s *usecase.Service, b mcpdir.Binder, r agent.Request) {
+		b.OwnLater = ownToolsLater(s)
+		early := r
+		early.Delegate, early.Prompt = nil, ""
+		early.Grant = agent.Grant{Run: r.Key, Secret: "placeholder"}
+		set, activate, release, err := b.Prepare(t.Context(), early, "codex", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer release()
+		read := `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"thread_read","arguments":{}}}` + "\n"
+		call := func() string { return w.run(t, mcpHello+mcpList+read, 0, set.Servers["hive"].Args...) }
+		if got := call(); !strings.Contains(got, `"name":"thread_read"`) || !strings.Contains(got, `"isError":true`) {
+			t.Fatal(got)
+		}
+		for _, change := range []func(*agent.Request){
+			func(r *agent.Request) { r.Grant.Run = "other" },
+			func(r *agent.Request) { r.Grant.Secret = "" },
+			func(r *agent.Request) { r.Access.Write = !r.Access.Write },
+			func(r *agent.Request) { r.Upstreams = &agent.Upstreams{} },
+		} {
+			other := r
+			change(&other)
+			if activate(other) == nil {
+				t.Fatal("activated for a different turn")
+			}
+		}
+		foreign := r
+		foreign.Grant.Secret = "wrong"
+		if err := activate(foreign); err != nil {
+			t.Fatal(err)
+		}
+		if got := w.run(t, mcpHello+mcpList+read, 1, set.Servers["hive"].Args...); strings.Contains(got, "thread_read") {
+			t.Fatal("accepted a foreign grant", got)
+		}
+		if err := activate(r); err != nil {
+			t.Fatal(err)
+		}
+		if got := call(); !strings.Contains(got, `"isError":false`) || strings.Contains(got, r.Grant.Secret) {
+			t.Fatal(got)
+		}
+		release()
+		w.run(t, mcpHello, 1, set.Servers["hive"].Args...)
+		if _, _, _, err := (mcpdir.Binder{Home: b.Home, Executable: b.Executable}).Prepare(t.Context(), early, "codex", nil); err == nil {
+			t.Fatal("prepared tools without an owner")
+		}
+	})
+}

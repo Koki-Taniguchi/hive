@@ -75,6 +75,22 @@ func (p *comparePort) PrepareComparison(_ context.Context, req usecase.Submit, c
 	p.submitted, p.choices = req, choices
 	return usecase.Comparison{Key: "group", Base: "pinned"}, p.failure
 }
+func (p *comparePort) PrepareTurn(_ context.Context, req usecase.Submit) error {
+	p.submitted = req
+	return p.failure
+}
+
+func TestPrepareStartsNoTurn(t *testing.T) {
+	for _, failure := range []error{nil, domain.ErrBusy} {
+		port := &comparePort{failure: failure}
+		q := Request{Op: Prepare, Submit: usecase.Submit{Thread: "t", Provider: "codex"}}
+		r, err := New(Services{Turns: port}).Call(t.Context(), q, Events{})
+		if !errors.Is(err, failure) || r.Outcome != nil || !reflect.DeepEqual(port.submitted, q.Submit) {
+			t.Fatal(r, err)
+		}
+	}
+}
+
 func TestComparisonPreflightReturnsThePinnedBase(t *testing.T) {
 	q := Request{Op: Compare, Submit: usecase.Submit{Key: "group", Project: "/p", Text: "check"}, Choices: []string{"pi", "codex"}}
 	for _, failure := range []error{nil, domain.ErrConflict} {

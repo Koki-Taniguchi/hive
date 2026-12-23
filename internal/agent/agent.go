@@ -36,10 +36,12 @@ type Request struct {
 	Delegate  *Delegate
 	Servers   *ToolSet
 	Grant     Grant
-	Key       string
-	Dir       string
-	Model     string
-	ResumeID  string
+	// Access is what the Grant of this turn allows.
+	Access   policy.Tools
+	Key      string
+	Dir      string
+	Model    string
+	ResumeID string
 	// Instructions rarely change between turns. Send them before Context, which
 	// always changes, so that the provider can reuse its cached prefix.
 	Instructions string
@@ -190,6 +192,13 @@ func (r Result) FinalText() string {
 // Driver runs one turn. It must never retry an ambiguous submission.
 type Driver interface {
 	Run(context.Context, Request, Hooks) (Result, error)
+}
+
+// Preparer is a Driver that can start its CLI before the message is known. The
+// next Run with the same settings uses that process. Preparing sends no
+// conversation, grants nothing and may be ignored.
+type Preparer interface {
+	Prepare(Request)
 }
 
 var ErrNotInstalled = errors.New("CLI is not installed")

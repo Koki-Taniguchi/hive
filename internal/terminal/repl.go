@@ -247,6 +247,7 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 	var queued []string
 	var nextInitial string
 	var held []string // queued behind a failed message that waits for an edit
+	var early earlyStart
 	var ed *lineinput.Editor
 	if reader, ok := in.(*lineinput.Reader); ok && c.Raw != nil {
 		var cachedDir string
@@ -279,7 +280,12 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 				return c.composerFooter(d, info, orch, len(drafts.items), w)
 			},
 			Complete: func(prefix string) lineinput.Completion { return c.complete(d, prefix) },
-			Popup:    func(prefix string) lineinput.Popup { return c.popup(d, prefix, filesFor) },
+			Popup: func(prefix string) lineinput.Popup {
+				if info.activeRun == "" {
+					early.typed(ctx, c, prefix, d, orch, submissionOptions{key: newID(), budget: initial.budget, mcp: initial.mcp, configured: c.Settings != nil})
+				}
+				return c.popup(d, prefix, filesFor)
+			},
 			OnBackTab: func() string {
 				c.cycleMode(&d)
 				return c.composerPrompt(d, info)
@@ -541,6 +547,7 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 			fmt.Fprintln(c.Out, st.dim(fmt.Sprintf("↻ Repairing %s (%d/%d)...", field(label), attempt, check.MaxRepairs)))
 		} else if ed != nil {
 			hadPrefill := nextInitial != ""
+			early = earlyStart{}
 			c.lookupBranch(d, &info)
 			line, err = ed.EditWithInitial(ctx, c.composerPrompt(d, info), nextInitial)
 			nextInitial = ""

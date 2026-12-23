@@ -14,11 +14,18 @@ import (
 
 type toolbox struct {
 	err    error
+	refuse error // returned when a turn adopts prepared tools
+	turn   agent.Request
 	closed bool
 }
 
 func (b *toolbox) Bind(_ context.Context, q agent.Request, _ string, _ []string) (*agent.ToolSet, func(), error) {
 	return &agent.ToolSet{Servers: map[string]agent.ToolCommand{"hive": {Command: "/apps/hi ve", Args: []string{"mcp", "serve", "--session", "/a"}}}, PiDir: "/temp", SessionDir: "/sessions"}, func() { b.closed = true }, b.err
+}
+
+func (b *toolbox) Prepare(ctx context.Context, q agent.Request, name string, env []string) (*agent.ToolSet, func(agent.Request) error, func(), error) {
+	set, release, err := b.Bind(ctx, q, name, env)
+	return set, func(turn agent.Request) error { b.turn = turn; return b.refuse }, release, err
 }
 
 func TestBoundMCPAdapters(t *testing.T) {

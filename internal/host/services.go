@@ -17,6 +17,7 @@ type Turns interface {
 	Send(context.Context, usecase.Submit, agent.Hooks) (usecase.Outcome, error)
 	Ask(context.Context, usecase.Submit, []usecase.AsideExchange, usecase.Progress, agent.Hooks) (usecase.Aside, error)
 	Translate(ctx context.Context, thread, project, language, text string) (usecase.Translation, error)
+	PrepareTurn(context.Context, usecase.Submit) error
 	PrepareComparison(context.Context, usecase.Submit, []string) (usecase.Comparison, error)
 	ObservedTurn(context.Context, domain.Effect) (domain.Turn, error)
 	PriorSteer(ctx context.Context, thread, run, key, text string) (agent.Delivery, error)

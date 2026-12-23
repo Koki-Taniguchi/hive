@@ -106,164 +106,212 @@ func (m claudeEnvelope) unreachable(reason, text string) bool {
 	return false
 }
 
-func claudeRun(w Wire, r agent.Request, h agent.Hooks, out *answer) (err error) {
-	if err := w.Send(object{"type": "control_request", "request_id": "init", "request": object{"subtype": "initialize", "hooks": nil}}); err != nil {
+func claudeRun(w Wire, r agent.Request, h agent.Hooks, out *answer) error {
+	ready, err := openClaude(w, r, h, out)
+	if err != nil {
 		return err
 	}
-	sent := false
-	var rejected *agent.LimitWindow
-	var assistantError string
-	editDiffs := map[string]string{}
-	stream := claudeStream{out: out, hooks: h}
+	return ready.run(r, h, out)
+}
+
+type claudeTurn struct {
+	w              Wire
+	req            agent.Request
+	hooks          agent.Hooks
+	out            *answer
+	stream         claudeStream
+	ready, sent    bool
+	rejected       *agent.LimitWindow
+	assistantError string
+	editDiffs      map[string]string
+}
+
+// openClaude waits for the handshake. With the hive tools, Claude then connects
+// to every MCP server of the user before it handles the first message.
+func openClaude(w Wire, r agent.Request, h agent.Hooks, out *answer) (opened, error) {
+	t := &claudeTurn{w: w, req: r, hooks: h, out: out, editDiffs: map[string]string{}}
+	if err := w.Send(object{"type": "control_request", "request_id": "init", "request": object{"subtype": "initialize", "hooks": nil}}); err != nil {
+		return opened{}, err
+	}
+	for !t.ready {
+		if _, err := t.next(); err != nil {
+			return opened{}, err
+		}
+	}
+	return opened{
+		read: func() error { _, err := t.next(); return err },
+		run: func(r agent.Request, h agent.Hooks, now *answer) error {
+			if now != out {
+				now.Session, now.Usage = out.Session, out.Usage
+			}
+			t.req, t.hooks, t.out = r, h, now
+			return t.run()
+		},
+	}, nil
+}
+
+func (t *claudeTurn) run() (err error) {
+	t.stream = claudeStream{out: t.out, hooks: t.hooks}
 	defer func() {
 		if err != nil {
-			stream.keep()
+			t.stream.keep()
 		}
 	}()
+	if err := t.w.Send(object{"type": "user", "message": object{"role": "user", "content": t.req.Text()}}); err != nil {
+		return err
+	}
+	t.sent = true
 	for {
-		var m claudeEnvelope
-		if err := w.Receive(&m); err != nil {
+		if done, err := t.next(); done || err != nil {
 			return err
-		}
-		if m.Session != "" {
-			if (r.ResumeID != "" && m.Session != r.ResumeID) || (out.Session != "" && out.Session != m.Session) {
-				return errors.New("claude changed session unexpectedly")
-			}
-			out.Session = m.Session
-		}
-		switch m.Type {
-		case "system":
-			if r.Plan && m.Subtype == "init" && m.PermissionMode != "plan" {
-				return errors.New("claude did not enter plan mode")
-			}
-		case "control_response":
-			if sent || m.Response.RequestID != "init" {
-				continue
-			}
-			if m.Response.Subtype != "success" {
-				return errors.New("claude initialization failed")
-			}
-			if err := w.Send(object{"type": "user", "message": object{"role": "user", "content": r.Text()}}); err != nil {
-				return err
-			}
-			sent = true
-		case "control_request":
-			if m.RequestID == "" {
-				return errors.New("claude request ID missing")
-			}
-			reply := object{"request_id": m.RequestID, "subtype": "error", "error": "unsupported client request"}
-			if m.Request.Subtype == "can_use_tool" {
-				body := object{"behavior": "deny", "message": "not approved by user"}
-				var input object
-				if sent && m.Request.Tool == "AskUserQuestion" {
-					body = claudeQuestion(m.Request.Input, h, r.Key)
-				} else if sent && m.Request.Tool != "" && decode(m.Request.Input, &input) == nil {
-					d := h.Review(agent.Approval{Run: r.Key, Action: "claude " + m.Request.Tool, Details: string(m.Request.Input), Feedback: true})
-					if d.Allow {
-						body = object{"behavior": "allow", "updatedInput": m.Request.Input}
-					} else if d.Message != "" {
-						body["message"] = d.Message
-					}
-				}
-				reply = object{"request_id": m.RequestID, "subtype": "success", "response": body}
-			}
-			if err := w.Send(object{"type": "control_response", "response": reply}); err != nil {
-				return err
-			}
-		case "user":
-			if sent && m.Parent == "" {
-				claudeResultsWithDiffs(&out.trace, m.Message, editDiffs)
-			}
-		case "stream_event":
-			if sent && m.Parent == "" {
-				if err := stream.event(m.Event); err != nil {
-					return err
-				}
-			}
-		case "assistant":
-			if !sent || m.Parent != "" {
-				continue
-			}
-			var msg struct {
-				Model   string
-				Content []struct {
-					Type, Text, Thinking, Signature, ID, Name string
-					Input                                     json.RawMessage
-				}
-			}
-			if err := decode(m.Message, &msg); err != nil {
-				return err
-			}
-			assistantError = ""
-			_ = json.Unmarshal(m.Error, &assistantError)
-			if assistantError == "rate_limit" || len(msg.Content) > 0 && m.unreachable(assistantError, msg.Content[0].Text) {
-				continue
-			} // do not replay failure diagnostics as model output
-			if assistantError != "" {
-				stream.keep() // a diagnostic does not replace partial text
-			}
-			if msg.Model != "" {
-				out.Usage.Model = msg.Model
-			}
-			for _, chunk := range msg.Content {
-				if chunk.Type == "thinking" && chunk.Thinking != "" {
-					stream.completeThought(chunk.Thinking, chunk.Signature)
-				}
-				if chunk.Type == "tool_use" {
-					startTool(&out.trace, chunk.ID, chunk.Name, chunk.Input)
-					if out.trace.Details && chunk.ID != "" && namedTool(chunk.Name) == activity.Edit {
-						if diff := editDiffPreview(chunk.Name, chunk.Input); diff != "" {
-							editDiffs[chunk.ID] = diff
-						}
-					}
-				}
-				if chunk.Type == "text" {
-					if err := stream.complete(chunk.Text); err != nil {
-						return err
-					}
-				}
-			}
-		case "rate_limit_event":
-			m.mergeQuota(&out.Usage)
-			if sent && m.Parent == "" {
-				switch m.Rate.Status {
-				case "rejected":
-					rejected = &agent.LimitWindow{Name: m.Rate.RateLimitType, ResetsAt: resetAt(m.Rate.ResetsAt)}
-				case "allowed", "allowed_warning":
-					rejected = nil
-				}
-			}
-		case "result":
-			if !sent {
-				return errors.New("claude completed before submission")
-			}
-			if m.Usage.Input != nil && m.Usage.Output != nil {
-				v := meter.Tokens{Input: *m.Usage.Input, Output: *m.Usage.Output, Read: m.Usage.Read, Write: m.Usage.Creation}
-				if total := v.Total(); total != nil {
-					out.Usage.Tokens = total
-					out.Usage.Breakdown = &v
-				}
-			}
-			if m.IsError || m.Subtype != "success" {
-				if assistantError == "rate_limit" || assistantError == "" && rejected != nil {
-					return out.limited(agent.RateLimit, rejected)
-				}
-				if m.unreachable(assistantError, m.Result) {
-					return fmt.Errorf("claude: %w", agent.ErrConnectionLost)
-				}
-				if m.APIStatus == nil && (m.APIError == "tls_untrusted_ca" || m.APIError == "tls_cert_invalid") {
-					return errors.New("claude: the API server's TLS certificate is not trusted; check the proxy and CA settings")
-				}
-				return errors.New("claude turn failed; check login and limits")
-			}
-			if err := stream.finish(m.Result); err != nil {
-				return err
-			}
-			out.final(m.Result)
-			return nil
 		}
 	}
 }
+
+// next handles one message and reports whether the turn is complete.
+func (t *claudeTurn) next() (done bool, err error) {
+	w, r, h, out := t.w, t.req, t.hooks, t.out
+	var m claudeEnvelope
+	if err := w.Receive(&m); err != nil {
+		return false, err
+	}
+	if m.Session != "" {
+		if (r.ResumeID != "" && m.Session != r.ResumeID) || (out.Session != "" && out.Session != m.Session) {
+			return false, errors.New("claude changed session unexpectedly")
+		}
+		out.Session = m.Session
+	}
+	switch m.Type {
+	case "system":
+		if r.Plan && m.Subtype == "init" && m.PermissionMode != "plan" {
+			return false, errors.New("claude did not enter plan mode")
+		}
+	case "control_response":
+		if t.ready || m.Response.RequestID != "init" {
+			return false, nil
+		}
+		if m.Response.Subtype != "success" {
+			return false, errors.New("claude initialization failed")
+		}
+		t.ready = true
+	case "control_request":
+		if m.RequestID == "" {
+			return false, errors.New("claude request ID missing")
+		}
+		reply := object{"request_id": m.RequestID, "subtype": "error", "error": "unsupported client request"}
+		if m.Request.Subtype == "can_use_tool" {
+			body := object{"behavior": "deny", "message": "not approved by user"}
+			var input object
+			if t.sent && m.Request.Tool == "AskUserQuestion" {
+				body = claudeQuestion(m.Request.Input, h, r.Key)
+			} else if t.sent && m.Request.Tool != "" && decode(m.Request.Input, &input) == nil {
+				d := h.Review(agent.Approval{Run: r.Key, Action: "claude " + m.Request.Tool, Details: string(m.Request.Input), Feedback: true})
+				if d.Allow {
+					body = object{"behavior": "allow", "updatedInput": m.Request.Input}
+				} else if d.Message != "" {
+					body["message"] = d.Message
+				}
+			}
+			reply = object{"request_id": m.RequestID, "subtype": "success", "response": body}
+		}
+		if err := w.Send(object{"type": "control_response", "response": reply}); err != nil {
+			return false, err
+		}
+	case "user":
+		if t.sent && m.Parent == "" {
+			claudeResultsWithDiffs(&out.trace, m.Message, t.editDiffs)
+		}
+	case "stream_event":
+		if t.sent && m.Parent == "" {
+			if err := t.stream.event(m.Event); err != nil {
+				return false, err
+			}
+		}
+	case "assistant":
+		if !t.sent || m.Parent != "" {
+			return false, nil
+		}
+		var msg struct {
+			Model   string
+			Content []struct {
+				Type, Text, Thinking, Signature, ID, Name string
+				Input                                     json.RawMessage
+			}
+		}
+		if err := decode(m.Message, &msg); err != nil {
+			return false, err
+		}
+		t.assistantError = ""
+		_ = json.Unmarshal(m.Error, &t.assistantError)
+		if t.assistantError == "rate_limit" || len(msg.Content) > 0 && m.unreachable(t.assistantError, msg.Content[0].Text) {
+			return false, nil
+		} // do not replay failure diagnostics as model output
+		if t.assistantError != "" {
+			t.stream.keep() // a diagnostic does not replace partial text
+		}
+		if msg.Model != "" {
+			out.Usage.Model = msg.Model
+		}
+		for _, chunk := range msg.Content {
+			if chunk.Type == "thinking" && chunk.Thinking != "" {
+				t.stream.completeThought(chunk.Thinking, chunk.Signature)
+			}
+			if chunk.Type == "tool_use" {
+				startTool(&out.trace, chunk.ID, chunk.Name, chunk.Input)
+				if out.trace.Details && chunk.ID != "" && namedTool(chunk.Name) == activity.Edit {
+					if diff := editDiffPreview(chunk.Name, chunk.Input); diff != "" {
+						t.editDiffs[chunk.ID] = diff
+					}
+				}
+			}
+			if chunk.Type == "text" {
+				if err := t.stream.complete(chunk.Text); err != nil {
+					return false, err
+				}
+			}
+		}
+	case "rate_limit_event":
+		m.mergeQuota(&out.Usage)
+		if t.sent && m.Parent == "" {
+			switch m.Rate.Status {
+			case "rejected":
+				t.rejected = &agent.LimitWindow{Name: m.Rate.RateLimitType, ResetsAt: resetAt(m.Rate.ResetsAt)}
+			case "allowed", "allowed_warning":
+				t.rejected = nil
+			}
+		}
+	case "result":
+		if !t.sent {
+			return false, errors.New("claude completed before submission")
+		}
+		if m.Usage.Input != nil && m.Usage.Output != nil {
+			v := meter.Tokens{Input: *m.Usage.Input, Output: *m.Usage.Output, Read: m.Usage.Read, Write: m.Usage.Creation}
+			if total := v.Total(); total != nil {
+				out.Usage.Tokens = total
+				out.Usage.Breakdown = &v
+			}
+		}
+		if m.IsError || m.Subtype != "success" {
+			if t.assistantError == "rate_limit" || t.assistantError == "" && t.rejected != nil {
+				return false, out.limited(agent.RateLimit, t.rejected)
+			}
+			if m.unreachable(t.assistantError, m.Result) {
+				return false, fmt.Errorf("claude: %w", agent.ErrConnectionLost)
+			}
+			if m.APIStatus == nil && (m.APIError == "tls_untrusted_ca" || m.APIError == "tls_cert_invalid") {
+				return false, errors.New("claude: the API server's TLS certificate is not trusted; check the proxy and CA settings")
+			}
+			return false, errors.New("claude turn failed; check login and limits")
+		}
+		if err := t.stream.finish(m.Result); err != nil {
+			return false, err
+		}
+		out.final(m.Result)
+		return true, nil
+	}
+	return false, nil
+}
+
 func (m claudeEnvelope) mergeQuota(u *agent.Usage) {
 	if m.Rate.Utilization != nil {
 		addQuota(u, m.Rate.RateLimitType, *m.Rate.Utilization*100, m.Rate.ResetsAt)

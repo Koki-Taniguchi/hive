@@ -19,6 +19,10 @@ func (b *planBinder) Bind(context.Context, agent.Request, string, []string) (*ag
 	return b.servers, func() { b.closed = true }, nil
 }
 
+func (b *planBinder) Prepare(context.Context, agent.Request, string, []string) (*agent.ToolSet, func(agent.Request) error, func(), error) {
+	panic("prepared a plan")
+}
+
 func TestPlanToolConfiguration(t *testing.T) {
 	r := request()
 	r.Plan = true

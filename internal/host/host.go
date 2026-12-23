@@ -49,10 +49,11 @@ const (
 	Queue        Op = "queue"
 	ChangeQueue  Op = "change_queue"
 	Translate    Op = "translate"
+	Prepare      Op = "prepare"
 )
 
 type Request struct {
-	// Background marks timer-driven quota checks for the client. They must
+	// Background marks quota checks and early starts for the client. They must
 	// never start or recycle a server.
 	Background      bool                 `json:"-"`
 	Choices         []string             `json:"choices,omitempty"`
@@ -254,6 +255,8 @@ func (l *Local) Call(ctx context.Context, q Request, events Events) (r Response,
 		}
 		v, e := l.s.Translate(ctx, q.Thread, q.Project, q.Language, *q.Value)
 		r.Translation, err = &v, e
+	case Prepare:
+		err = l.s.PrepareTurn(ctx, q.Submit)
 	case Enqueue:
 		v, e := l.s.Enqueue(ctx, q.Submit, l.server)
 		r.Enqueued, err = &v, e
