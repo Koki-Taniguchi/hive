@@ -38,7 +38,7 @@ type translator struct {
 	jobs   sync.WaitGroup
 
 	mu       sync.Mutex
-	recent   map[int]string // the end of the reasoning so far, by stream
+	recent   map[int][2]string // the end of the reasoning so far, by stream
 	waiting  []passage
 	size     int
 	sent     int
@@ -51,7 +51,7 @@ type translator struct {
 
 func newTranslator(ctx context.Context, lang domain.Language, call func(context.Context, string) (string, error), notify func()) *translator {
 	ctx, cancel := context.WithCancel(ctx)
-	return &translator{lang: lang, call: call, notify: notify, ctx: ctx, cancel: cancel, recent: map[int]string{}, done: map[int]passage{}}
+	return &translator{lang: lang, call: call, notify: notify, ctx: ctx, cancel: cancel, recent: map[int][2]string{}, done: map[int]passage{}}
 }
 
 // add queues text unless it is already in the chosen language. Agents that
@@ -65,11 +65,14 @@ func (t *translator) add(stream int, p passage) {
 	// The server checks each call, but a label and its value can end up in
 	// different calls, or the label can already be in the chosen language.
 	// Without line breaks, a header matches its value on the next line.
-	line, before := strings.ReplaceAll(p.text, "\n", " "), t.recent[stream]
-	seen := before + " " + line
-	t.recent[stream] = seen[max(0, len(seen)-secretWindow):]
-	// Another event can also cut a line, and so a key, in two.
-	if t.off != nil || len(p.text) > maxTranslation || t.lang.Wrote(p.text) || domain.ContainsSecret(seen) || domain.ContainsSecret(before+line) {
+	line, recent, secret := strings.ReplaceAll(p.text, "\n", " "), t.recent[stream], false
+	for i, sep := range []string{" ", ""} { // other events can cut a word anywhere
+		seen := recent[i] + sep + line
+		secret = secret || domain.ContainsSecret(seen)
+		recent[i] = seen[max(0, len(seen)-secretWindow):]
+	}
+	t.recent[stream] = recent
+	if t.off != nil || len(p.text) > maxTranslation || t.lang.Wrote(p.text) || secret {
 		return
 	}
 	t.waiting = append(t.waiting, p)

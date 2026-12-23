@@ -216,6 +216,7 @@ func TestTranslatorChecksSecretsPerStream(t *testing.T) {
 		{{0, "Cookie: "}, {7, "Reading."}, {0, "session=exampleOnly"}},
 		{{7, "Cookie: "}, {8, "Reading."}, {7, "session=exampleOnly"}},
 		{{0, "ghp_0123456789"}, {7, "Reading."}, {0, "abcdefghijABCDEFGHIJ"}},
+		{{0, "DB_PASS"}, {7, "Reading."}, {0, "WORD="}, {7, "Reading."}, {0, "exampleOnly"}},
 	} {
 		tr, calls, _ := startTranslator(t)
 		for _, l := range lines {
@@ -228,7 +229,7 @@ func TestTranslatorChecksSecretsPerStream(t *testing.T) {
 		for call := range calls {
 			sent = append(sent, call.text)
 		}
-		if all := strings.Join(sent, "\n"); !strings.Contains(all, "Reading.") || strings.Contains(all, lines[2].text) {
+		if all := strings.Join(sent, "\n"); !strings.Contains(all, "Reading.") || strings.Contains(all, lines[len(lines)-1].text) {
 			t.Errorf("%+v: %q", lines, sent)
 		}
 	}

@@ -165,6 +165,7 @@ func TestLanguageWaitsForAnOlderServer(t *testing.T) {
 		{"current server", answer(usecase.ErrTranslateBlank), nil, true},
 		{"older server", answer(old), nil, false},
 		{"unsafe socket", nil, unsafe, false},
+		{"missing token", nil, os.ErrNotExist, false},
 	} {
 		err := checkLanguageServer(t.Context(), "/home", func(string) (host.Executor, error) { return tc.server, tc.err })
 		if (err == nil) != tc.ok {

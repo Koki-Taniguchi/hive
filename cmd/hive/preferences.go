@@ -67,16 +67,16 @@ func saveTeamRole(ctx context.Context, home, roleID string, spec *domain.MemberS
 // That server would reject the whole file and so ignore every preference. A
 // client with HIVE_NO_SERVER=1 has not contacted it.
 func checkLanguageServer(ctx context.Context, home string, connect func(string) (host.Executor, error)) error {
-	probe, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
 	server, err := connect(home)
-	if server != nil {
-		err = terminal.CanTranslate(probe, server)
-	}
-	if fatalEndpointError(err) {
+	if server == nil || err != nil {
 		return err
 	}
-	return nil // nothing is listening
+	probe, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if err := terminal.CanTranslate(probe, server); fatalEndpointError(err) {
+		return err
+	}
+	return nil // it can translate, or nothing is listening
 }
 
 // saveLanguage persists the default reasoning translation language into
