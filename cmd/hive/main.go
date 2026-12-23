@@ -52,6 +52,9 @@ import (
 	"github.com/Koki-Taniguchi/hive/internal/usecase"
 )
 
+// exits tracks CLIs that are still shutting down after their turn completed.
+var exits sync.WaitGroup
+
 func main() {
 	os.Exit(execute(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }
@@ -59,6 +62,7 @@ func main() {
 func execute(args []string, in *os.File, out, stderr io.Writer) int {
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM)
 	defer cancel()
+	defer exits.Wait()
 	sigCh := make(chan os.Signal, 2)
 	signal.Notify(sigCh, os.Interrupt)
 	defer signal.Stop(sigCh)
@@ -724,7 +728,7 @@ func checkProvider(dir, name string) error {
 }
 
 func localService(db *journal.DB, dir, exe string) *usecase.Service {
-	registry := provider.New(stdio.Process{PrivateDir: dir}, os.Environ())
+	registry := provider.New(stdio.Process{PrivateDir: dir, Exits: &exits}, os.Environ())
 	service := &usecase.Service{}
 	registry.Tools = mcpdir.Binder{Home: dir, Executable: exe, Resolve: resolveExecutable, Own: ownTools(service)}
 	*service = usecase.Service{

@@ -180,5 +180,6 @@ func (w *binaryWatcher) reload(s terminal.ReloadState, resumeToken string) error
 	}
 	argv := buildReloadArgs(bin, s)
 	env := buildReloadEnv(os.Environ(), hash, resumeToken)
+	exits.Wait()
 	return syscall.Exec(bin, argv, env)
 }

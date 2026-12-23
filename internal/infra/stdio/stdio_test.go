@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"testing/iotest"
 	"time"
@@ -51,6 +52,16 @@ func TestProcessHelper(t *testing.T) {
 		dir, _ := os.Getwd()
 		fmt.Fprintf(os.Stdout, "{\"ready\":true,\"dir\":%q}\n", dir)
 		_, _ = io.Copy(io.Discard, os.Stdin)
+	case "linger", "stuck":
+		fmt.Println("{}")
+		_, _ = io.Copy(io.Discard, os.Stdin)
+		if mode == "stuck" {
+			time.Sleep(time.Minute)
+		}
+		time.Sleep(300 * time.Millisecond)
+		if os.WriteFile("left", nil, 0600) != nil {
+			os.Exit(97)
+		}
 	case "exit":
 		fmt.Fprintln(os.Stderr, "hidden-value")
 		os.Exit(7)
@@ -108,6 +119,44 @@ func TestProcess(t *testing.T) {
 	err = p.Exchange(ctx, launch(t, "wait"), func(w provider.Wire) error { t.Fatal("launched after cancellation"); return nil })
 	if !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
+	}
+}
+func TestCompletedTurnDoesNotWaitForExit(t *testing.T) {
+	left := func(c provider.Launch) bool {
+		_, err := os.Stat(filepath.Join(c.Dir, "left"))
+		return err == nil
+	}
+	run := func(p Process, c provider.Launch, want error) {
+		t.Helper()
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		if err := p.Exchange(ctx, c, func(w provider.Wire) error {
+			return errors.Join(w.Receive(new(any)), want)
+		}); !errors.Is(err, want) {
+			t.Fatal(err)
+		}
+	}
+	var exits sync.WaitGroup
+	c := launch(t, "linger")
+	run(Process{Exits: &exits}, c, nil)
+	if left(c) {
+		t.Fatal("waited for the exit")
+	}
+	if exits.Wait(); !left(c) {
+		t.Fatal("killed during a clean shutdown")
+	}
+	c = launch(t, "linger")
+	if run(Process{}, c, nil); !left(c) {
+		t.Fatal("returned early without a tracker")
+	}
+	c = launch(t, "linger")
+	if run(Process{Exits: &exits}, c, io.ErrClosedPipe); !left(c) {
+		t.Fatal("a failed turn did not wait")
+	}
+	start := time.Now()
+	run(Process{Exits: &exits}, launch(t, "stuck"), nil)
+	if exits.Wait(); time.Since(start) < 2*time.Second {
+		t.Fatal("no time to exit")
 	}
 }
 func TestLines(t *testing.T) {

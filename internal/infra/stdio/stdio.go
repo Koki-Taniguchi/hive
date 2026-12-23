@@ -86,7 +86,18 @@ func (d document) Receive(v any) error {
 	return nil
 }
 
-type Process struct{ PrivateDir string }
+type Process struct {
+	PrivateDir string
+	// Exits lets a completed turn return before its CLI has exited: Claude
+	// needs about a second for that. Wait for it before hive itself exits.
+	// Without it, every exchange waits for the exit.
+	Exits *sync.WaitGroup
+}
+
+// Only a run without a temporary directory leaves nothing to clean up.
+func (p Process) detaches(c provider.Launch) bool {
+	return p.Exits != nil && !c.SingleDocument && !c.EmptyDir && !c.TemporaryAgy && c.Binary != "pi"
+}
 
 func openPipes(cmd *exec.Cmd) (io.WriteCloser, io.ReadCloser, error) {
 	in, err := cmd.StdinPipe()
@@ -138,8 +149,10 @@ func (p Process) exchange(ctx context.Context, c provider.Launch, f func(provide
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	processCtx, kill := context.WithCancel(ctx)
-	defer kill()
+	// Once the exchange is complete, cancelling the turn no longer kills the CLI.
+	processCtx, kill := context.WithCancel(context.WithoutCancel(ctx))
+	unlink := context.AfterFunc(ctx, kill)
+	defer unlink()
 	cmd := exec.CommandContext(processCtx, c.Binary, c.Args...)
 	cmd.Dir = c.Dir
 	// A nil Cmd.Env would inherit every ambient credential.
@@ -189,9 +202,17 @@ func (p Process) exchange(ctx context.Context, c provider.Launch, f func(provide
 	defer func() {
 		in.Close()
 		// Allow a clean shutdown after EOF, then tear down the process group.
-		stop := time.AfterFunc(3*time.Second, kill)
-		waitErr := cmd.Wait()
-		stop.Stop()
+		wait := func() error {
+			defer kill()
+			stop := time.AfterFunc(3*time.Second, kill)
+			defer stop.Stop()
+			return cmd.Wait()
+		}
+		if result == nil && p.detaches(c) && unlink() {
+			p.Exits.Go(func() { _ = wait() })
+			return
+		}
+		waitErr := wait()
 		if c.SingleDocument && result == nil && waitErr != nil {
 			result = errors.New("provider command failed")
 		}
