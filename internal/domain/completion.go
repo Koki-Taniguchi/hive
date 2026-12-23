@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/Koki-Taniguchi/hive/internal/agent"
+	"github.com/Koki-Taniguchi/hive/internal/catalog"
 	"github.com/Koki-Taniguchi/hive/internal/policy"
 )
 
@@ -77,7 +78,10 @@ func (th Thread) Finish(t Turn, now time.Time) (Completion, error) {
 	if th.Workspace.Base == "HEAD" && t.Before.Head != "" {
 		th.Workspace.Base = t.Before.Head
 	}
-	th.Layout = th.Layout.Wake()
+	// Only a temporary run can be archived while it is live.
+	if th.Layout.Section != catalog.Archived {
+		th.Layout = th.Layout.Wake()
+	}
 	th.Updated = t.Ended
 	return Completion{Thread: th, Turn: t}, nil
 }

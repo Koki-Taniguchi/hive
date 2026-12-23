@@ -8,6 +8,7 @@ import (
 
 	"github.com/Koki-Taniguchi/hive/internal/activity"
 	"github.com/Koki-Taniguchi/hive/internal/agent"
+	"github.com/Koki-Taniguchi/hive/internal/domain"
 	"github.com/Koki-Taniguchi/hive/internal/host"
 )
 
@@ -100,6 +101,37 @@ func TestProgressNotesThroughIPC(t *testing.T) {
 }
 
 func TestDisconnectStopsATranslation(t *testing.T) {
+	testDisconnectStops(t, host.Request{Op: host.Translate, Value: new("why")})
+}
+
+func TestConnectedTemporaryRunReturnsItsResult(t *testing.T) {
+	ctx, r := setup(t, func(ctx context.Context, _ agent.Request, h agent.Hooks) (agent.Result, error) {
+		h.Text("sum")
+		select {
+		case <-ctx.Done():
+			return agent.Result{}, ctx.Err()
+		case <-time.After(50 * time.Millisecond):
+			return agent.Result{Text: "summary"}, nil
+		}
+	})
+	q := start("sum")
+	q.Submit.Temporary = true
+	if got := call(t, ctx, r, q).Outcome.Turn; got.Status != domain.Completed || got.Reply.Text != "summary" {
+		t.Fatal(got)
+	}
+	if rows := call(t, ctx, r, host.Request{Op: host.List}).Threads; len(rows) != 0 {
+		t.Fatal(rows)
+	}
+}
+
+func TestDisconnectStopsATemporaryRun(t *testing.T) {
+	q := start("sum")
+	q.Submit.Temporary = true
+	testDisconnectStops(t, q)
+}
+
+func testDisconnectStops(t *testing.T, q host.Request) {
+	t.Helper()
 	started, stopped := make(chan struct{}), make(chan struct{})
 	l := listener()
 	s := &Server{token: secret(), api: stubExecutor(func(ctx context.Context, _ host.Request, _ host.Events) (host.Response, error) {
@@ -113,13 +145,13 @@ func TestDisconnectStopsATranslation(t *testing.T) {
 	go s.serve(ctx, l)
 	client, disconnect := context.WithCancel(ctx)
 	go func() { <-started; disconnect() }()
-	if _, err := (Remote{dial: l.dial, token: s.token}).Call(client, host.Request{Op: host.Translate, Value: new("why")}, host.Events{}); err == nil {
+	if _, err := (Remote{dial: l.dial, token: s.token}).Call(client, q, host.Events{}); err == nil {
 		t.Fatal("no error after disconnecting")
 	}
 	select {
 	case <-stopped:
 	case <-ctx.Done():
-		t.Fatal("translation kept running")
+		t.Fatal("work kept running")
 	}
 	if ctx.Err() != nil {
 		t.Fatal(ctx.Err())

@@ -147,6 +147,33 @@ func TestLayoutDuringLiveTurn(t *testing.T) {
 	}
 }
 
+func TestTemporaryRunNeverEntersTheThreadList(t *testing.T) {
+	fixture := newStore(t)
+	var peer *usecase.Service
+	var fail error
+	run := func(ctx context.Context, q agent.Request, h agent.Hooks) (agent.Result, error) {
+		assertFind(t, peer, catalog.Query{})
+		assertFind(t, peer, catalog.Query{State: "running"}, q.Key)
+		return agent.Result{Text: "summary"}, fail
+	}
+	s := open(t, fixture, run)
+	peer = open(t, fixture, run)
+	for key, err := range map[string]error{"done": nil, "stopped": context.Canceled} {
+		fail = err
+		c := first(key)
+		c.Temporary = true
+		if o := send(t, s, c); o.Turn.Status.Finished() != true || (o.Turn.Status == domain.Completed) != (err == nil) {
+			t.Fatal(key, o.Turn.Status)
+		}
+		assertFind(t, peer, catalog.Query{})
+		if _, err := s.Send(t.Context(), usecase.Submit{Key: key + "-next", Thread: key, Text: "more"}, agent.Hooks{}); err != catalog.ErrArchived {
+			t.Fatal(key, err)
+		}
+	}
+	organize(t, s, "done", "restore", "")
+	assertFind(t, peer, catalog.Query{}, "done")
+}
+
 func TestCatalogInvalidRequestsAndStorageErrors(t *testing.T) {
 	ctx := t.Context()
 	s := open(t, newStore(t), func(context.Context, agent.Request, agent.Hooks) (agent.Result, error) { return agent.Result{}, nil })

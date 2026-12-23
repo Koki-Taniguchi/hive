@@ -51,6 +51,9 @@ func (c Submission) Validate() error {
 	if c.Thread != "" && c.Project != "" {
 		return errors.New("the project belongs to the thread")
 	}
+	if c.Temporary && (c.Thread != "" || c.MCP || c.Delegate) {
+		return errors.New("a temporary run requires a new conversation without tools")
+	}
 	if c.InitialGoalCleared && c.InitialGoal != "" {
 		return errors.New("cannot set and clear the initial goal together")
 	}

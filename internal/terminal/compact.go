@@ -362,11 +362,12 @@ func (c Client) executeCompaction(ctx context.Context, spec compactionSpec) {
 				Effort:     m.Effort,
 				Text:       prompt,
 				SkipMemory: true,
+				Temporary:  true,
 			},
 		}
 		res, sendErr := c.sendStoppable(ctx, req)
 		if res.Outcome != nil && res.Outcome.Turn.At.Thread != "" {
-			// Archive the temporary summarization thread so /threads stays clean.
+			// Servers up to 0.2.11 list the temporary summarization thread.
 			clean, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 			_, _ = c.API.Call(clean, host.Request{
 				Op:     host.Organize,
@@ -411,8 +412,8 @@ func (c Client) executeCompaction(ctx context.Context, spec compactionSpec) {
 	fmt.Fprintf(c.Out, "%s\n", st.green(fmt.Sprintf("Compacted %d turn(s) via %s (compactor)", compactRes.Compacted, used.String())))
 }
 
-// sendStoppable ends the run itself when ctx is done. The server finishes an
-// admitted turn even after its client disconnects.
+// sendStoppable ends the run itself when ctx is done. Servers up to 0.2.11
+// finish a temporary run even after its client disconnects.
 func (c Client) sendStoppable(ctx context.Context, q host.Request) (host.Response, error) {
 	call, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	defer cancel()

@@ -362,6 +362,9 @@ func (s *Service) submit(ctx context.Context, w tx.WritableTx, c Submit, d *disp
 	thread.Permission = turn.At.Permission
 	thread.Plan = turn.Plan
 	thread.Layout = thread.Layout.Wake()
+	if c.Temporary {
+		thread.Layout.Section = catalog.Archived
+	}
 	thread.Updated = turn.Started
 	thread.LimitedBy = ""
 	thread.GoalDelivered = d.goal

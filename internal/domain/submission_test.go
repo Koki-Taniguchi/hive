@@ -58,6 +58,9 @@ func TestSubmitBoundaries(t *testing.T) {
 		{Key: "k", Text: "ok"},
 		{Thread: "id", Text: "ok"},
 		{Key: "k", Thread: "id", Project: "/p", Text: "ok"},
+		{Key: "k", Thread: "id", Text: "ok", Temporary: true},
+		{Key: "k", Project: "/p", Text: "ok", Temporary: true, MCP: true},
+		{Key: "k", Project: "/p", Text: "ok", Temporary: true, Delegate: true},
 		{Key: "k", Project: "/p"},
 	} {
 		if v.Validate() == nil {

@@ -44,6 +44,16 @@ func TestSelectToolsRequiresBothIdentityAndServers(t *testing.T) {
 	}
 }
 
+func TestTemporaryRunGetsNoTools(t *testing.T) {
+	got := Submit{Temporary: true}.selectTools(domain.Thread{}, 5, false, func(string, string) *agent.Upstreams {
+		t.Fatal("external tools requested for a temporary run")
+		return nil
+	})
+	if got != (toolPlan{}) {
+		t.Fatal(got)
+	}
+}
+
 func TestSelectToolsCombinesExplicitAndAutomaticGrants(t *testing.T) {
 	for _, tc := range []struct {
 		name string

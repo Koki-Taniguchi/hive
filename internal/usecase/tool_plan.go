@@ -18,6 +18,9 @@ type toolPlan struct {
 // local tools, but cannot start external programs or another CLI.
 func (c Submit) selectTools(thread domain.Thread, auto uint64, plan bool, selectServers agent.SelectUpstreams) toolPlan {
 	var result toolPlan
+	if c.Temporary {
+		return result
+	}
 	tools := &result.access
 	if auto != 0 || c.MCP {
 		tools.Enabled = true

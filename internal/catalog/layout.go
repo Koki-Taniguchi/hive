@@ -59,6 +59,10 @@ func (l Layout) Move(action string, until, now time.Time, inUse bool) (Layout, e
 		return Layout{Position: l.Previous.At(now)}, nil
 	}
 	if action == "restore" {
+		// Only a temporary run is archived while in use.
+		if inUse && before.Section == Archived {
+			return l, ErrInUse
+		}
 		return l.Wake(), nil
 	}
 	if before.Section == Archived && action != "archive" {

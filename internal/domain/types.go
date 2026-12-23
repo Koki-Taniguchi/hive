@@ -207,7 +207,10 @@ type Submission struct {
 	// on a new thread; an existing thread changes it with SetGoal.
 	Shadow bool `json:"shadow,omitempty"`
 	// SkipAutoGoal suppresses planning for synthetic turns without changing reminders.
-	SkipAutoGoal       bool              `json:"skip_auto_goal,omitempty"`
+	SkipAutoGoal bool `json:"skip_auto_goal,omitempty"`
+	// Temporary marks a new thread that only carries one result to its client.
+	// It starts archived, and its run ends when that client disconnects.
+	Temporary          bool              `json:"temporary,omitempty"`
 	InitialGoalCleared bool              `json:"initial_goal_cleared,omitempty"`
 	InitialGoal        string            `json:"initial_goal,omitempty"`
 	Plan               bool              `json:"plan,omitempty"`

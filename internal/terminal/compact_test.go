@@ -59,6 +59,9 @@ func TestRunCompactionUsesCompactorRoleAndFallback(t *testing.T) {
 				},
 			}, nil
 		case host.Send:
+			if !q.Submit.Temporary {
+				t.Error("compactor run would enter the thread list")
+			}
 			sentProviders = append(sentProviders, q.Submit.Provider+"/"+q.Submit.Model)
 			if len(sentProviders) == 1 {
 				return host.Response{}, agent.ErrNotInstalled

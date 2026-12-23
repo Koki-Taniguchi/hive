@@ -43,6 +43,13 @@ func TestMoveAndUndoBoundaries(t *testing.T) {
 			back, err := s.Move("undo-state", zero, now.Add(d), false)
 			check(back, err, s, ErrUndo)
 		}
+		var live error
+		if s.Section == Archived {
+			live = ErrInUse
+		}
+		if _, err := s.Move("restore", zero, now, true); err != live {
+			t.Fatal(s, err)
+		}
 		restored, err := s.Move("restore", zero, now, false)
 		check(restored, err, Layout{Pinned: tc.after.Pinned}, nil)
 	}
