@@ -125,7 +125,7 @@ func (m misplaced) Exchange(_ context.Context, _ Launch, fn func(Wire) error) er
 }
 
 func TestReadOnlyWithoutProject(t *testing.T) {
-	r := agent.Request{ReadOnly: true, Ephemeral: true, Prompt: "draft a goal"}
+	r := agent.Request{ReadOnly: true, Ephemeral: true, Instructions: "You draft goals.", Prompt: "draft a goal"}
 	for name, raw := range map[string]string{
 		"codex":  readOnlyIntro + `{"id":4,"result":{"turn":{"id":"t"}}}` + planEnd,
 		"agy":    `{"id":1,"result":{"protocolVersion":1}}{"id":2,"result":{"sessionId":"s"}}{"id":3,"result":{"stopReason":"end_turn"}}`,
@@ -156,6 +156,13 @@ func TestReadOnlyWithoutProject(t *testing.T) {
 			case "claude":
 				if i := slices.Index(args, "--tools"); i < 0 || args[i+1] != "" || !slices.Contains(args, "--strict-mcp-config") {
 					t.Fatal(args)
+				}
+				// The instructions replace the coding agent's role and are not repeated.
+				if i := slices.Index(args, "--system-prompt"); i < 0 || args[i+1] != r.Instructions {
+					t.Fatal(args)
+				}
+				if got := f.sent[1]["message"].(object)["content"]; got != r.Prompt {
+					t.Fatal(got)
 				}
 			case "pi":
 				if !slices.Contains(args, "--no-tools") || !slices.Contains(args, "--no-mcp") {

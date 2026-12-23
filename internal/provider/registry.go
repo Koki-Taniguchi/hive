@@ -198,6 +198,12 @@ func (a adapter) Run(ctx context.Context, r agent.Request, h agent.Hooks) (agent
 	if r.Ephemeral && a.binary == "claude" {
 		cfg.Env = claudeTemporaryEnv(cfg.Env)
 	}
+	if a.binary == "claude" && r.ReadOnly && r.Dir == "" && r.Instructions != "" {
+		// Under the coding agent's own system prompt, small models refuse
+		// one-off work or answer as that agent.
+		cfg.Args = append(cfg.Args, "--system-prompt", r.Instructions)
+		r.Instructions = ""
+	}
 	// A read-only request without a project must never inherit hive's cwd.
 	// agy also needs isolation for asides: it allows writes without asking.
 	cfg.EmptyDir = r.ReadOnly && (r.Dir == "" || a.binary == "agy")
