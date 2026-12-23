@@ -170,7 +170,7 @@ func TestWorkspaceGitNameByteLimits(t *testing.T) {
 }
 
 func TestHistoryBudgetUsesByteLimits(t *testing.T) {
-	for input, want := range map[int]int{0: 16000, 1: 0, 1023: 0, 1024: 1024, 64000: 64000, 64001: 0} {
+	for input, want := range map[int]int{0: 64000, 1: 0, 1023: 0, 1024: 1024, 64000: 64000, 64001: 0} {
 		got, err := HistoryBudget(input)
 		if got != want || (err == nil) != (want != 0) {
 			t.Error(input, got, err)

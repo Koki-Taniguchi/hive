@@ -13,7 +13,7 @@ import (
 
 const (
 	MinBytes      = 1_024
-	DefaultCap    = 16_000
+	DefaultCap    = 64_000
 	MaxBytes      = 64_000
 	DefaultWindow = 128_000
 )

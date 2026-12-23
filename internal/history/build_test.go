@@ -40,7 +40,7 @@ func TestRoomAndExactBudget(t *testing.T) {
 	for _, test := range []struct {
 		n, limit int
 		ok       bool
-	}{{16000, 0, false}, {16000, 20000, true}, {64000, 100000, false}, {63900, 100000, true}} {
+	}{{64000, 0, false}, {16000, 20000, true}, {64000, 100000, false}, {63900, 100000, true}} {
 		_, _, err := Build("x", nil, map[string]string{"x": strings.Repeat("a", test.n)}, 0, test.limit)
 		if (err == nil) != test.ok {
 			t.Fatal(test, err)
@@ -52,7 +52,7 @@ func TestSerializedLimits(t *testing.T) {
 	// The budget applies to the JSON envelope, not just the note's value.
 	const overhead = len("{\"project_notes\":{\"m\":\"\"}}")
 	for _, tt := range []struct{ limit, ceiling, promptBytes int }{
-		{0, 16_000, 1},
+		{0, 64_000, 1},
 		{100_000, 64_000, 1},
 		{0, 1_024, 96_000 - 256 - 1_024},
 	} {

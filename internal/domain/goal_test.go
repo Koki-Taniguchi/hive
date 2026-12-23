@@ -158,7 +158,18 @@ func TestGoalDraftTransitions(t *testing.T) {
 	unchanged("Test", "")
 	unchanged("Test", " ")
 	unchanged("Test", "password="+"correcthorse")
+	// An automatic goal follows the conversation, even past a proposal that an
+	// earlier version left behind.
+	auto := th
+	auto.GoalProposal, auto.GoalReason = "Old", "Old reason"
+	if auto.GoalPending() || !auto.ApplyGoalDraft(" Next ", "Moved on") || auto.Goal != "Next" || !auto.GoalAuto || auto.GoalProposal != "" || auto.GoalReason != "" || auto.GoalRevision != 2 {
+		t.Fatal(auto)
+	}
+	th.GoalAuto = false
 	if !th.ApplyGoalDraft(" Test ", " Scope changed ") || th.GoalProposal != "Test" || th.GoalReason != "Scope changed" || th.GoalDelivered != 0 {
+		t.Fatal(th)
+	}
+	if !th.GoalPending() {
 		t.Fatal(th)
 	}
 	unchanged("Replace", "different")

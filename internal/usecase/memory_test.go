@@ -201,13 +201,13 @@ func TestLargeProjectMemoryNeverBlocksImplicitTurns(t *testing.T) {
 	// Explicit --memory that does not fit still fails before calling the driver with ErrBudget.
 	beforeCalls := len(reqs)
 	explicit := first("explicit")
-	explicit.IncludeMemory = true
+	explicit.IncludeMemory, explicit.HistoryBudget = true, 16_000
 	if _, err := s.Send(ctx, explicit, agent.Hooks{}); !errors.Is(err, history.ErrBudget) || len(reqs) != beforeCalls {
 		t.Fatalf("explicit --memory: err=%v calls=%d/%d", err, len(reqs), beforeCalls)
 	}
 	explicitTemp := first("explicit-temp")
 	explicitTemp.Temporary = true
-	explicitTemp.IncludeMemory = true
+	explicitTemp.IncludeMemory, explicitTemp.HistoryBudget = true, 16_000
 	if _, err := s.Send(ctx, explicitTemp, agent.Hooks{}); !errors.Is(err, history.ErrBudget) || len(reqs) != beforeCalls {
 		t.Fatalf("explicit temporary --memory: err=%v calls=%d/%d", err, len(reqs), beforeCalls)
 	}

@@ -173,7 +173,7 @@ func (s *Service) execute(ctx context.Context, c Submit, h agent.Hooks, d dispat
 	}
 	turn := d.outcome.Turn
 	if !c.Shadow || c.SkipAutoGoal || s.Settings == nil || d.settingsWarning ||
-		d.origin.Key != "" || d.before.DelegatedBy != "" || d.before.GoalCleared || d.before.GoalProposal != "" || !safeGoalPrompt(c.Text) {
+		d.origin.Key != "" || d.before.DelegatedBy != "" || d.before.GoalCleared || d.before.GoalPending() || !safeGoalPrompt(c.Text) {
 		d.planner = nil
 	}
 	planCtx, cancelPlan := context.WithCancel(ctx)

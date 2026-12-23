@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"strings"
 	"sync"
 
 	"github.com/Koki-Taniguchi/hive/internal/activity"
@@ -70,9 +71,28 @@ func renderStepChecklist(w io.Writer, st style, steps []activity.Step, width int
 	}
 }
 
-func formatStepDockLine(st style, steps []activity.Step, width int) string {
+// stepDetail shows that work goes on while the step list stays the same.
+func stepDetail(calls, agents int) string {
+	var parts []string
+	if agents > 0 {
+		parts = append(parts, fmt.Sprintf("%d agent(s) running", agents))
+	}
+	if calls > 0 {
+		parts = append(parts, fmt.Sprintf("%d call(s)", calls))
+	}
+	return strings.Join(parts, " · ")
+}
+
+func formatStepDockLine(st style, steps []activity.Step, detail string, width int) string {
 	if len(steps) == 0 || width <= 0 {
 		return ""
+	}
+	if detail != "" {
+		detail = " · " + detail
+		// Without room for both, the step matters more.
+		if room := width - lineinput.VisibleWidth(detail); room >= 40 {
+			return formatStepDockLine(st, steps, "", room) + st.dim(detail)
+		}
 	}
 	done, total, active := activity.StepSummary(steps)
 	head := fmt.Sprintf("📋 %d/%d", done, total)

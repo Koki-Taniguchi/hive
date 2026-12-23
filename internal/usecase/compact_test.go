@@ -31,7 +31,7 @@ func TestCompactAndInheritVisibleHistory(t *testing.T) {
 	s = open(t, fixture, run)
 	send(t, s, first("root"))
 	old := follow("older")
-	old.Text = strings.Repeat("oldbody", 1000)
+	old.Text = strings.Repeat("oldbody", 3000)
 	send(t, s, old)
 	send(t, s, follow("third"))
 	for _, method := range []string{"history", "saveThread"} {
@@ -53,7 +53,7 @@ func TestCompactAndInheritVisibleHistory(t *testing.T) {
 		t.Fatal("resubmission")
 	}
 	v := send(t, s, follow("four"))
-	if v.Turn.Compacted != 3 || v.Turn.Omitted != 1 || last.ResumeID != "" || v.Turn.Route != policy.Handoff || !strings.Contains(last.Context, "alpha") || !strings.Contains(last.Context, "reply-third") || strings.Contains(last.Context, "oldbody") {
+	if v.Turn.Compacted != 3 || v.Turn.Omitted != 1 || v.Turn.Unsummarized != 0 || last.ResumeID != "" || v.Turn.Route != policy.Handoff || !strings.Contains(last.Context, "alpha") || !strings.Contains(last.Context, "reply-third") || strings.Contains(last.Context, "oldbody") {
 		t.Fatal(v, last.Context)
 	}
 	for _, tt := range []struct {

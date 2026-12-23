@@ -14,7 +14,7 @@ func TestHistoryRoom(t *testing.T) {
 
 func TestHistoryCeilingAfterReservations(t *testing.T) {
 	for _, tc := range []struct{ room, limit, want int }{
-		{-1, 0, -1}, {0, 1024, 0}, {20000, 0, 16000}, {15000, 0, 15000},
+		{-1, 0, -1}, {0, 1024, 0}, {20000, 0, 20000}, {90000, 0, 64000}, {15000, 0, 15000},
 		{64001, 64001, 64000}, {5000, 4000, 4000}, {4000, 5000, 4000},
 	} {
 		if got := historyLimit(tc.room, tc.limit); got != tc.want {

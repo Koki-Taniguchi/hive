@@ -80,10 +80,10 @@ func TestSettingsStatusShowsOnlyApplicableSources(t *testing.T) {
 		scratch bool
 		want    string
 	}{
-		{"built in", domain.Settings{}, "/p", 0, false, "History budget  16000 bytes (built-in)\n"},
+		{"built in", domain.Settings{}, "/p", 0, false, "History budget  64000 bytes (built-in)\n"},
 		{"project", cfg, "/p", 0, false, "Provider pi is disabled for this project\nHistory budget  4096 bytes (project settings)\nInstructions    user defaults\nInstructions    project settings\n"},
-		{"other", cfg, "/q", 0, false, "History budget  16000 bytes (built-in)\nInstructions    user defaults\n"},
-		{"scratch", cfg, "/p", 0, true, "History budget  16000 bytes (built-in)\nInstructions    user defaults\n"},
+		{"other", cfg, "/q", 0, false, "History budget  64000 bytes (built-in)\nInstructions    user defaults\n"},
+		{"scratch", cfg, "/p", 0, true, "History budget  64000 bytes (built-in)\nInstructions    user defaults\n"},
 		{"startup", cfg, "/p", 8192, false, "Provider pi is disabled for this project\nHistory budget  8192 bytes (flag)\nInstructions    user defaults\nInstructions    project settings\n"},
 		{"global", domain.Settings{Defaults: domain.Preferences{HistoryBudget: 1234}}, "/p", 0, false, "History budget  1234 bytes (user defaults)\n"},
 	} {
@@ -107,7 +107,7 @@ func TestPartialSettingsNeverApply(t *testing.T) {
 		t.Fatal(v, log.String())
 	}
 	c.settingsStatus("/p", "pi", 0, false)
-	if log.String() != "Could not load userdata/settings.json; check file format and permissions.\n" || out.String() != "History budget  16000 bytes (built-in)\n" {
+	if log.String() != "Could not load userdata/settings.json; check file format and permissions.\n" || out.String() != "History budget  64000 bytes (built-in)\n" {
 		t.Fatal(out.String(), log.String())
 	}
 }

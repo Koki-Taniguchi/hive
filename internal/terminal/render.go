@@ -362,6 +362,12 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 				syncWorkerProgramStatus(c.Err, c.ANSI, workers, lastWorkerStatus)
 				statusMu.Unlock()
 			}
+			stepCalls := 0
+			syncStepDock := func(steps []activity.Step) {
+				if panel != nil {
+					panel.setStepLine(formatStepDockLine(st, steps, stepDetail(stepCalls, activeAgents), c.width()))
+				}
+			}
 			h.Activity = func(e activity.Event) {
 				if e.Tool == "update_steps" && e.Delta {
 					if steps, ok := activity.DecodeSteps(e.Output); ok {
@@ -373,7 +379,8 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 						}
 						spin.pause()
 						if panel != nil {
-							panel.setStepLine(formatStepDockLine(st, steps, c.width()))
+							stepCalls = 0
+							syncStepDock(steps)
 							renderStepDelta(c.Err, st, lastSteps, steps, c.width())
 						} else {
 							renderStepChecklist(c.Err, st, steps, c.width())
@@ -523,6 +530,10 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 						}
 					}
 				}
+				if e.Parent == 0 && e.Item.Kind != activity.Delegate && e.Item.State == activity.Running {
+					stepCalls++
+				}
+				syncStepDock(lastSteps)
 				if e.Item.State == activity.Running {
 					runningTools[e.Item.Number] = e.Item.Kind
 				} else {

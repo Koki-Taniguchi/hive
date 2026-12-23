@@ -142,7 +142,7 @@ func TestEscapedMemoryCannotBlockAutomaticProject(t *testing.T) {
 		t.Fatal(v)
 	}
 	explicit := first("explicit")
-	explicit.IncludeMemory = true
+	explicit.IncludeMemory, explicit.HistoryBudget = true, 16_000
 	if _, err := s.Send(ctx, explicit, agent.Hooks{}); !errors.Is(err, history.ErrBudget) {
 		t.Fatal(err)
 	}

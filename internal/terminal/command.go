@@ -125,7 +125,7 @@ Turn options (start / send):
   --request-id <id>                Idempotent request ID
   --memory / --global-memory / --no-memory
   --mcp / --memory-write / --read-threads
-  --history-budget <bytes>         Handoff budget (1024-64000, default 16000)
+  --history-budget <bytes>         Handoff budget (1024-64000, default 64000)
   --detach                         Return immediately after accepting
   --queue                          Enqueue send (cannot combine with --detach)
 Use "-" as prompt to read from stdin. thread/queue/usage/memory support --json.

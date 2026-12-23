@@ -432,7 +432,7 @@ func TestResumeTracksOnlyPlannerUpdatesForSelectedRun(t *testing.T) {
 	}
 	done := completion.Thread
 	done.ApplyGoalDraft("Check CLI and docs", "Scope expanded")
-	turn.GoalNotice, turn.GoalReason, turn.GoalRevision = done.GoalProposal, done.GoalReason, done.GoalRevision
+	turn.GoalNotice, turn.GoalRevision = done.Goal, done.GoalRevision
 	for _, stage := range []string{"picking", "planning", "following", "successor", "unavailable"} {
 		t.Run(stage, func(t *testing.T) {
 			c := Client{Out: io.Discard, Err: io.Discard, API: fakeAPI(func(_ context.Context, q host.Request, _ host.Events) (host.Response, error) {
@@ -481,6 +481,17 @@ func TestResumeTracksOnlyPlannerUpdatesForSelectedRun(t *testing.T) {
 	bad.Goal = "unsafe\n"
 	if matchesGoalUpdate(selected, bad, turn) {
 		t.Fatal("invalid initial goal accepted")
+	}
+	pinned := selected
+	pinned.PinGoal("Manual")
+	if matchesGoalUpdate(pinned, done, turn) {
+		t.Fatal("an automatic update replaced the goal of the user")
+	}
+	proposed := pinned
+	proposed.ApplyGoalDraft("Check docs", "Scope changed")
+	turn.GoalNotice, turn.GoalReason, turn.GoalRevision = proposed.GoalProposal, proposed.GoalReason, proposed.GoalRevision
+	if !matchesGoalUpdate(pinned, proposed, turn) {
+		t.Fatal("rejected a recorded proposal")
 	}
 }
 

@@ -77,6 +77,9 @@ func serializeHooks(h agent.Hooks, ioGate sync.Locker) agent.Hooks {
 
 const maxParallelSubagents = 8
 
+// staleStepCalls is how many tool calls an unchanged step list may cover.
+const staleStepCalls = 25
+
 type spawnedChild struct {
 	done         chan struct{}
 	result       agent.Child
@@ -137,6 +140,22 @@ func (s *Service) bindDelegationWithCleanup(ctx context.Context, d *dispatch, h 
 	hooks := serializeHooks(h, ioGate)
 	turn, thread := d.outcome.Turn, d.before
 	pool := newSubagentPool()
+	var sinceSteps atomic.Int32
+	if observe := hooks.Activity; observe != nil {
+		hooks.Activity = func(e activity.Event) {
+			if e.Parent == 0 && !e.Delta && e.Item.Kind != activity.Delegate && e.Item.State == activity.Running {
+				sinceSteps.Add(1)
+			}
+			observe(e)
+		}
+	}
+	// Only a tool result can reach the agent during its turn.
+	remind := func(c agent.Child, err error) (agent.Child, error) {
+		if n := sinceSteps.Load(); err == nil && n >= staleStepCalls {
+			c.Notice = fmt.Sprintf("The step list is %d tool calls old. Call update_steps with the current state now.", n)
+		}
+		return c, err
+	}
 	// Keep only the last validated checklist for this invocation, independent
 	// of the provider context. Relay requests may arrive concurrently.
 	var stepsMu sync.Mutex
@@ -162,6 +181,7 @@ func (s *Service) bindDelegationWithCleanup(ctx context.Context, d *dispatch, h 
 			}
 			stepsMu.Lock()
 			defer stepsMu.Unlock()
+			sinceSteps.Store(0)
 			var gap string
 			var warnings []string
 			if turn.Shadow {
@@ -196,13 +216,13 @@ func (s *Service) bindDelegationWithCleanup(ctx context.Context, d *dispatch, h 
 			}
 			return agent.Child{Status: "ok", Text: gap}, nil
 		case "spawn":
-			return s.spawnSubagent(ctx, run, pool, turn, thread, hooks, a)
+			return remind(s.spawnSubagent(ctx, run, pool, turn, thread, hooks, a))
 		case "wait":
-			return pool.waitSubagentsWithMode(run, a.Threads, a.Mode)
+			return remind(pool.waitSubagentsWithMode(run, a.Threads, a.Mode))
 		case "merge":
-			return s.mergeSubagent(run, pool, turn, thread, hooks, a)
+			return remind(s.mergeSubagent(run, pool, turn, thread, hooks, a))
 		default:
-			return s.delegateWithSeq(run, pool, pool.nextActivityNumber(), turn, thread, hooks, a)
+			return remind(s.delegateWithSeq(run, pool, pool.nextActivityNumber(), turn, thread, hooks, a))
 		}
 	})
 	d.request.Delegate = &deliver

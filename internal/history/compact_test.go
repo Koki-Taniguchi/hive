@@ -11,7 +11,7 @@ import (
 )
 
 func TestCompactionWithOlderAndNewerTurns(t *testing.T) {
-	old := []Exchange{{User: "goals", Outcome: "completed"}, {User: "older", Assistant: strings.Repeat("O", 8000)}, {User: "last", Assistant: "final"}}
+	old := []Exchange{{User: "goals", Outcome: "completed"}, {User: "older", Assistant: strings.Repeat("O", 17000)}, {User: "last", Assistant: "final"}}
 	extra := Exchange{User: "new", Assistant: strings.Repeat("newer", 1400)}
 	for _, size := range []int{0, 16000, MaxBytes} {
 		for _, tail := range []bool{false, true} {
@@ -63,7 +63,7 @@ func TestCompactionLimitsAndFallback(t *testing.T) {
 			t.Fatal(h, e)
 		}
 	}
-	for _, tc := range []struct{ limit, cap int }{{1024, 768}, {4000, 1000}, {16000, 4000}, {64000, 4096}} {
+	for _, tc := range []struct{ limit, cap int }{{1024, 768}, {4000, 1000}, {16000, 4000}, {64000, 16000}} {
 		in.Limit = tc.limit
 		h, err := in.Prepare()
 		var v struct{ Earlier json.RawMessage }
@@ -119,7 +119,7 @@ func TestCompactionCountsOmissionsInBothParts(t *testing.T) {
 	if err != nil || json.Unmarshal([]byte(h.Context), &group) != nil {
 		t.Fatal(err, h)
 	}
-	if h.Omitted != 3 || group.Earlier.Omitted != 1 || group.Current.Omitted != 2 || h.Excerpt {
+	if h.Omitted != 3 || h.Unsummarized != 2 || group.Earlier.Omitted != 1 || group.Current.Omitted != 2 || h.Excerpt {
 		t.Fatal(h)
 	}
 }
@@ -165,10 +165,22 @@ func TestCompactionIncludesSummaryWithinBudget(t *testing.T) {
 	if !strings.Contains(h.Context, `"summary":"Goal: ship hive. Files: a.go."`) || len(h.Context) > 4096 {
 		t.Fatalf("unexpected context with summary: %s", h.Context)
 	}
+	if h.Unsummarized != 0 {
+		t.Fatal("a covered turn counts as unsummarized", h)
+	}
+	// The last section of a full summary lists the open tasks.
+	in.Limit, in.Summary = 0, strings.Repeat("要", 1190)+"next: ship"
+	if h, err = in.Prepare(); err != nil || !strings.Contains(h.Context, "next: ship") {
+		t.Fatal(h, err)
+	}
+	in.Summary = strings.Repeat("要", 1400)
+	if h, err = in.Prepare(); err != nil || strings.Contains(h.Context, "\ufffd") || strings.Contains(h.Context, "\\ufffd") || strings.Count(h.Context, "要") != 1333 {
+		t.Fatal(h, err)
+	}
 }
 
 func TestOptionalNotesOmitOversizedNotesWithoutIndex(t *testing.T) {
-	big := map[string]string{"a": strings.Repeat("x", 15000), "b": strings.Repeat("y", 15000)}
+	big := map[string]string{"a": strings.Repeat("x", 35000), "b": strings.Repeat("y", 35000)}
 	// Without OptionalNotes or Automatic, oversized notes fail with ErrBudget.
 	if _, err := (Input{Prompt: "ask", Notes: big}).Prepare(); !errors.Is(err, ErrBudget) {
 		t.Fatalf("explicit oversized notes: got %v, want ErrBudget", err)

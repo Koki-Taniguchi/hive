@@ -33,6 +33,8 @@ type Handoff struct {
 	Omitted       int
 	Excerpt       bool
 	DeferredNotes int
+	// Unsummarized counts the omitted turns after the compaction boundary.
+	Unsummarized int
 }
 
 // ForTurn falls back to excerpts only if even the most recent exchange
@@ -53,10 +55,10 @@ func turnWithin(turns []Exchange, notes, global map[string]string, budget int) (
 func (p plan) render(turns []Exchange, base Snapshot, budget int) Handoff {
 	if p.missingLatest {
 		if text := excerpt(turns, base, budget); text != "" {
-			return Handoff{Context: text, Omitted: len(turns), Excerpt: true}
+			return Handoff{Context: text, Omitted: len(turns), Unsummarized: len(turns), Excerpt: true}
 		}
 	}
-	return Handoff{Context: p.Context, Omitted: p.Omitted, missingLatest: p.missingLatest}
+	return Handoff{Context: p.Context, Omitted: p.Omitted, Unsummarized: p.Omitted, missingLatest: p.missingLatest}
 }
 
 // Each part gets a share of the available encoded bytes. Short fields

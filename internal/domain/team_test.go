@@ -499,6 +499,8 @@ func TestDelegationRosterByRole(t *testing.T) {
 		`- orchestrator (Orchestrator / Supervisor): target="codex/gpt-6.3-astra" [current]`,
 		"update_steps",
 		"3-8 steps",
+		"start them together with spawn_agent",
+		"at most one recheck",
 		"Lead Coordinator",
 		"spawn_agent",
 		"up to eight at once",

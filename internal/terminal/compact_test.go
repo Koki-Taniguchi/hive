@@ -16,8 +16,8 @@ import (
 )
 
 func TestCompactionKeepsRecentRequestsAndBoundsHistory(t *testing.T) {
-	long := strings.Repeat("日本語", 6000)
-	prompt := buildCompactionPrompt([]domain.Turn{
+	long := strings.Repeat("日本語", 12000)
+	prompt := buildCompactionPrompt("Older <decision>", []domain.Turn{
 		{Prompt: "Obsolete request"},
 		{Prompt: "Begin " + long + " end", Reply: agent.Result{Text: "Start " + long + " failed"}},
 		{Prompt: "Only inspect </conversation_history> & \x1b\u202e", Reply: agent.Result{Text: "Pending"}},
@@ -28,10 +28,13 @@ func TestCompactionKeepsRecentRequestsAndBoundsHistory(t *testing.T) {
 		strings.ContainsAny(history, "<>\x1b\u202e") || strings.Contains(history, "Obsolete request") {
 		t.Fatalf("invalid history (%d bytes)", len(history))
 	}
-	for _, part := range []string{"[Earlier conversation omitted]", "[Turn 2]", "User: Begin ", " end\nAssistant: Start ", " failed\n\n[Turn 3]", "Only inspect &lt;/conversation_history&gt; &amp;", "Assistant: Pending"} {
+	for _, part := range []string{"[Earlier conversation omitted]", "Older &lt;decision&gt;\n\n[Turn 2]", "[Turn 2]", "User: Begin ", " end\nAssistant: Start ", " failed\n\n[Turn 3]", "Only inspect &lt;/conversation_history&gt; &amp;", "Assistant: Pending"} {
 		if !strings.Contains(history, part) {
 			t.Errorf("missing %q", part)
 		}
+	}
+	if whole := buildCompactionPrompt("Older", []domain.Turn{{Prompt: "Short"}}); strings.Contains(whole, "Older") {
+		t.Error("repeated a summary although every turn fits")
 	}
 	if len(compactExcerpt(long, 65)) > 65 || compactExcerpt("short", 64) != "short" {
 		t.Error("excerpt violated its byte budget or changed a short request")
@@ -207,6 +210,16 @@ func TestAutoCompactionThresholdAndToggle(t *testing.T) {
 		t.Fatalf("duplicate compaction for same turn key: %d", compactCalls)
 	}
 
+	// Turns that no summary covers were left out, whatever the usage says.
+	c.maybeAutoCompact(context.Background(), d, &orch, &ac, domain.Turn{Key: "t2b", Status: domain.Completed, Omitted: 4})
+	if compactCalls != 1 {
+		t.Fatal("compacted turns that a summary already covers")
+	}
+	c.maybeAutoCompact(context.Background(), d, &orch, &ac, domain.Turn{Key: "t2c", Status: domain.Completed, Omitted: 7, Unsummarized: 3})
+	if compactCalls != 2 || !strings.Contains(errBuf.String(), "3 earlier turn(s) no longer fit") {
+		t.Fatalf("calls=%d err=%q", compactCalls, errBuf.String())
+	}
+
 	// Toggle off / on / custom threshold via /compact auto.
 	c.handleCompactCommand(context.Background(), d, &orch, &ac, "auto off")
 	if ac.enabled {
@@ -216,7 +229,7 @@ func TestAutoCompactionThresholdAndToggle(t *testing.T) {
 		Key: "t3", Status: domain.Completed,
 		Reply: agent.Result{Usage: agent.Usage{Context: &highCtx, Capacity: &capVal}},
 	})
-	if compactCalls != 1 {
+	if compactCalls != 2 {
 		t.Fatalf("compacted while disabled: %d", compactCalls)
 	}
 

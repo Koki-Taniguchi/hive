@@ -127,9 +127,14 @@ func (t *Thread) PinGoal(text string) {
 	t.GoalRevision++
 }
 
-// ApplyGoalDraft creates a goal once. Only the user may replace an active goal.
+// GoalPending reports a proposal that waits for the user. An automatic goal
+// follows the conversation without one.
+func (t Thread) GoalPending() bool { return t.GoalProposal != "" && !t.GoalAuto }
+
+// ApplyGoalDraft creates or updates an automatic goal. Only the user may
+// replace a goal that they set or accepted.
 func (t *Thread) ApplyGoalDraft(goal, reason string) bool {
-	if t.GoalCleared || t.GoalProposal != "" || goal == "" || ValidateGoal(goal) != nil || ValidateGoal(reason) != nil {
+	if t.GoalCleared || t.GoalPending() || goal == "" || ValidateGoal(goal) != nil || ValidateGoal(reason) != nil {
 		return false
 	}
 	goal = strings.TrimSpace(goal)
@@ -138,10 +143,16 @@ func (t *Thread) ApplyGoalDraft(goal, reason string) bool {
 		t.GoalAuto = true
 		return true
 	}
+	reason = strings.TrimSpace(reason)
 	if goal == t.Goal || reason == "" {
 		return false
 	}
-	t.changeProposal(goal, strings.TrimSpace(reason))
+	if t.GoalAuto {
+		t.PinGoal(goal)
+		t.GoalAuto = true
+		return true
+	}
+	t.changeProposal(goal, reason)
 	return true
 }
 

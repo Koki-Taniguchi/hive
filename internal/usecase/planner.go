@@ -46,8 +46,8 @@ GOAL: <goal>
 Reply only KEEP if the message is a greeting, an acknowledgment, a trivial question, or too vague to state an objective.
 
 `
-	planRevise = planRules + `Decide whether the user message materially changes the current goal. A step, detail, question or status report within the goal is no change. If unsure, there is no change. Reply only KEEP for no change. Otherwise reply with exactly these three lines and nothing else:
-GOAL: <complete revised goal, keeping every part that the user did not change>
+	planRevise = planRules + `Decide whether the user message materially changes the current goal. A step, detail, question or status report within the goal is no change. If unsure, there is no change. If the user moved on to a different task, write the goal of that task: drop the objectives of the earlier one, but keep prohibitions and other standing constraints. Reply only KEEP for no change. Otherwise reply with exactly these three lines and nothing else:
+GOAL: <complete revised goal, keeping every part that still applies>
 REASON: <short reason, in the language of the user message>
 EVIDENCE: <the words of the user message that request the change, copied exactly>
 

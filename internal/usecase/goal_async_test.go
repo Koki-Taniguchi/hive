@@ -542,7 +542,7 @@ func TestAutoGoalEarlySteerReusedAndReplaced(t *testing.T) {
 		}
 		v, err := s.SendWithPlanner(ctx, autoRoot(), h, plan)
 		if err != nil || v.Turn.Status != domain.Completed || calls.Load() != 2 ||
-			v.Turn.GoalNotice != "Ship the lexer" || v.Turn.GoalReason != "Switched" || v.Turn.GoalRevision != 2 ||
+			v.Turn.GoalNotice != "Ship the lexer" || v.Turn.GoalReason != "" || v.Turn.GoalRevision != 2 ||
 			len(v.Turn.PlannerUsage) != 2 || v.Turn.PlannerUsage[0].Tokens != 5 || v.Turn.PlannerUsage[1].Tokens != 7 {
 			t.Fatal(v, err, calls.Load())
 		}
@@ -605,7 +605,7 @@ func TestAutoGoalEarlySteerReusedAndReplaced(t *testing.T) {
 		}
 		v, err := s.SendWithPlanner(ctx, autoRoot(), h, plan)
 		if err != nil || v.Turn.Status != domain.Completed || calls.Load() != 3 ||
-			v.Turn.GoalNotice != "Final draft" || v.Turn.GoalReason != "All steers" || v.Turn.GoalRevision != 2 ||
+			v.Turn.GoalNotice != "Final draft" || v.Turn.GoalReason != "" || v.Turn.GoalRevision != 2 ||
 			len(v.Turn.PlannerUsage) != 3 || v.Turn.PlannerUsage[0].Tokens != 5 || v.Turn.PlannerUsage[1].Tokens != 7 || v.Turn.PlannerUsage[2].Tokens != 9 {
 			t.Fatal(v, err, calls.Load())
 		}

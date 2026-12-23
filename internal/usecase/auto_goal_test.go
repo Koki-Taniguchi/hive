@@ -88,7 +88,7 @@ func TestAutoGoalLifecycle(t *testing.T) {
 				t.Fatal(th)
 			}
 			draft.Goal = initial
-		case "prompt-revise", "prompt-again", "prompt-override":
+		case "prompt-revise", "prompt-again", "prompt-override", "prompt-replaced":
 			draft.Goal, draft.Reason = proposed, reason
 		}
 		return draft
@@ -115,47 +115,59 @@ func TestAutoGoalLifecycle(t *testing.T) {
 	if v := run(autoRoot()); !v.Replayed || v.Turn.GoalRevision != 1 || calls != 1 || runs != 1 || len(notices) != 1 {
 		t.Fatal(v, calls, runs, notices)
 	}
-	if v := run(shadow("revise")).Turn; v.Route != policy.Handoff || v.GoalNotice != proposed || v.GoalReason != reason || v.GoalRevision != 2 || !strings.Contains(last.Prompt, initial) || strings.Contains(last.Prompt, proposed) {
+	// An automatic goal follows the user without asking.
+	if v := run(shadow("revise")).Turn; v.Route != policy.Handoff || v.GoalNotice != proposed || v.GoalReason != "" || v.GoalRevision != 2 || !strings.Contains(last.Prompt, initial) || strings.Contains(last.Prompt, proposed) {
 		t.Fatal(v, last)
 	}
-	if v := run(shadow("pending")).Turn; v.Route != policy.Resume || calls != 2 || len(notices) != 2 || v.GoalNotice != "" {
+	if th := readThread(t, other, "root"); th.Goal != proposed || !th.GoalAuto || th.GoalProposal != "" {
+		t.Fatal(th)
+	}
+	if v := run(shadow("next")).Turn; v.Route != policy.Handoff || calls != 3 || len(notices) != 2 || v.GoalNotice != "" || !strings.Contains(last.Prompt, proposed) {
+		t.Fatal(v, calls, notices)
+	}
+	// A goal of the user changes only with their consent.
+	setGoal(t, s, initial, 2)
+	if v := run(shadow("again")).Turn; v.Route != policy.Handoff || v.GoalNotice != proposed || v.GoalReason != reason || v.GoalRevision != 4 {
+		t.Fatal(v)
+	}
+	if v := run(shadow("pending")).Turn; v.Route != policy.Resume || calls != 4 || len(notices) != 3 || v.GoalNotice != "" {
 		t.Fatal(v, calls, notices)
 	}
 	if err := s.ResolveGoal(ctx, "root", true, 1); !errors.Is(err, domain.ErrGoalChanged) {
 		t.Fatal(err)
 	}
-	if err := other.ResolveGoal(ctx, "root", false, 2); err != nil {
+	if err := other.ResolveGoal(ctx, "root", false, 4); err != nil {
 		t.Fatal(err)
 	}
-	if th := readThread(t, s, "root"); th.Goal != initial || !th.GoalAuto || th.GoalProposal != "" || th.GoalReason != "" || th.GoalRevision != 3 || th.GoalDelivered != 3 {
+	if th := readThread(t, s, "root"); th.Goal != initial || th.GoalAuto || th.GoalProposal != "" || th.GoalReason != "" || th.GoalRevision != 5 || th.GoalDelivered != 5 {
 		t.Fatal(th)
 	}
-	if v := run(shadow("again")).Turn; v.Route != policy.Resume || v.GoalRevision != 4 {
+	if v := run(shadow("override")).Turn; v.Route != policy.Resume || v.GoalRevision != 6 {
 		t.Fatal(v)
 	}
 	if err := s.ResolveGoal(ctx, "root", false, 2); !errors.Is(err, domain.ErrGoalChanged) {
 		t.Fatal(err)
 	}
-	if err := s.ResolveGoal(ctx, "root", true, 4); err != nil {
+	if err := s.ResolveGoal(ctx, "root", true, 6); err != nil {
 		t.Fatal(err)
 	}
-	if th := readThread(t, other, "root"); th.Goal != proposed || th.GoalAuto || th.GoalProposal != "" || th.GoalRevision != 5 {
+	if th := readThread(t, other, "root"); th.Goal != proposed || th.GoalAuto || th.GoalProposal != "" || th.GoalRevision != 7 {
 		t.Fatal(th)
 	}
 	if v := run(shadow("accepted")).Turn; v.Route != policy.Handoff || !strings.Contains(last.Prompt, proposed) || v.GoalNotice != "" {
 		t.Fatal(v, last)
 	}
 	report, err := other.Report(ctx, "root", "all", "planner", "session")
-	if err != nil || len(report.Rows) != 1 || report.Rows[0].Tokens != 20 || report.Rows[0].Detailed != 4 || report.Rows[0].Session != "root" || report.Rows[0].Provider != "claude" {
+	if err != nil || len(report.Rows) != 1 || report.Rows[0].Tokens != 30 || report.Rows[0].Detailed != 6 || report.Rows[0].Session != "root" || report.Rows[0].Provider != "claude" {
 		t.Fatal(report, err)
 	}
-	setGoal(t, s, "Manual", 5)
-	run(shadow("override"))
-	setGoal(t, s, "", 7)
-	if err := s.ResolveGoal(ctx, "root", true, 7); !errors.Is(err, domain.ErrGoalChanged) {
+	setGoal(t, s, "Manual", 7)
+	run(shadow("replaced"))
+	setGoal(t, s, "", 9)
+	if err := s.ResolveGoal(ctx, "root", true, 9); !errors.Is(err, domain.ErrGoalChanged) {
 		t.Fatal(err)
 	}
-	if v := run(shadow("cleared")).Turn; v.Route != policy.Handoff || calls != 5 || strings.Contains(last.Prompt, reminderStart) {
+	if v := run(shadow("cleared")).Turn; v.Route != policy.Handoff || calls != 7 || strings.Contains(last.Prompt, reminderStart) {
 		t.Fatal(v, calls, last)
 	}
 }
@@ -203,16 +215,16 @@ func TestAutoGoalSteersAndCompaction(t *testing.T) {
 		return draft
 	}
 	v, err := s.SendWithPlanner(ctx, autoRoot(), h, plan)
-	if err != nil || len(revisions) != 2 || revisions[0] != 1 || revisions[1] != 2 || v.Turn.GoalRevision != 2 || v.Turn.GoalNotice != "Proposed" || v.Turn.GoalReason != "Steered" || len(v.Turn.PlannerUsage) != 2 || v.Turn.PlannerUsage[1].Tokens != 7 {
+	if err != nil || len(revisions) != 2 || revisions[0] != 1 || revisions[1] != 2 || v.Turn.GoalRevision != 2 || v.Turn.GoalNotice != "Proposed" || v.Turn.GoalReason != "" || len(v.Turn.PlannerUsage) != 2 || v.Turn.PlannerUsage[1].Tokens != 7 {
 		t.Fatal(v, revisions, err)
 	}
 	if _, err := s.CompactWithSummary(ctx, "root", "", "summary"); err != nil {
 		t.Fatal(err)
 	}
-	if v := send(t, s, shadow("next")).Turn; v.Compacted != 1 || !strings.Contains(last.Prompt, "Original") || strings.Contains(last.Prompt, "Proposed") {
+	if v := send(t, s, shadow("next")).Turn; v.Compacted != 1 || strings.Contains(last.Prompt, "Original") || !strings.Contains(last.Prompt, "Proposed") {
 		t.Fatal(v, last)
 	}
-	if th := readThread(t, s, "root"); th.Goal != "Original" || th.GoalProposal != "Proposed" || !th.GoalAuto {
+	if th := readThread(t, s, "root"); th.Goal != "Proposed" || th.GoalProposal != "" || !th.GoalAuto {
 		t.Fatal(th)
 	}
 	if r, err := s.Report(ctx, "root", "all", "planner", ""); err != nil || len(r.Rows) != 1 || r.Rows[0].Tokens != 14 {

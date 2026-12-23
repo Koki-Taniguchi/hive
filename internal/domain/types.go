@@ -167,6 +167,7 @@ type Turn struct {
 	Files               []mention.Reference `json:"files,omitempty"`
 	Steers              []Steer             `json:"steers,omitempty"`
 	Omitted             int                 `json:"omitted,omitempty"`
+	Unsummarized        int                 `json:"unsummarized,omitempty"` // omitted after the compaction boundary
 	Excerpt             bool                `json:"excerpt,omitempty"`
 	DeferredNotes       int                 `json:"deferred_notes,omitempty"`
 	Started             time.Time           `json:"started"`

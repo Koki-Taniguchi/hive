@@ -3,6 +3,7 @@ package history
 import (
 	"encoding/json"
 	"errors"
+	"strings"
 
 	"github.com/Koki-Taniguchi/hive/internal/mention"
 )
@@ -81,7 +82,7 @@ func (in Input) prepare(budget int) (Handoff, error) {
 		return fallback()
 	}
 	// Keep enough room for an excerpt even with a very small history cap.
-	limit := min(4096, max(768, budget/4))
+	limit := max(768, budget/4)
 	// The prefix has no mandatory notes. Its initial envelope contains
 	// only the omission count (at most 19 digits), well below 768 bytes.
 	base := Snapshot{Omitted: len(prefix)}
@@ -92,8 +93,8 @@ func (in Input) prepare(budget int) (Handoff, error) {
 		Current json.RawMessage `json:"current,omitempty"`
 	}
 	summary := in.Summary
-	if maxSummary := min(2048, budget/3); len(summary) > maxSummary && maxSummary > 0 {
-		summary = summary[:maxSummary]
+	if maxSummary := min(4000, budget/3); len(summary) > maxSummary {
+		summary = strings.ToValidUTF8(summary[:maxSummary], "")
 	}
 	group := combined{Summary: summary, Earlier: json.RawMessage(old.Context)}
 	extra := 0

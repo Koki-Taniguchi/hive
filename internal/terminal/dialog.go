@@ -127,10 +127,16 @@ func matchesGoalUpdate(before, after domain.Thread, turn domain.Turn) bool {
 	if !turn.Shadow || turn.GoalRevision != after.GoalRevision || turn.GoalNotice == "" {
 		return false
 	}
-	if before.Goal == "" && turn.GoalReason != "" {
-		if !before.ApplyGoalDraft(after.Goal, "") {
+	if after.GoalAuto && turn.GoalReason == "" {
+		// One turn can create an automatic goal and then update it.
+		steps := after.GoalRevision - before.GoalRevision
+		if before.GoalCleared || before.Goal != "" && !before.GoalAuto || steps < 1 || steps > 2 ||
+			after.Goal != turn.GoalNotice || domain.ValidateGoal(after.Goal) != nil {
 			return false
 		}
+		before.Goal, before.GoalAuto, before.GoalRevision = after.Goal, true, after.GoalRevision
+		before.GoalProposal, before.GoalReason = "", ""
+		return before == after
 	}
 	return before.ApplyGoalDraft(turn.GoalNotice, turn.GoalReason) && before == after
 }

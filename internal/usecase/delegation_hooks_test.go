@@ -3,6 +3,7 @@ package usecase
 import (
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/Koki-Taniguchi/hive/internal/activity"
@@ -74,6 +75,43 @@ func TestBindingSharesTheGateBetweenParentAndChild(t *testing.T) {
 	}
 	if gate.depth != 0 || !slices.Equal(gate.calls, []string{"parent", p.Key}) {
 		t.Fatal(gate)
+	}
+}
+
+func TestToolResultsPointOutAStaleStepList(t *testing.T) {
+	p, th, _ := delegation()
+	d := dispatch{before: th, outcome: Outcome{Turn: p}}
+	h := new(Service).bindDelegation(t.Context(), &d, agent.Hooks{Activity: func(activity.Event) {}}, new(hookGate))
+	call := func(a agent.ToolInput) string {
+		t.Helper()
+		c, err := (*d.request.Delegate)(t.Context(), a)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c.Notice
+	}
+	wait := agent.ToolInput{Op: "wait"}
+	running := activity.Event{Item: activity.Item{Kind: activity.Command, State: activity.Running}}
+	for range staleStepCalls - 1 {
+		h.Activity(running)
+	}
+	for _, e := range []activity.Event{
+		{Item: activity.Item{Kind: activity.Command, State: activity.Completed}},
+		{Item: activity.Item{Kind: activity.Delegate, State: activity.Running}},
+		{Item: running.Item, Parent: 1}, {Item: running.Item, Delta: true},
+	} {
+		h.Activity(e)
+	}
+	if got := call(wait); got != "" {
+		t.Fatal(got)
+	}
+	h.Activity(running)
+	if got := call(wait); !strings.Contains(got, "25 tool calls old") {
+		t.Fatal(got)
+	}
+	call(agent.ToolInput{Op: "steps", Steps: []activity.Step{{Title: "Test", Status: activity.StepInProgress}}})
+	if got := call(wait); got != "" {
+		t.Fatal(got)
 	}
 }
 

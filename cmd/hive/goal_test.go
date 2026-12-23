@@ -76,18 +76,20 @@ Build a CSV parser
 /team set planner codex/planner-test low
 /team set orchestrator codex/other-model low
 Switch to a JSON parser instead
+/goal set Parse CSV records
+Switch to a JSON parser instead
 /goal reject
 /goal status
 Build an XML exporter instead
 /goal accept
 /compact --boundary
 `)
-	for _, notice := range []string{"Automatic goal · Parse CSV records", "Proposed goal · Parse JSON records", "Proposed goal · Export XML records", "Reason · The user now needs XML output."} {
+	for _, notice := range []string{"Automatic goal · Parse CSV records", "Automatic goal · Parse JSON records", "Proposed goal · Parse JSON records", "Proposed goal · Export XML records", "Reason · The user now needs XML output."} {
 		if !strings.Contains(logs, notice) {
 			t.Fatalf("missing %q\n%s\n%s", notice, out, logs)
 		}
 	}
-	for _, line := range []string{"Goal proposal rejected.", "Automatic goal · Parse CSV records", "Goal accepted · Export XML records", "Next turn will compact 3 prior turns"} {
+	for _, line := range []string{"Goal proposal rejected.", "Goal · Parse CSV records", "Goal accepted · Export XML records", "Next turn will compact 4 prior turns"} {
 		if !strings.Contains(out, line) {
 			t.Fatalf("missing %q\n%s\n%s", line, out, logs)
 		}
@@ -103,7 +105,7 @@ Build an XML exporter instead
 	path := filepath.Join(w.dir, "planner-calls")
 	calls, err := os.ReadFile(path)
 	dirs := strings.Split(strings.TrimSpace(string(calls)), "\n")
-	if err != nil || len(dirs) != 4 {
+	if err != nil || len(dirs) != 5 {
 		t.Fatal("expected one planner call per turn until /goal clear", dirs, err, out, logs)
 	}
 	for _, dir := range dirs {

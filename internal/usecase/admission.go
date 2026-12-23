@@ -292,6 +292,7 @@ func (d *dispatch) buildContext(c Submit) error {
 	handoff, err := in.Prepare()
 	d.outcome.Turn.Compacted = in.Compacted
 	d.outcome.Turn.DeferredNotes = handoff.DeferredNotes
+	d.outcome.Turn.Unsummarized = handoff.Unsummarized
 	d.request.Context = handoff.Context
 	d.outcome.Turn.Omitted, d.outcome.Turn.Excerpt = handoff.Omitted, handoff.Excerpt
 	return err

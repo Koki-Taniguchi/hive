@@ -227,7 +227,7 @@ func (g *goalRun) maybeStartEarlySteer(ctx context.Context) {
 		g.earlyCancel() // nobody needs the outdated draft
 	}
 	// wait relies on the lock: nothing starts after the turn is cancelled.
-	if ctx.Err() != nil || !g.openingDone || g.runDone || g.earlyStarted || g.thread.Goal == "" || g.thread.GoalProposal != "" {
+	if ctx.Err() != nil || !g.openingDone || g.runDone || g.earlyStarted || g.thread.Goal == "" || g.thread.GoalPending() {
 		g.mu.Unlock()
 		return
 	}
@@ -269,7 +269,7 @@ func (g *goalRun) steerGoal(ctx context.Context) goalDraft {
 		<-ch
 		g.earlyDraft.recordUsage(g.turn)
 	}
-	if g.d.planner == nil || ctx.Err() != nil || g.d.before.Goal == "" || g.d.before.GoalProposal != "" {
+	if g.d.planner == nil || ctx.Err() != nil || g.d.before.Goal == "" || g.d.before.GoalPending() {
 		return goalDraft{}
 	}
 	prompt := strings.Join(steers, "\n")

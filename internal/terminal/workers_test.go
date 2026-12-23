@@ -122,11 +122,17 @@ func TestStepDockLineAndDeltaRendering(t *testing.T) {
 		{Title: "Code", Status: activity.StepPending},
 		{Title: "Test", Status: activity.StepPending},
 	}
-	if got := formatStepDockLine(st, nil, 80); got != "" {
+	if got := formatStepDockLine(st, nil, "", 80); got != "" {
 		t.Fatalf("empty dock = %q", got)
 	}
-	if got := withoutSGR(formatStepDockLine(st, s1, 80)); got != "📋 0/3 ▸ Plan" {
+	if got := withoutSGR(formatStepDockLine(st, s1, "", 80)); got != "📋 0/3 ▸ Plan" {
 		t.Fatalf("dock s1 = %q", got)
+	}
+	if got := withoutSGR(formatStepDockLine(st, s1, stepDetail(12, 2), 80)); got != "📋 0/3 ▸ Plan · 2 agent(s) running · 12 call(s)" {
+		t.Fatalf("dock with detail = %q", got)
+	}
+	if got := withoutSGR(formatStepDockLine(st, s1, stepDetail(12, 0), 45)); got != "📋 0/3 ▸ Plan" {
+		t.Fatalf("narrow dock = %q", got)
 	}
 	s2 := []activity.Step{
 		{Title: "Plan", Status: activity.StepDone},
@@ -157,7 +163,7 @@ func TestStepDockLineAndDeltaRendering(t *testing.T) {
 		t.Fatalf("failed delta missing:\n%s", buf.String())
 	}
 	allDone := []activity.Step{{Title: "Plan", Status: activity.StepDone}}
-	if got := withoutSGR(formatStepDockLine(st, allDone, 80)); got != "📋 1/1 ✓ all steps done" {
+	if got := withoutSGR(formatStepDockLine(st, allDone, "", 80)); got != "📋 1/1 ✓ all steps done" {
 		t.Fatalf("allDone dock = %q", got)
 	}
 	buf.Reset()
