@@ -310,7 +310,7 @@ func TestQueryAndEditErrors(t *testing.T) {
 	if err := inject(s, "memory", 1).EditNote(ctx, "/project", "name", nil); !errors.Is(err, errStorage) {
 		t.Fatal(err)
 	}
-	for _, bad := range []string{"", "  ", strings.Repeat("x", 8192)} {
+	for _, bad := range []string{"", "  ", strings.Repeat("x", domain.ProjectMemoryLimit)} {
 		if err := s.EditNote(ctx, "/project", "name", &bad); err == nil {
 			t.Fatal("invalid note accepted")
 		}

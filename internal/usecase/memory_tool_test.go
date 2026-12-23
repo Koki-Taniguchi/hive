@@ -30,8 +30,12 @@ func TestMemoryReadSeparatesGlobalAndProjectData(t *testing.T) {
 				input.Query = "body"
 			}
 			v, err := s.CallTool(ctx, g, op, input)
-			got, ok := v.(domain.Memory)
-			if err != nil || !ok || got.Revision != 1 || got.Project != tc.scope || got.Notes["format"] != "body from "+tc.scope {
+			got, ok := v.(usecase.MemoryView)
+			wantLimit := domain.ProjectMemoryLimit
+			if tc.scope == domain.GlobalMemory {
+				wantLimit = domain.GlobalMemoryLimit
+			}
+			if err != nil || !ok || got.Revision != 1 || got.Limit != wantLimit || got.Notes["format"] != "body from "+tc.scope {
 				t.Fatal(tc, op, v, err)
 			}
 		}
@@ -47,12 +51,14 @@ func TestMemoryReadSeparatesGlobalAndProjectData(t *testing.T) {
 func TestMemoryToolReportsCommittedRevisionAndAuthor(t *testing.T) {
 	ctx := t.Context()
 	s, g := toolService(t, policy.Tools{Enabled: true, Project: true, Write: true})
+	used := 0
 	for i, scope := range []string{"", "project"} {
 		before := uint64(i)
 		name := "format" + scope
+		used += len(name) + len("short")
 		a := agent.ToolInput{Name: name, Text: "short", Scope: scope, Revision: &before}
 		v, err := s.CallTool(ctx, g, "memory_write", a)
-		if err != nil || !reflect.DeepEqual(v, map[string]any{"revision": uint64(i + 1)}) {
+		if err != nil || !reflect.DeepEqual(v, usecase.MemoryReceipt{Revision: uint64(i + 1), Used: used, Limit: domain.ProjectMemoryLimit}) {
 			t.Fatal(v, err)
 		}
 		if v, err := s.CallTool(ctx, g, "memory_write", a); v != nil || !errors.Is(err, domain.ErrMemoryChanged) {
@@ -142,7 +148,8 @@ func TestMemoryWriteConsolidateAndUndo(t *testing.T) {
 		Revision: &rev,
 		Replaces: []string{"pref-a", "pref-b"},
 	})
-	if err != nil || !reflect.DeepEqual(out, map[string]any{"revision": uint64(4)}) {
+	wantUsed := len("manual-rule") + len(manual) + len("review-rules") + len("include line numbers and check errors")
+	if err != nil || !reflect.DeepEqual(out, usecase.MemoryReceipt{Revision: 4, Used: wantUsed, Limit: domain.ProjectMemoryLimit}) {
 		t.Fatal(out, err)
 	}
 	got, err := s.Notes(ctx, "/project")

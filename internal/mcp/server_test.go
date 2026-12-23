@@ -34,6 +34,16 @@ func (b *backend) CallTool(_ context.Context, g agent.Grant, tool string, input 
 		return nil, domain.ErrNoteMissing
 	case "protected":
 		return nil, domain.ErrProtectedNote
+	case "full":
+		return nil, domain.MemoryFullError{Bytes: 33000, ByteLimit: 32768, Notes: 42, NoteLimit: 128}
+	case "full-sentinel":
+		return nil, domain.ErrMemoryFull
+	case "secret":
+		return nil, fmt.Errorf("denied: %w", domain.ErrSensitiveNote)
+	case "bad-name":
+		return nil, domain.ErrInvalidNoteName
+	case "empty-body":
+		return nil, domain.ErrInvalidNoteBody
 	case "error":
 		return nil, errors.New("private upstream detail")
 	}
@@ -86,6 +96,11 @@ func TestToolRPC(t *testing.T) {
 		`{"name":"memory_read","arguments":{"name":"missing"}}`,
 		`{"name":"memory_read","arguments":{"name":"conflict"}}`,
 		`{"name":"memory_write","arguments":{"name":"protected","text":"b","revision":0,"replaces":["manual"]}}`,
+		`{"name":"memory_write","arguments":{"name":"full","text":"SUPER_SECRET_BODY","revision":0}}`,
+		`{"name":"memory_write","arguments":{"name":"full-sentinel","text":"b","revision":0}}`,
+		`{"name":"memory_write","arguments":{"name":"secret","text":"sk-top-secret-value","revision":0}}`,
+		`{"name":"memory_write","arguments":{"name":"bad-name","text":"b","revision":0}}`,
+		`{"name":"memory_write","arguments":{"name":"empty-body","text":" ","revision":0}}`,
 		`{"name":"memory_read","arguments":{"name":"error"}}`,
 		`{"name":"thread_read","arguments":{"thread":"other","offset":2}}`,
 		`{"name":"thread_list"}`, `{"name":"not_real"}`,
@@ -93,13 +108,27 @@ func TestToolRPC(t *testing.T) {
 		input = append(input, fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"tools/call","params":%s}`, i+1, p))
 	}
 	v := transcript(t, b, input...)
-	if len(v) != 11 || len(b.got) != 8 || b.got[0].Scope != "project" || *b.got[1].Revision != 0 || b.got[6].Thread != "other" || b.got[6].Offset != 2 {
+	if len(v) != 16 || len(b.got) != 13 || b.got[0].Scope != "project" || *b.got[1].Revision != 0 || b.got[11].Thread != "other" || b.got[11].Offset != 2 {
 		t.Fatal(v, b.got)
 	}
-	for i, want := range []string{"hive", "memory_write", "memory_search", "memory_write", "Note not found", "Revision changed", "Cannot overwrite or remove user-authored or imported notes", "Operation unavailable", "thread_read", "thread_list", "-32602"} {
+	for i, want := range []string{
+		"hive", "memory_write", "memory_search", "memory_write",
+		"Note not found", "Revision changed",
+		"Cannot overwrite or remove user-authored or imported notes",
+		`33000/32768 bytes, 42/128 notes`,
+		"Memory scope full.",
+		"secret or credential",
+		"Invalid note name",
+		"Empty or invalid note text",
+		"Operation unavailable",
+		"thread_read", "thread_list", "-32602",
+	} {
 		if !strings.Contains(v[i], want) {
-			t.Fatal(v[i], want)
+			t.Fatal(i, v[i], want)
 		}
+	}
+	if !strings.Contains(v[7], `\"replaces\"`) || strings.Contains(v[7], "SUPER_SECRET_BODY") || strings.Contains(v[9], "sk-top-secret-value") {
+		t.Fatalf("unexpected error text: full=%s secret=%s", v[7], v[9])
 	}
 }
 func TestRejectInvalidToolArguments(t *testing.T) {

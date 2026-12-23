@@ -271,7 +271,17 @@ func (d *dispatch) buildContext(c Submit) error {
 		c.HistoryBudget = d.settings.Choose(d.before.Project, d.connection.Target.Provider).HistoryBudget
 	}
 	d.outcome.Turn.Files = c.Files.References()
-	in := history.Input{Files: c.Files, Prompt: d.request.Instructions + d.request.Prompt, Turns: exchanges, Notes: d.notes, Global: d.global, Window: d.window, Limit: c.HistoryBudget, Automatic: d.outcome.Turn.At.Tools.AutoSince != 0}
+	in := history.Input{
+		Files:         c.Files,
+		Prompt:        d.request.Instructions + d.request.Prompt,
+		Turns:         exchanges,
+		Notes:         d.notes,
+		Global:        d.global,
+		Window:        d.window,
+		Limit:         c.HistoryBudget,
+		Automatic:     d.outcome.Turn.At.Tools.AutoSince != 0,
+		OptionalNotes: !c.IncludeMemory,
+	}
 	if key := d.before.CompactedThrough; key != "" {
 		in.Compacted = indexOf(d.past, key) + 1
 		if in.Compacted == 0 {

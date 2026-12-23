@@ -39,10 +39,10 @@ func TestAutomaticMemoryAcrossAgents(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		m := got.(domain.Memory)
+		m := got.(usecase.MemoryIndex)
 		switch r.Key {
 		case "first":
-			if m.Revision != 1 || m.AutoSince != 1 {
+			if m.Revision != 1 || m.Limit != domain.ProjectMemoryLimit {
 				t.Fatal(m)
 			}
 			v := agent.ToolInput{Name: "format", Text: "chosen", Revision: &m.Revision}
@@ -53,8 +53,9 @@ func TestAutomaticMemoryAcrossAgents(t *testing.T) {
 				t.Fatal(err)
 			}
 		case "next":
-			if !strings.Contains(r.Context, "chosen") || m.Notes["format"] != "chosen" || m.Authors["format"].Provider != "a" || m.Authors["format"].Thread != "first" || m.Authors["format"].Run != "first" || r.ResumeID != "" {
-				t.Fatal(r.Context, m)
+			stored, err := client.Notes(ctx, "/project")
+			if err != nil || !strings.Contains(r.Context, "chosen") || m.Names["format"] != len("chosen") || stored.Notes["format"] != "chosen" || stored.Authors["format"].Provider != "a" || stored.Authors["format"].Thread != "first" || stored.Authors["format"].Run != "first" || r.ResumeID != "" {
+				t.Fatal(r.Context, m, stored, err)
 			}
 			if _, err := inject(client, "memory", 1).ToolAccess(ctx, last); !errors.Is(err, errStorage) {
 				t.Fatal(err)
@@ -126,7 +127,7 @@ func TestEscapedMemoryCannotBlockAutomaticProject(t *testing.T) {
 			t.Fatal("expected on-demand index", r.Context)
 		}
 		got, err := client.CallTool(ctx, r.Grant, "memory_read", agent.ToolInput{Name: "x"})
-		if err != nil || got.(domain.Memory).Notes["x"] != body || !strings.Contains(r.Instructions, "memory_read") {
+		if err != nil || got.(usecase.MemoryView).Notes["x"] != body || !strings.Contains(r.Instructions, "memory_read") {
 			t.Fatal("cannot load deferred text", err)
 		}
 		return agent.Result{}, nil

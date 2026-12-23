@@ -166,3 +166,28 @@ func TestCompactionIncludesSummaryWithinBudget(t *testing.T) {
 		t.Fatalf("unexpected context with summary: %s", h.Context)
 	}
 }
+
+func TestOptionalNotesOmitOversizedNotesWithoutIndex(t *testing.T) {
+	big := map[string]string{"a": strings.Repeat("x", 15000), "b": strings.Repeat("y", 15000)}
+	// Without OptionalNotes or Automatic, oversized notes fail with ErrBudget.
+	if _, err := (Input{Prompt: "ask", Notes: big}).Prepare(); !errors.Is(err, ErrBudget) {
+		t.Fatalf("explicit oversized notes: got %v, want ErrBudget", err)
+	}
+	// With OptionalNotes (no tools), oversized notes are omitted without emitting project_note_index.
+	h, err := (Input{Prompt: "ask", Notes: big, OptionalNotes: true}).Prepare()
+	if err != nil || h.Context != "" || h.DeferredNotes != 2 {
+		t.Fatalf("optional oversized notes: got %+v err=%v", h, err)
+	}
+	// Explicit Global notes are still preserved when OptionalNotes drops project notes.
+	h, err = (Input{Prompt: "ask", Notes: big, Global: map[string]string{"lang": "en"}, OptionalNotes: true}).Prepare()
+	if err != nil || h.DeferredNotes != 2 || !strings.Contains(h.Context, `"global_notes"`) ||
+		strings.Contains(h.Context, `"project_notes"`) || strings.Contains(h.Context, `"project_note_index"`) {
+		t.Fatalf("optional with global: got %+v err=%v", h, err)
+	}
+	// Small optional notes still inline when they fit comfortably.
+	small := map[string]string{"rule": "short"}
+	h, err = (Input{Prompt: "ask", Notes: small, OptionalNotes: true}).Prepare()
+	if err != nil || h.DeferredNotes != 0 || !strings.Contains(h.Context, `"short"`) {
+		t.Fatalf("optional small notes: got %+v err=%v", h, err)
+	}
+}

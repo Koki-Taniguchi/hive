@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/Koki-Taniguchi/hive/internal/agent"
+	"github.com/Koki-Taniguchi/hive/internal/domain"
 	"github.com/Koki-Taniguchi/hive/internal/usecase"
 )
 
@@ -93,7 +94,7 @@ func TestFallbackMustNotOverrideOtherWriters(t *testing.T) {
 			input.SkipMemory = mode == "skip"
 			input.IncludeMemory = mode == "read"
 			if mode == "full" {
-				full := strings.Repeat("a", 8186)
+				full := strings.Repeat("a", domain.ProjectMemoryLimit-len("format"))
 				if err := other.EditNote(ctx, "/project", "format", &full); err != nil {
 					t.Fatal(err)
 				}

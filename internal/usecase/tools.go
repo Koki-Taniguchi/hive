@@ -6,6 +6,7 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"maps"
 	"slices"
 	"unicode/utf8"
@@ -178,16 +179,17 @@ func (s *Service) CallTool(ctx context.Context, g agent.Grant, tool string, a ag
 	}
 	if tool == "memory_write" {
 		if memory.Sensitive(a.Name) || memory.Sensitive(a.Text) {
-			return nil, ErrToolDenied
+			return nil, fmt.Errorf("%w: %w", ErrToolDenied, domain.ErrSensitiveNote)
 		}
 		if len(a.Replaces) > 0 {
 			if !a.ValidReplaces() {
 				return nil, ErrToolDenied
 			}
 			if slices.ContainsFunc(a.Replaces, memory.Sensitive) {
-				return nil, ErrToolDenied
+				return nil, fmt.Errorf("%w: %w", ErrToolDenied, domain.ErrSensitiveNote)
 			}
 		}
+		var saved domain.Memory
 		err := s.Tx.RunWritable(ctx, func(w tx.WritableTx) error {
 			t, err := s.authorizeTool(ctx, w, g)
 			if err != nil {
@@ -197,12 +199,13 @@ func (s *Service) CallTool(ctx context.Context, g agent.Grant, tool string, a ag
 				return ErrToolDenied
 			}
 			by := domain.Author{Provider: t.At.Target.Provider, Thread: t.At.Thread, Run: g.Run}
-			return s.recordMemoryWrite(ctx, w, t.At.Project, a.Name, a.Text, a.Replaces, a.Revision, by)
+			saved, err = s.recordMemoryWrite(ctx, w, t.At.Project, a.Name, a.Text, a.Replaces, a.Revision, by)
+			return err
 		})
 		if err != nil {
 			return nil, err
 		}
-		return map[string]any{"revision": *a.Revision + 1}, nil
+		return memoryWriteReceipt(saved), nil
 	}
 	var result any
 	err = s.Tx.RunReadOnly(ctx, func(r tx.ReadOnlyTx) error {
@@ -230,8 +233,16 @@ func (s *Service) CallTool(ctx context.Context, g agent.Grant, tool string, a ag
 			if err != nil {
 				return err
 			}
-			result, err = m.Select(a.Name, a.Query)
-			return err
+			if tool == "memory_search" && a.Query == "" {
+				result = memoryIndexView(m)
+				return nil
+			}
+			selected, err := m.Select(a.Name, a.Query)
+			if err != nil {
+				return err
+			}
+			result = memoryNotesView(m, selected)
+			return nil
 		case "thread_list":
 			if !t.At.Tools.Threads {
 				return ErrToolDenied

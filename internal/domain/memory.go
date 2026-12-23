@@ -2,6 +2,7 @@ package domain
 
 import (
 	"errors"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -13,6 +14,12 @@ import (
 // Absolute paths are project scopes. This reserved key cannot name one.
 const GlobalMemory = "@global"
 
+const (
+	MaxMemoryNotes     = 128
+	GlobalMemoryLimit  = 8 << 10
+	ProjectMemoryLimit = 32 << 10
+)
+
 func ValidMemoryScope(scope string) bool {
 	return scope == GlobalMemory || ValidProject(scope)
 }
@@ -20,6 +27,24 @@ func ValidMemoryScope(scope string) bool {
 var ErrMemoryChanged = errors.New("memory changed; read its current revision before editing")
 var ErrNoteMissing = errors.New("note not found")
 var ErrProtectedNote = errors.New("cannot overwrite or remove a manually authored or imported note")
+var ErrMemoryFull = errors.New("memory scope limit exceeded")
+var ErrInvalidNoteName = errors.New("invalid note name")
+var ErrInvalidNoteBody = errors.New("empty or invalid note")
+var ErrSensitiveNote = errors.New("note appears to contain a secret or credential")
+
+// MemoryFullError reports the size and entry counts a rejected write would require.
+type MemoryFullError struct {
+	Bytes     int
+	ByteLimit int
+	Notes     int
+	NoteLimit int
+}
+
+func (e MemoryFullError) Error() string {
+	return fmt.Sprintf("notes would use %d/%d bytes and %d/%d entries in this scope", e.Bytes, e.ByteLimit, e.Notes, e.NoteLimit)
+}
+
+func (e MemoryFullError) Unwrap() error { return ErrMemoryFull }
 
 type Author struct {
 	FromPrompt bool      `json:"from_prompt,omitempty"`
@@ -119,12 +144,23 @@ func setNote(m *Memory, name, body string, by Author) {
 	}
 }
 
-func withinNoteLimits(notes map[string]string) bool {
+func (m Memory) ByteLimit() int {
+	if m.Project == GlobalMemory {
+		return GlobalMemoryLimit
+	}
+	return ProjectMemoryLimit
+}
+
+func (m Memory) UsedBytes() int {
+	return noteBytes(m.Notes)
+}
+
+func noteBytes(notes map[string]string) int {
 	total := 0
 	for k, v := range notes {
 		total += len(k) + len(v)
 	}
-	return len(notes) <= 128 && total <= 8192
+	return total
 }
 
 // Change returns a new value. Empty note bodies are invalid, so the empty
@@ -154,14 +190,14 @@ func (m Memory) apply(name string, body *string, replaces []string, by Author, u
 		restore = m.Previous.Removed
 	}
 	if !validNoteName(name) {
-		return Memory{}, errors.New("invalid note name")
+		return Memory{}, ErrInvalidNoteName
 	}
 	if body == nil {
 		if _, ok := m.Notes[name]; !ok {
 			return Memory{}, ErrNoteMissing
 		}
 	} else if !validNoteBody(*body) {
-		return Memory{}, errors.New("empty or invalid note")
+		return Memory{}, ErrInvalidNoteBody
 	}
 	if !undo && by.Automated() && m.protected(name) {
 		return Memory{}, ErrProtectedNote
@@ -172,7 +208,7 @@ func (m Memory) apply(name string, body *string, replaces []string, by Author, u
 		removed = make([]PreviousNote, 0, len(replaces))
 		for _, old := range replaces {
 			if old == name || seen[old] || !validNoteName(old) {
-				return Memory{}, errors.New("invalid replaced note name")
+				return Memory{}, fmt.Errorf("%w: replaced note", ErrInvalidNoteName)
 			}
 			seen[old] = true
 			val, ok := m.Notes[old]
@@ -204,8 +240,17 @@ func (m Memory) apply(name string, body *string, replaces []string, by Author, u
 	for _, item := range restore {
 		setNote(&next, item.Name, item.Value, item.By)
 	}
-	if (body != nil || len(restore) > 0) && !withinNoteLimits(next.Notes) {
-		return Memory{}, errors.New("notes exceed 128 entries or 8192 bytes in this scope")
+	if body != nil || len(restore) > 0 {
+		used := noteBytes(next.Notes)
+		limit := next.ByteLimit()
+		if len(next.Notes) > MaxMemoryNotes || used > limit {
+			return Memory{}, MemoryFullError{
+				Bytes:     used,
+				ByteLimit: limit,
+				Notes:     len(next.Notes),
+				NoteLimit: MaxMemoryNotes,
+			}
+		}
 	}
 	next.Revision++
 	return next, nil

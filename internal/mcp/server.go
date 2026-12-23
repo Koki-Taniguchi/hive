@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"strconv"
 	"unicode/utf8"
@@ -129,6 +130,7 @@ func toolResult(v any, err error) object {
 	text := string(raw)
 	failed := err != nil || marshalErr != nil
 	if failed {
+		var full domain.MemoryFullError
 		switch {
 		case errors.Is(err, domain.ErrMemoryChanged):
 			text = "Revision changed. Read the current notes and reconcile before writing."
@@ -136,6 +138,16 @@ func toolResult(v any, err error) object {
 			text = "Note not found."
 		case errors.Is(err, domain.ErrProtectedNote):
 			text = "Cannot overwrite or remove user-authored or imported notes; only agent or auto-saved notes can be modified or replaced."
+		case errors.As(err, &full):
+			text = fmt.Sprintf("Memory scope full (%d/%d bytes, %d/%d notes). Shorten this note, or merge related agent or auto-saved notes via \"replaces\".", full.Bytes, full.ByteLimit, full.Notes, full.NoteLimit)
+		case errors.Is(err, domain.ErrMemoryFull):
+			text = "Memory scope full. Shorten this note, or merge related agent or auto-saved notes via \"replaces\"."
+		case errors.Is(err, domain.ErrSensitiveNote):
+			text = "Rejected: note appears to contain a secret or credential. Remove sensitive values before saving."
+		case errors.Is(err, domain.ErrInvalidNoteName):
+			text = "Invalid note name. Use 1 to 128 UTF-8 bytes without control characters."
+		case errors.Is(err, domain.ErrInvalidNoteBody):
+			text = "Empty or invalid note text. Provide non-blank UTF-8 text."
 		default:
 			text = "Operation unavailable or invalid. Check the current scope, data limits and turn status."
 		}

@@ -51,7 +51,7 @@ func TestPlanningIsReadOnlyIncludingAutomaticMemory(t *testing.T) {
 			t.Fatal(permission, e)
 		}
 		v, e := s.CallTool(ctx, r.Grant, "memory_search", agent.ToolInput{})
-		if e != nil || v.(domain.Memory).Revision != 1 {
+		if e != nil || v.(usecase.MemoryIndex).Revision != 1 {
 			t.Fatal(v, e)
 		}
 		rev := uint64(1)

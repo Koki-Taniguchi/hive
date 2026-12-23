@@ -67,10 +67,44 @@ func TestLiveMemoryAcrossProcesses(t *testing.T) {
 			`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`,
 			`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"memory_write","arguments":{"revision":1,"name":"rule","text":"run go test first"}}}`,
 			`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"memory_read","arguments":{"name":"rule"}}}`,
+			`{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"memory_search"}}`,
+			`{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"memory_search","arguments":{"query":"go test"}}}`,
+			`{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"memory_write","arguments":{"revision":2,"name":"secret","text":"token=sk-1234567890abcdef1234567890abcdef"}}}`,
+			`{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"memory_write","arguments":{"revision":2,"name":"bad\nname","text":"ok"}}}`,
+			`{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"memory_write","arguments":{"revision":2,"name":"empty","text":"   "}}}`,
+			`{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"memory_write","arguments":{"revision":2,"name":"huge","text":"` + strings.Repeat("note ", domain.ProjectMemoryLimit/5+1) + `"}}}`,
 		}, "\n") + "\n"
 		got := w.run(t, in, 0, args...)
-		if !strings.Contains(got, "run go test first") || !strings.Contains(got, "memory_write") || strings.Contains(got, "isError\":true") || strings.Contains(got, r.Grant.Secret) {
-			t.Fatal(got)
+		lines := strings.Split(strings.TrimSpace(got), "\n")
+		if len(lines) != 10 {
+			t.Fatalf("expected 10 replies, got %d:\n%s", len(lines), got)
+		}
+		if !strings.Contains(lines[2], `\"revision\":2`) || !strings.Contains(lines[2], `\"used\":21`) || !strings.Contains(lines[2], `\"limit\":32768`) || strings.Contains(lines[2], `"isError":true`) {
+			t.Fatal("write reply:", lines[2])
+		}
+		if !strings.Contains(lines[3], "run go test first") || !strings.Contains(lines[3], `\"limit\":32768`) || strings.Contains(lines[3], `\"authors\"`) {
+			t.Fatal("read reply:", lines[3])
+		}
+		if !strings.Contains(lines[4], `\"names\":{\"rule\":17}`) || strings.Contains(lines[4], "run go test first") || strings.Contains(lines[4], `\"authors\"`) {
+			t.Fatal("empty search reply:", lines[4])
+		}
+		if !strings.Contains(lines[5], `\"notes\":{\"rule\":\"run go test first\"}`) || strings.Contains(lines[5], `\"authors\"`) {
+			t.Fatal("filtered search reply:", lines[5])
+		}
+		if !strings.Contains(lines[6], "secret or credential") || strings.Contains(lines[6], "sk-1234567890abcdef") {
+			t.Fatal("secret reply:", lines[6])
+		}
+		if !strings.Contains(lines[7], "Invalid note name") {
+			t.Fatal("bad name reply:", lines[7])
+		}
+		if !strings.Contains(lines[8], "Empty or invalid note text") {
+			t.Fatal("empty body reply:", lines[8])
+		}
+		if !strings.Contains(lines[9], "/32768 bytes") || !strings.Contains(lines[9], `\"replaces\"`) {
+			t.Fatal("full reply:", lines[9])
+		}
+		if strings.Contains(got, r.Grant.Secret) {
+			t.Fatal("grant secret leaked")
 		}
 		return agent.Result{Text: "saved"}, nil
 	})

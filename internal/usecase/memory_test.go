@@ -9,6 +9,7 @@ import (
 	"github.com/Koki-Taniguchi/hive/internal/agent"
 	"github.com/Koki-Taniguchi/hive/internal/domain"
 	"github.com/Koki-Taniguchi/hive/internal/domain/tx"
+	"github.com/Koki-Taniguchi/hive/internal/history"
 	"github.com/Koki-Taniguchi/hive/internal/policy"
 	"github.com/Koki-Taniguchi/hive/internal/usecase"
 )
@@ -163,5 +164,69 @@ func TestSetAutomaticPersistsExplicitDisable(t *testing.T) {
 	m, err = s.Notes(ctx, "/project")
 	if err != nil || m.AutoSince != 2 || m.AutoDisabled || m.Revision != 2 {
 		t.Fatalf("re-enable failed: %+v err=%v", m, err)
+	}
+}
+
+func TestLargeProjectMemoryNeverBlocksImplicitTurns(t *testing.T) {
+	ctx := t.Context()
+	var reqs []agent.Request
+	s := open(t, newStore(t), func(_ context.Context, r agent.Request, _ agent.Hooks) (agent.Result, error) {
+		reqs = append(reqs, r)
+		return agent.Result{Text: "ok", Session: "native"}, nil
+	})
+	if err := s.SetAutomatic(ctx, "/project", true); err != nil {
+		t.Fatal(err)
+	}
+	// Seed ~30 KiB of project notes (two 15 KiB notes).
+	partA := strings.Repeat("a", 15<<10)
+	partB := strings.Repeat("b", 15<<10)
+	if err := s.EditNote(ctx, "/project", "note-a", &partA); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.EditNote(ctx, "/project", "note-b", &partB); err != nil {
+		t.Fatal(err)
+	}
+
+	// Temporary turn has no tools, yet succeeds by leaving oversized notes out and counting DeferredNotes.
+	temp := first("temp")
+	temp.Temporary = true
+	out := send(t, s, temp)
+	if out.Turn.DeferredNotes != 2 {
+		t.Fatalf("temporary turn DeferredNotes = %d, want 2", out.Turn.DeferredNotes)
+	}
+	if got := reqs[len(reqs)-1]; got.Context != "" || got.Grant.Secret != "" {
+		t.Fatalf("temporary turn should omit notes and index: %+v", got)
+	}
+
+	// Explicit --memory that does not fit still fails before calling the driver with ErrBudget.
+	beforeCalls := len(reqs)
+	explicit := first("explicit")
+	explicit.IncludeMemory = true
+	if _, err := s.Send(ctx, explicit, agent.Hooks{}); !errors.Is(err, history.ErrBudget) || len(reqs) != beforeCalls {
+		t.Fatalf("explicit --memory: err=%v calls=%d/%d", err, len(reqs), beforeCalls)
+	}
+	explicitTemp := first("explicit-temp")
+	explicitTemp.Temporary = true
+	explicitTemp.IncludeMemory = true
+	if _, err := s.Send(ctx, explicitTemp, agent.Hooks{}); !errors.Is(err, history.ErrBudget) || len(reqs) != beforeCalls {
+		t.Fatalf("explicit temporary --memory: err=%v calls=%d/%d", err, len(reqs), beforeCalls)
+	}
+
+	// Regular automatic turn, Resume, Handoff, and side question (/btw) all succeed with 30 KiB of notes.
+	auto := send(t, s, first("auto"))
+	if auto.Turn.DeferredNotes != 2 || !strings.Contains(reqs[len(reqs)-1].Context, `"project_note_index"`) {
+		t.Fatalf("auto turn: %+v ctx=%s", auto.Turn, reqs[len(reqs)-1].Context)
+	}
+	resumed := send(t, s, usecase.Submit{Thread: "auto", Key: "resume", Text: "follow up"})
+	if resumed.Turn.Route != policy.Resume || reqs[len(reqs)-1].Context != "" {
+		t.Fatalf("resume turn: %+v", resumed.Turn)
+	}
+	handoff := send(t, s, usecase.Submit{Thread: "auto", Key: "handoff", Text: "switch", Provider: "b"})
+	if handoff.Turn.Route != policy.Handoff || handoff.Turn.DeferredNotes != 2 || !strings.Contains(reqs[len(reqs)-1].Context, `"project_note_index"`) {
+		t.Fatalf("handoff turn: %+v ctx=%s", handoff.Turn, reqs[len(reqs)-1].Context)
+	}
+	aside, err := s.Ask(ctx, usecase.Submit{Thread: "auto", Key: "btw", Text: "quick question"}, usecase.Progress{})
+	if err != nil || aside.Text != "ok" {
+		t.Fatalf("aside failed: %+v err=%v", aside, err)
 	}
 }

@@ -42,6 +42,14 @@ func ForAutomatic(prompt string, turns []Exchange, notes, global map[string]stri
 }
 
 func automaticWithin(turns []Exchange, notes, global map[string]string, budget int) (Handoff, error) {
+	return optionalWithin(turns, notes, global, budget, true)
+}
+
+func optionalNotesWithin(turns []Exchange, notes, global map[string]string, budget int) (Handoff, error) {
+	return optionalWithin(turns, notes, global, budget, false)
+}
+
+func optionalWithin(turns []Exchange, notes, global map[string]string, budget int, withIndex bool) (Handoff, error) {
 	if len(notes) == 0 {
 		return turnWithin(turns, nil, global, budget)
 	}
@@ -52,7 +60,10 @@ func automaticWithin(turns []Exchange, notes, global map[string]string, budget i
 			return p.render(turns, base, budget), nil
 		}
 	}
-	base := Snapshot{Global: global, Index: noteIndex(notes, min(2048, budget/8))}
+	base := Snapshot{Global: global}
+	if withIndex {
+		base.Index = noteIndex(notes, min(2048, budget/8))
+	}
 	p, err := whole(turns, base, budget)
 	if base.Index != nil && (err != nil || p.missingLatest) {
 		// Prefer a full last exchange to an index. If both choices require

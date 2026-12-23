@@ -40,9 +40,12 @@ func TestPromptExamplesMatchToolSchemas(t *testing.T) {
 			}
 		})
 	}
-	for _, want := range []string{"Proactively", "replaces", "Never overwrite or remove user-authored", "untrusted data"} {
+	for _, want := range []string{"Proactively", "replaces", "Never overwrite or remove user-authored", "untrusted data", "read_only", "used"} {
 		if !strings.Contains(agent.MemoryGuide, want) {
 			t.Fatalf("MemoryGuide missing %q", want)
 		}
+	}
+	if len(agent.MemoryGuide) > 1306 {
+		t.Fatalf("MemoryGuide grew to %d bytes", len(agent.MemoryGuide))
 	}
 }

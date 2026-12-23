@@ -74,36 +74,40 @@ func (s *Service) SetAutomatic(ctx context.Context, project string, on bool) err
 }
 
 func (s *Service) recordNote(ctx context.Context, w tx.WritableTx, project, name string, text *string, expected *uint64, undo bool, by domain.Author) error {
-	return s.recordMemory(ctx, w, project, expected, func(m domain.Memory, now time.Time) (domain.Memory, error) {
+	_, err := s.recordMemory(ctx, w, project, expected, func(m domain.Memory, now time.Time) (domain.Memory, error) {
 		by.At = now
 		return m.Change(name, text, by, undo)
 	})
+	return err
 }
 
-func (s *Service) recordMemoryWrite(ctx context.Context, w tx.WritableTx, project, name, text string, replaces []string, expected *uint64, by domain.Author) error {
-	err := s.recordMemory(ctx, w, project, expected, func(m domain.Memory, now time.Time) (domain.Memory, error) {
+func (s *Service) recordMemoryWrite(ctx context.Context, w tx.WritableTx, project, name, text string, replaces []string, expected *uint64, by domain.Author) (domain.Memory, error) {
+	next, err := s.recordMemory(ctx, w, project, expected, func(m domain.Memory, now time.Time) (domain.Memory, error) {
 		by.At = now
 		return m.Consolidate(name, text, replaces, by)
 	})
 	if errors.Is(err, domain.ErrProtectedNote) {
-		return fmt.Errorf("%w: %w", ErrToolDenied, err)
+		return domain.Memory{}, fmt.Errorf("%w: %w", ErrToolDenied, err)
 	}
-	return err
+	return next, err
 }
 
-func (s *Service) recordMemory(ctx context.Context, w tx.WritableTx, project string, expected *uint64, edit func(domain.Memory, time.Time) (domain.Memory, error)) error {
+func (s *Service) recordMemory(ctx context.Context, w tx.WritableTx, project string, expected *uint64, edit func(domain.Memory, time.Time) (domain.Memory, error)) (domain.Memory, error) {
 	m, err := s.Memories.Memory(ctx, w, project)
 	if err != nil {
-		return err
+		return domain.Memory{}, err
 	}
 	if expected != nil && *expected != m.Revision {
-		return domain.ErrMemoryChanged
+		return domain.Memory{}, domain.ErrMemoryChanged
 	}
 	next, err := edit(m, s.Now().UTC())
 	if err != nil {
-		return err
+		return domain.Memory{}, err
 	}
-	return s.Memories.SaveMemory(ctx, w, next)
+	if err := s.Memories.SaveMemory(ctx, w, next); err != nil {
+		return domain.Memory{}, err
+	}
+	return next, nil
 }
 
 // Consolidate only against the exact project version the turn saw. An agent

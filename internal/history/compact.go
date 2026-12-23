@@ -16,6 +16,7 @@ type Input struct {
 	Notes, Global map[string]string
 	Window, Limit int
 	Automatic     bool
+	OptionalNotes bool
 	Compacted     int
 	Summary       string
 }
@@ -57,6 +58,8 @@ func (in Input) prepare(budget int) (Handoff, error) {
 	build := turnWithin
 	if in.Automatic {
 		build = automaticWithin
+	} else if in.OptionalNotes {
+		build = optionalNotesWithin
 	}
 	prefix, tail := in.Turns[:in.Compacted], in.Turns[in.Compacted:]
 	run := func(limit int) (Handoff, error) { return build(tail, in.Notes, in.Global, limit) }
