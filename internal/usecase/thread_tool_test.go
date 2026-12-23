@@ -130,7 +130,7 @@ func TestToolCallsFailClosedOnStorageError(t *testing.T) {
 	}
 }
 
-func TestHandoffAndThreadReadExcludeScriptsAndThoughts(t *testing.T) {
+func TestOnlyTheHandoffIncludesCommandsAndNeitherIncludesThoughts(t *testing.T) {
 	fixture := newStore(t)
 	var handoffContext string
 	var readPageJSON []byte
@@ -142,7 +142,7 @@ func TestHandoffAndThreadReadExcludeScriptsAndThoughts(t *testing.T) {
 				Activity: activity.Log{
 					Items:    []activity.Item{{Number: 1, Kind: activity.Command, State: activity.Completed, ExitCode: new(0)}},
 					Headings: map[int]activity.Heading{1: {Tool: "Bash", Subject: "git status"}},
-					Scripts:  map[int]string{1: "secret-command-script --flag"},
+					Scripts:  map[int]string{1: "command-script --flag"},
 					Thoughts: []activity.Thought{{After: 0, Text: "secret-reasoning-thought"}},
 					Clipped:  true,
 				},
@@ -167,11 +167,14 @@ func TestHandoffAndThreadReadExcludeScriptsAndThoughts(t *testing.T) {
 	next := usecase.Submit{Key: "turn-2", Thread: "turn-1", Text: "follow up", ForceHandoff: true, MCP: true}
 	send(t, s, next)
 
+	if !strings.Contains(handoffContext, `"run":"command-script --flag"`) || strings.Contains(string(readPageJSON), "command-script") {
+		t.Fatal(handoffContext, string(readPageJSON))
+	}
 	for label, payload := range map[string]string{"handoff": handoffContext, "thread_read": string(readPageJSON)} {
 		if !strings.Contains(payload, "first reply") {
 			t.Fatalf("%s missing expected reply: %s", label, payload)
 		}
-		for _, forbidden := range []string{"secret-command-script", "secret-reasoning-thought", `"scripts"`, `"thoughts"`, `"clipped"`, "git status"} {
+		for _, forbidden := range []string{"secret-reasoning-thought", `"scripts"`, `"thoughts"`, `"clipped"`, "git status"} {
 			if strings.Contains(payload, forbidden) {
 				t.Fatalf("%s exposed %q: %s", label, forbidden, payload)
 			}

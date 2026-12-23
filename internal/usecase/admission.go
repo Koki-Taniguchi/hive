@@ -275,6 +275,7 @@ func (d *dispatch) buildContext(c Submit) error {
 		Files:         c.Files,
 		Prompt:        d.request.Instructions + d.request.Prompt,
 		Turns:         exchanges,
+		Work:          recentWork(d.past),
 		Notes:         d.notes,
 		Global:        d.global,
 		Window:        d.window,

@@ -14,6 +14,7 @@ type Input struct {
 	Prompt        string
 	Files         mention.Batch
 	Turns         []Exchange
+	Work          []Work
 	Notes, Global map[string]string
 	Window, Limit int
 	Automatic     bool
@@ -30,7 +31,7 @@ var ErrBoundary = errors.New("invalid conversation compaction boundary")
 func (in Input) Prepare() (Handoff, error) {
 	room := historyRoom(len(in.Prompt), in.Window)
 	if in.Files.Empty() {
-		return in.prepare(historyLimit(room, in.Limit))
+		return in.prepareWithWork(historyLimit(room, in.Limit))
 	}
 	// Files belong to the current request. Reserve their exact encoded
 	// length before choosing older messages, without charging the history
@@ -40,7 +41,7 @@ func (in Input) Prepare() (Handoff, error) {
 	if room < 0 {
 		return Handoff{}, ErrBudget
 	}
-	h, err := in.prepare(historyLimit(room-len(join), in.Limit))
+	h, err := in.prepareWithWork(historyLimit(room-len(join), in.Limit))
 	if err != nil {
 		return Handoff{}, err
 	}
