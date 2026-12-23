@@ -113,9 +113,26 @@ vet: verify-go
 check: vet coverage contract spec mutate
 
 # The race detector needs cgo on these hosts. Release binaries never do.
+# The tests of cmd/hive mostly wait for child processes, so run them in shards
+# next to the other packages. Every listed test belongs to exactly one shard.
+RACE_SHARDS := 0 1 2 3
 race: verify-go
-	CGO_ENABLED=1 go test -race -shuffle=on ./...
-	CGO_ENABLED=1 go test -race -shuffle=on -tags=journaltest $(STORE_PACKAGES)
+	@set -eu; export CGO_ENABLED=1; temp=$$(mktemp -d); trap 'rm -rf "$$temp"' EXIT; \
+	go test -race -c -o "$$temp/cmd.test" ./cmd/hive; \
+	(cd cmd/hive && "$$temp/cmd.test" -test.list .) > "$$temp/names"; \
+	test -s "$$temp/names"; \
+	others=$$(go list ./... | grep -v '/cmd/hive$$'); \
+	{ go test -race -shuffle=on $$others && go test -race -shuffle=on -tags=journaltest $(STORE_PACKAGES); } > "$$temp/log.others" 2>&1 & \
+	jobs="others=$$!"; \
+	for i in $(RACE_SHARDS); do \
+		names=$$(awk -v i="$$i" -v n=$(words $(RACE_SHARDS)) 'NR % n == i {printf "%s%s", sep, $$0; sep = "|"}' "$$temp/names"); \
+		(cd cmd/hive && exec "$$temp/cmd.test" -test.timeout=10m -test.shuffle=on -test.run "^($$names)$$") > "$$temp/log.$$i" 2>&1 & \
+		jobs="$$jobs $$i=$$!"; \
+	done; \
+	failed=0; for job in $$jobs; do \
+		status=ok; wait "$${job#*=}" || { status=FAIL; failed=1; }; \
+		cat "$$temp/log.$${job%%=*}"; echo "$$status race job $${job%%=*}"; \
+	done; exit $$failed
 
 spec:
 	@set -eu; cd spec; lake build --wfail; \
