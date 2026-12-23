@@ -248,7 +248,7 @@ func (l *Local) Call(ctx context.Context, q Request, events Events) (r Response,
 		if q.Value == nil {
 			return r, errors.New("nothing to translate")
 		}
-		v, e := l.s.Translate(ctx, q.Project, q.Language, *q.Value)
+		v, e := l.s.Translate(ctx, q.Thread, q.Project, q.Language, *q.Value)
 		r.Translation, err = &v, e
 	case Enqueue:
 		v, e := l.s.Enqueue(ctx, q.Submit, l.server)
@@ -327,9 +327,9 @@ func (l *Local) Call(ctx context.Context, q Request, events Events) (r Response,
 	case Compact:
 		if q.Summary != "" {
 			if sc, ok := l.s.Threads.(interface {
-				CompactWithSummary(context.Context, string, string) (int, error)
+				CompactWithSummary(ctx context.Context, thread, through, summary string) (int, error)
 			}); ok {
-				r.Compacted, err = sc.CompactWithSummary(ctx, q.Thread, q.Summary)
+				r.Compacted, err = sc.CompactWithSummary(ctx, q.Thread, q.Key, q.Summary)
 				break
 			}
 		}

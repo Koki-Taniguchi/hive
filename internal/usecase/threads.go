@@ -132,14 +132,18 @@ func (s *Service) Clear(ctx context.Context, id string) error {
 	})
 }
 
+// ErrCompactStale reports that a summary no longer covers the conversation.
+var ErrCompactStale = errors.New("the conversation changed during compaction; run /compact again")
+
 // Compact records a boundary without a generated summary.
 func (s *Service) Compact(ctx context.Context, id string) (int, error) {
-	return s.CompactWithSummary(ctx, id, "")
+	return s.CompactWithSummary(ctx, id, "", "")
 }
 
 // CompactWithSummary records a compaction boundary and optional LLM-generated
-// continuation summary produced by the configured compactor role.
-func (s *Service) CompactWithSummary(ctx context.Context, id, summary string) (int, error) {
+// continuation summary produced by the configured compactor role. A non-empty
+// through is the last turn the summary covers, which must still be the last.
+func (s *Service) CompactWithSummary(ctx context.Context, id, through, summary string) (int, error) {
 	summary = strings.TrimSpace(summary)
 	if len(summary) > 4000 {
 		summary = summary[:4000]
@@ -152,6 +156,9 @@ func (s *Service) CompactWithSummary(ctx context.Context, id, summary string) (i
 		}
 		if len(items) == 0 {
 			return errors.New("圧縮できる会話がありません")
+		}
+		if last := items[len(items)-1].Key; through != "" && through != last {
+			return ErrCompactStale
 		}
 		n = len(items)
 		t.CompactedThrough = items[n-1].Key

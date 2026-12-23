@@ -206,7 +206,7 @@ func TestAutoGoalSteersAndCompaction(t *testing.T) {
 	if err != nil || len(revisions) != 2 || revisions[0] != 1 || revisions[1] != 2 || v.Turn.GoalRevision != 2 || v.Turn.GoalNotice != "Proposed" || v.Turn.GoalReason != "Steered" || len(v.Turn.PlannerUsage) != 2 || v.Turn.PlannerUsage[1].Tokens != 7 {
 		t.Fatal(v, revisions, err)
 	}
-	if _, err := s.CompactWithSummary(ctx, "root", "summary"); err != nil {
+	if _, err := s.CompactWithSummary(ctx, "root", "", "summary"); err != nil {
 		t.Fatal(err)
 	}
 	if v := send(t, s, shadow("next")).Turn; v.Compacted != 1 || !strings.Contains(last.Prompt, "Original") || strings.Contains(last.Prompt, "Proposed") {

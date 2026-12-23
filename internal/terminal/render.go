@@ -288,13 +288,13 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 				// scratch project has none.
 				project := cmp.Or(c.project, q.Submit.Project)
 				if lang, ok := c.settings(false).Language(project); ok && (project != "" || q.Submit.Scratch) && q.Op == host.Send {
-					translations = newTranslator(ctx, lang, c.translate(project, lang), func() {
+					translations = newTranslator(ctx, lang, c.translate(q.Submit.ThreadID(), project, lang), func() {
 						screen.Lock()
 						defer screen.Unlock()
 						showTranslations()
 					})
 					thoughts.printed = func(line string, paragraph bool) {
-						translations.add(passage{thoughts.agent, line, paragraph})
+						translations.add(0, passage{thoughts.agent, line, paragraph})
 					}
 				}
 				h.Thinking = func(delta string) {
@@ -420,7 +420,7 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 						if writeChildThought(c.Err, st, e.Agent, e.Output, e.Narration, c.width()) {
 							needDivider = true
 							last = e.Parent
-							translations.add(passage{field(e.Agent), e.Output, true})
+							translations.add(e.Parent, passage{field(e.Agent), e.Output, true})
 						}
 						spin.resume("")
 					}

@@ -49,13 +49,28 @@ var (
 	basicAuth     = regexp.MustCompile(`(?i)\bbasic[ \t]+["']?([a-z0-9+/]{2,})`)
 	secretToken   = regexp.MustCompile(`\b(?:sk-(?:proj-|svcacct-|ant-)[\w-]{16,}|sk-\w{16,}|[sr]k_(?:live|test)_\w{16,}|gh[pousr]_\w{20,}|github_pat_\w{20,}|glpat-[\w-]{16,}|npm_\w{30,}|xox[a-z]-[\w-]{10,}|A(?:KIA|SIA)[0-9A-Z]{16}|AIza[\w-]{30,}|eyJ[\w-]{10,}\.[\w-]{10,}|(?i:bearer)[ \t]+\w{16,})`)
 	possibleToken = regexp.MustCompile(`\b(?:sk-[\w-]{16,}|(?i:bearer)\s+[\w.~+/=-]{16,})`)
-	secretValue   = regexp.MustCompile(`(?i)(?:passw(?:or)?d|passphrase|secret|token|credentials?|api[ _-]?key|access[ _-]?key|private[ _-]?key|secret[ _-]?key|パスワード|トークン|シークレット|APIキー)["']?\s*([:=：＝])\s*(["']?)([!#-&(-+\--:<-~]{4,})`)
+	secretValue   = regexp.MustCompile(`(?i)(?:passw(?:or)?d|passphrase|secret|token|credentials?|api[ _-]?key|access[ _-]?key|private[ _-]?key|secret[ _-]?key|パスワード|トークン|シークレット|APIキー)["']?\s*([:=：＝])\s*(?:(["']?)([!#-&(-+\--:<-~]{4,})|(["'][^"'\n]{4,}["']))`)
 	secretWord    = regexp.MustCompile(`[\w+=-]{32,}`)
 )
 
 // ContainsSecret recognizes obvious raw credentials, not words about them. It
 // reduces accidental exposure and cannot prove that arbitrary prose is safe.
 func ContainsSecret(text string) bool {
+	if containsSecret(text) {
+		return true
+	}
+	// Invisible characters can separate a label from its value. Terminal
+	// output has already replaced some of them with U+FFFD.
+	plain := strings.Map(func(r rune) rune {
+		if r == unicode.ReplacementChar || unicode.Is(unicode.Cf, r) || unicode.IsControl(r) && !unicode.IsSpace(r) {
+			return -1
+		}
+		return r
+	}, text)
+	return plain != text && containsSecret(plain)
+}
+
+func containsSecret(text string) bool {
 	if secretBlock.MatchString(text) || secretHeader.MatchString(text) || secretToken.MatchString(text) {
 		return true
 	}
@@ -75,7 +90,7 @@ func ContainsSecret(text string) bool {
 	for _, v := range secretValue.FindAllStringSubmatch(text, -1) {
 		// Assignments and quoted literals are stronger signals than headings
 		// such as "token: rotation bug".
-		if v[2] != "" || (v[1] == "=" || v[1] == "＝") && v[3][0] != '=' {
+		if v[2] != "" || v[4] != "" || (v[1] == "=" || v[1] == "＝") && v[3][0] != '=' {
 			return true
 		}
 		if letters, digits := characterMix(v[3]); len(v[3]) >= 6 && letters > 0 && digits > 0 {

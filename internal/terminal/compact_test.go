@@ -41,7 +41,7 @@ func TestCompactionKeepsRecentRequestsAndBoundsHistory(t *testing.T) {
 func TestRunCompactionUsesCompactorRoleAndFallback(t *testing.T) {
 	var out, errBuf bytes.Buffer
 	var sentProviders []string
-	var savedSummary string
+	var savedSummary, savedThrough string
 	archivedTemp := false
 
 	api := fakeAPI(func(_ context.Context, q host.Request, _ host.Events) (host.Response, error) {
@@ -77,7 +77,7 @@ func TestRunCompactionUsesCompactorRoleAndFallback(t *testing.T) {
 			}
 			return host.Response{}, nil
 		case host.Compact:
-			savedSummary = q.Summary
+			savedSummary, savedThrough = q.Summary, q.Key
 			return host.Response{Compacted: 2}, nil
 		}
 		return host.Response{}, nil
@@ -95,8 +95,8 @@ func TestRunCompactionUsesCompactorRoleAndFallback(t *testing.T) {
 	if !archivedTemp {
 		t.Fatal("expected temporary compactor thread to be archived")
 	}
-	if !strings.Contains(savedSummary, "Goal: feature X") {
-		t.Fatalf("unexpected saved summary: %q", savedSummary)
+	if !strings.Contains(savedSummary, "Goal: feature X") || savedThrough != "k2" {
+		t.Fatalf("unexpected saved summary: %q through %q", savedSummary, savedThrough)
 	}
 	if !strings.Contains(out.String(), "Compacted 2 turn(s) via claude/claude-opus-5-6") {
 		t.Fatalf("unexpected output: %q", out.String())

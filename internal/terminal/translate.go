@@ -38,7 +38,7 @@ type translator struct {
 	jobs   sync.WaitGroup
 
 	mu       sync.Mutex
-	recent   string // the end of all reasoning so far
+	recent   map[int]string // the end of the reasoning so far, by stream
 	waiting  []passage
 	size     int
 	sent     int
@@ -51,11 +51,12 @@ type translator struct {
 
 func newTranslator(ctx context.Context, lang domain.Language, call func(context.Context, string) (string, error), notify func()) *translator {
 	ctx, cancel := context.WithCancel(ctx)
-	return &translator{lang: lang, call: call, notify: notify, ctx: ctx, cancel: cancel, done: map[int]passage{}}
+	return &translator{lang: lang, call: call, notify: notify, ctx: ctx, cancel: cancel, recent: map[int]string{}, done: map[int]passage{}}
 }
 
-// add queues text unless it is already in the chosen language.
-func (t *translator) add(p passage) {
+// add queues text unless it is already in the chosen language. Agents that
+// run at once have separate streams, even with the same name.
+func (t *translator) add(stream int, p passage) {
 	if t == nil {
 		return
 	}
@@ -64,9 +65,11 @@ func (t *translator) add(p passage) {
 	// The server checks each call, but a label and its value can end up in
 	// different calls, or the label can already be in the chosen language.
 	// Without line breaks, a header matches its value on the next line.
-	seen := t.recent + " " + strings.ReplaceAll(p.text, "\n", " ")
-	t.recent = seen[max(0, len(seen)-secretWindow):]
-	if t.off != nil || len(p.text) > maxTranslation || t.lang.Wrote(p.text) || domain.ContainsSecret(seen) {
+	line, before := strings.ReplaceAll(p.text, "\n", " "), t.recent[stream]
+	seen := before + " " + line
+	t.recent[stream] = seen[max(0, len(seen)-secretWindow):]
+	// Another event can also cut a line, and so a key, in two.
+	if t.off != nil || len(p.text) > maxTranslation || t.lang.Wrote(p.text) || domain.ContainsSecret(seen) || domain.ContainsSecret(before+line) {
 		return
 	}
 	t.waiting = append(t.waiting, p)
@@ -189,10 +192,21 @@ var (
 	errOldServer = errors.New("the running hive server is too old to translate; it is replaced once no turn is running")
 )
 
+// CanTranslate checks that the server behind api knows about translation. An
+// older one rejects the whole settings file over the unknown language field.
+func CanTranslate(ctx context.Context, api host.Executor) error {
+	english, _ := domain.LanguageByCode("en")
+	_, err := Client{API: api}.translate("", "", english)(ctx, "")
+	if err != nil && err.Error() == usecase.ErrTranslateBlank.Error() {
+		return nil
+	}
+	return err
+}
+
 // translate asks the server, which picks the light model.
-func (c Client) translate(project string, lang domain.Language) func(context.Context, string) (string, error) {
+func (c Client) translate(thread, project string, lang domain.Language) func(context.Context, string) (string, error) {
 	return func(ctx context.Context, text string) (string, error) {
-		r, err := c.API.Call(ctx, host.Request{Op: host.Translate, Project: project, Language: lang.Code, Value: &text}, host.Events{})
+		r, err := c.API.Call(ctx, host.Request{Op: host.Translate, Thread: thread, Project: project, Language: lang.Code, Value: &text}, host.Events{})
 		switch {
 		case err != nil && err.Error() == "unknown operation":
 			return "", errOldServer

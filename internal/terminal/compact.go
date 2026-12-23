@@ -401,7 +401,9 @@ func (c Client) executeCompaction(ctx context.Context, spec compactionSpec) {
 		return
 	}
 
-	compactRes, err := c.API.Call(ctx, host.Request{Op: host.Compact, Thread: spec.thread, Summary: summary}, host.Events{})
+	// Another client can add or rewind turns while the summary is written.
+	through := tlRes.Timeline.Turns[len(tlRes.Timeline.Turns)-1].Key
+	compactRes, err := c.API.Call(ctx, host.Request{Op: host.Compact, Thread: spec.thread, Key: through, Summary: summary}, host.Events{})
 	if err != nil {
 		fmt.Fprintln(c.Err, st.errorLine(err.Error()))
 		return

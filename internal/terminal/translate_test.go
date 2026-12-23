@@ -60,11 +60,11 @@ func startTranslator(t *testing.T) (*translator, chan translationCall, chan stru
 
 func TestTranslatorBatchesInParallelAndKeepsOrder(t *testing.T) {
 	tr, calls, done := startTranslator(t)
-	tr.add(passage{"a", "one", true})
-	tr.add(passage{"a", "日本語の段落です。", true})
-	tr.add(passage{"a", "- item", false})
-	tr.add(passage{"a", "two", true})
-	tr.add(passage{"b", "child", true})
+	tr.add(0, passage{"a", "one", true})
+	tr.add(0, passage{"a", "日本語の段落です。", true})
+	tr.add(0, passage{"a", "- item", false})
+	tr.add(0, passage{"a", "two", true})
+	tr.add(0, passage{"b", "child", true})
 	if len(calls) != 0 {
 		t.Fatal("started before the block ended")
 	}
@@ -77,12 +77,12 @@ func TestTranslatorBatchesInParallelAndKeepsOrder(t *testing.T) {
 		t.Fatalf("%q, %q", first.text, second.text)
 	}
 	long := strings.Repeat("x", translationBatch)
-	tr.add(passage{"a", long, true}) // long enough to start at once
+	tr.add(0, passage{"a", long, true}) // long enough to start at once
 	third := <-calls
 	// Every call is taken, so these share the next one.
-	tr.add(passage{"a", "four", true})
+	tr.add(0, passage{"a", "four", true})
 	tr.flush()
-	tr.add(passage{"a", "five", true})
+	tr.add(0, passage{"a", "five", true})
 	tr.flush()
 	second.answer <- "子"
 	<-done
@@ -101,18 +101,18 @@ func TestTranslatorBatchesInParallelAndKeepsOrder(t *testing.T) {
 
 func TestTranslatorSplitsAndSkipsLongText(t *testing.T) {
 	tr, calls, _ := startTranslator(t)
-	tr.add(passage{"a", strings.Repeat("x", maxTranslation+1), true})
+	tr.add(0, passage{"a", strings.Repeat("x", maxTranslation+1), true})
 	tr.flush()
 	if len(calls) != 0 || len(tr.waiting) != 0 {
 		t.Fatal("queued an oversized line")
 	}
 	for range maxTranslations {
-		tr.add(passage{"a", strings.Repeat("y", translationBatch), true})
+		tr.add(0, passage{"a", strings.Repeat("y", translationBatch), true})
 		<-calls
 	}
 	big := strings.Repeat("z", maxTranslation-1)
-	tr.add(passage{"a", big, true})
-	tr.add(passage{"a", "rest", true})
+	tr.add(0, passage{"a", big, true})
+	tr.add(0, passage{"a", "rest", true})
 	if tr.size != len(big)+4 {
 		t.Fatal(tr.size)
 	}
@@ -129,7 +129,7 @@ func TestTranslatorSplitsAndSkipsLongText(t *testing.T) {
 func TestTranslatorStopsAfterRepeatedFailures(t *testing.T) {
 	tr, calls, done := startTranslator(t)
 	for i, answer := range []string{"", "ok", "", ""} {
-		tr.add(passage{"a", "text", true})
+		tr.add(0, passage{"a", "text", true})
 		tr.flush()
 		(<-calls).answer <- answer
 		<-done
@@ -140,13 +140,13 @@ func TestTranslatorStopsAfterRepeatedFailures(t *testing.T) {
 			t.Fatal(i, err)
 		}
 	}
-	tr.add(passage{"a", "ignored", true})
+	tr.add(0, passage{"a", "ignored", true})
 	tr.flush()
 	if len(calls) != 0 || tr.problem() != nil {
 		t.Fatal("continued after giving up")
 	}
 	var none *translator // translation is off
-	none.add(passage{})
+	none.add(0, passage{})
 	none.flush()
 	none.stop()
 	if none.take() != nil || none.problem() != nil {
@@ -158,7 +158,7 @@ func TestTranslatorCancelsTheRestAfterFailures(t *testing.T) {
 	tr, calls, done := startTranslator(t)
 	var slow translationCall
 	for i := range maxTranslations {
-		tr.add(passage{"a", "text", true})
+		tr.add(0, passage{"a", "text", true})
 		tr.flush()
 		if call := <-calls; i == 0 {
 			slow = call
@@ -191,7 +191,7 @@ func TestTranslatorNeverSendsSplitSecrets(t *testing.T) {
 	} {
 		tr, calls, _ := startTranslator(t)
 		for _, line := range tc.lines {
-			tr.add(passage{"a", line, true})
+			tr.add(0, passage{"a", line, true})
 		}
 		tr.flush()
 		tr.wait()
@@ -206,6 +206,34 @@ func TestTranslatorNeverSendsSplitSecrets(t *testing.T) {
 	}
 }
 
+// Another agent's reasoning can end the line of the first one early.
+func TestTranslatorChecksSecretsPerStream(t *testing.T) {
+	type said struct {
+		stream int
+		text   string
+	}
+	for _, lines := range [][]said{
+		{{0, "Cookie: "}, {7, "Reading."}, {0, "session=exampleOnly"}},
+		{{7, "Cookie: "}, {8, "Reading."}, {7, "session=exampleOnly"}},
+		{{0, "ghp_0123456789"}, {7, "Reading."}, {0, "abcdefghijABCDEFGHIJ"}},
+	} {
+		tr, calls, _ := startTranslator(t)
+		for _, l := range lines {
+			tr.add(l.stream, passage{"a", l.text, true})
+		}
+		tr.flush()
+		tr.wait()
+		close(calls)
+		var sent []string
+		for call := range calls {
+			sent = append(sent, call.text)
+		}
+		if all := strings.Join(sent, "\n"); !strings.Contains(all, "Reading.") || strings.Contains(all, lines[2].text) {
+			t.Errorf("%+v: %q", lines, sent)
+		}
+	}
+}
+
 func TestTranslateRequest(t *testing.T) {
 	var q host.Request
 	var r host.Response
@@ -213,8 +241,8 @@ func TestTranslateRequest(t *testing.T) {
 	call := Client{API: fakeAPI(func(_ context.Context, got host.Request, _ host.Events) (host.Response, error) {
 		q = got
 		return r, err
-	})}.translate("/p", japanese())
-	if _, got := call(t.Context(), "why"); !errors.Is(got, usecase.ErrChanged) || q.Op != host.Translate || q.Project != "/p" || q.Language != "ja" || *q.Value != "why" {
+	})}.translate("t", "/p", japanese())
+	if _, got := call(t.Context(), "why"); !errors.Is(got, usecase.ErrChanged) || q.Op != host.Translate || q.Thread != "t" || q.Project != "/p" || q.Language != "ja" || *q.Value != "why" {
 		t.Fatal(got, q)
 	}
 	r.Translation = &usecase.Translation{Text: "理由"}

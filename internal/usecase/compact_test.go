@@ -106,6 +106,29 @@ func TestCompactAndInheritVisibleHistory(t *testing.T) {
 	}
 }
 
+// A summary is written outside the journal, so another client can add or
+// rewind turns before it is saved.
+func TestCompactRejectsAnOutdatedSummary(t *testing.T) {
+	ctx := t.Context()
+	s := open(t, newStore(t), func(context.Context, agent.Request, agent.Hooks) (agent.Result, error) {
+		return agent.Result{Text: "ok"}, nil
+	})
+	send(t, s, first("root"))
+	send(t, s, follow("second"))
+	if n, err := s.CompactWithSummary(ctx, "root", "root", "old summary"); !errors.Is(err, usecase.ErrCompactStale) || n != 0 {
+		t.Fatal(n, err)
+	}
+	if th := readThread(t, s, "root"); th.CompactedThrough != "" || th.CompactionSummary != "" {
+		t.Fatal(th)
+	}
+	if n, err := s.CompactWithSummary(ctx, "root", "second", "summary"); err != nil || n != 2 {
+		t.Fatal(n, err)
+	}
+	if th := readThread(t, s, "root"); th.CompactedThrough != "second" || th.CompactionSummary != "summary" {
+		t.Fatal(th)
+	}
+}
+
 func TestCompactFailsClosedOnMissingBoundary(t *testing.T) {
 	s := open(t, newStore(t), func(context.Context, agent.Request, agent.Hooks) (agent.Result, error) { return agent.Result{}, nil })
 	send(t, s, first("root"))

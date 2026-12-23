@@ -132,7 +132,7 @@ func TestPinnedGoalSurvivesCompaction(t *testing.T) {
 	if !send(t, s, root).Replayed {
 		t.Fatal("resubmitted")
 	}
-	if _, err := s.CompactWithSummary(t.Context(), "root", "summary"); err != nil {
+	if _, err := s.CompactWithSummary(t.Context(), "root", "", "summary"); err != nil {
 		t.Fatal(err)
 	}
 	v := send(t, s, shadow("next")).Turn

@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"github.com/Koki-Taniguchi/hive/internal/domain"
-	"github.com/Koki-Taniguchi/hive/internal/usecase"
 )
 
 func languageOptions() []optionDoc {
@@ -79,10 +78,8 @@ func (c Client) handleLanguage(ctx context.Context, project, arg string) {
 		fmt.Fprintln(c.Err, "/language is unavailable in this session")
 		return
 	}
-	// An older server rejects the whole settings file over an unknown field,
-	// so save only after the server has shown that it can translate.
 	if code != "none" && c.API != nil {
-		if _, err := c.translate(project, lang)(ctx, ""); err != nil && err.Error() != usecase.ErrTranslateBlank.Error() {
+		if err := CanTranslate(ctx, c.API); err != nil {
 			fmt.Fprintln(c.Err, st.yellow("Language not saved: "+Safe(err.Error())))
 			return
 		}

@@ -8,9 +8,11 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/Koki-Taniguchi/hive/internal/domain"
+	"github.com/Koki-Taniguchi/hive/internal/host"
 	"github.com/Koki-Taniguchi/hive/internal/policy"
 	"github.com/Koki-Taniguchi/hive/internal/usecase"
 )
@@ -138,6 +140,36 @@ func TestSaveTeamRolePersistence(t *testing.T) {
 	got, err = readSettings(home)
 	if err != nil || len(got.Defaults.Team.Roles) != 0 || got.Defaults.Instructions != "keep me" {
 		t.Fatalf("after reset = %+v, err=%v", got, err)
+	}
+}
+
+func TestLanguageWaitsForAnOlderServer(t *testing.T) {
+	answer := func(reply error) host.Executor {
+		return adminHost(func(_ context.Context, q host.Request) (host.Response, error) {
+			if q.Op != host.Translate || q.Value == nil || *q.Value != "" {
+				t.Error("sent reasoning while checking the server")
+			}
+			return host.Response{}, reply
+		})
+	}
+	unsafe := errors.New("unsafe hive socket")
+	old := errors.New("unknown operation")
+	for _, tc := range []struct {
+		name   string
+		server host.Executor
+		err    error
+		ok     bool
+	}{
+		{"no server", nil, nil, true},
+		{"stale socket", answer(syscall.ECONNREFUSED), nil, true},
+		{"current server", answer(usecase.ErrTranslateBlank), nil, true},
+		{"older server", answer(old), nil, false},
+		{"unsafe socket", nil, unsafe, false},
+	} {
+		err := checkLanguageServer(t.Context(), "/home", func(string) (host.Executor, error) { return tc.server, tc.err })
+		if (err == nil) != tc.ok {
+			t.Errorf("%s: %v", tc.name, err)
+		}
 	}
 }
 

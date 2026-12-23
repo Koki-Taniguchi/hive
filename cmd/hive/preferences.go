@@ -6,9 +6,12 @@ import (
 	"io/fs"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/Koki-Taniguchi/hive/internal/domain"
+	"github.com/Koki-Taniguchi/hive/internal/host"
 	"github.com/Koki-Taniguchi/hive/internal/infra/private"
+	"github.com/Koki-Taniguchi/hive/internal/terminal"
 )
 
 // One immutable snapshot per request. A failed decode must not apply an
@@ -58,6 +61,22 @@ func saveTeamRole(ctx context.Context, home, roleID string, spec *domain.MemberS
 		}
 		return doc.Write(v)
 	})
+}
+
+// checkLanguageServer refuses the language field while an older server runs.
+// That server would reject the whole file and so ignore every preference. A
+// client with HIVE_NO_SERVER=1 has not contacted it.
+func checkLanguageServer(ctx context.Context, home string, connect func(string) (host.Executor, error)) error {
+	probe, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	server, err := connect(home)
+	if server != nil {
+		err = terminal.CanTranslate(probe, server)
+	}
+	if fatalEndpointError(err) {
+		return err
+	}
+	return nil // nothing is listening
 }
 
 // saveLanguage persists the default reasoning translation language into

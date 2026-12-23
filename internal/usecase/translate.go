@@ -10,6 +10,7 @@ import (
 
 	"github.com/Koki-Taniguchi/hive/internal/agent"
 	"github.com/Koki-Taniguchi/hive/internal/domain"
+	"github.com/Koki-Taniguchi/hive/internal/domain/tx"
 	"github.com/Koki-Taniguchi/hive/internal/guardian"
 	"github.com/Koki-Taniguchi/hive/internal/policy"
 )
@@ -28,6 +29,8 @@ var (
 	ErrTranslateBlank = errors.New("translation input is blank")
 	// ErrInvalidLanguage reports an unknown or disabled ("none") language code.
 	ErrInvalidLanguage = errors.New("unknown translation language")
+	// ErrTranslateOff reports that the conversation's project does not want translations.
+	ErrTranslateOff = errors.New("translation is off for this project")
 	// ErrTranslateRejected reports that no model returned an acceptable translation.
 	ErrTranslateRejected = errors.New("translation rejected")
 	// ErrNoTranslator reports that no candidate provider was available for translation.
@@ -61,9 +64,10 @@ func translatePrompt(lang domain.Language, sanitized string) string {
 }
 
 // Translate translates untrusted model reasoning text into the language named
-// by code using the "fast" team role and its fallbacks. It writes nothing to
-// the journal.
-func (s *Service) Translate(ctx context.Context, project, code, text string) (Translation, error) {
+// by code using the "fast" team role and its fallbacks. The project of thread,
+// when given, replaces project: another client can move the conversation. It
+// writes nothing to the journal.
+func (s *Service) Translate(ctx context.Context, thread, project, code, text string) (Translation, error) {
 	lang, ok := domain.LanguageByCode(code)
 	if !ok {
 		return Translation{}, ErrInvalidLanguage
@@ -84,6 +88,21 @@ func (s *Service) Translate(ctx context.Context, project, code, text string) (Tr
 	settings, warning := s.settings()
 	if warning {
 		return Translation{}, domain.ErrSettings
+	}
+	if thread != "" {
+		if err := s.Tx.RunReadOnly(ctx, func(r tx.ReadOnlyTx) error {
+			t, ok, err := s.Threads.Thread(ctx, r, thread)
+			if err == nil && !ok {
+				err = domain.ErrMissing
+			}
+			project = t.Project
+			return err
+		}); err != nil {
+			return Translation{}, err
+		}
+	}
+	if _, on := settings.Language(project); !on {
+		return Translation{}, ErrTranslateOff
 	}
 	role, _ := domain.RoleByID(settings.Team(project), "fast")
 	limited, cancel := context.WithTimeout(ctx, translateTimeout)

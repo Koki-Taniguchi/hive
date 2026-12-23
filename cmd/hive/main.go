@@ -609,6 +609,11 @@ func (e endpoints) run(ctx context.Context, args []string, in *os.File, out, std
 		return saveTeamRole(ctx, dir, roleID, spec)
 	}
 	ui.SaveLanguage = func(ctx context.Context, code string) error {
+		if code != "none" {
+			if err := checkLanguageServer(ctx, dir, ipc.Connect); err != nil {
+				return err
+			}
+		}
 		return saveLanguage(ctx, dir, code)
 	}
 	ui.Checks = checks.Runner{Home: dir}
