@@ -55,7 +55,9 @@ func (q Question) Check(values []string) []string {
 		return nil
 	}
 	if len(values) == 1 && q.Freeform {
-		if strings.TrimSpace(values[0]) == "" || !plain(values[0], 4096) {
+		// The answer can have several lines, unlike a label.
+		text := strings.NewReplacer("\n", " ", "\t", " ").Replace(values[0])
+		if strings.TrimSpace(text) == "" || !plain(text, 4096) {
 			return nil
 		}
 		return values

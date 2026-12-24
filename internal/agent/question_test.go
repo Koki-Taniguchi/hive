@@ -110,12 +110,12 @@ func TestFreeTextDoesNotRequireOptions(t *testing.T) {
 	q := singleChoice()
 	q.Options = nil
 	q.Freeform = true
-	for _, v := range []string{"", "\x00", "\r", "\n", "\xff", "\u202e", "  ", strings.Repeat("a", 4097)} {
+	for _, v := range []string{"", "\x00", "\r", "\n", "\xff", "\u202e", "  ", "\n\t", "a\rb", strings.Repeat("a", 4097)} {
 		if q.Check([]string{v}) != nil {
 			t.Fatal("invalid text", v)
 		}
 	}
-	for _, v := range []string{"yes", "1", "回答", strings.Repeat("a", 4096)} {
+	for _, v := range []string{"yes", "1", "回答", "one\n\ttwo", strings.Repeat("a", 4096)} {
 		if !slices.Equal(q.Check([]string{v}), []string{v}) {
 			t.Fatal("missing", v)
 		}

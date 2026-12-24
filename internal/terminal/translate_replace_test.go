@@ -476,8 +476,7 @@ func TestTranslationAfterAnApproval(t *testing.T) {
 		}, false},
 		// The echo of a typed answer moves the rows in an unknown way.
 		"typed": {func(c Client) agent.Decision {
-			fmt.Fprint(c.Err, "Answer > ")
-			line, err := c.readAnswer(t.Context(), echoedLine{c.Out.(*selectionWriter).dst, "yes"})
+			line, err := c.readAnswer(t.Context(), echoedLine{c.Out.(*selectionWriter).dst, "yes"}, "Answer > ")
 			return agent.Decision{Allow: err == nil && line == "yes"}
 		}, true},
 	} {

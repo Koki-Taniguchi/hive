@@ -44,8 +44,7 @@ func (c Client) reviewWithSession(ctx context.Context, in lineReader, a agent.Ap
 	if a.Feedback {
 		fmt.Fprintln(c.Err, st.dim(`Enter "no" or blank to deny; any other text is sent as feedback.`))
 	}
-	fmt.Fprint(c.Err, st.boldYellow(`Type "yes" to allow once > `))
-	line, err := c.readAnswer(ctx, in)
+	line, err := c.readAnswer(ctx, in, st.boldYellow(`Type "yes" to allow once > `))
 	if err != nil || ctx.Err() != nil {
 		return agent.Decision{}, false
 	}

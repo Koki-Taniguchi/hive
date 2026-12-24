@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/Koki-Taniguchi/hive/internal/agent"
+	"github.com/Koki-Taniguchi/hive/internal/lineinput"
 )
 
 func (c Client) ask(ctx context.Context, in lineReader, q agent.Question) []string {
@@ -36,8 +37,7 @@ func (c Client) ask(ctx context.Context, in lineReader, q agent.Question) []stri
 		}
 	}
 	for ctx.Err() == nil {
-		fmt.Fprint(c.Err, hint, " > ")
-		line, err := c.readAnswer(ctx, in)
+		line, err := c.readAnswer(ctx, in, hint+" > ")
 		if err != nil || ctx.Err() != nil || strings.TrimSpace(line) == "" || line == "\x1b" {
 			return nil
 		}
@@ -47,8 +47,7 @@ func (c Client) ask(ctx context.Context, in lineReader, q agent.Question) []stri
 			continue
 		}
 		if q.ConfirmSend {
-			fmt.Fprintf(c.Err, `Type "yes" to send %q to Codex > `, values)
-			if confirm, err := c.readAnswer(ctx, in); err != nil || ctx.Err() != nil || confirm != "yes" {
+			if confirm, err := c.readAnswer(ctx, in, fmt.Sprintf(`Type "yes" to send %q to Codex > `, values)); err != nil || ctx.Err() != nil || confirm != "yes" {
 				return nil
 			}
 		}
@@ -57,11 +56,46 @@ func (c Client) ask(ctx context.Context, in lineReader, q agent.Question) []stri
 	return nil
 }
 
-// readAnswer reads a line that the terminal echoes after the prompt. The echo
-// is not recorded, so the rows above can no longer be found.
-func (c Client) readAnswer(ctx context.Context, in lineReader) (string, error) {
+// readAnswer edits an answer with the keys of the prompt. Ctrl+C cancels it.
+// Without raw mode it reads a line that the terminal echoes after the prompt.
+// The echo is not recorded, so the rows above can no longer be found.
+func (c Client) readAnswer(ctx context.Context, in lineReader, prompt string) (string, error) {
+	w, recorded := c.Err.(*selectionWriter)
+	if reader, ok := in.(*lineinput.Reader); ok && c.Raw != nil {
+		if lineinput.VisibleWidth(prompt) >= c.width() {
+			// The editor has no room for it.
+			fmt.Fprintln(c.Err, strings.TrimSuffix(prompt, " > "))
+			prompt = "> "
+		}
+		// The rest of a paste that started elsewhere is not an answer.
+		pasting := reader.Pasting()
+		ed := &lineinput.Editor{
+			Reader:  reader,
+			Out:     c.Err,
+			Width:   c.Width,
+			Resize:  c.Resize,
+			ANSI:    c.ANSI,
+			OnCtrlC: func(bool) bool { return true },
+			OnEvent: func(k lineinput.Key) bool {
+				if pasting && k.Kind != lineinput.KeyCtrlC {
+					pasting = k.Kind != lineinput.KeyPasteEnd
+					return true
+				}
+				return recorded && w.s.handle(k)
+			},
+		}
+		raw := c.Raw
+		if recorded {
+			raw = w.s.enable
+		}
+		if restore, err := raw(); err == nil {
+			ed.Raw = func() (func(), error) { return restore, nil }
+			return ed.Edit(ctx, prompt)
+		}
+	}
+	fmt.Fprint(c.Err, prompt)
 	line, err := in.ReadLine(ctx)
-	if w, ok := c.Err.(*selectionWriter); ok {
+	if recorded {
 		w.s.mu.Lock()
 		w.s.record("\n")
 		w.s.settle()

@@ -148,14 +148,19 @@ func (c Client) reviewOverlay(ctx context.Context, in lineReader, a agent.Approv
 		fmt.Fprintln(c.Err, hang+st.green("✓ Allowed (always for this session)"))
 		return agent.Decision{Allow: true}, true, true
 	case 3:
-		fmt.Fprint(c.Err, hang+st.yellow("Feedback > "))
-		reason, err := c.readAnswer(ctx, in)
-		if err != nil || ctx.Err() != nil || strings.TrimSpace(reason) == "" {
-			fmt.Fprintln(c.Err, hang+st.red("✗ Denied"))
-			return agent.Decision{}, false, true
+		for {
+			reason, err := c.readAnswer(ctx, in, hang+st.yellow("Feedback > "))
+			if err != nil || ctx.Err() != nil || strings.TrimSpace(reason) == "" {
+				fmt.Fprintln(c.Err, hang+st.red("✗ Denied"))
+				return agent.Decision{}, false, true
+			}
+			// Feedback is a single line.
+			if d := a.Check(agent.Decision{Message: strings.ReplaceAll(reason, "\n", " ")}); d.Message != "" {
+				fmt.Fprintln(c.Err, hang+st.yellow("✗ Denied with feedback"))
+				return d, false, true
+			}
+			fmt.Fprintln(c.Err, "Invalid feedback (max 4096 bytes), please try again.")
 		}
-		fmt.Fprintln(c.Err, hang+st.yellow("✗ Denied with feedback"))
-		return a.Check(agent.Decision{Message: reason}), false, true
 	default:
 		fmt.Fprintln(c.Err, hang+st.red("✗ Denied"))
 		return agent.Decision{}, false, true
@@ -195,12 +200,16 @@ func (c Client) askOverlay(ctx context.Context, in lineReader, q agent.Question)
 	}
 	var values []string
 	if idx == freeIdx {
-		fmt.Fprint(c.Err, "Answer > ")
-		text, err := c.readAnswer(ctx, in)
-		if err != nil || ctx.Err() != nil || strings.TrimSpace(text) == "" {
-			return nil, true
+		for {
+			text, err := c.readAnswer(ctx, in, "Answer > ")
+			if err != nil || ctx.Err() != nil || strings.TrimSpace(text) == "" {
+				return nil, true
+			}
+			if values = q.Check([]string{text}); len(values) != 0 {
+				break
+			}
+			fmt.Fprintln(c.Err, "Invalid answer (max 4096 bytes), please try again.")
 		}
-		values = q.Check([]string{text})
 	} else {
 		values = q.Check([]string{q.Options[idx].Label})
 	}

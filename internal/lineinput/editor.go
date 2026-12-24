@@ -173,7 +173,8 @@ func (e *Editor) EditWithInitial(ctx context.Context, prompt, initial string) (s
 	for {
 		k, err := dec.Next(ctx)
 		if err != nil {
-			fmt.Fprint(e.Out, "\r\n")
+			st.hints, st.popup = nil, Popup{}
+			st.leave(e.Out)
 			return "", err
 		}
 		if !st.pasting && e.OnEvent != nil && e.OnEvent(k) {
@@ -205,8 +206,7 @@ func (e *Editor) EditWithInitial(ctx context.Context, prompt, initial string) (s
 				st.chrome = false
 				st.footer = ""
 				st.placeholder = ""
-				st.render(e.Out)
-				fmt.Fprint(e.Out, "\r\n")
+				st.leave(e.Out)
 			}
 			return st.expandPastes(), nil
 		case editEOF:
@@ -862,6 +862,14 @@ func (s *editState) continuation() string {
 // and positions the terminal cursor accurately across wrapped lines.
 func (s *editState) render(w io.Writer) {
 	s.renderFrame(w, false)
+}
+
+// leave keeps the input on the screen. The next output starts below its last
+// row, wherever the cursor was.
+func (s *editState) leave(w io.Writer) {
+	s.cursor = len(s.buf)
+	s.render(w)
+	fmt.Fprint(w, "\r\n")
 }
 
 func (s *editState) renderFrame(w io.Writer, cleared bool) {
