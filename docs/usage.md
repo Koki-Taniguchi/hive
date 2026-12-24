@@ -765,6 +765,7 @@ hive mcp remove docs
 - HTTP は Streamable HTTP の JSON 応答と SSE に対応しています。HTTPS を使い、ローカルのループバックだけ HTTP も許可します。CLI からは一時的な stdio の中継コマンドが見えます。Bearer トークンは hive が上流への HTTP リクエストに付けます。
 - 登録した外部ツールは通常の送信に自動で追加されます。委任先には引き継ぎません。外部ツールの実行には、CLI からの確認要求に応じて hive の承認画面で回答します。
 - hive から起動した Claude Code、Codex、Antigravity、Pi は、CLI 自身に設定された MCP サーバー（プラグイン、Claude のコネクタ、Codex のアプリを含む）を読み込みません。使うものは hive に登録するか、`/mcp` で許可してください。CLI を直接起動した場合の動作と、CLI の設定ファイルは変わりません。汎用の ACP エージェントが独自に読み込む設定は止められません。
+- Pi には実行前に確認を求める仕組みがありません。hive に登録した MCP サーバーのツールは、Pi では権限モードによらず確認なしで動きます。`service_call` の書き込みは hive が確認します。
 
 #### Google の MCP を使う
 
