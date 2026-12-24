@@ -51,18 +51,18 @@ func TestPlanToolConfiguration(t *testing.T) {
 	if _, err := conn.Driver.Run(t.Context(), r, agent.Hooks{}); err != nil || !box.closed.Load() {
 		t.Fatal(err, box)
 	}
-	checkWire(t, f.sent[4:5], `{"id":4,"method":"thread/start","params":{"config":{"mcp_servers":{"abc":{"enabled":false},"hive":{"enabled":true,"command":"/apps/hi ve","args":["mcp","serve","--session","/a"]}}},"cwd":"/workspace","ephemeral":true,"experimentalRawEvents":true,"approvalPolicy":"on-request","approvalsReviewer":"user","sandbox":"read-only"}}`)
+	checkWire(t, f.sent[4:5], `{"id":4,"method":"thread/start","params":{"config":{"mcp_servers":{"abc":{"enabled":false},"hive":{"enabled":true,"command":"/apps/hi ve","args":["mcp","serve","--session","/a"],"omit_tools_from":["deferred"]}}},"cwd":"/workspace","ephemeral":true,"experimentalRawEvents":true,"approvalPolicy":"on-request","approvalsReviewer":"user","sandbox":"read-only"}}`)
 }
 
 func TestNonPlanUpstreamBindings(t *testing.T) {
-	f := script("")
+	f := script(`{"id":1,"result":{}}{"id":2,"result":{"config":{"features":{"plugins":false,"apps":false,"skill_mcp_dependency_install":false},"mcp_servers":{}}}}`)
 	reg := New(f, nil)
 	b := &planBinder{servers: &agent.ToolSet{Servers: map[string]agent.ToolCommand{"external": {Command: "relay"}}}}
 	reg.Tools = b
 	c, _ := reg.Resolve("codex", "")
 	r := request()
 	r.Grant = agent.Grant{Run: r.Key, Secret: "temp"}
-	if _, err := c.Driver.Run(t.Context(), r, agent.Hooks{}); !errors.Is(err, io.EOF) || !b.closed || !strings.Contains(strings.Join(f.launch.Args, " "), "mcp_servers.external.command=") {
-		t.Fatal(err, b)
+	if _, err := c.Driver.Run(t.Context(), r, agent.Hooks{}); !errors.Is(err, io.EOF) || !b.closed || !strings.Contains(string(mustJSON(f.sent)), `"external":{"args":null,"command":"relay","enabled":true}`) {
+		t.Fatal(err, b, f.sent)
 	}
 }

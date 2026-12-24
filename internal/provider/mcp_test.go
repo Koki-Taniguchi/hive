@@ -55,7 +55,7 @@ func TestBoundMCPAdapters(t *testing.T) {
 		}
 		switch name {
 		case "codex":
-			if !slices.Contains(f.launch.Args, `mcp_servers.hive.command="/apps/hi ve"`) || !slices.Contains(f.launch.Args, `mcp_servers.hive.args=["mcp","serve","--session","/a"]`) {
+			if strings.Contains(argv, "mcp_servers") {
 				t.Fatal(argv)
 			}
 		case "claude":
@@ -88,8 +88,7 @@ func TestExactMCPArguments(t *testing.T) {
 		"one":  {Command: "/bin/hive", Args: []string{"mcp", "proxy", "a b"}},
 		"hive": {Command: "/bin/hive", Args: []string{"mcp", "serve", "x"}},
 	}, PiDir: "/temporary", SessionDir: "/native"}
-	codex := append(temporaryCodexArgs(), "-c", `mcp_servers.hive.command="/bin/hive"`, "-c", `mcp_servers.hive.args=["mcp","serve","x"]`, "-c", `mcp_servers.hive.omit_tools_from=["deferred"]`, "-c", `mcp_servers.one.command="/bin/hive"`, "-c", `mcp_servers.one.args=["mcp","proxy","a b"]`)
-	if got := codexArgs(r); !slices.Equal(got, codex) {
+	if got := codexArgs(r); !slices.Equal(got, temporaryCodexArgs()) { // see TestCodexServerNamesOfTheUser
 		t.Fatal(got)
 	}
 	if got := claudeArgs(r); !slices.Contains(got, `{"mcpServers":{"hive":{"alwaysLoad":true,"args":["mcp","serve","x"],"command":"/bin/hive"},"one":{"args":["mcp","proxy","a b"],"command":"/bin/hive"}}}`) {

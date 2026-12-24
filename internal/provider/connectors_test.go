@@ -117,7 +117,7 @@ func TestCodexKeepsAppQuestionsWhenPromptsAreSkipped(t *testing.T) {
 		t.Fatal(a)
 	}
 	asked := 0
-	s := codexTurn{req: r, thread: "t", turn: "T", servers: map[string]bool{codexAppServer: true}, hooks: agent.Hooks{Confirm: func(agent.Approval) agent.Decision { asked++; return agent.Decision{} }}}
+	s := codexTurn{req: r, thread: "t", turn: "T", servers: map[string]string{codexAppServer: codexAppServer}, hooks: agent.Hooks{Confirm: func(agent.Approval) agent.Decision { asked++; return agent.Decision{} }}}
 	got, _ := s.approval(packet{Method: "item/commandExecution/requestApproval", Params: json.RawMessage(`{"threadId":"t","turnId":"T","command":"ls"}`)})
 	if string(mustJSON(got)) != `{"decision":"accept"}` || asked != 0 {
 		t.Fatal(got, asked)
@@ -126,7 +126,7 @@ func TestCodexKeepsAppQuestionsWhenPromptsAreSkipped(t *testing.T) {
 	if !strings.Contains(string(mustJSON(got)), "decline") || asked != 1 {
 		t.Fatal(got, asked)
 	}
-	s.servers["docs"] = true
+	s.servers["docs"] = "docs"
 	for name, action := range map[string]string{"docs": "accept", "unknown": "decline"} {
 		got, _ = s.approval(packet{Method: "mcpServer/elicitation/request", Params: json.RawMessage(`{"threadId":"t","turnId":"T","serverName":"` + name + `","mode":"form","_meta":{"codex_approval_kind":"mcp_tool_call","tool_name":"find","tool_params":{}}}`)})
 		if !strings.Contains(string(mustJSON(got)), action) || asked != 1 {

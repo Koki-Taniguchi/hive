@@ -3,6 +3,8 @@ package provider
 import (
 	"bytes"
 	"errors"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/Koki-Taniguchi/hive/internal/agent"
@@ -24,42 +26,58 @@ func codexExtensions(r agent.Request) []string {
 // codexOwnTools leaves only the MCP servers that hive provides. TOML layers
 // merge individual MCP entries, so an empty mcp_servers table does not turn off
 // inherited servers. Disable them by name on this thread, without echoing their
-// launch details or changing the user's profile.
-func codexOwnTools(c *rpc, r agent.Request) (object, error) {
+// launch details or changing the user's profile. The second result leads from
+// the names of hive's servers in Codex to those in hive.
+func codexOwnTools(c *rpc, r agent.Request) (object, map[string]string, error) {
 	var current struct {
 		Config struct {
 			Features map[string]*bool
-			Servers  map[string]struct{} `json:"mcp_servers"`
+			Servers  map[string]struct{ URL *string } `json:"mcp_servers"`
 			Apps     map[string]codexApp
 		}
 	}
 	if err := c.call("config/read", object{"cwd": r.Dir, "includeLayers": false}, &current); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	for _, key := range codexExtensions(r) {
 		if set := current.Config.Features[key]; set == nil || *set {
-			return nil, errors.New("codex did not disable its own extensions")
+			return nil, nil, errors.New("codex did not disable its own extensions")
 		}
 	}
 	if current.Config.Servers == nil {
-		return nil, errors.New("codex did not report its MCP configuration")
+		return nil, nil, errors.New("codex did not report its MCP configuration")
 	}
-	servers := object{}
+	servers, names := object{}, map[string]string{}
 	for name := range current.Config.Servers {
 		servers[name] = object{"enabled": false}
 	}
-	// A thread-level mcp_servers table replaces the app-server command
-	// line's table. Restore only this turn's own servers.
 	if r.Servers != nil {
-		for name, server := range r.Servers.Servers {
-			servers[name] = object{"enabled": true, "command": server.Command, "args": server.Args}
+		for _, name := range slices.Sorted(maps.Keys(r.Servers.Servers)) {
+			as, server := name, r.Servers.Servers[name]
+			if current.Config.Servers[name].URL != nil {
+				// Codex merges both entries and rejects a command next to a link.
+				for used := true; used; {
+					as = "hive-" + as
+					_, listed := servers[as]
+					_, ours := r.Servers.Servers[as]
+					used = listed || ours
+				}
+			}
+			names[as] = name
+			own := object{"enabled": true, "command": server.Command, "args": server.Args}
+			if name == "hive" {
+				// Otherwise the model has to search for each tool before a call.
+				// Codex ignores this on its command line.
+				own["omit_tools_from"] = []string{"deferred"}
+			}
+			servers[as] = own
 		}
 	}
 	config := object{"mcp_servers": servers}
 	if len(r.Connectors) > 0 {
 		config["apps"] = codexApps(current.Config.Apps, r)
 	}
-	return config, nil
+	return config, names, nil
 }
 
 type codexPreset struct {

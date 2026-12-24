@@ -153,7 +153,7 @@ func openCodexService(w Wire, r agent.Request) (serviceSession, error) {
 	if err := initializeCodex(c, false); err != nil {
 		return nil, err
 	}
-	config, err := codexOwnTools(c, r)
+	config, _, err := codexOwnTools(c, r)
 	if err != nil {
 		return nil, err
 	}

@@ -204,7 +204,7 @@ func TestServiceToolsAskOnlyOnce(t *testing.T) {
 		w := script(claudeInit + claudeAsk("mcp__"+tc.server+"__"+tc.tool))
 		_ = claudeRun(w, r, h, &answer{})
 		check("claude", string(mustJSON(w.sent[len(w.sent)-1])), `"behavior":"allow"`)
-		s := codexTurn{req: r, thread: "t", turn: "T", servers: map[string]bool{"hive": true, "docs": true}, hooks: h}
+		s := codexTurn{req: r, thread: "t", turn: "T", servers: map[string]string{"hive": "hive", "docs": "docs"}, hooks: h}
 		got, _ := s.approval(packet{Method: "mcpServer/elicitation/request", Params: json.RawMessage(`{"threadId":"t","turnId":"T","serverName":"` + tc.server + `","mode":"form","_meta":{"codex_approval_kind":"mcp_tool_call","tool_name":"` + tc.tool + `","tool_params":{}}}`)})
 		check("codex", string(mustJSON(got)), "accept")
 		choice := agyPermissionWithMode(json.RawMessage(`{"sessionId":"s","toolCall":{"name":"call_mcp_tool","title":"MCP Tool","rawInput":{"Arguments":{},"ServerName":"`+tc.server+`","ToolName":"`+tc.tool+`"}},"options":[{"kind":"allow_once","optionId":"Y"},{"kind":"reject_once","optionId":"N"}]}`), true, "s", "run", policy.Default, h)

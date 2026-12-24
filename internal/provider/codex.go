@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"math"
 	"slices"
 	"strings"
@@ -22,27 +21,14 @@ func codexArgs(r agent.Request) []string {
 		args = append(args, "-c", "features.memories=false", "-c", "memories.generate_memories=false", "-c", "memories.use_memories=false", "-c", `history.persistence="none"`)
 	}
 	// MCP servers and skills come from hive, never from the user's Codex settings.
+	// codexOwnTools adds hive's servers once it knows the names in those settings.
 	for _, key := range codexExtensions(r) {
 		args = append(args, "-c", "features."+key+"=false")
 	}
 	if len(r.Connectors) > 0 {
 		args = append(args, "-c", "features.apps=true")
 	}
-	args = append(args, "-c", "skills.include_instructions=false", "-c", "skills.bundled.enabled=false")
-	if r.Servers != nil {
-		for _, name := range slices.Sorted(maps.Keys(r.Servers.Servers)) {
-			server := r.Servers.Servers[name]
-			cmd, _ := json.Marshal(server.Command)
-			argv, _ := json.Marshal(server.Args)
-			key := "mcp_servers." + name
-			args = append(args, "-c", key+".command="+string(cmd), "-c", key+".args="+string(argv))
-			if name == "hive" {
-				// Otherwise the model has to search for each tool before a call.
-				args = append(args, "-c", key+`.omit_tools_from=["deferred"]`)
-			}
-		}
-	}
-	return args
+	return append(args, "-c", "skills.include_instructions=false", "-c", "skills.bundled.enabled=false")
 }
 
 type codexTurn struct {
@@ -50,7 +36,7 @@ type codexTurn struct {
 	req        agent.Request
 	hooks      agent.Hooks
 	out        *answer
-	servers    map[string]bool // provided by hive for this process
+	servers    map[string]string // provided by hive for this process, to its name in hive
 	thread     string
 	turn       string
 	status     string
@@ -82,18 +68,6 @@ func codexRun(w Wire, req agent.Request, h agent.Hooks, out *answer) error {
 // connects to its service in the background.
 func openCodex(w Wire, req agent.Request, h agent.Hooks, out *answer) (opened, error) {
 	s := &codexTurn{req: req, hooks: h, out: out, streamed: map[string]bool{}, outputSent: map[string]bool{}}
-	if req.Servers != nil && !req.Plan && !req.ReadOnly {
-		s.servers = map[string]bool{}
-		for name := range req.Servers.Servers {
-			s.servers[name] = true
-		}
-	}
-	if len(req.Connectors) > 0 {
-		if s.servers == nil {
-			s.servers = map[string]bool{}
-		}
-		s.servers[codexAppServer] = true
-	}
 	c := &rpc{w: w, request: s.approval, notify: s.notice}
 	if err := initializeCodex(c, req.Plan || req.Ephemeral); err != nil {
 		return opened{}, err
@@ -114,11 +88,15 @@ func openCodex(w Wire, req agent.Request, h agent.Hooks, out *answer) (opened, e
 		params["approvalsReviewer"] = access.reviewer
 		params["experimentalRawEvents"] = true // for codexScripts
 	}
-	config, err := codexOwnTools(c, req)
+	config, names, err := codexOwnTools(c, req)
 	if err != nil {
 		return opened{}, err
 	}
 	params["config"] = config
+	if len(req.Connectors) > 0 {
+		names[codexAppServer] = codexAppServer
+	}
+	s.servers = names
 	if req.Model != "" {
 		params["model"] = req.Model
 	}
@@ -298,12 +276,16 @@ func (s *codexTurn) allowTool(raw json.RawMessage) bool {
 			Params json.RawMessage `json:"tool_params"`
 		} `json:"_meta"`
 	}
-	if decode(raw, &q) != nil || !s.servers[q.ServerName] || q.Mode != "form" || len(q.RequestedSchema.Properties) != 0 || q.Meta.Kind != "mcp_tool_call" || strings.TrimSpace(q.Meta.Tool) == "" || len(q.Meta.Params) == 0 {
+	if decode(raw, &q) != nil || q.Mode != "form" || len(q.RequestedSchema.Properties) != 0 || q.Meta.Kind != "mcp_tool_call" || strings.TrimSpace(q.Meta.Tool) == "" || len(q.Meta.Params) == 0 {
+		return false
+	}
+	server := s.servers[q.ServerName]
+	if server == "" || server != codexAppServer && (s.req.Plan || s.req.ReadOnly) {
 		return false
 	}
 	// As for commands, the user skipped these prompts except for the apps.
-	skip := s.req.Permission == policy.Bypass && q.ServerName != codexAppServer
-	return skip || agent.AsksItself(q.ServerName, q.Meta.Tool) || s.hooks.Ask(s.req.Key, "codex mcp__"+q.ServerName+"__"+q.Meta.Tool, string(q.Meta.Params))
+	skip := s.req.Permission == policy.Bypass && server != codexAppServer
+	return skip || agent.AsksItself(server, q.Meta.Tool) || s.hooks.Ask(s.req.Key, "codex mcp__"+server+"__"+q.Meta.Tool, string(q.Meta.Params))
 }
 
 func (s *codexTurn) notice(p packet) error {
@@ -340,6 +322,9 @@ func (s *codexTurn) notice(p packet) error {
 	}
 	if err := decode(p.Params, &n); err != nil {
 		return err
+	}
+	if server := s.servers[n.Item.Server]; server != "" {
+		n.Item.Server = server
 	}
 	if n.ThreadID != s.thread || s.thread == "" {
 		return nil
