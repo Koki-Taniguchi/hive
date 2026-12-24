@@ -18,7 +18,7 @@ func TestToolActivityAcrossCLIs(t *testing.T) {
  {"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash","id":"cmd","input":{"command":"pwd","private":"leak"}},{"type":"tool_use","name":"Read","id":"file","input":{"file_path":"README.md"}}]}}
  {"type":"assistant","parent_tool_use_id":"task","message":{"content":[{"type":"text","text":"leak"}]}}
  {"type":"user","parent_tool_use_id":"task","message":{"content":[{"type":"tool_result","tool_use_id":"cmd","is_error":true,"content":"leak"}]}}
- {"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"cmd","content":"my directory"},{"type":"tool_result","tool_use_id":"file","is_error":true,"content":"leak"}]}}
+ {"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"cmd","content":"my directory"},{"type":"tool_result","tool_use_id":"file","is_error":true,"content":"missing"}]}}
  {"type":"result","subtype":"success","result":"OK"}
  `,
 		"pi": `
@@ -27,7 +27,7 @@ func TestToolActivityAcrossCLIs(t *testing.T) {
  {"type":"tool_execution_start","toolCallId":"cmd","toolName":"bash","args":{"command":"pwd","env":"leak"}}
  {"type":"tool_execution_start","toolCallId":"file","toolName":"read","args":{"path":"README.md"}}
  {"type":"tool_execution_end","toolCallId":"cmd","toolName":"bash","isError":false,"result":{"content":[{"type":"thinking","text":"leak"},{"type":"text","text":"my directory"}]}}
- {"type":"tool_execution_end","toolCallId":"file","toolName":"read","isError":true,"result":{"content":[{"type":"text","text":"leak"}]}}
+ {"type":"tool_execution_end","toolCallId":"file","toolName":"read","isError":true,"result":{"content":[{"type":"text","text":"missing"}]}}
  {"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"OK"}]}}
  {"type":"agent_settled"}
  {"type":"tool_execution_start","toolCallId":"stale","toolName":"bash"}
@@ -68,6 +68,9 @@ func TestToolActivityAcrossCLIs(t *testing.T) {
 				want[0].Input = "pwd"
 				want[1].Input = "README.md"
 				want[2].Output = "my directory"
+				if name != "agy" { // rawOutput stays hidden
+					want[3].Output = "missing"
+				}
 			}
 			if err != nil || out.Text != "OK" || !reflect.DeepEqual(got, want) || !reflect.DeepEqual(out.Activity.Items, []activity.Item{done, failed}) {
 				t.Fatal(name, details, got, out, err)

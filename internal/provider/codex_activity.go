@@ -13,6 +13,8 @@ type codexItem struct {
 	Command, AggregatedOutput, Tool, Query, Path string
 	ExitCode                                     *int
 	Success                                      *bool
+	Error                                        json.RawMessage
+	Result                                       struct{ Content json.RawMessage }
 }
 
 // Keep reasoning items out of tool activity, and keep raw MCP arguments,
@@ -37,6 +39,8 @@ func (v codexItem) detail() (activity.Kind, string) {
 		return activity.Search, v.Query
 	case "imageView":
 		return activity.Read, v.Path
+	case "imageGeneration", "sleep", "contextCompaction":
+		return activity.Other, ""
 	}
 	return "", ""
 }
@@ -57,7 +61,7 @@ func (v codexItem) state() activity.State {
 	}
 	// Some items have no separate status. A completion is sufficient for
 	// these, while an unknown command status does not establish success.
-	if v.Status == "" && (v.Type == "webSearch" || v.Type == "imageView") {
+	if v.Status == "" && (v.Type == "webSearch" || v.Type == "imageView" || v.Type == "sleep" || v.Type == "contextCompaction") {
 		return activity.Completed
 	}
 	return activity.Unknown
@@ -73,6 +77,12 @@ func (v codexItem) toolName() string {
 		return "WebSearch"
 	case "imageView":
 		return "ImageView"
+	case "imageGeneration":
+		return "ImageGeneration"
+	case "sleep":
+		return "Sleep"
+	case "contextCompaction":
+		return "ContextCompaction"
 	case "mcpToolCall":
 		if v.Server == "hive" && v.Tool != "" {
 			return "mcp__hive__" + v.Tool
@@ -101,6 +111,13 @@ func (s *codexTurn) activityItem(v codexItem, end bool) {
 		output = s.patches.take(v.ID)
 		if output == "" && len(v.Changes) > 0 {
 			output = patchText(s.req.Dir, v.Changes)
+		}
+	}
+	if output == "" && v.Type == "mcpToolCall" && v.state() == activity.Failed {
+		var failure struct{ Message string }
+		_ = json.Unmarshal(v.Error, &failure)
+		if output = failure.Message; output == "" {
+			output = failureOutput(&s.out.trace, v.Result.Content)
 		}
 	}
 	s.out.trace.EndNamed(v.ID, k, tool, v.state(), v.ExitCode, detail, output)

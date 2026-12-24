@@ -50,7 +50,7 @@ func TestRefuseInvalidPlanBeforeLaunch(t *testing.T) {
 const planIntro = `{"id":1,"result":{}}
  {"id":2,"result":{"data":[{"name":"Default","mode":"default"},{"name":"Plan","mode":"plan","reasoning_effort":"medium"}]}}
  {"id":3,"result":{"config":{"features":{"hooks":false,"plugins":false,"apps":false,"skill_mcp_dependency_install":false},"mcp_servers":{"abc":{"url":"private"},"hive":{"command":"never"}}}}}
- {"id":4,"result":{"model":"actual","approvalPolicy":"on-request","approvalsReviewer":"user","sandbox":{"type":"readOnly","networkAccess":false},"thread":{"id":"n","ephemeral":true,"path":null}}}`
+ {"id":4,"result":{"model":"actual","approvalPolicy":"on-request","approvalsReviewer":"user","sandbox":{"type":"readOnly","networkAccess":false},"thread":{"id":"n","ephemeral":true,"experimentalRawEvents":true,"path":null}}}`
 const planStart = planIntro + `{"id":5,"result":{"turn":{"id":"t"}}}`
 const planEnd = `{"method":"turn/completed","params":{"threadId":"n","turn":{"id":"t","status":"completed"}}}`
 
@@ -101,7 +101,7 @@ func TestCodexPlanning(t *testing.T) {
  {"method":"initialized","params":{}}
  {"id":2,"method":"collaborationMode/list","params":{}}
  {"id":3,"method":"config/read","params":{"cwd":"/workspace","includeLayers":false}}
- {"id":4,"method":"thread/start","params":{"config":{"mcp_servers":{"abc":{"enabled":false},"hive":{"enabled":false}}},"cwd":"/workspace","ephemeral":true,"approvalPolicy":"on-request","approvalsReviewer":"user","sandbox":"read-only"}}
+ {"id":4,"method":"thread/start","params":{"config":{"mcp_servers":{"abc":{"enabled":false},"hive":{"enabled":false}}},"cwd":"/workspace","ephemeral":true,"experimentalRawEvents":true,"approvalPolicy":"on-request","approvalsReviewer":"user","sandbox":"read-only"}}
  {"id":5,"method":"turn/start","params":{"threadId":"n","input":[{"type":"text","text":"offline probe"}],"summary":"auto","collaborationMode":{"mode":"plan","settings":{"model":"actual","reasoning_effort":"medium","developer_instructions":null}}}}
  {"id":11,"result":{"decision":"decline"}}
  {"id":12,"result":{"answers":{"k":{"answers":["simple"]}}}}`)

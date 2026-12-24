@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/Koki-Taniguchi/hive/internal/activity"
 	"github.com/Koki-Taniguchi/hive/internal/agent"
 	"github.com/Koki-Taniguchi/hive/internal/meter"
 	"github.com/Koki-Taniguchi/hive/internal/policy"
@@ -282,6 +283,7 @@ type piPacket struct {
 	IsError                   *bool
 	Type, ID, Command, Method string
 	Success, Aborted          bool
+	ErrorMessage              string // of a compaction
 	Data                      struct {
 		SessionID, SessionFile, Disposition string
 		MessageCount, PendingMessageCount   *int
@@ -330,6 +332,7 @@ func piRun(w Wire, r agent.Request, h agent.Hooks, out *answer) error {
 		return err
 	}
 	sent, accepted, settled := false, false, false
+	compactions := 0
 	control := steering{wire: w, message: func(id, text string) object {
 		return object{"type": "steer", "id": id, "message": text}
 	}}
@@ -406,6 +409,11 @@ func piRun(w Wire, r agent.Request, h agent.Hooks, out *answer) error {
 		case "tool_execution_start", "tool_execution_end":
 			if sent && !settled {
 				m.toolEventWithDiffs(&out.trace, editDiffs)
+			}
+		case "compaction_end":
+			if sent && !settled {
+				compactions++
+				out.trace.EndNamed(fmt.Sprintf("compact-%d", compactions), activity.Other, "ContextCompaction", resultState(m.Aborted || len(m.ErrorMessage) > 0), nil, "", m.ErrorMessage)
 			}
 		case "extension_ui_request":
 			if err := piCancel(w, m.Method, m.ID); err != nil {

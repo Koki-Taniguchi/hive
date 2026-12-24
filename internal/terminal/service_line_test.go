@@ -21,3 +21,11 @@ func TestServiceCallLine(t *testing.T) {
 		}
 	}
 }
+
+func TestFailureReasonHidesDiffsAndCommandOutput(t *testing.T) {
+	for kind, want := range map[activity.Kind]string{activity.MCP: "no access", activity.Read: "no access", activity.Command: "", activity.Edit: ""} {
+		if got := failureReason(activity.Event{Item: activity.Item{Kind: kind}, Output: "\nno access\nprivate"}); got != want {
+			t.Errorf("%s: %q", kind, got)
+		}
+	}
+}

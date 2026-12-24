@@ -58,6 +58,7 @@ type codexTurn struct {
 	lost       bool
 	streamed   map[string]bool
 	outputSent map[string]bool
+	scripts    codexScripts
 	thoughtGap string // what still separates the reasoning so far from the next part
 }
 
@@ -94,7 +95,7 @@ func openCodex(w Wire, req agent.Request, h agent.Hooks, out *answer) (opened, e
 		s.servers[codexAppServer] = true
 	}
 	c := &rpc{w: w, request: s.approval, notify: s.notice}
-	if err := initializeCodex(c, req.Plan); err != nil {
+	if err := initializeCodex(c, req.Plan || req.Ephemeral); err != nil {
 		return opened{}, err
 	}
 
@@ -111,6 +112,7 @@ func openCodex(w Wire, req agent.Request, h agent.Hooks, out *answer) (opened, e
 	if req.Ephemeral {
 		params["ephemeral"] = true
 		params["approvalsReviewer"] = access.reviewer
+		params["experimentalRawEvents"] = true // for codexScripts
 	}
 	config, err := codexOwnTools(c, req)
 	if err != nil {
@@ -312,7 +314,7 @@ func (s *codexTurn) notice(p packet) error {
 		return nil
 	}
 	switch p.Method {
-	case "error", "turn/started", "turn/completed", "item/started", "item/commandExecution/outputDelta", "item/fileChange/patchUpdated", "item/agentMessage/delta", "item/reasoning/summaryTextDelta", "item/reasoning/summaryPartAdded", "item/reasoning/textDelta", "item/completed", "thread/tokenUsage/updated":
+	case "error", "turn/started", "turn/completed", "item/started", "item/commandExecution/outputDelta", "item/fileChange/patchUpdated", "item/agentMessage/delta", "item/reasoning/summaryTextDelta", "item/reasoning/summaryPartAdded", "item/reasoning/textDelta", "item/completed", "rawResponseItem/completed", "thread/tokenUsage/updated":
 	default:
 		return nil
 	}
@@ -373,8 +375,11 @@ func (s *codexTurn) notice(p packet) error {
 		if s.out.trace.Delta(n.ItemID, n.Delta) {
 			s.outputSent[n.ItemID] = true
 		}
+	case "rawResponseItem/completed":
+		s.scripts.record(&s.out.trace, p.Params)
 	case "item/started":
 		s.activityItem(n.Item, false)
+		s.scripts.itemStarted(n.Item)
 		if n.Item.Type == "fileChange" {
 			s.patches.start(n.Item.ID, s.req.Dir, n.Item.Status, n.Item.Changes)
 		}

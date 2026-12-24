@@ -116,6 +116,16 @@ func toolOutput(trace *activity.Trace, id string, content json.RawMessage) strin
 	return ""
 }
 
+// failureOutput is the reason that a failed tool gave. Other results of tools
+// that are not commands stay hidden.
+func failureOutput(trace *activity.Trace, content json.RawMessage) string {
+	if !trace.Details {
+		return ""
+	}
+	text := commandText(content)
+	return strings.TrimSuffix(strings.TrimPrefix(text, "<tool_use_error>"), "</tool_use_error>")
+}
+
 func resultState(failed bool) activity.State {
 	if failed {
 		return activity.Failed
@@ -147,6 +157,9 @@ func claudeResultsWithDiffs(trace *activity.Trace, message json.RawMessage, edit
 				out = editDiffs[v.ID]
 			}
 			delete(editDiffs, v.ID)
+			if out == "" && v.Failed {
+				out = failureOutput(trace, v.Content)
+			}
 			trace.End(v.ID, "", resultState(v.Failed), nil, "", out)
 		}
 	}
@@ -183,6 +196,9 @@ func (m piPacket) toolEventWithDiffs(trace *activity.Trace, editDiffs map[string
 			out = editDiffs[m.ToolCallID]
 		}
 		delete(editDiffs, m.ToolCallID)
+		if out == "" && s == activity.Failed {
+			out = failureOutput(trace, result.Content)
+		}
 		label := m.ToolName
 		if k == activity.Command {
 			label = ""
@@ -247,6 +263,9 @@ func (v acpTool) record(trace *activity.Trace) {
 		out := toolOutput(trace, id, v.Content)
 		if out == "" && v.Status == "completed" && trace.Details {
 			out = acpEditDiff(v.Content)
+		}
+		if out == "" && v.Status == "failed" {
+			out = failureOutput(trace, v.Content)
 		}
 		name, _ := v.mcpTool()
 		trace.EndNamed(id, k, name, resultState(v.Status == "failed"), nil, v.Title, out)

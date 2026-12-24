@@ -98,6 +98,7 @@ func claudeSkillRules(dirs []string) []string {
 type claudeEnvelope struct {
 	Error                         json.RawMessage
 	Type, Subtype, PermissionMode string
+	UUID                          string
 	Parent                        string `json:"parent_tool_use_id"`
 	Session                       string `json:"session_id"`
 	RequestID                     string `json:"request_id"`
@@ -171,6 +172,7 @@ type claudeTurn struct {
 	editDiffs      map[string]string
 	servers        json.RawMessage // the last answer to mcp_status
 	readOnly       map[string]bool // connector tools that change nothing
+	nested         map[string]bool // tool calls of built-in subagents
 }
 
 // openClaude waits for the handshake. With the hive tools, Claude then connects
@@ -220,6 +222,21 @@ func (t *claudeTurn) run() (err error) {
 	}
 }
 
+// nestedResults keeps the results of calls that a subagent started, so that a
+// subagent cannot end a call of its parent.
+func (t *claudeTurn) nestedResults(message json.RawMessage) json.RawMessage {
+	var m struct{ Content []json.RawMessage }
+	_ = json.Unmarshal(message, &m)
+	m.Content = slices.DeleteFunc(m.Content, func(raw json.RawMessage) bool {
+		var v struct {
+			ID string `json:"tool_use_id"`
+		}
+		return json.Unmarshal(raw, &v) != nil || !t.nested[v.ID]
+	})
+	data, _ := json.Marshal(object{"content": m.Content})
+	return data
+}
+
 func claudeAsksItself(r agent.Request, tool string) bool {
 	parts := strings.Split(tool, "__")
 	return r.Servers != nil && len(parts) == 3 && parts[0] == "mcp" && agent.AsksItself(parts[1], parts[2])
@@ -242,6 +259,9 @@ func (t *claudeTurn) next() (done bool, err error) {
 	case "system":
 		if r.Plan && m.Subtype == "init" && m.PermissionMode != "plan" {
 			return false, errors.New("claude did not enter plan mode")
+		}
+		if t.sent && m.Subtype == "compact_boundary" {
+			out.trace.EndNamed("compact-"+m.UUID, activity.Other, "ContextCompaction", activity.Completed, nil, "", "")
 		}
 	case "control_response":
 		if m.Response.RequestID == claudeStatusID {
@@ -286,6 +306,8 @@ func (t *claudeTurn) next() (done bool, err error) {
 	case "user":
 		if t.sent && m.Parent == "" {
 			claudeResultsWithDiffs(&out.trace, m.Message, t.editDiffs)
+		} else if t.sent {
+			claudeResultsWithDiffs(&out.trace, t.nestedResults(m.Message), nil)
 		}
 	case "stream_event":
 		if t.sent && m.Parent == "" {
@@ -294,7 +316,7 @@ func (t *claudeTurn) next() (done bool, err error) {
 			}
 		}
 	case "assistant":
-		if !t.sent || m.Parent != "" {
+		if !t.sent {
 			return false, nil
 		}
 		var msg struct {
@@ -306,6 +328,20 @@ func (t *claudeTurn) next() (done bool, err error) {
 		}
 		if err := decode(m.Message, &msg); err != nil {
 			return false, err
+		}
+		if m.Parent != "" {
+			// Only the tools of a built-in subagent are shown. Its text belongs
+			// to the agent that started it.
+			for _, chunk := range msg.Content {
+				if chunk.Type == "tool_use" {
+					if t.nested == nil {
+						t.nested = map[string]bool{}
+					}
+					t.nested[chunk.ID] = true
+					startTool(&out.trace, chunk.ID, chunk.Name, chunk.Input)
+				}
+			}
+			return false, nil
 		}
 		t.assistantError = ""
 		_ = json.Unmarshal(m.Error, &t.assistantError)

@@ -281,7 +281,7 @@ func (c Client) toolTree(w io.Writer, e activity.Event, kind, state string, last
 		result += st.dim(fmt.Sprintf(" · exit %d", *v.ExitCode))
 	}
 	if v.State == activity.Failed && !c.Verbose && e.Output != "" {
-		if msg := extractErrorSummary(e.Output); msg != "" {
+		if msg := failureReason(e); msg != "" {
 			result += st.dim(" — ") + st.red(msg)
 		}
 	} else if !c.Verbose && e.Output != "" && (v.Kind == activity.Delegate || e.Tool == "merge_agent") {
@@ -345,7 +345,7 @@ func (c Client) nestedToolTree(w io.Writer, e activity.Event, kind, state string
 		result += st.dim(fmt.Sprintf(" · exit %d", *v.ExitCode))
 	}
 	if v.State == activity.Failed && !c.Verbose && e.Output != "" {
-		if msg := extractErrorSummary(e.Output); msg != "" {
+		if msg := failureReason(e); msg != "" {
 			result += st.dim(" — ") + st.red(msg)
 		}
 	} else if !c.Verbose && e.Output != "" && e.Tool == "merge_agent" {
@@ -518,6 +518,18 @@ func (c Client) legacyActivity(w io.Writer, items []activity.Item, headings map[
 	st := c.style()
 	fmt.Fprintf(w, "%s %s  %s\n", st.dim(fmt.Sprintf("#%d–%d", items[0].Number, items[n-1].Number)), strings.Join(labels, " · "), st.state("done"))
 	return n
+}
+
+// failureReason heads the result of a failed tool. The output of a command can
+// be anything and that of an edit is a diff, but other tools only report why
+// they failed.
+func failureReason(e activity.Event) string {
+	msg := extractErrorSummary(e.Output)
+	if msg == "" && e.Item.Kind != activity.Command && e.Item.Kind != activity.Edit {
+		first, _, _ := strings.Cut(strings.TrimSpace(e.Output), "\n")
+		msg = truncateCells(field(first), 96)
+	}
+	return msg
 }
 
 func extractErrorSummary(raw string) string {

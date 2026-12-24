@@ -67,7 +67,7 @@ func TestClaudeReadOnlyRun(t *testing.T) {
 
 const readOnlyIntro = `{"id":1,"result":{}}
  {"id":2,"result":{"config":{"features":{"hooks":false,"plugins":false,"apps":false,"skill_mcp_dependency_install":false},"mcp_servers":{"abc":{"url":"private"},"hive":{"command":"never"}}}}}
- {"id":3,"result":{"model":"actual","approvalPolicy":"on-request","approvalsReviewer":"user","sandbox":{"type":"readOnly","networkAccess":false},"thread":{"id":"n","ephemeral":true,"path":null}}}`
+ {"id":3,"result":{"model":"actual","approvalPolicy":"on-request","approvalsReviewer":"user","sandbox":{"type":"readOnly","networkAccess":false},"thread":{"id":"n","ephemeral":true,"experimentalRawEvents":true,"path":null}}}`
 
 func TestCodexReadOnlyRun(t *testing.T) {
 	f := script(readOnlyIntro + `
@@ -87,10 +87,10 @@ func TestCodexReadOnlyRun(t *testing.T) {
 	}
 	// The complete list also shows that collaborationMode/list is never called.
 	checkWire(t, f.sent, `
- {"id":1,"method":"initialize","params":{"clientInfo":{"name":"hive","version":"0.1.0"},"capabilities":{"experimentalApi":false}}}
+ {"id":1,"method":"initialize","params":{"clientInfo":{"name":"hive","version":"0.1.0"},"capabilities":{"experimentalApi":true}}}
  {"method":"initialized","params":{}}
  {"id":2,"method":"config/read","params":{"cwd":"/workspace","includeLayers":false}}
- {"id":3,"method":"thread/start","params":{"config":{"mcp_servers":{"abc":{"enabled":false},"hive":{"enabled":false}}},"cwd":"/workspace","ephemeral":true,"approvalPolicy":"on-request","approvalsReviewer":"user","sandbox":"read-only"}}
+ {"id":3,"method":"thread/start","params":{"config":{"mcp_servers":{"abc":{"enabled":false},"hive":{"enabled":false}}},"cwd":"/workspace","ephemeral":true,"experimentalRawEvents":true,"approvalPolicy":"on-request","approvalsReviewer":"user","sandbox":"read-only"}}
  {"id":4,"method":"turn/start","params":{"threadId":"n","input":[{"type":"text","text":"offline probe"}],"summary":"auto"}}
  {"id":11,"result":{"decision":"decline"}}
  {"id":12,"result":{"decision":"decline"}}
@@ -103,7 +103,7 @@ func TestCodexReadOnlyRunRefusesWiderAccess(t *testing.T) {
 	r.Context = "sensitive"
 	for _, pair := range [][2]string{
 		{`"id":2,`, `"id":2,"error":{"code":-1},`}, {`"mcp_servers"`, `"bogus"`}, {`"hooks":false`, `"hooks":true`}, {`"apps":false`, `"apps":null`},
-		{`"readOnly"`, `"workspaceWrite"`}, {`"networkAccess":false`, `"networkAccess":true`}, {`"ephemeral":true`, `"ephemeral":false`},
+		{`"readOnly"`, `"workspaceWrite"`}, {`"networkAccess":false`, `"networkAccess":true`}, {`"ephemeral":true,"experimentalRawEvents":true`, `"ephemeral":false`},
 	} {
 		f := script(strings.Replace(readOnlyIntro, pair[0], pair[1], 1))
 		if _, err := f.run(t, "codex", r, agent.Hooks{}); err == nil || errors.Is(err, io.EOF) {

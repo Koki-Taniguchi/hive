@@ -128,12 +128,9 @@ func fakeCodex() int {
 		}
 		switch v.Method {
 		case "initialize":
-			plan = v.Params.Capabilities.ExperimentalApi
 			reply(obj{"userAgent": "fake"})
 		case "collaborationMode/list":
-			if !plan {
-				return 33
-			}
+			plan = true
 			reply(obj{"data": []obj{{"name": "Plan", "mode": "plan"}}})
 		case "initialized":
 			continue

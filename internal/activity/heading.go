@@ -62,7 +62,8 @@ func actionName(name string) string {
 		"service_tools", "service_call", "delegate_task", "spawn_agent", "wait_agents", "report_quota", "update_steps",
 		"pr_read", "pr_create", "pr_update", "pr_comment", "pr_merge",
 		"exec_command", "write_stdin", "apply_patch", "update_plan", "read_file", "list_files",
-		"search_files", "list_directory", "fetch", "search", "Agent", "Task":
+		"search_files", "list_directory", "fetch", "search", "Agent", "Task",
+		"Script", "ImageGeneration", "Sleep", "ContextCompaction":
 		if strings.HasPrefix(name, "mcp__hive__") {
 			return name
 		}
