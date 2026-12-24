@@ -351,7 +351,7 @@ func (t *claudeTurn) next() (done bool, err error) {
 		if t.assistantError != "" {
 			t.stream.keep() // a diagnostic does not replace partial text
 		}
-		if msg.Model != "" {
+		if msg.Model != "" && msg.Model != "<synthetic>" { // the CLI wrote the message itself
 			out.Usage.Model = msg.Model
 		}
 		for _, chunk := range msg.Content {

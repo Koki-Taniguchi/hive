@@ -155,3 +155,14 @@ func TestPiConnectionLoss(t *testing.T) {
 		t.Fatal("unknown error shape")
 	}
 }
+
+// Claude Code reports an API error as a message of a model that does not exist.
+func TestClaudeErrorKeepsTheModel(t *testing.T) {
+	wire := claudeOpen + claudeStart +
+		`{"type":"assistant","message":{"model":"claude-opus","content":[{"type":"text","text":"working"}]}}` +
+		`{"type":"assistant","error":"server_error","message":{"model":"<synthetic>","content":[{"type":"text","text":"API Error: 500"}]}}` +
+		`{"type":"result","subtype":"success","is_error":true,"api_error_status":500,"result":"API Error: 500"}`
+	if out := checkLost(t, "claude", wire, false); out.Usage.Model != "claude-opus" {
+		t.Fatal(out.Usage.Model)
+	}
+}
