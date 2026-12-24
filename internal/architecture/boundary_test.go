@@ -40,7 +40,7 @@ func TestDependencyDirection(t *testing.T) {
 		"agent": {"policy", "meter", "activity", "models"}, "domain": {"agent", "policy", "catalog", "history", "models", "mention"},
 		"domain/repository": {"domain", "domain/tx", "policy", "queue"},
 		"usecase":           {"activity", "domain", "domain/repository", "domain/tx", "agent", "guardian", "policy", "history", "queue", "catalog", "memory", "meter", "models", "skills", "transcript", "mention"},
-		"provider":          {"agent", "policy", "meter", "activity", "models"},
+		"provider":          {"agent", "domain", "policy", "meter", "activity", "models"},
 		"mcp":               {"agent", "policy", "domain"},
 		"host":              {"activity", "agent", "domain", "usecase", "catalog", "meter", "models"},
 		"terminal":          {"lineinput", "activity", "agent", "check", "domain", "guardian", "host", "policy", "shell", "usecase", "catalog", "meter", "models", "mention"},

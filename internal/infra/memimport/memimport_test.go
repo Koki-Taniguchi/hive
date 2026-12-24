@@ -126,6 +126,9 @@ func TestCollectFourCLIsAndRunTwoLayerVerification(t *testing.T) {
 	// Test DryRun JSON output.
 	var dryBuf bytes.Buffer
 	status, failure := domain.Completed, ""
+	var limit *agent.StopLimit
+	var broken bool // the first reply
+	sends := 0
 	memState := domain.Memory{Project: project, Revision: 1, Notes: map[string]string{}}
 	api := fakeExecutor(func(_ context.Context, req host.Request, _ host.Events) (host.Response, error) {
 		switch req.Op {
@@ -137,7 +140,10 @@ func TestCollectFourCLIsAndRunTwoLayerVerification(t *testing.T) {
 				t.Errorf("LLM prompt missing NFR-08 <imported_memory> wrapper")
 			}
 			reply := `[{"name":"demo-engine","text":"Keep DemoEngine inside internal/core.go","status":"verified","reason":"verified file & type"},{"name":"stale-route","text":"Edit internal/deleted_old.go","status":"stale","reason":"file does not exist"}]`
-			return host.Response{Outcome: &usecase.Outcome{Turn: domain.Turn{Status: status, Failure: failure, Reply: agent.Result{Text: reply}}}}, nil
+			if sends++; broken && sends == 1 {
+				reply = "Sorry."
+			}
+			return host.Response{Outcome: &usecase.Outcome{Turn: domain.Turn{Status: status, Failure: failure, Reply: agent.Result{Text: reply, Usage: agent.Usage{Limit: limit}}}}}, nil
 		case host.EditNote:
 			if req.Expected != nil && *req.Expected != memState.Revision {
 				return host.Response{}, domain.ErrMemoryChanged
@@ -177,8 +183,22 @@ func TestCollectFourCLIsAndRunTwoLayerVerification(t *testing.T) {
 	// A turn that did not finish must report why, even with a usable reply.
 	status, failure = domain.Failed, "config/read rejected by provider (code -32603)"
 	revision := memState.Revision
-	if _, err := Run(context.Background(), Options{Project: project, Getenv: getenv}, api, io.Discard); err == nil || !strings.Contains(err.Error(), "(failed: "+failure+")") || memState.Revision != revision {
-		t.Fatalf("failed turn: %v", err)
+	sends = 0
+	if _, err := Run(context.Background(), Options{Project: project, Getenv: getenv}, api, io.Discard); err == nil || !strings.Contains(err.Error(), "(failed: "+failure+")") || memState.Revision != revision || sends != 2 {
+		t.Fatalf("failed turn: %v after %d", err, sends)
+	}
+	// Neither a stopped turn nor an exhausted limit gets better at once.
+	for _, stop := range []domain.Status{domain.Interrupted, domain.Failed} {
+		sends, status, limit = 0, stop, &agent.StopLimit{Kind: agent.UsageLimit}
+		if _, err := Run(context.Background(), Options{Project: project, Getenv: getenv}, api, io.Discard); err == nil || sends != 1 {
+			t.Fatalf("%s: %v after %d", stop, err, sends)
+		}
+	}
+	// The second try can succeed.
+	sends, status, failure, limit, broken = 0, domain.Completed, "", nil, true
+	var retryBuf bytes.Buffer
+	if sum, err := Run(context.Background(), Options{Project: project, Getenv: getenv}, api, &retryBuf); err != nil || sends != 2 || len(sum.Verified) != 1 || !strings.Contains(retryBuf.String(), "no JSON array found in verification reply\nTrying once more...") {
+		t.Fatalf("%v after %d\n%s", err, sends, retryBuf.String())
 	}
 
 	// Test --no-llm local-only run.

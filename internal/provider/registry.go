@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/Koki-Taniguchi/hive/internal/activity"
 	"github.com/Koki-Taniguchi/hive/internal/agent"
@@ -195,6 +196,12 @@ func (a adapter) Run(ctx context.Context, r agent.Request, h agent.Hooks) (agent
 	}
 	if errors.Is(err, errNotAdopted) {
 		err = a.start(ctx, r, h, &out)
+		for n, delay := range startRetries {
+			if !r.Ephemeral || !failedToStart(err) {
+				break
+			}
+			err = a.retryStart(ctx, r, h, &out, n+1, delay, err)
+		}
 	}
 	if r.Ephemeral {
 		// Provider IDs are only useful to correlate messages on this wire.
@@ -208,6 +215,25 @@ func (a adapter) Run(ctx context.Context, r agent.Request, h agent.Hooks) (agent
 	out.Activity = out.trace.Close()
 	out.Text = out.body.String()
 	return out.Result, err
+}
+
+var startRetries = [...]time.Duration{500 * time.Millisecond, 2 * time.Second}
+
+// retryStart runs the turn again in a new process after a short wait.
+func (a adapter) retryStart(ctx context.Context, r agent.Request, h agent.Hooks, out *answer, n int, delay time.Duration, cause error) error {
+	notice := func(text string) {
+		if h.Activity != nil {
+			h.Activity(activity.Reconnecting(text))
+		}
+	}
+	notice(fmt.Sprintf("%s did not start. Retry %d of %d in %s", a.binary, n, len(startRetries), delay))
+	select {
+	case <-ctx.Done():
+		return cause
+	case <-time.After(delay):
+	}
+	notice("")
+	return a.start(ctx, r, h, out)
 }
 
 func (a adapter) check(r agent.Request) error {

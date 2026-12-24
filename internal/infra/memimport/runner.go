@@ -101,39 +101,19 @@ func Run(ctx context.Context, opts Options, api host.Executor, out io.Writer) (S
 			return summary, errors.New("LLM verification requires an active host executor (pass --no-llm for local-only verification)")
 		}
 		prompt := memimport.BuildVerifyPrompt(absProject, localResults)
-		req := host.Request{
-			Op: host.Send,
-			Submit: usecase.Submit{
-				Project:    absProject,
-				Key:        newRequestID(),
-				Provider:   opts.Provider,
-				Model:      opts.Model,
-				Text:       prompt,
-				SkipMemory: true,
-			},
-		}
 		if !opts.JSON && out != nil {
 			fmt.Fprintf(out, "Fact-checking %d candidate(s) against %s with LLM...\n", verifiable, absProject)
 		}
-		res, err := api.Call(ctx, req, host.Events{})
-		if err != nil {
-			return summary, fmt.Errorf("LLM fact-check failed (%w); re-run with --no-llm to save locally verified notes only", err)
-		}
-		if res.Outcome == nil {
-			return summary, errors.New("LLM fact-check returned no result")
-		}
-		// A failed or stopped turn is not a Go error.
-		turn := res.Outcome.Turn
-		if turn.Status != domain.Completed {
-			reason := string(turn.Status)
-			if turn.Failure != "" {
-				reason += ": " + turn.Failure
+		verified, dropped, again, err := factCheck(ctx, api, opts, absProject, prompt)
+		if err != nil && again && ctx.Err() == nil {
+			// The check changes nothing, so a second run is safe.
+			if !opts.JSON && out != nil {
+				fmt.Fprintf(out, "%v\nTrying once more...\n", err)
 			}
-			return summary, fmt.Errorf("LLM fact-check did not finish (%s); nothing was saved, so run it again or pass --verifier or --no-llm", reason)
+			verified, dropped, _, err = factCheck(ctx, api, opts, absProject, prompt)
 		}
-		verified, dropped, err := memimport.ParseLLMVerification(turn.Reply.Text)
 		if err != nil {
-			return summary, fmt.Errorf("parse LLM fact-check reply: %w (re-run with --no-llm to save locally verified notes only)", err)
+			return summary, fmt.Errorf("%w; nothing was saved, so run it again or pass --verifier or --no-llm", err)
 		}
 		summary.UsedLLM = true
 		summary.Verified = verified
@@ -188,6 +168,41 @@ func Run(ctx context.Context, opts Options, api host.Executor, out io.Writer) (S
 	}
 
 	return summary, renderSummary(out, summary, opts.JSON)
+}
+
+// factCheck asks once. again reports a failure that another try can get past.
+func factCheck(ctx context.Context, api host.Executor, opts Options, project, prompt string) (verified, dropped []memimport.VerifiedNote, again bool, err error) {
+	res, err := api.Call(ctx, host.Request{
+		Op: host.Send,
+		Submit: usecase.Submit{
+			Project:    project,
+			Key:        newRequestID(),
+			Provider:   opts.Provider,
+			Model:      opts.Model,
+			Text:       prompt,
+			SkipMemory: true,
+		},
+	}, host.Events{})
+	if err != nil {
+		return nil, nil, false, fmt.Errorf("LLM fact-check failed: %w", err)
+	}
+	if res.Outcome == nil {
+		return nil, nil, false, errors.New("LLM fact-check returned no result")
+	}
+	// A failed or stopped turn is not a Go error.
+	turn := res.Outcome.Turn
+	if turn.Status != domain.Completed {
+		reason := string(turn.Status)
+		if turn.Failure != "" {
+			reason += ": " + turn.Failure
+		}
+		return nil, nil, turn.Status == domain.Failed && turn.Reply.Usage.Limit == nil, fmt.Errorf("LLM fact-check did not finish (%s)", reason)
+	}
+	verified, dropped, err = memimport.ParseLLMVerification(turn.Reply.Text)
+	if err != nil {
+		return nil, nil, true, fmt.Errorf("parse LLM fact-check reply: %w", err)
+	}
+	return verified, dropped, false, nil
 }
 
 func uniqueProjectKey(base string, used map[string]bool) string {
