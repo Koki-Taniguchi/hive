@@ -1,6 +1,6 @@
 # 開発と検証
 
-[README](../README.md) · [アーキテクチャ](architecture.md)
+[README](../README.md) · [アーキテクチャ](architecture.md) · [CLI を追加するときの観点](adding-a-cli.md)
 
 hive 本体は Go 標準ライブラリだけでビルドします。`go.mod` に `require` はなく、通常のビルドとテストは `CGO_ENABLED=0` です。処理の受理と完了を別々の短いトランザクションに分け、CLI の応答待ちにはトランザクションを保持しません。詳細は [設計と検証範囲](architecture.md) を参照してください。
 

@@ -27,6 +27,10 @@ make race
 make build
 ```
 
+## Adding or Updating a CLI
+
+Follow [docs/adding-a-cli.md](docs/adding-a-cli.md). Compare the raw traffic of the CLI with what hive shows before concluding that something is missing or unsupported.
+
 ## Security & Untrusted Input
 
 - Wrap untrusted external content (imported memories, PR comments, webhook payloads, skill metadata) in explicit delimiters and sanitize XML/control sequences (NFR-08).
