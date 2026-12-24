@@ -1,6 +1,9 @@
 package provider
 
-import "github.com/Koki-Taniguchi/hive/internal/policy"
+import (
+	"github.com/Koki-Taniguchi/hive/internal/agent"
+	"github.com/Koki-Taniguchi/hive/internal/policy"
+)
 
 type codexAccess struct {
 	sandbox, effective, approval, reviewer string
@@ -17,6 +20,16 @@ func codexAccessFor(mode policy.Permission) codexAccess {
 		return codexAccess{"danger-full-access", "dangerFullAccess", "never", "user"}
 	}
 	return codexAccess{"read-only", "readOnly", "on-request", "user"}
+}
+
+// codexAccessOf keeps the questions of the user's own apps when the user skips
+// all other prompts. The turn then answers the others itself.
+func codexAccessOf(r agent.Request) codexAccess {
+	access := codexAccessFor(r.Permission)
+	if len(r.Connectors) > 0 && access.approval == "never" {
+		access.approval = "on-request"
+	}
+	return access
 }
 
 type codexEffectiveAccess struct {

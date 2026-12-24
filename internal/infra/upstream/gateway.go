@@ -30,6 +30,7 @@ type Gateway struct {
 
 func (g Gateway) Snapshot() agent.SelectUpstreams {
 	catalog, loadErr := g.Load()
+	connectors, connectorErr := g.Connectors()
 	grants := mcpauth.Snapshot(g.Home)
 	env := map[string]string{}
 	for _, pair := range g.Env {
@@ -39,11 +40,12 @@ func (g Gateway) Snapshot() agent.SelectUpstreams {
 	}
 	lookup := func(k string) (string, bool) { v, ok := env[k]; return v, ok }
 	return func(project, dir string) *agent.Upstreams {
+		allowed := allowedConnectors(connectors, project)
 		if loadErr != nil {
-			return &agent.Upstreams{Warning: "cannot load MCP settings; check with hive mcp list"}
+			return &agent.Upstreams{Connectors: allowed, Warning: "cannot load MCP settings; check with hive mcp list"}
 		}
 		servers := catalog.Effective(project)
-		result := &agent.Upstreams{Servers: map[string]agent.Upstream{}}
+		result := &agent.Upstreams{Connectors: allowed, Servers: map[string]agent.Upstream{}}
 		hash := sha256.New()
 		var warnings []string
 		for _, name := range slices.Sorted(maps.Keys(servers)) {
@@ -78,6 +80,9 @@ func (g Gateway) Snapshot() agent.SelectUpstreams {
 		}
 		if len(warnings) > 0 {
 			result.Warning = "excluded from MCP: " + strings.Join(warnings, ", ")
+		}
+		if connectorErr != nil {
+			result.Warning = strings.TrimPrefix(result.Warning+"; cannot read connectors.json, so all connectors are off", "; ")
 		}
 		if len(result.Servers) > 0 {
 			result.Identity = hex.EncodeToString(hash.Sum(nil))

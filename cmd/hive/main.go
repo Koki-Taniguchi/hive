@@ -637,6 +637,11 @@ func (e endpoints) run(ctx context.Context, args []string, in *os.File, out, std
 		return saveLanguage(ctx, dir, code)
 	}
 	ui.MCPServers = func(project string) ([]terminal.MCPServer, error) { return listMCP(dir, project) }
+	ui.Connectors = connectorStore{
+		settings: upstream.Settings{Home: dir},
+		check:    func(name string) error { return checkProvider(dir, name) },
+		resolve:  provider.New(stdio.Process{PrivateDir: dir, Exits: &exits}, os.Environ()).Resolve,
+	}
 	ui.Checks = checks.Runner{Home: dir}
 	ui.Shell = shellinfra.Runner{}
 	ui.ShellPolicy = func() (shell.PolicyState, error) {

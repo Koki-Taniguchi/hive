@@ -136,6 +136,9 @@ func (r *Registry) Resolve(provider, model string) (agent.Connection, error) {
 	if conn.Capabilities.Limits {
 		conn.ReadLimits = a.readLimits
 	}
+	if provider == "claude" || provider == "codex" {
+		conn.ReadConnectors = a.readConnectors
+	}
 	return conn, nil
 }
 
@@ -177,6 +180,9 @@ func (a adapter) Run(ctx context.Context, r agent.Request, h agent.Hooks) (agent
 	}
 	if err := a.check(r); err != nil {
 		return agent.Result{}, err
+	}
+	if r.Plan || r.ReadOnly {
+		r.Connectors = nil
 	}
 	var out answer
 	h = out.observe(h)

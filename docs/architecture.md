@@ -167,6 +167,10 @@ hive の子プロセスは [MCP の stdio 通信](https://modelcontextprotocol.i
 
 MCP とスキルは hive だけが渡します。Claude Code は `--strict-mcp-config` と `--disable-slash-commands` で起動します。Codex は `plugins`、`apps`、`skill_mcp_dependency_install` とスキルの指示を起動時に無効にし、`config/read` で反映を確かめてから、設定にある MCP サーバーを `thread/start` で名前ごとに停止します。確認できないときは送信しません。Antigravity は `--gemini-dir` で設定ディレクトリごと切り替えます。Pi は以前から専用の設定だけを読みます。
 
+ユーザーが許可したコネクタだけは例外です。`provider/connectors.go` が起動時の指定を組み立てます。Claude Code では `--strict-mcp-config` の代わりに `allowedMcpServers` を渡し、hive のコマンドの完全一致とコネクタのアドレスだけを許可します。最初のメッセージの前に `mcp_status` で接続を待ち、許可外のサーバーがあれば送信しません。Codex では `apps._default` と設定済みのアプリを止めて選んだものだけを有効にし、`app/installed` で確かめます。
+
+コネクタの書き込みは、権限モードによらず確認します。Claude Code には `mcp__claude_ai_*` の `ask` 規則を渡し、`mcp_status` で読み取り専用とされたツールだけ hive が自動で許可します。Codex にはアプリの承認方法を `writes`、確認先を `user` と指定します。`bypassPermissions` では Codex の承認方針を `on-request` に変え、コマンドとファイル変更の確認は hive が自動で許可します。
+
 Codex は外部ツールの実行前に `mcpServer/elicitation/request` で確認を求めます。hive が渡したサーバーの、入力欄のない1回分の実行だけを承認画面に出し、それ以外は断ります。
 
 ## 文脈と承認

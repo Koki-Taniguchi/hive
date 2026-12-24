@@ -163,7 +163,7 @@ func (s *Service) prepare(ctx context.Context, r tx.ReadOnlyTx, c Submit, held b
 	route, window := sized.selectRoute(at, prev, conn.Resumable && thread.GoalDelivered == d.goal, thread.CompactedThrough != "")
 	d.window = window
 	d.outcome.Turn = domain.Turn{Shadow: c.Shadow, Plan: plan, Queued: d.server != "", Key: c.Key, At: at, Route: route, Prompt: c.Text, Status: domain.Running, ToolWarning: tools.warning}
-	d.request = agent.Request{Plan: plan, Permission: mode, Effort: c.Effort, Ephemeral: !conn.Resumable, Upstreams: tools.upstreams, Access: tools.access, Key: c.Key, Dir: thread.Dir(), Model: conn.Target.Model, Prompt: c.Text}
+	d.request = agent.Request{Plan: plan, Permission: mode, Effort: c.Effort, Ephemeral: !conn.Resumable, Upstreams: tools.upstreams, Connectors: tools.connectors[conn.Target.Provider], Access: tools.access, Key: c.Key, Dir: thread.Dir(), Model: conn.Target.Model, Prompt: c.Text}
 	if c.Temporary {
 		d.request.ReadOnly, d.request.Ephemeral, d.request.Permission = true, true, ""
 	}

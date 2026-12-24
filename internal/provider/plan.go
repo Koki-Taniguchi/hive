@@ -12,6 +12,9 @@ import (
 // Hooks are the user's own checks, so only read-only runs turn them off.
 func codexExtensions(r agent.Request) []string {
 	keys := []string{"plugins", "apps", "skill_mcp_dependency_install"}
+	if len(r.Connectors) > 0 {
+		keys = []string{"plugins", "skill_mcp_dependency_install"}
+	}
 	if r.Plan || r.ReadOnly {
 		keys = append(keys, "hooks")
 	}
@@ -27,6 +30,7 @@ func codexOwnTools(c *rpc, r agent.Request) (object, error) {
 		Config struct {
 			Features map[string]*bool
 			Servers  map[string]struct{} `json:"mcp_servers"`
+			Apps     map[string]codexApp
 		}
 	}
 	if err := c.call("config/read", object{"cwd": r.Dir, "includeLayers": false}, &current); err != nil {
@@ -51,7 +55,11 @@ func codexOwnTools(c *rpc, r agent.Request) (object, error) {
 			servers[name] = object{"enabled": true, "command": server.Command, "args": server.Args}
 		}
 	}
-	return object{"mcp_servers": servers}, nil
+	config := object{"mcp_servers": servers}
+	if len(r.Connectors) > 0 {
+		config["apps"] = codexApps(current.Config.Apps, r)
+	}
+	return config, nil
 }
 
 type codexPreset struct {

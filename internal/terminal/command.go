@@ -172,6 +172,7 @@ type Client struct {
 	ShellPolicy                ShellPolicyCheck
 	Manage                     func(ctx context.Context, kind string, args []string, threadID string, exec host.Executor, out io.Writer) error
 	MCPServers                 func(project string) ([]MCPServer, error)
+	Connectors                 ConnectorStore
 	Interrupts                 <-chan struct{}
 	OnREPL                     func(active bool)
 	DefaultOrch                bool

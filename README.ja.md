@@ -159,7 +159,7 @@ hive --resume <thread-id>
 | `/goal [status\|accept\|reject\|set <方針>\|check\|clear]` | 会話の方針を確認、変更し、修正案を採用するかどうかを選ぶ |
 | `/plan [text]` | 読み取り専用の計画モードへ切替 |
 | `/memory [list\|auto on\|off\|import\|undo]` | プロジェクトメモリの確認・設定・裏どり取り込み・取り消し |
-| `/mcp [login\|enable\|disable\|add] …` | MCP サーバーを選んでサインイン・サインアウト・有効化・無効化 |
+| `/mcp [login\|enable\|disable\|add] …` | MCP サーバーを選んでサインイン・サインアウト・有効化・無効化、Claude のコネクタと Codex のアプリの許可 |
 | `/skills [list\|show\|check\|agents]` · `/skill <name>` | `AGENTS.md`・Agent Skills の確認・呼び出し（`$name`） |
 | `/diff` · `/git` · `/fork` · `/rewind` | 差分表示・ブランチ分岐・ターン／ファイルの巻き戻し |
 | `/check [on [command]\|off]` | ファイルが変わったターンの後に `hk check` か任意のコマンドを実行 |

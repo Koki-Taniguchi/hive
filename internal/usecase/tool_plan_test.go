@@ -1,6 +1,7 @@
 package usecase
 
 import (
+	"reflect"
 	"testing"
 
 	"github.com/Koki-Taniguchi/hive/internal/agent"
@@ -21,6 +22,7 @@ func TestSelectToolsRequiresBothIdentityAndServers(t *testing.T) {
 		{"empty", &agent.Upstreams{Identity: "v1", Warning: "missing server"}, false, "missing server"},
 		{"unnamed", &agent.Upstreams{Servers: entries, Warning: "missing id"}, false, "missing id"},
 		{"ready", &agent.Upstreams{Servers: entries, Identity: "v1"}, true, ""},
+		{"connectors only", &agent.Upstreams{Connectors: map[string][]agent.Connector{"claude": {{ID: "x"}}}}, false, ""},
 		{"partial", &agent.Upstreams{Servers: entries, Identity: "v1", Warning: "skipped one"}, true, "skipped one"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -33,11 +35,14 @@ func TestSelectToolsRequiresBothIdentityAndServers(t *testing.T) {
 				return tc.snapshot
 			})
 			want := toolPlan{warning: tc.warning}
+			if tc.snapshot != nil {
+				want.connectors = tc.snapshot.Connectors
+			}
 			if tc.enabled {
 				want.access = policy.Tools{Enabled: true, UpstreamID: "v1"}
 				want.upstreams = tc.snapshot
 			}
-			if got != want || calls != 1 {
+			if !reflect.DeepEqual(got, want) || calls != 1 {
 				t.Fatal(got, want, calls)
 			}
 		})
@@ -49,7 +54,7 @@ func TestTemporaryRunGetsNoTools(t *testing.T) {
 		t.Fatal("external tools requested for a temporary run")
 		return nil
 	})
-	if got != (toolPlan{}) {
+	if !reflect.DeepEqual(got, (toolPlan{})) {
 		t.Fatal(got)
 	}
 }
@@ -79,7 +84,7 @@ func TestSelectToolsCombinesExplicitAndAutomaticGrants(t *testing.T) {
 				selectServers = func(string, string) *agent.Upstreams { t.Fatal("external tools requested during plan"); return nil }
 			}
 			got := tc.c.selectTools(domain.Thread{}, tc.auto, tc.plan, selectServers)
-			if got != (toolPlan{access: tc.want}) {
+			if !reflect.DeepEqual(got, (toolPlan{access: tc.want})) {
 				t.Fatal(got, tc.want)
 			}
 		})

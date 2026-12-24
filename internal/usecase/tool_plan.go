@@ -9,9 +9,10 @@ import (
 // Only access is part of the durable context. The server functions stay
 // in memory for this one invocation.
 type toolPlan struct {
-	access    policy.Tools
-	upstreams *agent.Upstreams
-	warning   string
+	access     policy.Tools
+	upstreams  *agent.Upstreams
+	connectors map[string][]agent.Connector
+	warning    string
 }
 
 // The selector reads an immutable snapshot. Planning may expose read-only
@@ -56,6 +57,7 @@ func (c Submit) selectTools(thread domain.Thread, auto uint64, plan bool, select
 		return result
 	}
 	result.warning = servers.Warning
+	result.connectors = servers.Connectors
 	if len(servers.Servers) > 0 && servers.Identity != "" {
 		result.upstreams = servers
 		tools.Enabled = true

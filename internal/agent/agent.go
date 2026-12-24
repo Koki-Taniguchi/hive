@@ -33,9 +33,11 @@ type Request struct {
 	// asks for more than low.
 	Quick     bool
 	Upstreams *Upstreams
-	Delegate  *Delegate
-	Servers   *ToolSet
-	Grant     Grant
+	// Connectors are the only ones of the CLI's own account that it may use.
+	Connectors []Connector
+	Delegate   *Delegate
+	Servers    *ToolSet
+	Grant      Grant
 	// Access is what the Grant of this turn allows.
 	Access   policy.Tools
 	Key      string
@@ -228,7 +230,9 @@ type Connection struct {
 	// Neither reader sends a prompt. A nil reader means unsupported.
 	ReadModels func(context.Context) ([]models.Option, error)
 	ReadLimits func(context.Context) (Allowance, error)
-	Target     policy.Target
-	Resumable  bool
-	Driver     Driver
+	// ReadConnectors lists what the user connected to the CLI's own account.
+	ReadConnectors func(context.Context) ([]Connector, error)
+	Target         policy.Target
+	Resumable      bool
+	Driver         Driver
 }

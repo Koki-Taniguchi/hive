@@ -11,6 +11,7 @@ import (
 
 	"github.com/Koki-Taniguchi/hive/internal/agent"
 	"github.com/Koki-Taniguchi/hive/internal/meter"
+	"github.com/Koki-Taniguchi/hive/internal/policy"
 )
 
 func codexArgs(r agent.Request) []string {
@@ -23,6 +24,9 @@ func codexArgs(r agent.Request) []string {
 	// MCP servers and skills come from hive, never from the user's Codex settings.
 	for _, key := range codexExtensions(r) {
 		args = append(args, "-c", "features."+key+"=false")
+	}
+	if len(r.Connectors) > 0 {
+		args = append(args, "-c", "features.apps=true")
 	}
 	args = append(args, "-c", "skills.include_instructions=false", "-c", "skills.bundled.enabled=false")
 	if r.Servers != nil {
@@ -79,6 +83,12 @@ func openCodex(w Wire, req agent.Request, h agent.Hooks, out *answer) (opened, e
 			s.servers[name] = true
 		}
 	}
+	if len(req.Connectors) > 0 {
+		if s.servers == nil {
+			s.servers = map[string]bool{}
+		}
+		s.servers[codexAppServer] = true
+	}
 	c := &rpc{w: w, request: s.approval, notify: s.notice}
 	if err := initializeCodex(c, req.Plan); err != nil {
 		return opened{}, err
@@ -92,7 +102,7 @@ func openCodex(w Wire, req agent.Request, h agent.Hooks, out *answer) (opened, e
 		}
 	}
 	method := "thread/start"
-	access := codexAccessFor(req.Permission)
+	access := codexAccessOf(req)
 	params := object{"cwd": req.Dir, "approvalPolicy": access.approval, "sandbox": access.sandbox}
 	if req.Ephemeral {
 		params["ephemeral"] = true
@@ -132,6 +142,9 @@ func openCodex(w Wire, req agent.Request, h agent.Hooks, out *answer) (opened, e
 	id := thread.Thread.ID
 	if id == "" || (req.ResumeID != "" && req.ResumeID != id) {
 		return opened{}, errors.New("codex returned a different thread")
+	}
+	if err := checkCodexApps(c, id, req.Connectors); err != nil {
+		return opened{}, err
 	}
 	out.Session = id
 	out.Usage.Model = thread.Model
@@ -237,6 +250,8 @@ func (s *codexTurn) approval(p packet) (any, bool) {
 	case "item/commandExecution/requestApproval", "item/fileChange/requestApproval":
 		decision := "decline"
 		canAccept := a.AvailableDecisions == nil || slices.ContainsFunc(a.AvailableDecisions, func(d json.RawMessage) bool { return string(d) == `"accept"` })
+		// The user skipped these prompts. Codex only asks because of the apps.
+		skip := s.req.Permission == policy.Bypass
 		// Single-use confirmation never grants a root, external environment,
 		// additional permissions, or a policy amendment.
 		single := ok && canAccept && a.GrantRoot == nil && a.EnvironmentID == "" &&
@@ -244,11 +259,11 @@ func (s *codexTurn) approval(p packet) (any, bool) {
 		if p.Method == "item/fileChange/requestApproval" {
 			if ok {
 				patch := s.patches.take(a.ItemID)
-				if single && patch != "" && a.Command == "" && a.Kind == "" && s.hooks.Ask(s.req.Key, agent.FileChangeAction, patch) {
+				if single && patch != "" && a.Command == "" && a.Kind == "" && (skip || s.hooks.Ask(s.req.Key, agent.FileChangeAction, patch)) {
 					decision = "accept"
 				}
 			}
-		} else if single && strings.TrimSpace(a.Command) != "" && (a.Kind == "" || a.Kind == "command") && s.hooks.Ask(s.req.Key, "codex command", a.Cwd+"\n"+a.Command) {
+		} else if single && strings.TrimSpace(a.Command) != "" && (a.Kind == "" || a.Kind == "command") && (skip || s.hooks.Ask(s.req.Key, "codex command", a.Cwd+"\n"+a.Command)) {
 			decision = "accept"
 		}
 		return object{"decision": decision}, true

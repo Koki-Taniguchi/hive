@@ -25,6 +25,11 @@ func claudeArgs(r agent.Request) []string {
 		// MCP servers and skills come from hive, never from the user's Claude settings.
 		"--strict-mcp-config", "--disable-slash-commands"}
 	settings := object{}
+	if len(r.Connectors) > 0 {
+		// The strict flag would also turn off the connectors of claude.ai.
+		args = slices.DeleteFunc(args, func(arg string) bool { return arg == "--strict-mcp-config" })
+		settings["allowedMcpServers"] = claudeServerRules(r)
+	}
 	if r.Plan || r.ReadOnly {
 		tools := "Read,Grep,Glob"
 		if r.Plan {
@@ -35,8 +40,16 @@ func claudeArgs(r agent.Request) []string {
 		args = append(args, "--tools", tools, "--setting-sources", "")
 		settings["disableAllHooks"] = true
 	}
+	rules := object{}
 	if allow := claudeSkillRules(r.SkillDirs); len(allow) > 0 {
-		settings["permissions"] = object{"allow": allow}
+		rules["allow"] = allow
+	}
+	if len(r.Connectors) > 0 {
+		// This rule also holds when the user skips all other prompts.
+		rules["ask"] = []string{claudeConnectorTool + "*"}
+	}
+	if len(rules) > 0 {
+		settings["permissions"] = rules
 	}
 	if len(settings) > 0 {
 		data, _ := json.Marshal(settings)
@@ -147,6 +160,8 @@ type claudeTurn struct {
 	rejected       *agent.LimitWindow
 	assistantError string
 	editDiffs      map[string]string
+	servers        json.RawMessage // the last answer to mcp_status
+	readOnly       map[string]bool // connector tools that change nothing
 }
 
 // openClaude waits for the handshake. With the hive tools, Claude then connects
@@ -158,6 +173,11 @@ func openClaude(w Wire, r agent.Request, h agent.Hooks, out *answer) (opened, er
 	}
 	for !t.ready {
 		if _, err := t.next(); err != nil {
+			return opened{}, err
+		}
+	}
+	if len(r.Connectors) > 0 {
+		if err := t.awaitConnectors(); err != nil {
 			return opened{}, err
 		}
 	}
@@ -210,6 +230,13 @@ func (t *claudeTurn) next() (done bool, err error) {
 			return false, errors.New("claude did not enter plan mode")
 		}
 	case "control_response":
+		if m.Response.RequestID == claudeStatusID {
+			if m.Response.Subtype != "success" {
+				return false, errors.New("claude did not report its MCP servers")
+			}
+			t.servers = m.Response.Payload
+			return false, nil
+		}
 		if t.ready || m.Response.RequestID != "init" {
 			return false, nil
 		}
@@ -227,6 +254,8 @@ func (t *claudeTurn) next() (done bool, err error) {
 			var input object
 			if t.sent && m.Request.Tool == "AskUserQuestion" {
 				body = claudeQuestion(m.Request.Input, h, r.Key)
+			} else if t.sent && t.readOnly[m.Request.Tool] {
+				body = object{"behavior": "allow", "updatedInput": m.Request.Input}
 			} else if t.sent && m.Request.Tool != "" && decode(m.Request.Input, &input) == nil {
 				d := h.Review(agent.Approval{Run: r.Key, Action: "claude " + m.Request.Tool, Details: string(m.Request.Input), Feedback: true})
 				if d.Allow {

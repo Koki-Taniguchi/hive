@@ -206,7 +206,7 @@ func (a adapter) preparable(r agent.Request) bool {
 
 // Everything that a CLI learns when it starts. The rest arrives with the turn.
 func (a adapter) idleKey(r agent.Request) string {
-	return fmt.Sprintf("%q %q %q %q %q %t %+v %q", a.binary, r.Dir, r.Model, r.Effort, r.Permission, r.Grant.Secret != "", r.Access, r.SkillDirs)
+	return fmt.Sprintf("%q %q %q %q %q %t %+v %q %+v", a.binary, r.Dir, r.Model, r.Effort, r.Permission, r.Grant.Secret != "", r.Access, r.SkillDirs, r.Connectors)
 }
 
 // Prepare starts the CLI for a turn that is expected soon. It never reports an
