@@ -148,9 +148,12 @@ func (e *Editor) EditWithInitial(ctx context.Context, prompt, initial string) (s
 		}
 	}
 	dec.OnResize = func() {
-		if e.syncWidth(st) {
-			st.render(e.Out)
+		// A new height alone can also move the input box.
+		if v, ok := e.Out.(interface{ Resized() }); ok {
+			v.Resized()
 		}
+		e.syncWidth(st)
+		st.render(e.Out)
 	}
 	st.render(e.Out)
 

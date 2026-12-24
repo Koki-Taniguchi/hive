@@ -39,6 +39,8 @@ type selectionScreen struct {
 	mark, queryCursor          int  // the column that identifies the reply
 	added, lowest, highest     int  // turn the row in the reply into frameTop
 	lost                       time.Time
+	resized                    bool // rows may be empty below the input box
+	frameRows                  int
 
 	view              []selectionRow
 	first, live       int
@@ -293,18 +295,29 @@ func (w *selectionWriter) WriteFrame(output, visible string, cursor, frameRows i
 	w.frame(output, visible, cursor, frameRows, true)
 }
 
+// Resized also covers a window that is back at its old size, where the input box
+// may have moved in between.
+func (w *selectionWriter) Resized() {
+	w.s.mu.Lock()
+	defer w.s.mu.Unlock()
+	w.s.lose()
+	w.s.settle()
+	w.s.resized = true
+}
+
 func (w *selectionWriter) frame(output, visible string, cursor, frameRows int, ask bool) {
 	s := w.s
 	cols, rows := s.width(), max(1, s.height())
 	if cols != s.cols || rows != s.rows {
 		s.closeView()
-		s.cols, s.rows = cols, rows
+		s.cols, s.rows, s.resized = cols, rows, true
 		s.lose()
 		s.settle()
 	}
 	s.frame = visible
 	if visible != "" {
 		s.move(0, rows-frameRows)
+		s.frameRows = frameRows
 		unsure := slices.ContainsFunc(strings.Split(visible, "\n"), s.mayWrap)
 		if unsure {
 			s.settle()
@@ -323,6 +336,45 @@ func (w *selectionWriter) frame(output, visible string, cursor, frameRows int, a
 	if output != "" {
 		_, _ = w.emit(output)
 	}
+}
+
+// fill moves the input box down to the last row after a resize. In a taller
+// window, terminals such as Ghostty bring rows back from the scrollback only
+// when the cursor is on the last row, and otherwise add empty ones below. A
+// narrower one leaves the space of the wrapped input box. The scrollback keeps
+// its own copy of the rows that are shown again.
+func (s *selectionScreen) fill() {
+	if !s.resized || s.unsure || s.view != nil || s.frame == "" || s.height() != s.rows {
+		return
+	}
+	s.resized = false
+	var rows []selectionRow
+	for _, line := range s.history {
+		rows = wrapSelection(rows, line, s.cols)
+	}
+	hidden := max(0, len(rows)-s.frameTop)
+	n := min(hidden, max(0, s.rows-s.frameTop-s.frameRows))
+	if n == 0 {
+		return
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s\0337%s\033[H\033[%dL", syncStart, ansiReset, n)
+	// The terminal wraps long lines itself, so that it can join them again.
+	// One that reaches the rows already on the screen is written to its end.
+	wraps := false
+	for i, row := range rows[hidden-n:] {
+		if i >= n && !wraps {
+			break
+		}
+		if !wraps {
+			fmt.Fprintf(&b, "\033[%d;1H", i+1)
+		}
+		row.paint(&b, 0, 0)
+		wraps = row.soft && !s.mayWrap(row.text)
+	}
+	fmt.Fprintf(&b, "\0338\033[%dB%s", n, syncEnd)
+	io.WriteString(s.out, b.String())
+	s.move(n, s.rows-1)
 }
 
 func (s *selectionScreen) snapshot() {
@@ -361,6 +413,7 @@ func (s *selectionScreen) handle(k lineinput.Key) bool {
 		if k.X == s.mark && k.Y < s.rows && !s.located && !s.query {
 			s.frameTop = min(max(k.Y-s.queryCursor+s.added, s.lowest), s.highest)
 			s.located, s.answered = true, true
+			s.fill()
 		}
 		return true
 	}

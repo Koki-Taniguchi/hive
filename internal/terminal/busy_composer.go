@@ -314,6 +314,9 @@ func (b *busyComposer) poll(ready func() bool, resize bool, q *busyQueue) {
 	redraw := resize || b.dirty || b.status != b.lastStatus || b.asides.stamp() != b.asideStamp || len(b.lines) > 0
 	b.dirty = false
 	if resize {
+		if w, ok := b.out.(*selectionWriter); ok {
+			w.Resized()
+		}
 		b.view.Reflow(b.width())
 	}
 	for range 4096 {
