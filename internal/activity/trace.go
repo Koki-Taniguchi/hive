@@ -197,6 +197,7 @@ type Trace struct {
 	Details         bool
 	slots           map[string]int
 	names           []string
+	services        map[int]string // live labels of service calls, never stored
 	log             Log
 	used, deltas    int
 	scriptsUsed     int
@@ -372,6 +373,12 @@ func (t *Trace) Start(id string, k Kind, input string) {
 func (t *Trace) StartNamed(id string, k Kind, tool, input string) {
 	if i, created := t.locate(id, k); created {
 		t.names[i] = clipToolName(tool)
+		if ServiceTool(tool) {
+			if t.services == nil {
+				t.services = make(map[int]string)
+			}
+			t.services[i] = input
+		}
 		t.remember(i, input)
 		if k == Command {
 			t.recordScript(t.log.Items[i].Number, input)
@@ -454,7 +461,7 @@ func (t *Trace) EndNamed(id string, k Kind, tool string, state State, code *int,
 		}
 	}
 	if !created {
-		input = ""
+		input = t.services[i]
 	}
 	t.emit(i, input, output, false)
 }

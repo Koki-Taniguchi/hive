@@ -8,6 +8,7 @@ import (
 	"testing"
 	"testing/synctest"
 
+	"github.com/Koki-Taniguchi/hive/internal/activity"
 	"github.com/Koki-Taniguchi/hive/internal/agent"
 	"github.com/Koki-Taniguchi/hive/internal/policy"
 )
@@ -208,6 +209,10 @@ func TestServiceToolsAskOnlyOnce(t *testing.T) {
 		check("codex", string(mustJSON(got)), "accept")
 		choice := agyPermissionWithMode(json.RawMessage(`{"sessionId":"s","toolCall":{"name":"call_mcp_tool","title":"MCP Tool","rawInput":{"Arguments":{},"ServerName":"`+tc.server+`","ToolName":"`+tc.tool+`"}},"options":[{"kind":"allow_once","optionId":"Y"},{"kind":"reject_once","optionId":"N"}]}`), true, "s", "run", policy.Default, h)
 		check("agy", choice, "Y")
+		if tc.server == "hive" { // its tools are loaded up front
+			choice = agyPermissionWithMode(json.RawMessage(`{"sessionId":"s","toolCall":{"name":"mcp_hive_`+tc.tool+`","title":"Run","rawInput":{"service":"Drive"}},"options":[{"kind":"allow_once","optionId":"Y"},{"kind":"reject_once","optionId":"N"}]}`), true, "s", "run", policy.Default, h)
+			check("agy eager", choice, "Y")
+		}
 	}
 	// Without the hive server, or from another tool, the names mean nothing.
 	asked := 0
@@ -216,5 +221,58 @@ func TestServiceToolsAskOnlyOnce(t *testing.T) {
 	agyPermissionWithMode(json.RawMessage(`{"sessionId":"s","toolCall":{"name":"run_command","title":"run","rawInput":{"ServerName":"hive","ToolName":"service_call"}},"options":[{"kind":"allow_once","optionId":"Y"}]}`), true, "s", "run", policy.Default, h)
 	if asked != 2 {
 		t.Fatal(asked)
+	}
+}
+
+// Every CLI shows the service and its tool, but none of the other arguments.
+func TestServiceCallsAreNamedAlike(t *testing.T) {
+	for args, want := range map[string][2]string{
+		`{"service":"Drive","tool":"search","arguments":{"q":"hidden"}}`: {"service_call", "Drive: search"},
+		`{"service":"Drive","tool":"search"}`:                            {"service_tools", "Drive: how to use search"},
+		`{"service":"Drive","query":"hidden"}`:                           {"service_tools", "Drive: find tools"},
+	} {
+		tool, label := want[0], want[1]
+		for name, record := range map[string]func(*activity.Trace){
+			"claude": func(tr *activity.Trace) { startTool(tr, "a", "mcp__hive__"+tool, []byte(args)) },
+			"pi": func(tr *activity.Trace) {
+				piPacket{Type: "tool_execution_start", ToolCallID: "a", ToolName: "mcp__hive__" + tool, Args: []byte(args)}.toolEvent(tr)
+				failed := false
+				piPacket{Type: "tool_execution_end", ToolCallID: "a", ToolName: "mcp__hive__" + tool, IsError: &failed}.toolEvent(tr)
+			},
+			"codex": func(tr *activity.Trace) {
+				s := codexTurn{out: &answer{trace: *tr}}
+				s.activityItem(codexItem{ID: "a", Type: "mcpToolCall", Server: "hive", Tool: tool, Arguments: []byte(args)}, false)
+				s.activityItem(codexItem{ID: "a", Type: "mcpToolCall", Server: "hive", Tool: tool, Arguments: []byte(args), Status: "completed"}, true)
+			},
+			"agy": func(tr *activity.Trace) {
+				for _, status := range []string{"in_progress", "completed"} {
+					acpTool{ToolCallID: "a", Name: "mcp_hive_" + tool, Kind: "other", Title: "Run", Status: status, RawInput: []byte(args)}.record(tr)
+				}
+			},
+			"agy lazy": func(tr *activity.Trace) {
+				for _, status := range []string{"in_progress", "completed"} {
+					acpTool{ToolCallID: "a", Name: "call_mcp_tool", Kind: "execute", Title: "MCP Tool", Status: status, RawInput: []byte(`{"ServerName":"hive","ToolName":"` + tool + `","Arguments":` + args + `}`)}.record(tr)
+				}
+			},
+		} {
+			var events []activity.Event
+			record(&activity.Trace{Details: true, Observe: func(e activity.Event) { events = append(events, e) }})
+			if len(events) == 0 || name != "claude" && len(events) != 2 {
+				t.Fatal(name, events)
+			}
+			for _, e := range events {
+				if e.Tool != "mcp__hive__"+tool || e.Input != label || e.Item.Kind != activity.MCP {
+					t.Errorf("%s: %+v", name, e)
+				}
+			}
+		}
+	}
+	for _, bad := range []string{`[]`, `{}`} {
+		if got := serviceLabel("mcp__hive__service_call", []byte(bad)); got != "" {
+			t.Error(got)
+		}
+	}
+	if name, _ := (acpTool{Name: "call_mcp_tool", RawInput: []byte(`{"ServerName":"docs"}`)}).mcpTool(); name != "" {
+		t.Error(name)
 	}
 }

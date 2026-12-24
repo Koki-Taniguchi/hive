@@ -9,7 +9,7 @@ import (
 type codexItem struct {
 	ID, Type, Text, Status, Phase                string
 	Server                                       string
-	Changes                                      json.RawMessage
+	Changes, Arguments                           json.RawMessage
 	Command, AggregatedOutput, Tool, Query, Path string
 	ExitCode                                     *int
 	Success                                      *bool
@@ -25,6 +25,9 @@ func (v codexItem) detail() (activity.Kind, string) {
 	case "fileChange":
 		return activity.Edit, fileChangeSummary(v.Changes)
 	case "mcpToolCall":
+		if label := serviceLabel(v.toolName(), v.Arguments); label != "" {
+			return activity.MCP, label
+		}
 		return activity.MCP, v.Tool
 	case "dynamicToolCall":
 		return activity.Other, v.Tool

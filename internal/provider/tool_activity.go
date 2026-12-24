@@ -43,6 +43,8 @@ func startTool(trace *activity.Trace, id, name string, raw json.RawMessage) {
 		}
 		if json.Unmarshal(raw, &args) == nil {
 			switch k {
+			case activity.MCP:
+				detail = serviceLabel(name, raw)
 			case activity.Command:
 				detail = args.Command
 			case activity.Read, activity.Edit:
@@ -63,6 +65,21 @@ func startTool(trace *activity.Trace, id, name string, raw json.RawMessage) {
 		}
 	}
 	trace.StartNamed(id, k, name, detail)
+}
+
+// serviceLabel names the service and its tool, but no other argument.
+func serviceLabel(tool string, raw json.RawMessage) string {
+	var args struct{ Service, Tool string }
+	if !activity.ServiceTool(tool) || json.Unmarshal(raw, &args) != nil || args.Service == "" {
+		return ""
+	}
+	switch {
+	case tool == "mcp__hive__service_call":
+		return args.Service + ": " + args.Tool
+	case args.Tool != "":
+		return args.Service + ": how to use " + args.Tool
+	}
+	return args.Service + ": find tools"
 }
 
 func commandText(raw json.RawMessage) string {
@@ -176,10 +193,29 @@ func (m piPacket) toolEventWithDiffs(trace *activity.Trace, editDiffs map[string
 
 type acpTool struct {
 	SessionUpdate, ToolCallID, Kind, Status, Title string
-	Content                                        json.RawMessage
+	Name                                           string
+	Content, RawInput                              json.RawMessage
+}
+
+// mcpTool gives the MCP calls of agy the names that the other CLIs use.
+func (v acpTool) mcpTool() (name string, args json.RawMessage) {
+	if tool, ok := strings.CutPrefix(v.Name, "mcp_hive_"); ok {
+		return "mcp__hive__" + tool, v.RawInput
+	}
+	var call struct {
+		ServerName, ToolName string
+		Arguments            json.RawMessage
+	}
+	if v.Name != "call_mcp_tool" || json.Unmarshal(v.RawInput, &call) != nil || call.ServerName == "" || call.ToolName == "" {
+		return "", nil
+	}
+	return "mcp__" + call.ServerName + "__" + call.ToolName, call.Arguments
 }
 
 func (v acpTool) kind() activity.Kind {
+	if name, _ := v.mcpTool(); name != "" {
+		return activity.MCP
+	}
 	switch v.Kind {
 	case "execute":
 		return activity.Command
@@ -202,13 +238,18 @@ func (v acpTool) record(trace *activity.Trace) {
 	id := v.ToolCallID
 	switch v.Status {
 	case "", "pending", "in_progress":
+		if name, args := v.mcpTool(); name != "" {
+			startTool(trace, id, name, args)
+			return
+		}
 		trace.Start(id, k, v.Title)
 	case "completed", "failed":
 		out := toolOutput(trace, id, v.Content)
 		if out == "" && v.Status == "completed" && trace.Details {
 			out = acpEditDiff(v.Content)
 		}
-		trace.End(id, k, resultState(v.Status == "failed"), nil, v.Title, out)
+		name, _ := v.mcpTool()
+		trace.EndNamed(id, k, name, resultState(v.Status == "failed"), nil, v.Title, out)
 	case "cancelled":
 		trace.End(id, k, activity.Interrupted, nil, v.Title, "")
 	}

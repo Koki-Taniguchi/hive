@@ -9,6 +9,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/Koki-Taniguchi/hive/internal/activity"
 	"github.com/Koki-Taniguchi/hive/internal/agent"
 )
 
@@ -133,6 +134,14 @@ func toolLabel(tool string) string {
 		prev = r
 	}
 	return b.String()
+}
+
+// eventLabel shows a call to a connected service as "Drive: search".
+func eventLabel(e activity.Event) string {
+	if activity.ServiceTool(e.Tool) && e.Input != "" {
+		return field(e.Input)
+	}
+	return toolLabel(e.Tool)
 }
 
 // Keys a reader looks for first; the first single-line one heads the card.

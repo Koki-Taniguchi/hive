@@ -68,6 +68,9 @@ func agyPermissionWithMode(raw json.RawMessage, prompting bool, session, run str
 }
 
 func agyAsksItself(name string, input json.RawMessage) bool {
+	if tool, ok := strings.CutPrefix(name, "mcp_hive_"); ok {
+		return agent.AsksItself("hive", tool)
+	}
 	var call struct{ ServerName, ToolName string }
 	return name == "call_mcp_tool" && json.Unmarshal(input, &call) == nil && agent.AsksItself(call.ServerName, call.ToolName)
 }

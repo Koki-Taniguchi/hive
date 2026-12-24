@@ -59,7 +59,16 @@ func claudeArgs(r agent.Request) []string {
 		args = append(args, "--no-session-persistence")
 	}
 	if r.Servers != nil {
-		config, _ := json.Marshal(r.Servers)
+		servers := object{}
+		for name, srv := range r.Servers.Servers {
+			entry := object{"command": srv.Command, "args": srv.Args}
+			if name == "hive" {
+				// Otherwise the model has to search for each tool before a call.
+				entry["alwaysLoad"] = true
+			}
+			servers[name] = entry
+		}
+		config, _ := json.Marshal(object{"mcpServers": servers})
 		args = append(args, "--mcp-config", string(config))
 	}
 	if r.ResumeID != "" {

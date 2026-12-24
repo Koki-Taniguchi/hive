@@ -59,7 +59,7 @@ func TestBoundMCPAdapters(t *testing.T) {
 				t.Fatal(argv)
 			}
 		case "claude":
-			if !slices.Contains(f.launch.Args, "--mcp-config") || !strings.Contains(argv, `"mcpServers":{"hive"`) {
+			if !slices.Contains(f.launch.Args, "--mcp-config") || !strings.Contains(argv, `"mcpServers":{"hive":{"alwaysLoad":true,`) {
 				t.Fatal(argv)
 			}
 		case "pi":
@@ -67,7 +67,7 @@ func TestBoundMCPAdapters(t *testing.T) {
 				t.Fatal(argv)
 			}
 		case "agy":
-			if !strings.Contains(string(data), `"mcpServers":[{"args":["mcp"`) || !strings.Contains(string(data), `"env":[]`) {
+			if !strings.Contains(string(data), `"mcpServers":[{"args":["mcp"`) || !strings.Contains(string(data), `"env":[]`) || !strings.Contains(string(data), `"_meta":{"antigravity":{"eagerMcpServers":["hive"]}}`) {
 				t.Fatal(string(data))
 			}
 		}
@@ -90,6 +90,9 @@ func TestExactMCPArguments(t *testing.T) {
 	}, PiDir: "/temporary", SessionDir: "/native"}
 	codex := append(temporaryCodexArgs(), "-c", `mcp_servers.hive.command="/bin/hive"`, "-c", `mcp_servers.hive.args=["mcp","serve","x"]`, "-c", `mcp_servers.one.command="/bin/hive"`, "-c", `mcp_servers.one.args=["mcp","proxy","a b"]`)
 	if got := codexArgs(r); !slices.Equal(got, codex) {
+		t.Fatal(got)
+	}
+	if got := claudeArgs(r); !slices.Contains(got, `{"mcpServers":{"hive":{"alwaysLoad":true,"args":["mcp","serve","x"],"command":"/bin/hive"},"one":{"args":["mcp","proxy","a b"],"command":"/bin/hive"}}}`) {
 		t.Fatal(got)
 	}
 	base := []string{"--mode", "rpc", "--no-builtin-tools", "--no-extensions", "-e", "builtin:mcp", "--no-approve", "--no-skills", "--no-prompt-templates", "--agent-dir", "/temporary"}

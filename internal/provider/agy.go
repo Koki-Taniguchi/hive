@@ -61,6 +61,11 @@ func openAgy(w Wire, r agent.Request, h agent.Hooks, out *answer) (opened, error
 		}
 	}
 	args := object{"cwd": r.Dir, "mcpServers": servers}
+	if r.Servers != nil {
+		// By default the model has to read a file with the definition of each
+		// MCP tool before it can call it.
+		args["_meta"] = object{"antigravity": object{"eagerMcpServers": []string{"hive"}}}
+	}
 	var session agySession
 	if r.ResumeID != "" {
 		caps := hello.AgentCapabilities.SessionCapabilities

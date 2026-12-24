@@ -71,6 +71,12 @@ func actionName(name string) string {
 	return ""
 }
 
+// ServiceTool reports whether a hive tool stands for a tool of a connected
+// service. The input of its live events is a label such as "Drive: search".
+func ServiceTool(name string) bool {
+	return name == "mcp__hive__service_tools" || name == "mcp__hive__service_call"
+}
+
 func sourceFile(raw string) string {
 	file := path.Base(strings.TrimSpace(raw))
 	if len(file) < 3 || len(file) > 64 || file[0] == '.' || file[0] == '-' {

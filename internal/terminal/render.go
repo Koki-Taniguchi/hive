@@ -553,7 +553,7 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 				case e.Item.State == activity.Running:
 					verb := phaseVerb(e.Item.Kind)
 					if e.Tool != "" && (e.Item.Kind == activity.Other || e.Item.Kind == activity.MCP) {
-						verb = "Running " + toolLabel(e.Tool)
+						verb = "Running " + eventLabel(e)
 					}
 					spin.setPhase(verb, "")
 					emitRootStatus(statusWorking, "", verb, prog)

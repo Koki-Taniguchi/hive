@@ -198,7 +198,7 @@ func formatWorkerTool(e activity.Event) string { return toolSummary(e, 24) }
 
 func toolName(e activity.Event) string {
 	if e.Tool != "" {
-		return field(toolLabel(e.Tool))
+		return field(eventLabel(e))
 	}
 	return cmp.Or(kindNames[e.Item.Kind], "Working")
 }

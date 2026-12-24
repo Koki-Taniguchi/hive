@@ -82,7 +82,10 @@ func (c Client) progressWithTag(w io.Writer, e activity.Event, last *int, seen m
 		return
 	}
 	if e.Tool != "" {
-		kind = field(toolLabel(e.Tool))
+		kind = field(eventLabel(e))
+		if activity.ServiceTool(e.Tool) {
+			e.Input = ""
+		}
 	}
 	if e.Subject != "" {
 		e.Input = e.Subject
