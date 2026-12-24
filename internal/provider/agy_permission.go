@@ -60,6 +60,9 @@ func agyPermissionWithMode(raw json.RawMessage, prompting bool, session, run str
 	opt := oneShotOptions(req.Options)
 	input := string(req.ToolCall.RawInput)
 	if opt.allow != "" && strings.TrimSpace(req.ToolCall.Title) != "" && input != "" && input != "null" {
+		if name := agyTool(req.ToolCall.Name, req.ToolCall.RawInput); name != "" {
+			req.ToolCall.Title = name
+		}
 		if mode == policy.Auto || agyAsksItself(req.ToolCall.Name, req.ToolCall.RawInput) || h.Ask(run, "agy "+req.ToolCall.Title, input) {
 			return opt.allow
 		}
@@ -73,4 +76,14 @@ func agyAsksItself(name string, input json.RawMessage) bool {
 	}
 	var call struct{ ServerName, ToolName string }
 	return name == "call_mcp_tool" && json.Unmarshal(input, &call) == nil && agent.AsksItself(call.ServerName, call.ToolName)
+}
+
+// agyTool names an MCP tool like the other CLIs do. The title is the same for
+// every tool, so allowing one for the session would allow them all.
+func agyTool(name string, input json.RawMessage) string {
+	var call struct{ ServerName, ToolName string }
+	if name != "call_mcp_tool" || json.Unmarshal(input, &call) != nil || call.ServerName == "" || call.ToolName == "" {
+		return ""
+	}
+	return "mcp__" + call.ServerName + "__" + call.ToolName
 }

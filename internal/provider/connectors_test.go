@@ -126,6 +126,13 @@ func TestCodexKeepsAppQuestionsWhenPromptsAreSkipped(t *testing.T) {
 	if !strings.Contains(string(mustJSON(got)), "decline") || asked != 1 {
 		t.Fatal(got, asked)
 	}
+	s.servers["docs"] = true
+	for name, action := range map[string]string{"docs": "accept", "unknown": "decline"} {
+		got, _ = s.approval(packet{Method: "mcpServer/elicitation/request", Params: json.RawMessage(`{"threadId":"t","turnId":"T","serverName":"` + name + `","mode":"form","_meta":{"codex_approval_kind":"mcp_tool_call","tool_name":"find","tool_params":{}}}`)})
+		if !strings.Contains(string(mustJSON(got)), action) || asked != 1 {
+			t.Fatal(name, got, asked)
+		}
+	}
 }
 
 func TestCodexConnectors(t *testing.T) {

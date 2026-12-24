@@ -177,3 +177,22 @@ func TestCodexAsksBeforeAnExternalTool(t *testing.T) {
 		t.Fatal(got, asked)
 	}
 }
+
+func TestAntigravityNamesTheToolItAsksAbout(t *testing.T) {
+	const ask = `{"sessionId":"s","toolCall":{"name":"NAME","title":"MCP Tool","rawInput":INPUT},"options":[{"kind":"allow_once","optionId":"Y"}]}`
+	for _, tc := range []struct{ name, input, want string }{
+		{"call_mcp_tool", `{"ServerName":"docs","ToolName":"save"}`, "agy mcp__docs__save"},
+		{"call_mcp_tool", `{"ServerName":"docs"}`, "agy MCP Tool"},
+		{"call_mcp_tool", `[]`, "agy MCP Tool"},
+		{"run_command", `{"ServerName":"docs","ToolName":"save"}`, "agy MCP Tool"},
+	} {
+		var got string
+		agyPermission(json.RawMessage(strings.NewReplacer("NAME", tc.name, "INPUT", tc.input).Replace(ask)), true, "s", "run", agent.Hooks{Confirm: func(a agent.Approval) agent.Decision {
+			got = a.Action
+			return agent.Decision{}
+		}})
+		if got != tc.want {
+			t.Error(tc, got)
+		}
+	}
+}

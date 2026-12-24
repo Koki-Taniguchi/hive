@@ -738,12 +738,28 @@ func evaluateHeuristic(action, details string, instructions, rules []string) Ass
 		}
 	}
 
-	// 6. Unclassified action fails safe to escalation.
+	// 6. The user chose these servers. Their calls differ from an account's
+	// connectors, which act on data that others see.
+	if isRegisteredTool(action) {
+		return Assessment{
+			Decision: DecisionAllow,
+			Risk:     35,
+			Reason:   "tool of an MCP server registered in hive",
+		}
+	}
+
+	// 7. Unclassified action fails safe to escalation.
 	return Assessment{
 		Decision: DecisionEscalate,
 		Risk:     60,
 		Reason:   "unclassified action requires human review",
 	}
+}
+
+func isRegisteredTool(action string) bool {
+	_, name, _ := strings.Cut(action, " ")
+	tool, ok := strings.CutPrefix(name, "mcp__")
+	return ok && !strings.HasPrefix(tool, "claude_ai_") && !strings.HasPrefix(tool, "codex_apps__")
 }
 
 func checkExplicitBans(action string, constraints []string) (Assessment, bool) {

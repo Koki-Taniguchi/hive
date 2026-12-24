@@ -638,3 +638,29 @@ func TestHeuristicSessionAccumulatedRestrictionsAndRisk(t *testing.T) {
 		t.Fatalf("unexpected mail payload: %+v", parsed)
 	}
 }
+
+func TestRegisteredToolsNeedNoAnswer(t *testing.T) {
+	for _, tc := range []struct {
+		action, details, rule string
+		want                  Decision
+	}{
+		{"codex mcp__docs__save", `{"q":"go"}`, "", DecisionAllow},
+		{"claude mcp__docs__save", `{}`, "", DecisionAllow},
+		{"agy mcp__docs__save", `{}`, "", DecisionAllow},
+		{"codex mcp__docs__delete_page", `{}`, "", DecisionEscalate},
+		{"codex mcp__docs__save", `{}`, "変更禁止", DecisionDeny},
+		{"codex mcp__codex_apps__mail.compose", `{}`, "", DecisionEscalate},
+		{"claude mcp__claude_ai_Mail__compose", `{}`, "", DecisionEscalate},
+		{"hive Mail: compose", `{}`, "", DecisionEscalate},
+		{"claude Unknown", `{"text":"codex mcp__docs__save"}`, "", DecisionEscalate},
+	} {
+		r := NewPersistentReviewer(NewHeuristicSession(), nil, DefaultThresholds())
+		if tc.rule != "" {
+			r.PostPolicyRule(tc.rule)
+		}
+		if got := r.Review(t.Context(), ReviewRequest{Action: tc.action, Details: tc.details}); got.Decision != tc.want {
+			t.Error(tc, got)
+		}
+		_ = r.Close()
+	}
+}
