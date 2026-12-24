@@ -176,7 +176,7 @@ func TestReadOnlyWithoutProject(t *testing.T) {
 func TestOtherReadOnlyRunsDeclineEveryTool(t *testing.T) {
 	f := script(`{"id":1,"result":{"protocolVersion":1}}{"id":2,"result":{"sessionId":"s"}}
  {"id":0,"method":"session/request_permission","params":{"sessionId":"s","toolCall":{"title":"run","rawInput":{"cmd":"a"}},"options":[{"kind":"allow_once","optionId":"yes"},{"kind":"reject_once","optionId":"no"}]}}
- {"id":3,"result":{"stopReason":"end_turn"}}`)
+ {"id":3,"result":{"stopReason":"end_turn"}}{"id":4,"result":{"stopReason":"end_turn"}}`)
 	if _, err := f.run(t, "agy", readOnly(), neverApprove(t)); err != nil {
 		t.Fatal(err)
 	}
@@ -184,7 +184,7 @@ func TestOtherReadOnlyRunsDeclineEveryTool(t *testing.T) {
 	if p := f.sent[1]["params"].(object); !f.launch.EmptyDir || p["cwd"] != "/empty" {
 		t.Fatal(f.launch, p)
 	}
-	checkWire(t, f.sent[3:], `{"jsonrpc":"2.0","id":0,"result":{"outcome":{"outcome":"selected","optionId":"no"}}}`)
+	checkWire(t, f.sent[3:], `{"jsonrpc":"2.0","id":0,"result":{"outcome":{"outcome":"selected","optionId":"no"}}}{"jsonrpc":"2.0","id":4,"method":"session/prompt","params":{"sessionId":"s","prompt":[{"type":"text","text":"`+agyGoOn+`"}]}}`)
 	conn, err := New(misplaced{f}, nil).Resolve("agy", "")
 	if err != nil {
 		t.Fatal(err)

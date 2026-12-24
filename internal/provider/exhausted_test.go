@@ -133,6 +133,14 @@ func TestAgyZeroWorkQuotaDenialConvertedToStopLimit(t *testing.T) {
 	// Same text after a tool call must NOT trigger a StopLimit.
 	const tool = `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"tool_call","toolCallId":"t1","title":"read","status":"completed"}}}`
 	checkStop(t, "agy", init+tool+chunk("Quota pool exhausted.")+endOK, "")
+	// Recorded from Antigravity 1.6.4: the quota can run out after some work.
+	const reached = "\n⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 1h33m45s.\n"
+	r = checkStop(t, "agy", init+usage(120)+tool+chunk("Checking the files.\n")+chunk(reached)+endOK, agent.UsageLimit)
+	if r.Text != "Checking the files." {
+		t.Fatalf("got %q", r.Text)
+	}
+	checkStop(t, "agy", init+usage(120)+tool+chunk("⚠ The tests fail.")+endOK, "")
+	checkStop(t, "agy", init+usage(120)+chunk(reached)+`{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn","usage":{"totalTokens":42}}}`, "")
 }
 
 func TestResetEpochAndLabelProperty(t *testing.T) {

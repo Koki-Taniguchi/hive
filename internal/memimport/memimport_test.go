@@ -261,6 +261,11 @@ func TestBuildVerifyPromptNFR08AndParseLLMVerification(t *testing.T) {
 		},
 	}
 	prompt := BuildVerifyPrompts("/work/hive", results)[0]
+	// agy asks about most shell commands and ends the turn without a word when
+	// one is declined.
+	if !strings.Contains(prompt, "Nobody can approve a request during this run") {
+		t.Fatalf("the prompt does not say that requests are declined: %s", prompt)
+	}
 	if !strings.Contains(prompt, "<imported_memory origin=") {
 		t.Fatalf("missing <imported_memory> tag in prompt: %s", prompt)
 	}
@@ -298,6 +303,9 @@ func TestBuildVerifyPromptNFR08AndParseLLMVerification(t *testing.T) {
 	v2, d2, err := ParseLLMVerification(`[{"name":"a","text":"Valid note here","status":"verified"},{"name":"b","text":"old","status":"stale"}]`)
 	if err != nil || len(v2) != 1 || len(d2) != 1 {
 		t.Fatalf("plain JSON failed: v=%+v d=%+v err=%v", v2, d2, err)
+	}
+	if _, _, err := ParseLLMVerification(" \n"); err == nil || !strings.Contains(err.Error(), "is empty") {
+		t.Fatalf("empty reply: %v", err)
 	}
 	if _, _, err := ParseLLMVerification("no json here"); err == nil {
 		t.Fatal("expected error for missing JSON array")

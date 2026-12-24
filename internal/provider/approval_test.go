@@ -23,13 +23,14 @@ func TestExplicitRefusalIsBinding(t *testing.T) {
  {"id":"invalid","method":"session/request_permission","params":{"sessionId":"s","toolCall":{},"options":[{"kind":"allow_once","optionId":"Y"}]}}
  {"id":"broken","method":"session/request_permission","params":{"sessionId":"s","toolCall":{"title":"broken"},"options":[{"kind":"allow_once","optionId":"Y"},42]}}
  {"id":4,"result":{"stopReason":"end_turn"}}
+ {"id":5,"result":{"stopReason":"end_turn"}}
  `)
 	r := request()
 	r.Model = "test"
 	if _, err := f.run(t, "agy", r, h); err != nil {
 		t.Fatal(err)
 	}
-	if len(f.sent) != 8 {
+	if len(f.sent) != 9 {
 		t.Fatal(f.sent)
 	}
 	checkWire(t, f.sent[3:4], `{"jsonrpc":"2.0","id":"early","result":{"outcome":{"outcome":"cancelled"}}}`)
@@ -37,6 +38,7 @@ func TestExplicitRefusalIsBinding(t *testing.T) {
  {"jsonrpc":"2.0","id":"once","result":{"outcome":{"outcome":"selected","optionId":"N"}}}
  {"jsonrpc":"2.0","id":"invalid","result":{"outcome":{"outcome":"cancelled"}}}
  {"jsonrpc":"2.0","id":"broken","result":{"outcome":{"outcome":"cancelled"}}}
+ {"jsonrpc":"2.0","id":5,"method":"session/prompt","params":{"sessionId":"s","prompt":[{"type":"text","text":"`+agyGoOn+`"}]}}
  `)
 	if len(asked) != 1 || asked[0].Action != "agy change" || asked[0].Details != `{"path":"x"}` {
 		t.Fatal(asked)

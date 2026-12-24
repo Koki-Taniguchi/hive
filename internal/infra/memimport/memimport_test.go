@@ -133,6 +133,7 @@ func TestCollectFourCLIsAndRunTwoLayerVerification(t *testing.T) {
 	status, failure := domain.Completed, ""
 	var limit *agent.StopLimit
 	var broken bool // the first reply
+	const lead = "Checking [1]. "
 	sends := 0
 	memState := domain.Memory{Project: project, Revision: 1, Notes: map[string]string{}}
 	api := fakeExecutor(func(_ context.Context, req host.Request, _ host.Events) (host.Response, error) {
@@ -148,7 +149,7 @@ func TestCollectFourCLIsAndRunTwoLayerVerification(t *testing.T) {
 			if sends++; broken && sends == 1 {
 				reply = "Sorry."
 			}
-			return host.Response{Outcome: &usecase.Outcome{Turn: domain.Turn{Status: status, Failure: failure, Reply: agent.Result{Text: reply, Usage: agent.Usage{Limit: limit}}}}}, nil
+			return host.Response{Outcome: &usecase.Outcome{Turn: domain.Turn{Status: status, Failure: failure, Reply: agent.Result{Text: lead + reply, FinalOffset: len(lead), Usage: agent.Usage{Limit: limit}}}}}, nil
 		case host.EditNote:
 			if req.Expected != nil && *req.Expected != memState.Revision {
 				return host.Response{}, domain.ErrMemoryChanged

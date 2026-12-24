@@ -10,7 +10,6 @@ import (
 
 	"github.com/Koki-Taniguchi/hive/internal/activity"
 	"github.com/Koki-Taniguchi/hive/internal/agent"
-	"github.com/Koki-Taniguchi/hive/internal/policy"
 )
 
 const (
@@ -207,10 +206,10 @@ func TestServiceToolsAskOnlyOnce(t *testing.T) {
 		s := codexTurn{req: r, thread: "t", turn: "T", servers: map[string]string{"hive": "hive", "docs": "docs"}, hooks: h}
 		got, _ := s.approval(packet{Method: "mcpServer/elicitation/request", Params: json.RawMessage(`{"threadId":"t","turnId":"T","serverName":"` + tc.server + `","mode":"form","_meta":{"codex_approval_kind":"mcp_tool_call","tool_name":"` + tc.tool + `","tool_params":{}}}`)})
 		check("codex", string(mustJSON(got)), "accept")
-		choice := agyPermissionWithMode(json.RawMessage(`{"sessionId":"s","toolCall":{"name":"call_mcp_tool","title":"MCP Tool","rawInput":{"Arguments":{},"ServerName":"`+tc.server+`","ToolName":"`+tc.tool+`"}},"options":[{"kind":"allow_once","optionId":"Y"},{"kind":"reject_once","optionId":"N"}]}`), true, "s", "run", policy.Default, h)
+		choice := agyPermission(json.RawMessage(`{"sessionId":"s","toolCall":{"name":"call_mcp_tool","title":"MCP Tool","rawInput":{"Arguments":{},"ServerName":"`+tc.server+`","ToolName":"`+tc.tool+`"}},"options":[{"kind":"allow_once","optionId":"Y"},{"kind":"reject_once","optionId":"N"}]}`), true, "s", "run", h)
 		check("agy", choice, "Y")
 		if tc.server == "hive" { // its tools are loaded up front
-			choice = agyPermissionWithMode(json.RawMessage(`{"sessionId":"s","toolCall":{"name":"mcp_hive_`+tc.tool+`","title":"Run","rawInput":{"service":"Drive"}},"options":[{"kind":"allow_once","optionId":"Y"},{"kind":"reject_once","optionId":"N"}]}`), true, "s", "run", policy.Default, h)
+			choice = agyPermission(json.RawMessage(`{"sessionId":"s","toolCall":{"name":"mcp_hive_`+tc.tool+`","title":"Run","rawInput":{"service":"Drive"}},"options":[{"kind":"allow_once","optionId":"Y"},{"kind":"reject_once","optionId":"N"}]}`), true, "s", "run", h)
 			check("agy eager", choice, "Y")
 		}
 	}
@@ -218,7 +217,7 @@ func TestServiceToolsAskOnlyOnce(t *testing.T) {
 	asked := 0
 	h := agent.Hooks{Confirm: func(agent.Approval) agent.Decision { asked++; return agent.Decision{} }}
 	_ = claudeRun(script(claudeInit+claudeAsk("mcp__hive__service_call")), request(), h, &answer{})
-	agyPermissionWithMode(json.RawMessage(`{"sessionId":"s","toolCall":{"name":"run_command","title":"run","rawInput":{"ServerName":"hive","ToolName":"service_call"}},"options":[{"kind":"allow_once","optionId":"Y"}]}`), true, "s", "run", policy.Default, h)
+	agyPermission(json.RawMessage(`{"sessionId":"s","toolCall":{"name":"run_command","title":"run","rawInput":{"ServerName":"hive","ToolName":"service_call"}},"options":[{"kind":"allow_once","optionId":"Y"}]}`), true, "s", "run", h)
 	if asked != 2 {
 		t.Fatal(asked)
 	}

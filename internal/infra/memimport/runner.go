@@ -249,7 +249,7 @@ func factCheck(ctx context.Context, api host.Executor, opts Options, project, pr
 		}
 		return nil, nil, turn.Status == domain.Failed && turn.Reply.Usage.Limit == nil, fmt.Errorf("LLM fact-check did not finish (%s)", reason)
 	}
-	verified, dropped, err = memimport.ParseLLMVerification(turn.Reply.Text)
+	verified, dropped, err = memimport.ParseLLMVerification(turn.Reply.FinalText())
 	if err != nil {
 		return nil, nil, true, fmt.Errorf("parse LLM fact-check reply: %w", err)
 	}

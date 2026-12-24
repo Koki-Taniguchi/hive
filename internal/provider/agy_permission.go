@@ -42,10 +42,11 @@ func oneShotOptions(options []acpOption) permissionOptions {
 // An empty result is an ACP cancellation. No prompt is shown outside the
 // active turn, even for a well-formed request with valid one-shot choices.
 func agyPermission(raw json.RawMessage, prompting bool, session, run string, h agent.Hooks) string {
-	return agyPermissionWithMode(raw, prompting, session, run, policy.Default, h)
+	choice, _ := agyPermissionWithMode(raw, prompting, session, run, policy.Default, h)
+	return choice
 }
 
-func agyPermissionWithMode(raw json.RawMessage, prompting bool, session, run string, mode policy.Permission, h agent.Hooks) string {
+func agyPermissionWithMode(raw json.RawMessage, prompting bool, session, run string, mode policy.Permission, h agent.Hooks) (choice string, allowed bool) {
 	var req struct {
 		SessionID string
 		ToolCall  struct {
@@ -55,7 +56,7 @@ func agyPermissionWithMode(raw json.RawMessage, prompting bool, session, run str
 		Options []acpOption
 	}
 	if !prompting || strings.TrimSpace(session) == "" || !utf8.Valid(raw) || decode(raw, &req) != nil || req.SessionID != session {
-		return ""
+		return "", false
 	}
 	opt := oneShotOptions(req.Options)
 	input := string(req.ToolCall.RawInput)
@@ -64,10 +65,10 @@ func agyPermissionWithMode(raw json.RawMessage, prompting bool, session, run str
 			req.ToolCall.Title = name
 		}
 		if mode == policy.Auto || agyAsksItself(req.ToolCall.Name, req.ToolCall.RawInput) || h.Ask(run, "agy "+req.ToolCall.Title, input) {
-			return opt.allow
+			return opt.allow, true
 		}
 	}
-	return opt.reject
+	return opt.reject, false
 }
 
 func agyAsksItself(name string, input json.RawMessage) bool {

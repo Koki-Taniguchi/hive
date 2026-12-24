@@ -35,11 +35,11 @@ func TestAgyNeverConfusesGrantAndRefusal(t *testing.T) {
 		checkWire(t, f.sent[3:], `{"jsonrpc":"2.0","id":0,"result":{"outcome":{"outcome":"cancelled"}}}`)
 	}
 	for _, rewrite := range [][2]string{{`"rawInput"`, `"missing"`}, {`{"cmd":"a"}`, "null"}, {`"run"`, `"  "`}} {
-		f := script(setup + strings.Replace(body, rewrite[0], rewrite[1], 1) + end)
+		f := script(setup + strings.Replace(body, rewrite[0], rewrite[1], 1) + end + `{"id":4,"result":{"stopReason":"end_turn"}}`)
 		if _, e := f.run(t, "agy", request(), neverApprove(t)); e != nil {
 			t.Fatal(e)
 		}
-		checkWire(t, f.sent[3:], `{"jsonrpc":"2.0","id":0,"result":{"outcome":{"outcome":"selected","optionId":"no"}}}`)
+		checkWire(t, f.sent[3:], `{"jsonrpc":"2.0","id":0,"result":{"outcome":{"outcome":"selected","optionId":"no"}}}{"jsonrpc":"2.0","id":4,"method":"session/prompt","params":{"sessionId":"s","prompt":[{"type":"text","text":"`+agyGoOn+`"}]}}`)
 	}
 }
 

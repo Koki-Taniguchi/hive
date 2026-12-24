@@ -211,11 +211,6 @@ type Trace struct {
 	closed          bool
 }
 
-// HasItems reports whether any tool call has been observed in this trace.
-func (t *Trace) HasItems() bool {
-	return len(t.log.Items) > 0 || t.log.Limited
-}
-
 func clipToolName(name string) string {
 	const maxTool = 64
 	if len(name) <= maxTool {
