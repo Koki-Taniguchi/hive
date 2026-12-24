@@ -31,7 +31,8 @@ type selectionScreen struct {
 	copyText                   func(string)
 	filter                     selectionFilter
 	history                    []string
-	base, settled              int // lines before history, and before the last loss of position
+	originals                  []*original // rows that a translation may still replace
+	base, settled              int         // lines before history, and before the last loss of position
 	partial, frame, carry      string
 	size, cols, rows, frameTop int
 	query, located, answered   bool // the terminal confirmed frameTop, or did before
@@ -245,10 +246,14 @@ func (s *selectionScreen) settle() { s.settled = s.base + len(s.history) }
 // form is drawn. It returns how far the later lines moved. The rows below only
 // shift, because the history does not keep their links.
 func (w *selectionWriter) replace(first, end int, text string) (moved int, ok bool) {
+	w.s.mu.Lock()
+	defer w.s.mu.Unlock()
+	return w.replaceLocked(first, end, text)
+}
+
+func (w *selectionWriter) replaceLocked(first, end int, text string) (moved int, ok bool) {
 	s := w.s
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.view != nil || !s.located || s.width() != s.cols || s.height() != s.rows || first < s.base || first < s.settled || text == "" {
+	if s.view != nil || !s.located || s.width() != s.cols || s.height() != s.rows || first < s.base || first < s.settled || text == "" || s.partial != "" {
 		return 0, false
 	}
 	lo, hi := first-s.base, end-s.base
@@ -284,6 +289,36 @@ func (w *selectionWriter) replace(first, end int, text string) (moved int, ok bo
 	s.size += len(text) - rows
 	s.history = slices.Replace(s.history, lo, hi, lines...)
 	return rows - (hi - lo), true
+}
+
+// place remembers the lines that write adds.
+func (w *selectionWriter) place(at *original, write func()) {
+	first := w.nextLine()
+	write()
+	end := w.nextLine()
+	w.s.mu.Lock()
+	defer w.s.mu.Unlock()
+	at.first, at.end = first, end
+	w.s.originals = append(w.s.originals, at)
+}
+
+// translate puts a translation in the place of its original, and moves the
+// ones below it. No form is drawn.
+func (w *selectionWriter) translate(p passage) bool {
+	s := w.s
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	first, end := p.from.first, p.to.end
+	moved, ok := w.replaceLocked(first, end, p.from.render(p.text))
+	s.originals = slices.DeleteFunc(s.originals, func(at *original) bool {
+		if at.first >= end {
+			at.first += moved
+			at.end += moved
+			return false
+		}
+		return at.first >= first || at.first < s.settled || at.first < s.base
+	})
+	return ok
 }
 
 // WriteFrame receives the editor's visible text separately from cursor moves.

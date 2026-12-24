@@ -75,6 +75,8 @@ type KeyDecoder struct {
 	OnRedraw func()
 	Updates  <-chan struct{}
 	OnUpdate func()
+	Above    <-chan struct{}
+	OnAbove  func()
 }
 
 // NewKeyDecoder wraps an existing bufio.Reader so buffered bytes are never lost.
@@ -123,6 +125,8 @@ func (d *KeyDecoder) readRune(ctx context.Context) (rune, error) {
 			} else if d.OnUpdate != nil {
 				d.OnUpdate()
 			}
+		case <-d.Above:
+			d.OnAbove()
 		case v := <-ch:
 			return v.r, v.err
 		}

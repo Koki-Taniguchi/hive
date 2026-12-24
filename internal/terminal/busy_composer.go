@@ -47,8 +47,7 @@ type busyComposer struct {
 	unfinished     string
 	workerLines    []string
 	lines          []busyLine
-	seq            int         // of the last entry in lines
-	originals      []*original // rows that a translation may still replace
+	seq            int // of the last entry in lines
 	stdout, stderr *busyOutput
 }
 
@@ -392,10 +391,7 @@ func (b *busyComposer) flush() {
 			_, _ = line.dst.dst.Write(line.text)
 			continue
 		}
-		screen := b.out.(*selectionWriter)
-		line.at.first = screen.nextLine()
-		_, _ = line.dst.dst.Write(line.text)
-		line.at.end = screen.nextLine()
+		b.out.(*selectionWriter).place(line.at, func() { _, _ = line.dst.dst.Write(line.text) })
 	}
 	clear(b.lines)
 	b.lines = b.lines[:0]
@@ -416,7 +412,6 @@ func (w *busyOutput) show(rows, sgr string, render func(string) string) *origina
 	}
 	b.seq++
 	at := &original{seq: b.seq, sgr: sgr, render: render}
-	b.originals = append(b.originals, at)
 	b.lines = append(b.lines, busyLine{w, []byte(rows), at})
 	return at
 }
@@ -428,6 +423,16 @@ func (b *busyComposer) waiting() bool {
 	}
 	w, ok := b.out.(*selectionWriter)
 	return ok && w.waiting()
+}
+
+// replaceLate does the same for the turns before this one.
+func (b *busyComposer) replaceLate(l *lateTranslations) {
+	if l.empty() || b.waiting() {
+		return
+	}
+	for _, p := range l.take() {
+		b.replace(p)
+	}
 }
 
 // replace puts a translation in the place of its original. It reports false
@@ -444,17 +449,9 @@ func (b *busyComposer) replace(p passage) bool {
 	io.WriteString(b.out, syncStart)
 	b.view.Clear(b.out, b.width())
 	b.flush()
-	moved, ok := b.out.(*selectionWriter).replace(p.from.first, p.to.end, p.from.render(p.text))
+	ok := b.out.(*selectionWriter).translate(p)
 	b.draw()
 	io.WriteString(b.out, syncEnd)
-	// Translations keep the order of the originals, so only later ones remain.
-	for len(b.originals) > 0 && b.originals[0].seq <= p.to.seq {
-		b.originals = b.originals[1:]
-	}
-	for _, at := range b.originals {
-		at.first += moved
-		at.end += moved
-	}
 	return ok
 }
 

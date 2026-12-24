@@ -3,6 +3,7 @@ package terminal
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -225,6 +226,90 @@ func (t *translator) wait() {
 	if t != nil {
 		t.cancel()
 		t.jobs.Wait()
+	}
+}
+
+// finished reports that nothing more will come after take.
+func (t *translator) finished() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.off != nil || t.running == 0 && len(t.waiting) == 0 && len(t.done) == 0
+}
+
+// lateTranslations continue after their turn. They only take the place of the
+// original, because anything printed below the reply would split the session.
+type lateTranslations struct {
+	mu      sync.Mutex
+	from    []*translator
+	changed chan struct{}
+}
+
+func (l *lateTranslations) add(t *translator) {
+	l.mu.Lock()
+	l.from = append(l.from, t)
+	l.mu.Unlock()
+	l.signal()
+}
+
+func (l *lateTranslations) signal() {
+	if l == nil {
+		return
+	}
+	select {
+	case l.changed <- struct{}{}:
+	default:
+	}
+}
+
+func (l *lateTranslations) empty() bool {
+	if l == nil {
+		return true
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return len(l.from) == 0
+}
+
+func (l *lateTranslations) take() (out []passage) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.from = slices.DeleteFunc(l.from, func(t *translator) bool {
+		out = append(out, t.take()...)
+		if !t.finished() {
+			return false
+		}
+		t.stop()
+		return true
+	})
+	return out
+}
+
+func (l *lateTranslations) stop() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, t := range l.from {
+		t.wait()
+	}
+	l.from = nil
+}
+
+// above is for the input box between turns, which it leaves cleared.
+func (l *lateTranslations) above(w *selectionWriter) func() {
+	if l.empty() {
+		return nil
+	}
+	if w.waiting() {
+		time.AfterFunc(translationRetry, l.signal)
+		return nil
+	}
+	ready := l.take()
+	if len(ready) == 0 {
+		return nil
+	}
+	return func() {
+		for _, p := range ready {
+			w.translate(p)
+		}
 	}
 }
 

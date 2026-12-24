@@ -515,6 +515,7 @@ func (c Client) startBusyQueueWithOptions(ctx context.Context, in lineReader, ba
 					default:
 					}
 					bq.panel.poll(c.HasInput, resized, bq)
+					bq.panel.replaceLate(c.late)
 					bq.readMu.Unlock()
 					continue
 				}

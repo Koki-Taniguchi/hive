@@ -192,6 +192,7 @@ type Client struct {
 	Verbose                    bool
 	HideThinking               bool
 	project                    string // of the open conversation, for its settings
+	late                       *lateTranslations
 	OnSteps                    func([]activity.Step)
 	ReloadIfUpdated            func(ReloadState) error
 	ReloadNotice               bool

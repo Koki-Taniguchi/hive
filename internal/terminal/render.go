@@ -321,6 +321,9 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 					translations = newTranslator(ctx, lang, c.translate(q.Submit.ThreadID(), project, lang), func() {
 						screen.Lock()
 						defer screen.Unlock()
+						if ended {
+							c.late.signal()
+						}
 						showTranslations(true)
 					})
 					thoughts.show = show
@@ -663,13 +666,18 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 	if translations != nil {
 		h = lockEvents(h, &screen)
 	}
-	defer translations.wait()
 	r, err := c.API.Call(callCtx, q, h)
+	late := translations != nil && c.late != nil && panel != nil && err == nil && !interrupted.Load()
 	screen.Lock()
-	showTranslations(false)
+	if !late || !panel.waiting() {
+		showTranslations(false)
+	}
 	ended = true
 	screen.Unlock()
-	translations.stop()
+	if !late {
+		translations.stop()
+		defer translations.wait()
+	}
 	spin.stop()
 	if thoughts.flush(nil) {
 		needDivider = true
@@ -679,6 +687,10 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 	}
 	showGoals()
 	showProblem()
+	if late {
+		translations.flush()
+		c.late.add(translations)
+	}
 	if err != nil {
 		if !machine && (q.Op == host.Send && !q.Detach || q.Op == host.Follow) {
 			statusMu.Lock()

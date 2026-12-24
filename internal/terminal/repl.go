@@ -304,6 +304,11 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 		if selection != nil {
 			ed.Raw = selection.enable
 			ed.OnEvent = selection.handle
+			c.late = &lateTranslations{changed: make(chan struct{}, 1)}
+			defer c.late.stop()
+			screen := c.Out.(*selectionWriter)
+			ed.AboveChanged = c.late.changed
+			ed.Above = func() func() { return c.late.above(screen) }
 		}
 		for _, p := range resumedPrompts {
 			ed.AddHistory(p)
@@ -495,7 +500,7 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 				c.finishAsides(ctx, side)
 			}
 		}
-		if c.ReloadIfUpdated != nil && bufferedBytes(in) == 0 && !bgCompact.pending() && len(queued) == 0 && nextInitial == "" && checks.attempts == 0 &&
+		if c.ReloadIfUpdated != nil && bufferedBytes(in) == 0 && !bgCompact.pending() && c.late.empty() && len(queued) == 0 && nextInitial == "" && checks.attempts == 0 &&
 			info.activeRun == "" && d.shells.Empty() && d.files.Empty() && !d.scratch && !d.worktree && !d.fork && !(d.id == "" && (pg.goal != "" || pg.goalCleared)) {
 			state := ReloadState{
 				Dir:          d.dir,
@@ -648,6 +653,9 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 			info.resetThread()
 			steps.clear()
 			pg.reset("")
+			if c.late != nil {
+				c.late.stop()
+			}
 			clearScreen(c.Out, c.ANSI)
 			emitProgramStatus(c.Out, c.ANSI, statusIdle, "", "", "", "", -1)
 			continue

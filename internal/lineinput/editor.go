@@ -37,14 +37,17 @@ type Editor struct {
 	Popup         func(prefix string) Popup
 	PopupChanged  <-chan struct{}
 	FooterChanged <-chan struct{}
-	OnBackTab     func() (prompt string)
-	OnCtrlC       func(empty bool) (quit bool)
-	OnEvent       func(Key) bool
-	Echo          func(text string) string
-	Placeholder   string
-	Footer        func(width int) string
-	Chrome        bool
-	ANSI          bool
+	// Above returns what to print over the input box after AboveChanged, or nil.
+	AboveChanged <-chan struct{}
+	Above        func() func()
+	OnBackTab    func() (prompt string)
+	OnCtrlC      func(empty bool) (quit bool)
+	OnEvent      func(Key) bool
+	Echo         func(text string) string
+	Placeholder  string
+	Footer       func(width int) string
+	Chrome       bool
+	ANSI         bool
 
 	history         []string
 	pending         *editState
@@ -145,6 +148,16 @@ func (e *Editor) EditWithInitial(ctx context.Context, prompt, initial string) (s
 	dec.OnUpdate = func() {
 		if !st.pasting && !st.histSearch && !st.popupDismissed && e.reloadPopup(st) {
 			st.render(e.Out)
+		}
+	}
+	dec.Above = e.AboveChanged
+	dec.OnAbove = func() {
+		if show := e.Above(); show != nil {
+			io.WriteString(e.Out, "\033[?2026h") // one frame, where supported
+			st.clear(e.Out)
+			show()
+			st.render(e.Out)
+			io.WriteString(e.Out, "\033[?2026l")
 		}
 	}
 	dec.OnResize = func() {
