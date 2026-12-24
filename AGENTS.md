@@ -18,7 +18,7 @@ Guidance for coding agents and contributors working in `github.com/Koki-Taniguch
 Run these before every commit or PR:
 
 ```sh
-gofmt -l cmd internal
+gofmt -l -s cmd internal
 make vet
 make coverage-unit
 make pbt

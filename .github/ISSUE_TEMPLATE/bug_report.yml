@@ -24,6 +24,6 @@ body:
     id: env
     attributes:
       label: Environment
-      placeholder: "macOS 15 arm64, hive 0.1.0, claude 2.x / codex 0.x"
+      placeholder: "macOS 26 arm64, hive 0.2.18 (hive --version), claude 2.x / codex 0.x"
     validations:
       required: true

@@ -4,7 +4,7 @@
 
 新しいエージェント CLI を hive に組み込むときに、調べることと確かめることをまとめています。既存の4つの CLI で実際に起きた見落としを元にしています。
 
-ACP に対応した CLI を試すだけなら、コードを変えずに [`hive providers acp`](usage.md#汎用-acp-エージェントhive-providers-acp) で登録できます。ここで扱うのは、`internal/provider` に専用のアダプタを作る場合です。
+ACP に対応した CLI でも、`internal/provider` に専用のアダプタが必要です。[`hive providers acp`](usage.md#汎用-acp-エージェントhive-providers-acp) でできるのは起動方法の登録だけで、会話には使えません。
 
 ## 調べ方
 

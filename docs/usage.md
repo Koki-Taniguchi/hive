@@ -140,6 +140,7 @@ hive providers --models --provider codex --refresh --json
 
 `hive --verbose` を使うと、作業の開始と結果に加えて、CLI が通知したコマンドや対象パス、コマンドの出力を標準エラーに表示します。`hive --verbose -p 'テストを実行して'` でも同じです。**表示内容に秘密が含まれる場合があります。** 出力は 1 回 4,096 バイト、1 ターン合計 65,536 バイトを上限に切り詰めます。コマンド本文はこの上限に含めず、全文を表示します。通知がない操作は表示できません。
 
+- `/steps` で、エージェントが作った作業の一覧と進み具合を確認できます。
 - `/status` と `hive thread status ID` で、同じサーバーが実行している作業の件数や承認待ち・回答待ちを確認できます。
 - 対話画面では、実行したコマンドを全文表示します。1 行に収まらないコマンドや複数行のスクリプトは、`● Bash` の下に装飾の `│` を付けず元の改行のまま表示するため、そのままコピーできます。
 - `/history` では、各ターンの操作と結果、実行したコマンドの全文、推論の出力を発生順に確認できます。操作の記録は 1 ターン 256 件までです。コマンド以外は `Edit(main.go)`、`hive · memory_read (MCP)` のような短い見出しだけを記録し、ディレクトリ、検索語、ツールの出力は保存しません。
@@ -351,7 +352,7 @@ Codex がファイル変更を求めると、同じ実行の差分を `│` 付�
 - **ライン編集と履歴**: `↑` / `↓`（`Ctrl+P` / `Ctrl+N`）で入力履歴や再開したスレッドの過去プロンプトを呼び出せます。複数行の入力中は行を移動し、一番上または一番下の行にいるときだけ履歴に移ります。`←` / `→`、`Ctrl+A` / `Ctrl+E`、`Alt+B` / `Alt+F`、`Ctrl+W` / `Ctrl+U` / `Ctrl+K`、`Ctrl+L`（画面再描画）に対応しています。
 - **複数行入力と長文ペースト**: `Alt+Enter`、`Shift+Enter`、行末の `\` + `Enter` で改行できます。ブラケットペーストで 4 行以上または長文を貼り付けると `[Pasted #1: N lines]` として入力欄をコンパクトに保ち、送信時に全文を展開します。
 - **選択オーバーレイ**: 承認要求（`y` / `n` / `r`）や質問（数字キー・`↑` / `↓` + `Enter`）、`/permissions` の権限モード選択をカード型オーバーレイから操作できます。`/resume` と `/model` も `↑` / `↓` と文字入力で絞り込めます。
-- **Auto / Dangerous モード**: 対話セッションは既定で DANGEROUS モード（確認プロンプトをスキップ）で起動します。解除は `/dangerous off`・`/permissions default`・`Shift+Tab`（起動時は `--permission-mode default`、恒久的には `~/.hive/userdata/settings.json` の `defaults.providers.<cli>.permission_mode: "default"`）で行えます。`/auto`（または `--auto`）でプロバイダの自動審査モード、`/dangerous`（または `--dangerous` / `--dangerously-skip-permissions`）で DANGEROUS モードを切り替えられ、`Shift+Tab` でも `default → auto → dangerous → plan` を順に巡回できます。なお、DANGEROUS モード中でもキュー項目には `bypassPermissions` は付与されません。
+- **Auto / Dangerous モード**: 対話セッションは既定で DANGEROUS モード（確認プロンプトをスキップ）で起動します。解除は `/dangerous off`・`/permissions default`・`Shift+Tab`（起動時は `--permission-mode default`、恒久的には `~/.hive/userdata/settings.json` の `defaults.providers.<cli>.permission_mode: "default"`）で行えます。`/auto`（または `--auto`）でプロバイダの自動審査モード、`/dangerous`（または `--dangerous` / `--dangerously-skip-permissions`）で DANGEROUS モードを切り替えられ、`Shift+Tab` でも `default → auto → dangerous → plan` を順に巡回できます（CLI が対応しないモードは飛ばします）。なお、DANGEROUS モード中でもキュー項目には `bypassPermissions` は付与されません。
 - **Effort（推論の強さ）とロール別オーケストレーション（既定 ON）**:
   - `hive` を `--provider` / `--model` / `--no-orch` なしで起動すると、t3code に倣ったロール別の自動ルーティング＆自律委任が既定で有効になります（`/model` で固定モデルを選んだ場合や `--no-orch` 指定時は固定モードに切り替わります）。
   - `/effort` または `--effort` の手動指定がロールの既定値に優先します。自動振り分けで非対応モデルが選ばれた回は、そのロールの設定を使います。Claude Code は `--effort`、Codex は `turn/start` の `effort`、Pi は `--thinking` を使います。Codex で対応するモデルには `ultra` や `persistent` も表示されます。
@@ -581,6 +582,12 @@ Hive は、現在の CLI 設定ごとに利用枠の停止を記録します。�
 - 子の CLI が上限の通知を通常の返答として返すことがあります。自動委任中の親モデルは、子が作業を始められなかったと判断した場合、`report_quota` で報告できます。Hive は実際に委任した子の記録を照合し、ツールを実行していない子のモデルだけを一時的に候補から外します。親モデルの判断は `supervisor report` と表示します。親がいない直接実行ではこの推定を行いません。
 - `/usage --provider agy` などで待機期限を確認できます。早めに確認するには `/usage --refresh --provider agy` または `/usage --refresh --all` を使います。新しい測定で空きが確認できれば期限前でも候補に戻ります。取得失敗や空の結果では期限を変えません。
 
+### 接続や起動に失敗したとき
+
+Claude Code、Codex、Pi のネットワーク接続が切れた場合は、ターンを終了せずに再接続します。待ち時間は 2 秒から始めて 5 分まで倍に延ばし、進展がないまま 2 時間たつと終了します。途中まで作業していた場合は、実施済みの内容を添えて新しい CLI セッションで続けます。待つのをやめるには `Ctrl+C` を押します。
+
+依頼を受け取る前の起動中に CLI が内部エラー（JSON-RPC の `-32603`）を返した場合は、0.5 秒後と 2 秒後に新しいプロセスでやり直します。それでも起動できなければ、理由を表示してターンを失敗にします。
+
 ### 上限で止まったとき
 
 `/status` と `/usage` で直前の停止理由を確認します。リセットの予定が届いた場合は、停止時の枠と時刻も表示します。上限は [Codex のエラー情報](https://developers.openai.com/codex/app-server/)、[Claude Code のエラーと利用枠の通知](https://platform.claude.com/docs/en/agent-sdk/typescript)、その他の CLI が明示する HTTP 429 などから判定します。Pi と Antigravity では、利用先のエラーの形式によっては一般の失敗になります。
@@ -666,6 +673,8 @@ hive から起動する間だけ、[Claude Code の自動メモリ](https://code
 
 履歴に記録する依頼文は入力した本文だけです。CLI が回答に引用すれば履歴に残ります。サインイン情報や秘密は書かないでください。
 
+hive は `AGENTS.md` も読み取り、どの CLI にも同じ内容を渡します。対象は `~/.agents/AGENTS.md`、`~/.hive/AGENTS.md` と、Git リポジトリのルートから作業ディレクトリまでの各階層です。同じ階層に `AGENTS.override.md` があれば、そちらだけを使います。読み取ったファイルは `hive skills agents` で確認できます。
+
 ### メモの保存と共有
 
 メモは名前と本文の組です。利用者全体とプロジェクトごとに保存し、同名のメモも別々に扱います。プロジェクトの既定は現在のディレクトリです。別の場所は `--project パス` で指定できます。
@@ -729,7 +738,7 @@ LLM による裏どりが失敗したときと、返答を読み取れなかっ�
 直前の統合は `/memory undo` で取り消せます。
 CLI 側の承認設定や MCP の接続状況によっては書き込めない場合があります。
 
-自動更新中は短いプロジェクトメモを履歴と一緒に渡します。JSON にしたメモが引き継ぎ枠の 4 分の 1 を超える場合や、直近のやり取りが収まらなくなる場合は、メモの目次を渡します（ツールを使えない一時実行ではメモを省きます）。エージェントは `memory_search`（空クエリで名前と本文バイト数の一覧、クエリ指定で名前と本文を検索。一致したメモの名前と本文が合計 32 KiB を超えると、名前と本文のバイト数だけを返す）と `memory_read` で必要なメモを読みます。目次も収まらなければ会話を優先します。`--json` の `deferred_notes` は後から読めるようにしたメモの件数です。`--memory`、`--memory-write`、`/memory on` で明示的に共有したメモは全文を今回の文脈に含めるため、引き継ぎ枠（既定は 16,000 バイト）に収まらなければ送信前にエラーになります。メモが多いプロジェクトでは、必要な分だけ読む自動更新を使ってください。
+自動更新中は短いプロジェクトメモを履歴と一緒に渡します。JSON にしたメモが引き継ぎ枠の 4 分の 1 を超える場合や、直近のやり取りが収まらなくなる場合は、メモの目次を渡します（ツールを使えない一時実行ではメモを省きます）。エージェントは `memory_search`（空クエリで名前と本文バイト数の一覧、クエリ指定で名前と本文を検索。一致したメモの名前と本文が合計 32 KiB を超えると、名前と本文のバイト数だけを返す）と `memory_read` で必要なメモを読みます。目次も収まらなければ会話を優先します。`--json` の `deferred_notes` は後から読めるようにしたメモの件数です。`--memory`、`--memory-write`、`/memory on` で明示的に共有したメモは全文を今回の文脈に含めるため、引き継ぎ枠（既定は 64,000 バイト）に収まらなければ送信前にエラーになります。メモが多いプロジェクトでは、必要な分だけ読む自動更新を使ってください。
 
 自動更新が有効で、ターンが成功し、エージェントや他の会話がメモを更新していなければ、hive がユーザーの依頼を直接確認します。対象は「今後は」「このプロジェクトでは」「Remember:」などで始まる短い1文です。たとえば「今後はレビューに行番号を添えて」と依頼すると、メモの一覧に「レビューに行番号を添えて」と記録元が表示されます。この判定に別のモデル呼び出しは発生しません。
 
@@ -768,7 +777,7 @@ hive mcp remove docs
 - 設定は `$HIVE_HOME/mcp.json` に置きます。変更は次の送信から有効です。`hive serve` の場合はサーバー起動時の環境変数を参照します。変数が不足しているサーバーは除外し、その名前を表示します。一覧は設定を検査するだけで、接続は行いません。
 - HTTP は Streamable HTTP の JSON 応答と SSE に対応しています。HTTPS を使い、ローカルのループバックだけ HTTP も許可します。CLI からは一時的な stdio の中継コマンドが見えます。Bearer トークンは hive が上流への HTTP リクエストに付けます。
 - 登録した外部ツールは通常の送信に自動で追加されます。委任先には引き継ぎません。外部ツールの実行には、CLI からの確認要求に応じて hive の承認画面で回答します。
-- hive から起動した Claude Code、Codex、Antigravity、Pi は、CLI 自身に設定された MCP サーバー（プラグイン、Claude のコネクタ、Codex のアプリを含む）を読み込みません。使うものは hive に登録するか、`/mcp` で許可してください。CLI を直接起動した場合の動作と、CLI の設定ファイルは変わりません。汎用の ACP エージェントが独自に読み込む設定は止められません。
+- hive から起動した Claude Code、Codex、Antigravity、Pi は、CLI 自身に設定された MCP サーバー（プラグイン、Claude のコネクタ、Codex のアプリを含む）を読み込みません。使うものは hive に登録するか、`/mcp` で許可してください。CLI を直接起動した場合の動作と、CLI の設定ファイルは変わりません。
 - Pi には実行前に確認を求める仕組みがありません。hive に登録した MCP サーバーのツールは、Pi では権限モードによらず確認なしで動きます。`service_call` の書き込みは hive が確認します。
 
 #### Google の MCP を使う
@@ -916,7 +925,7 @@ hive --resume search-2
 ```
 
 - `@codex`、`@claude`、`@agy`、`@pi` で CLI を、`@claude/opus` などでモデルも指定できます。`@opus`、`@fable`、`@sonnet`、`@haiku` は Claude Code を選びます。宛先の前後には空白を入れてください。
-- 親のエージェントが `delegate_task` を呼ぶと、送信先、ID、作業場所、渡す本文が表示されます。内容を確認して `yes` と入力した場合だけ別の CLI を起動します。各 CLI の契約に応じて利用量が発生します。
+- 親のエージェントが `delegate_task` を呼ぶと、送信先、ID、作業場所、渡す本文が表示されます。内容を確認して `yes` と入力した場合だけ別の CLI を起動します。オーケストレーションが有効なとき（既定）は、確認せずに起動します。各 CLI の契約に応じて利用量が発生します。
 - 子の会話は委任された本文から始まります。親の会話ログや hive の共有メモを自動で渡すことはありません。子の CLI も作業先のファイルや自身の設定を参照できるため、送る前に内容を確認してください。
 - 通常は同じ作業ディレクトリを使います。専用 worktree の指定がある場合や、親がチェックポイントを記録している場合は別の worktree で始めます。未コミットの変更は引き継ぎません。
 - 子の承認確認は親の画面に表示されます。子の実行結果が親に返るまで待ちます。親を停止すると実行中の子も中断します。後から `/resume` で子の履歴を開いて続けられます。
@@ -942,6 +951,7 @@ hive git worktrees mail
 - **`--checkpoints` を指定すると、Git が無視するファイルを除き、新規ファイルも Git オブジェクトに残ります。** 秘密情報や大きなファイルの除外設定を先に確認してください。通常のリポジトリでもこのオプションで記録を有効化できます。記録中は同じ作業先での別ターンを受け付けません。
 - `hive thread start --scratch 'アイデアを整理して'` で空の専用ディレクトリを用意します。`--provider` を省略すると全体設定の CLI を使い、モデルと権限は明示したときだけ指定します。`hive thread move ID パス` で待機列が空の停止中スレッドを新しい作業先に切り替えられます。ファイルは元の場所に残り、会話は新しい区切りから始まります。
 - 対話画面では `/worktree main`、`/scratch`、`/git`、`/diff`、`/diff リクエストID` が使えます。専用ディレクトリは `HIVE_HOME` 配下に残ります。
+- `hive worktree prune` で、委任先が使い終えた worktree と `hive/child-*` ブランチを削除できます。**マージしていないコミットがあっても、ブランチごと消えます。** 未コミットの変更があるものは残します。それも削除するには `--force` を付けます。
 - `/scratch` の作業先は最初の依頼を受理したときに決まります。それまでは直前のプロジェクトのメモを表示・更新しません。`/memory on` と `/memory off` で次の送信時の共有を選ぶことはできます。`/bg` の後で作業先が未確定のときは `/status` で再確認できます。
 
 対話中の `/diff` は開いている会話の作業先を使います。オプションは `hive git diff` と同じ順序で実行 ID の前に置き、スレッド ID は省略します。空白を含むパスや検索語は二重引用符で囲んでください。二重引用符そのものは `""` と書きます。シェルによる変数やワイルドカードの展開は行いません。
@@ -1102,7 +1112,7 @@ hive schedule delete <id>
 
 ### PR 監視と操作（`hive pr`）
 
-GitHub・GitLab・Forgejo・Gitea・Bitbucket の PR URL に対応します（GitHub は `gh` CLI および REST API フォールバック）。サーバーは 2 分ごとに監視対象を確認し、CI 失敗・必須チェック通過・他者のコメント/レビュー・コンフリクト・マージキュー脱落・マージ/クローズで対象スレッドを起こします。マージ/クローズ、スレッドの settle/archive、コメントだけの起床 10 回連続、読み取り失敗 8 回連続で自動停止します。サブエージェントによる PR 監視は拒否されます（親スレッドが監視します）。
+GitHub の PR に対応します。`gh` CLI を使い、使えない場合はトークンがあれば REST API で読み取ります。GitLab・Forgejo・Gitea・Bitbucket の PR URL も登録はできますが、状態の読み取りと操作には未対応です。サーバーは 2 分ごとに監視対象を確認し、CI 失敗・必須チェック通過・他者のコメント/レビュー・コンフリクト・マージキュー脱落・マージ/クローズで対象スレッドを起こします。マージ/クローズ、スレッドの settle/archive、コメントだけの起床 10 回連続、読み取り失敗 8 回連続で自動停止します。サブエージェントによる PR 監視は拒否されます（親スレッドが監視します）。
 
 ```sh
 hive pr watch https://github.com/OWNER/REPO/pull/123 --thread <thread-id>
@@ -1182,7 +1192,16 @@ hive workflow pause <run-id> | resume <run-id> | cancel <run-id>
 
 ### 管理ポリシー（`hive policy`）
 
-管理者が既定値、変更禁止項目（`locked`）、上限（`max_permission`、Webhook・中継・worktree コマンド・テレメトリ・更新の可否、プロバイダ許可/拒否リスト）を JSON で定義できます。`HIVE_MANAGED_POLICY`、`~/.hive/managed-policy.json`、`/etc/hive/managed-policy.json` の順に探索し、読めない・壊れたポリシーが存在する場合は起動を拒否します（fail-closed）。
+管理者が既定値、変更禁止項目（`locked`）、上限（`max_permission`、Webhook・中継・worktree コマンド・テレメトリ・更新の可否、プロバイダ許可/拒否リスト）を JSON で定義できます。**ただし、現在の版では通常の送信を制限できません。** 実際に効くのは次の範囲だけです。
+
+- `max_permission` と `defaults.permission_mode`: 対話画面の既定を DANGEROUS にしないことと、`!` で実行するローカルコマンドの制限。`--permission-mode` で上限を超える権限を指定しても拒否しません。
+- `allowed_providers` と `denied_providers`: 方針を作るモデルの選択と、コネクタを仲介する CLI の選択。`--provider` で指定した CLI は拒否しません。
+- `allow_webhooks`: `hive webhook` と Webhook の受信。
+- `allow_worktree_commands` と `locked` の `permission_mode`: `!` で実行するローカルコマンド。
+
+既定のモデルやプロバイダ、その他の `locked`、`allow_relay`、`allow_telemetry`、`allow_updates` は、書式の検査と `hive policy` での表示だけに対応しています。
+
+`HIVE_MANAGED_POLICY`、`~/.hive/managed-policy.json`、`/etc/hive/managed-policy.json` の順に探索し、読めない・壊れたポリシーが存在する場合は起動を拒否します（fail-closed）。
 
 ```sh
 hive policy templates strict > ~/.hive/managed-policy.json
@@ -1193,7 +1212,7 @@ hive policy settings
 
 ### 汎用 ACP エージェント（`hive providers acp`）
 
-内蔵の 4 CLI（Claude Code・Codex・Antigravity・Pi）に加えて、ACP Registry のエージェント（Kiro・OpenCode 等）や手元の ACP 対応コマンドをシェル展開なしで登録できます（SHA-256 検証、ACP v2-preview → v1 ネゴシエーション、権限モードに応じた自動承認判定）。
+ACP Registry のエージェント（Kiro・OpenCode 等）や手元の ACP 対応コマンドの起動方法を登録、一覧、削除できます。**今できるのは登録までです。** 登録したエージェントとの会話は未実装で、`--provider` や `/model` では選べません。
 
 ```sh
 hive providers acp registry

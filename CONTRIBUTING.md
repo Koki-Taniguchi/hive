@@ -20,14 +20,15 @@ make build
 ### Architecture & Code Rules
 
 1. **Stdlib-only**: Do not add third-party modules to `go.mod` or create a `go.sum`.
-2. **Dependency direction**: Core packages (`internal/*` except `internal/infra/*`) are pure and I/O-free. Declare package dependencies in [`internal/architecture/boundary_test.go`](internal/architecture/boundary_test.go).
-3. **Formatting**: Run `gofmt -w cmd internal`.
+2. **Dependency direction**: Core packages (`internal/*` except `internal/infra/*`) are pure and I/O-free. Declare package dependencies in [`internal/architecture/boundary_test.go`](internal/architecture/boundary_test.go), and add new core packages to `UNIT_PACKAGES` in the `Makefile`.
+3. **Formatting**: Run `gofmt -s -w cmd internal`. CI also rejects code that `go fix -diff ./...` would change.
 4. **Coverage gate**: Core unit packages must maintain `>= 95%` statement coverage under `make coverage-unit`.
 5. **Race safety**: All tests must pass under `make race`.
 
 ### Verification Checklist Before Opening a PR
 
 ```sh
+gofmt -l -s cmd internal
 make vet
 make coverage-unit
 make pbt

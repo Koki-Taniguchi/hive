@@ -4,7 +4,7 @@
 
 **外部依存ゼロ・単一 Go バイナリで動くマルチ CLI エージェント・オーケストレーター**
 
-**Claude Code**、**Codex**、**Antigravity**、**Pi**、および汎用 **ACP** エージェントを 1 つの端末から統合操作できます。ロール別の自動モデルルーティング、会話履歴とコンテキスト圧縮の統一管理、2 層裏どり付きの共有プロジェクトメモリ、Git worktree 分離、MCP 中継、各種自動化機能を備えています。
+**Claude Code**、**Codex**、**Antigravity**、**Pi** を 1 つの端末から統合操作できます。ロール別の自動モデルルーティング、会話履歴とコンテキスト圧縮の統一管理、2 層裏どり付きの共有プロジェクトメモリ、Git worktree 分離、MCP 中継、各種自動化機能を備えています。
 
 [English README](README.md) · [使い方](docs/usage.md) · [設計](docs/architecture.md) · [開発とテスト](docs/development.md) · [BSD-3-Clause](LICENSE)
 
@@ -22,8 +22,8 @@
 - **共有プロジェクトメモリ ＆ 4 CLI 裏どりインポート** — フォルダごとの自動メモリがデフォルト ON（不要なフォルダは `/memory auto off` で恒久無効化）。Claude Code / Codex / Antigravity / Pi のメモリ・セッション・指示ファイル（`CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `.pi/*.md`）をフォルダ単位で収集し、**1 層目（実ファイル・Makefile・シンボル照合）＋ 2 層目（LLM によるコード突合）**で裏どり済みの事実だけを取り込めます。
 - **Git Worktree・差分・チェックポイント・巻き戻し** — スレッドごとの専用ブランチ分離、複数モデルの並列 worktree 比較、色分け差分表示、ターン／ファイルの安全な巻き戻しに対応。
 - **hk による変更後のチェック** — ファイルが変わったターンの終わりに [hk](https://hk.jdx.dev) か任意のコマンドを実行します。失敗した結果は同じ会話に送り、最大3回まで修正を依頼します。プロジェクトごとに `/check on` で許可してください。
-- **MCP ゲートウェイ・自動化・リモート接続** — 上流 MCP サーバーの集中管理、外部エージェント向け MCP HTTP/SSE 公開、予約タスク、PR 監視、HMAC 検証付き Webhook、再起動耐性のあるマルチステップワークフロー、Fail-closed 管理ポリシー、`launchd` / `systemd` 常駐サービスに対応。
-- **オープン標準対応（`AGENTS.md` ＆ Agent Skills）** — リポジトリ階層の `AGENTS.md` / `AGENTS.override.md` を自動読み込みし、`.agents/skills`・`.hive/skills`・`.claude/skills`・`~/.agents/skills`・`~/.codex/skills` の **Agent Skills（`SKILL.md`）** を全 CLI 横断で共有（プログレッシブ開示 ＋ `$skill-name` / `/skill <name>` 明示呼び出し）。
+- **MCP ゲートウェイ・自動化・リモート接続** — 上流 MCP サーバーの集中管理（各 CLI 自身の MCP 設定は読み込みません）、`/mcp` で許可した Claude のコネクタと Codex のアプリの全 CLI での利用、外部エージェント向け MCP HTTP/SSE 公開、予約タスク、PR 監視、HMAC 検証付き Webhook、再起動耐性のあるマルチステップワークフロー、Fail-closed 管理ポリシー（[実際に効く範囲](docs/usage.md#管理ポリシーhive-policy)）、`launchd` / `systemd` 常駐サービスに対応。
+- **オープン標準対応（`AGENTS.md` ＆ Agent Skills）** — リポジトリ階層の `AGENTS.md` / `AGENTS.override.md` を自動読み込みし、`.agents/skills`・`.hive/skills`・`.claude/skills` と、ホームの同じ 3 か所および `~/.codex/skills` の **Agent Skills（`SKILL.md`）** を全 CLI 横断で共有（`hive skills enable|disable` で切り替え、プログレッシブ開示 ＋ `$skill-name` / `/skill <name>` 明示呼び出し）。
 - **Rex ネイティブ連携（`OSC 7501` / `OSC 7577` ＆ `hive rex`）** — Program Status Protocol（`OSC 7501`）による実行状態・ステップ進捗・承認待ち・並列ワーカー状態のリアルタイム通知、Program Resume Protocol（`OSC 7577`）による再起動後の自動復帰、`hive rex install --init` による `init.lua` カスタムアクション／スレッドピッカー／専用 Key Mode の一括導入に対応。
 - **完全ゼロ外部依存** — **Go 1.27.5 標準ライブラリのみ**で実装（`go.mod` に外部パッケージなし、単体バイナリで動作）。
 
@@ -156,7 +156,7 @@ hive --resume <thread-id>
 | `/mention path[#Lstart-Lend]` | ファイルまたは指定行範囲を次の依頼に添付 |
 | `/permissions` · `/auto` · `/dangerous` | 権限モード変更（`Shift+Tab` で順番に切替） |
 | `/persistent [on\|off\|status\|rule <text>]` | 方針チェックと承認の助言を切り替える（既定は有効）。自動判定は起動時に `--persistent` を指定した場合のみ |
-| `/goal [status\|accept\|reject\|set <方針>\|check\|clear]` | 会話の方針を確認、変更し、修正案を採用するかどうかを選ぶ |
+| `/goal [status\|accept\|reject\|set <方針>\|check\|clear]` | 会話の方針を確認、変更し、修正案を採用するかどうかを選ぶ。方針と検討中の修正案は、圧縮や再開の後も残る |
 | `/plan [text]` | 読み取り専用の計画モードへ切替 |
 | `/memory [list\|auto on\|off\|import\|undo]` | プロジェクトメモリの確認・設定・裏どり取り込み・取り消し |
 | `/mcp [login\|enable\|disable\|add] …` | MCP サーバーを選んでサインイン・サインアウト・有効化・無効化、Claude のコネクタと Codex のアプリの許可 |
@@ -167,6 +167,7 @@ hive --resume <thread-id>
 | `/draft save\|pop` | 入力中の下書きと添付ファイルを退避・復元 |
 | `/bg` · `/follow` · `/stop` · `/steer` · `/queue` · `/busy` | バックグラウンド実行・軌道修正・送信キュー操作・実行中入力モードの設定 |
 | `! <command>` · `/shell [--show N\|--remove N\|--clear]` | 作業ディレクトリで非対話 `/bin/sh`（2分制限・`Ctrl+C` 中断）を実行し、結果を次の質問に 1 回添付 |
+| `/language [code\|none]` | 実行中の推論を `fast` ロールで翻訳し、でき次第その場で置き換える。画面の外へ流れた後やターンの終了後も対象（既定はオフ） |
 | `/btw [質問]` | 実行中の作業を止めずに、会話や進み具合について質問。質問を省くと最後の回答を再表示 |
 | `/schedule` · `/pr` · `/webhook` | 予約タスク・PR 監視・Webhook の管理 |
 | `/help [all]` · `/exit` | コマンド一覧の表示・終了 |
@@ -180,8 +181,10 @@ Antigravity の利用枠の自動取得を止める場合は `HIVE_LIMITS_AUTO_R
 
 応答中に `Enter` を押すと、約 1 秒後に実行中の Codex や Pi に追加指示を送ります。
 追加指示に対応していない CLI や、`/busy queue` を指定した場合は、次のターンにまとめて送ります。
-送信前に `↑` で最後の指示を取り出し、`Enter` で再登録するか、`Esc` で取り消せます。
-`Ctrl+C` を押すと、現在の処理を止めて送信待ちの指示を送ります。
+届いたかどうか分からない指示は、自動では再送しません。
+入力欄の先頭行で `↑` を押すと、送信待ちの指示をすべて 1 つの文章として編集できます。`Enter` で再登録し、`Esc` で破棄します。
+先頭行以外の `↑` は、カーソルを上の行に移します。
+`Ctrl+C` を押すと、現在の処理を止めて残りの指示をまとめて送ります。
 
 `/btw 質問` は、応答中でも次のターンを待たずに答えます。
 入力欄の場所にカードを開き、書きかけの回答から順に表示します。その間も作業は進みます。
@@ -196,13 +199,14 @@ Claude、Codex、Pi のネットワーク接続が切れた場合は、ターン
 待ち時間は 2 秒から始めて 5 分まで倍に延ばし、進展がないまま 2 時間たつと終了します。
 途中まで作業していた場合は、実施済みの内容を添えて新しい CLI セッションで続けます。
 待つのをやめるには `Ctrl+C` を押します。
+依頼を受け取る前の起動中に CLI が内部エラーを返した場合は、0.5 秒後と 2 秒後に新しいプロセスでやり直します。
 
 待機中に `! git status --short` と入力すると、現在の作業ディレクトリでコマンドを実行します。
 実行時にはモデルを呼び出さず、次の質問に標準出力、標準エラー出力、終了コードを 1 回だけ添付します。
 機密情報のマスクには限界があるため、送信前に `/shell --show 1` で結果を確認し、不要なら `/shell --clear` で破棄してください。
 
 コマンドを貼り付けるときは、先に `!` を自分で入力してください。
-本文を貼り付けた場合は DANGEROUS モードでも実行前に確認します。
+DANGEROUS モード以外では、実行前に確認します。本文を貼り付けた場合は、DANGEROUS モードでも確認します。
 計画モード中や管理設定で禁止されている場合、キューに入れた場合は実行しません。
 先頭の `!` を文字として送るには `\!` と入力します。
 
@@ -252,7 +256,7 @@ hive import --provider codex --list
 # 自動化：予約タスク・PR 監視・Webhook・永続ワークフロー
 hive schedule list
 hive pr watch https://github.com/owner/repo/pull/123 --thread THREAD_ID
-hive webhook add --name ci --secret-env WEBHOOK_SECRET --prompt 'CI 失敗を調査して'
+hive webhook add --name ci --prompt 'CI 失敗を調査して'
 hive workflow list
 
 # 常駐サービス・リモート接続・外部 MCP・管理ポリシー・環境診断
@@ -260,7 +264,6 @@ hive service install && hive doctor
 hive rex install --init && rex config check && rex config reload
 hive up && hive pair --level standard && hive mcp url
 hive policy check
-hive providers acp list
 hive upgrade --dry-run
 ```
 
@@ -304,9 +307,9 @@ Hive は担当の作業先のブランチとコミットが PR の先頭と一�
 
 - **Go 1.27.5 標準ライブラリのみ**：[`internal/architecture/boundary_test.go`](internal/architecture/boundary_test.go) によりレイヤー依存方向と外部依存ゼロをテストで強制。
 - **検証体制**：
-  - `make unit` / `make coverage-unit`：全 33 コアパッケージで **約 99% のステートメントカバレッジ**（パッケージ単位で 95% 以上を必須化）。
+  - `make unit` / `make coverage-unit`：コアパッケージの全体と個別の両方で **95% 以上のステートメントカバレッジ**を必須化。
   - `make contract`：インメモリ実装と永続ディスクジャーナル実装の双方で契約テストを実行。
-  - `CGO_ENABLED=1 go test -race ./...`：データ競合ゼロを確認。
+  - `make race`：全テストを race detector 付きで実行。
   - `make vet && make build`：警告ゼロ・単一バイナリ（`CGO_ENABLED=0`）。
 
 ---

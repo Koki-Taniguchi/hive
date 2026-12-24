@@ -4,7 +4,7 @@
 
 **Multi-CLI coding agent orchestrator in a single zero-dependency Go binary.**
 
-Run **Claude Code**, **Codex**, **Antigravity**, **Pi**, and generic **ACP** agents from one terminal — with role-based automatic model routing, unified conversation history & context compaction, shared project memory with 2-layer fact-checking, git worktree isolation, MCP bridging, and durable automation.
+Run **Claude Code**, **Codex**, **Antigravity**, and **Pi** from one terminal — with role-based automatic model routing, unified conversation history & context compaction, shared project memory with 2-layer fact-checking, git worktree isolation, MCP bridging, and durable automation.
 
 [日本語版 README](README.ja.md) · [Usage Guide](docs/usage.md) · [Architecture](docs/architecture.md) · [Development & Testing](docs/development.md) · [BSD-3-Clause](LICENSE)
 
@@ -22,8 +22,8 @@ Different coding CLIs and models shine at different tasks — frontier reasoning
 - **Shared Project Memory & 4-CLI Fact-Checked Import** — Per-folder auto-memory is enabled by default (opt out per folder with `/memory auto off`). Import existing memories, sessions, and repo docs (`CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `.pi/*.md`) from all 4 CLIs with 2-layer fact-checking (local workspace path/Makefile/symbol verification + LLM code verification).
 - **Git Worktrees, Checkpoints & Rewind** — Run isolated branches per thread, compare multiple models side-by-side in separate worktrees, inspect colorized diffs, and rewind turns or files safely.
 - **Post-Turn Checks with hk** — Run [hk](https://hk.jdx.dev) or any command after each turn that changes files. Failures go back to the same thread for up to 3 repair turns. Allow it once per project with `/check on`.
-- **MCP Gateway, Automation & Remote Access** — Manage MCP servers for every CLI in one place (the CLIs do not load their own), expose an external MCP HTTP/SSE endpoint, schedule recurring tasks, monitor PRs, trigger HMAC-verified webhooks, run durable multi-step workflows, enforce fail-closed managed policies, and run as a background OS service (`launchd` / `systemd`).
-- **Open Standards (`AGENTS.md` & Agent Skills)** — Automatically loads hierarchical `AGENTS.md` / `AGENTS.override.md` instructions and discovers **Agent Skills** (`SKILL.md` under `.agents/skills`, `.hive/skills`, `.claude/skills`, `~/.agents/skills`, `~/.codex/skills`) across all CLIs, turns them on or off with `hive skills enable|disable`, with progressive disclosure and `$skill-name` / `/skill <name>` invocation.
+- **MCP Gateway, Automation & Remote Access** — Manage MCP servers for every CLI in one place (the CLIs do not load their own), allow Claude connectors and Codex apps for every CLI through `/mcp`, expose an external MCP HTTP/SSE endpoint, schedule recurring tasks, monitor PRs, trigger HMAC-verified webhooks, run durable multi-step workflows, load fail-closed managed policies ([what is enforced](docs/usage.md#管理ポリシーhive-policy)), and run as a background OS service (`launchd` / `systemd`).
+- **Open Standards (`AGENTS.md` & Agent Skills)** — Automatically loads hierarchical `AGENTS.md` / `AGENTS.override.md` instructions and discovers **Agent Skills** (`SKILL.md` under `.agents/skills`, `.hive/skills`, `.claude/skills`, or the same folders and `.codex/skills` in your home directory) across all CLIs, turns them on or off with `hive skills enable|disable`, with progressive disclosure and `$skill-name` / `/skill <name>` invocation.
 - **Native Rex Integration (`OSC 7501` / `OSC 7577` & `hive rex`)** — Reports live turn status, step progress, approval/question blocks, and parallel worker states via Program Status Protocol (`OSC 7501`), supports automatic session restoration via Program Resume Protocol (`OSC 7577`), and ships a ready-to-use Lua module (`hive rex install --init`) with resume trust rules, command palette thread picker, workspace layouts, and a one-shot Hive key mode.
 - **Zero External Dependencies** — Built strictly on the **Go 1.27.5 standard library** (`go.mod` has zero third-party dependencies, single standalone binary).
 
@@ -161,7 +161,7 @@ The read-only `planner` receives your message and the current goal in a separate
 | `/draft save\|pop` | Stash or restore your in-progress draft and file mentions |
 | `/bg` · `/follow` · `/stop` · `/steer` · `/queue` · `/busy` | Run turns in background, steer active runs, manage turn queue and busy-input mode |
 | `! <command>` · `/shell [--show N\|--remove N\|--clear]` | Run a local `/bin/sh` command (2m limit, `Ctrl+C` to abort) in the working directory and attach its output once to your next prompt |
-| `/language [code\|none]` | Replace live reasoning with a translation from the `fast` role as soon as it is ready (off by default) |
+| `/language [code\|none]` | Replace live reasoning with a translation from the `fast` role as soon as it is ready, even after it scrolls off the screen or the turn ends (off by default) |
 | `/btw [question]` | Ask about the conversation or the running work without stopping it. Without a question, reopen the last answer |
 | `/schedule` · `/pr` · `/webhook` | Manage scheduled tasks, PR watchers, and HMAC webhooks |
 | `/help [all]` · `/exit` | Show commands or exit |
@@ -175,7 +175,7 @@ Press `↑` on the first line of the input to edit all queued messages as one te
 
 Type `/btw <question>` to ask something, even during a response. A card takes the place of the input and shows the answer as it is written, while the turn goes on above it. `Esc` closes the card, `↑` `↓` scroll, `←` `→` step through earlier answers, `c` copies the answer and `f` sends the question to the conversation instead. A separate read-only run of the same model answers from the conversation, the current checklist, recent actions, the reply so far and your latest side questions. Claude and Codex can also read files in the workspace. The running turn is not stopped, steered or delayed. The question and answer are not added to the conversation, and `/usage` does not count their tokens. Answer a pending approval or question first.
 
-If Claude, Codex or Pi loses its network connection, Hive keeps the turn running and reconnects. It waits 2 seconds, doubles the wait up to 5 minutes, and gives up after 2 hours without progress. A retry after partial work starts a new CLI session with a record of what was already done. Press `Ctrl+C` to stop waiting.
+If Claude, Codex or Pi loses its network connection, Hive keeps the turn running and reconnects. It waits 2 seconds, doubles the wait up to 5 minutes, and gives up after 2 hours without progress. A retry after partial work starts a new CLI session with a record of what was already done. Press `Ctrl+C` to stop waiting. If a CLI reports an internal error while it starts, before it receives your message, Hive retries in a new process after 0.5 and 2 seconds.
 
 While idle, type `! git status --short` to run a local command without starting a model turn. Hive uses non-interactive `/bin/sh` in the current workspace. Press `Ctrl+C` to cancel, or let the two-minute timeout expire. Hive attaches bounded stdout, stderr and the exit code to your next prompt once. Secret masking is best effort. Inspect the attachment with `/shell --show 1` or discard it with `/shell --clear`.
 
@@ -223,7 +223,7 @@ hive import --provider codex --list
 # Automation: schedules, PR monitoring, webhooks, durable workflows
 hive schedule list
 hive pr watch https://github.com/owner/repo/pull/123 --thread THREAD_ID
-hive webhook add --name ci --secret-env WEBHOOK_SECRET --prompt 'Triage CI failure'
+hive webhook add --name ci --prompt 'Triage CI failure'
 hive workflow list
 
 # Background OS daemon, remote pairing, external MCP server, policy & health
@@ -231,7 +231,6 @@ hive service install && hive doctor
 hive rex install --init && rex config check && rex config reload
 hive up && hive pair --level standard && hive mcp url
 hive policy check
-hive providers acp list
 hive upgrade --dry-run
 ```
 
@@ -275,9 +274,9 @@ One server runs per `HIVE_HOME` (default `~/.hive`). It polls every two minutes 
 
 - **Stdlib-only Go 1.27.5** with strict compile-time dependency boundaries enforced by [`internal/architecture/boundary_test.go`](internal/architecture/boundary_test.go).
 - **High test rigor**:
-  - `make unit` & `make coverage-unit`: **~99% statement coverage** across all 33 core unit packages (`>= 95%` enforced per package).
+  - `make unit` & `make coverage-unit`: at least **95% statement coverage** enforced overall and for each core package.
   - `make contract`: storage contract suite against both in-memory and durable disk journals.
-  - `CGO_ENABLED=1 go test -race ./...`: race-detector clean.
+  - `make race`: every test under the race detector.
   - `make vet && make build`: zero warnings, single static binary (`CGO_ENABLED=0`).
 
 ---
