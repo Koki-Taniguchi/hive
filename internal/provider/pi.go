@@ -295,14 +295,16 @@ type piPacket struct {
 		}
 	}
 	AssistantMessageEvent struct{ Type, Delta string }
-	Message               struct {
-		Role, StopReason string
-		ErrorMessage     json.RawMessage
-		Content          json.RawMessage
-		Usage            struct {
-			TotalTokens, Input, Output *int64
-			CacheRead, CacheWrite      int64
-		}
+	Message               json.RawMessage // a piMessage, or plain text in a UI request
+}
+
+type piMessage struct {
+	Role, StopReason string
+	ErrorMessage     json.RawMessage
+	Content          json.RawMessage
+	Usage            struct {
+		TotalTokens, Input, Output *int64
+		CacheRead, CacheWrite      int64
 	}
 }
 
@@ -420,7 +422,11 @@ func piRun(w Wire, r agent.Request, h agent.Hooks, out *answer) error {
 				return err
 			}
 		case "message_start":
-			if m.Message.Role == "assistant" {
+			var msg piMessage
+			if err := decode(m.Message, &msg); err != nil {
+				return err
+			}
+			if msg.Role == "assistant" {
 				start = out.body.Len()
 			}
 		case "message_update":
@@ -433,15 +439,19 @@ func piRun(w Wire, r agent.Request, h agent.Hooks, out *answer) error {
 				}
 			}
 		case "message_end":
-			if !sent || m.Message.Role != "assistant" {
+			var msg piMessage
+			if err := decode(m.Message, &msg); err != nil {
+				return err
+			}
+			if !sent || msg.Role != "assistant" {
 				continue
 			}
-			failed = m.Message.StopReason == "error" || m.Message.StopReason == "aborted"
-			limited = m.Message.StopReason == "error" && http429(m.Message.ErrorMessage)
-			lost = m.Message.StopReason == "error" && piLost(m.Message.ErrorMessage)
+			failed = msg.StopReason == "error" || msg.StopReason == "aborted"
+			limited = msg.StopReason == "error" && http429(msg.ErrorMessage)
+			lost = msg.StopReason == "error" && piLost(msg.ErrorMessage)
 			var blocks []struct{ Type, Text string }
-			if m.Message.Content != nil {
-				if err := decode(m.Message.Content, &blocks); err != nil {
+			if msg.Content != nil {
+				if err := decode(msg.Content, &blocks); err != nil {
 					return err
 				}
 				var final strings.Builder
@@ -463,12 +473,12 @@ func piRun(w Wire, r agent.Request, h agent.Hooks, out *answer) error {
 				out.body.Truncate(start)
 				out.body.WriteString(final.String())
 				out.FinalOffset = 0
-				if m.Message.StopReason == "stop" {
+				if msg.StopReason == "stop" {
 					out.final(final.String())
 				}
 				start = out.body.Len()
 			}
-			v := m.Message.Usage
+			v := msg.Usage
 			if !incomplete {
 				if n := v.TotalTokens; n == nil || *n < 0 || out.Usage.Tokens != nil && *n > math.MaxInt64-*out.Usage.Tokens {
 					incomplete = true

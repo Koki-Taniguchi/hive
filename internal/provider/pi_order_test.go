@@ -53,3 +53,24 @@ func TestPiResponseNamesMustMatchWhenPresent(t *testing.T) {
 		}
 	}
 }
+
+// A notification and a dialog carry plain text in the field that holds an
+// object in the message events.
+func TestPiUIRequestsCarryPlainText(t *testing.T) {
+	const notify = `{"type":"extension_ui_request","id":"n","method":"notify","message":"MCP server down","notifyType":"error"}`
+	const confirm = `{"type":"extension_ui_request","id":"c","method":"confirm","title":"Allow?","message":"Run it"}`
+	const start = `{"type":"response","id":"state","command":"get_state","success":true}{"type":"response","id":"turn","command":"prompt","success":true}`
+	const end = `{"type":"message_end","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"answer"}],"usage":{"totalTokens":5}}}`
+	const settled = `{"type":"agent_settled"}`
+	f := script(notify + start + notify + confirm + end + settled)
+	out, err := f.run(t, "pi", request(), agent.Hooks{})
+	if err != nil || out.Text != "answer" || *out.Usage.Tokens != 5 {
+		t.Fatal(out, err)
+	}
+	checkWire(t, f.sent[2:], `{"type":"extension_ui_response","id":"c","cancelled":true}`)
+	for _, event := range []string{"message_start", "message_end"} {
+		if _, err := script(start+`{"type":"`+event+`","message":"text"}`+settled).run(t, "pi", request(), agent.Hooks{}); err == nil || !strings.Contains(err.Error(), "malformed") {
+			t.Fatal(event, err)
+		}
+	}
+}
