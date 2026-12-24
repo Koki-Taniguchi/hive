@@ -436,7 +436,7 @@ func (b *busyComposer) replaceLate(l *lateTranslations) {
 }
 
 // replace puts a translation in the place of its original. It reports false
-// when the original has left the screen or may have moved.
+// when the original is not recorded.
 func (b *busyComposer) replace(p passage) bool {
 	if b == nil || p.from == nil {
 		return false
@@ -449,10 +449,10 @@ func (b *busyComposer) replace(p passage) bool {
 	io.WriteString(b.out, syncStart)
 	b.view.Clear(b.out, b.width())
 	b.flush()
-	ok := b.out.(*selectionWriter).translate(p)
+	b.out.(*selectionWriter).translate(p)
 	b.draw()
 	io.WriteString(b.out, syncEnd)
-	return ok
+	return true
 }
 
 func isTerminalOSC(p []byte) bool {

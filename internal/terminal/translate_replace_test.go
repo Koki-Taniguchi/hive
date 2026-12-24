@@ -226,7 +226,7 @@ func (b *busyComposer) tick() { b.poll(func() bool { return false }, false, nil)
 // Whatever is printed around a passage, the rows above the input box must be
 // the end of the transcript with the translation in place.
 func TestReplacedReasoningKeepsTheScreenProperty(t *testing.T) {
-	var replaced, refused int
+	var replaced, unpainted int
 	testprop.Config{Cases: 1500, Seed: 5}.Check(t, func(seed int64) bool {
 		r := rand.New(rand.NewSource(seed))
 		term := newTestTerminal(24, 9+r.Intn(16))
@@ -243,6 +243,8 @@ func TestReplacedReasoningKeepsTheScreenProperty(t *testing.T) {
 			line int // in want
 		}
 		var pending []shown
+		var translated []string // rows
+		gone := map[string]bool{}
 		answers := r.Intn(8) > 0
 		text := func() string {
 			alphabet := []rune("abc 推論です。xyz")
@@ -296,7 +298,14 @@ func TestReplacedReasoningKeepsTheScreenProperty(t *testing.T) {
 				}
 				rows := passageRows(fmt.Sprintf("訳文 %d", step))
 				if !panel.replace(passage{text: strings.Join(rows, "\n") + "\n", from: first.at, to: last.at}) {
-					refused++
+					t.Error("not recorded")
+				}
+				translated = append(translated, rows...)
+				for _, p := range want[first.line : last.line+len(last.rows)] {
+					gone[p] = true
+				}
+				if selection.settled > first.at.first { // the screen stays as it is
+					unpainted++
 					break
 				}
 				replaced++
@@ -337,6 +346,20 @@ func TestReplacedReasoningKeepsTheScreenProperty(t *testing.T) {
 		if answers {
 			term.answer(selection)
 		}
+		var history []string // rows that are translations
+		for _, line := range selection.history {
+			if gone[line] {
+				t.Logf("seed %d: %q is still in the history", seed, line)
+				return false
+			}
+			if strings.HasPrefix(line, "訳文") {
+				history = append(history, line)
+			}
+		}
+		if !slices.Equal(history, translated) {
+			t.Logf("seed %d: history %q, not %q", seed, history, translated)
+			return false
+		}
 		got := term.screen()
 		top := slices.IndexFunc(got, func(row string) bool { return strings.HasPrefix(row, "────") })
 		if top < 0 || top > len(want) || !slices.Equal(got[:top], want[len(want)-top:]) {
@@ -349,8 +372,8 @@ func TestReplacedReasoningKeepsTheScreenProperty(t *testing.T) {
 		}
 		return true
 	})
-	if replaced < 1000 || refused < 100 {
-		t.Fatalf("replaced %d, refused %d", replaced, refused)
+	if replaced < 1000 || unpainted < 100 {
+		t.Fatalf("replaced %d, unpainted %d", replaced, unpainted)
 	}
 }
 
@@ -441,7 +464,7 @@ func TestTranslationReplacesTheOriginal(t *testing.T) {
 func TestTranslationAfterAnApproval(t *testing.T) {
 	for name, tc := range map[string]struct {
 		confirm func(Client) agent.Decision
-		beside  bool
+		typed   bool
 	}{
 		"menu": {func(c Client) agent.Decision {
 			menu := &rawMenu{out: c.Err, width: c.width, rows: func(int) []string { return []string{"Approve?", "yes", "no"} }}
@@ -473,10 +496,10 @@ func TestTranslationAfterAnApproval(t *testing.T) {
 					answer("We should inspect the parser before making any change.", "変更前にパーサーを調べます。")
 					screen()
 				})
-				if tc.beside {
+				if tc.typed {
 					inOrder(t, got, "Why.\n", "Answer > yes\n", "変更前にパーサーを調べます。\n", "ls")
 				}
-				if strings.Contains(got, "We should") || strings.Count(got, "変更前") != 1 || strings.Contains(got, "Why.") != tc.beside || strings.Contains(got, "thinking (Japanese)\n  │ 理由。") != tc.beside || strings.Count(got, "理由。") != 1 || strings.Contains(got, "Allowed") == tc.beside {
+				if strings.Contains(got, "We should") || strings.Count(got, "変更前") != 1 || strings.Contains(got, "Why.") != tc.typed || strings.Contains(got, "理由。") == tc.typed || strings.Contains(got, "Japanese") || strings.Contains(got, "Allowed") == tc.typed {
 					t.Fatal(got)
 				}
 			})
@@ -498,84 +521,149 @@ func (l echoedLine) ReadLine(context.Context) (string, error) {
 	return l.text, nil
 }
 
+// scrolledBack shows everything that the wheel reaches.
+func scrolledBack(s *selectionScreen, term *testTerminal) string {
+	var pages []string
+	for range 100 {
+		s.handle(lineinput.Key{Kind: lineinput.KeyMouse, Button: 64})
+		pages = append(pages, strings.Join(term.screen(), "\n"))
+	}
+	s.handle(lineinput.Key{Kind: lineinput.KeyEscape})
+	return strings.Join(pages, "\n")
+}
+
 func TestTranslationOfReasoningOffScreen(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		got := replacedTurn(t, newTestTerminal(60, 14), nil, func(h host.Events, answer func(string, string), screen func() string) {
+		term := newTestTerminal(60, 14)
+		var selection *selectionScreen
+		got := replacedTurn(t, term, nil, func(h host.Events, answer func(string, string), screen func() string) {
 			h.Thinking("Why.\n\n")
 			h.Text(strings.Repeat("row\n\n", 20))
+			screen()
 			answer("Why.", "理由。")
 			if s := screen(); strings.Contains(s, "理由。") {
-				t.Error("split the reply\n" + s)
+				t.Error("changed the screen\n" + s)
 			}
 			bash(h, activity.Running)
 			screen()
-		})
-		inOrder(t, got, "row", "thinking (Japanese)\n  │ 理由。\n", "ls")
+		}, func(s *selectionScreen) { selection = s })
+		inOrder(t, got, "row", "ls")
+		all := scrolledBack(selection, term)
+		if strings.Contains(got, "Japanese") || strings.Contains(got, "理由。") || strings.Contains(all, "Why.") || !strings.Contains(all, "thinking\n  │ 理由。\n") {
+			t.Fatalf("%s\nscrolled back\n%s", got, all)
+		}
+	})
+}
+
+// A block of reasoning can be taller than the window, and so can its translation.
+func TestTranslationTallerThanTheScreen(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		term := newTestTerminal(60, 14)
+		var selection *selectionScreen
+		got := replacedTurn(t, term, nil, func(h host.Events, answer func(string, string), screen func() string) {
+			var lines []string
+			for i := range 30 {
+				lines = append(lines, fmt.Sprintf("Why %d.", i))
+			}
+			original := strings.Join(lines, "\n")
+			h.Thinking(original + "\n\n")
+			bash(h, activity.Running)
+			screen()
+			lines = nil
+			for i := range 25 {
+				lines = append(lines, fmt.Sprintf("理由%d。", i))
+			}
+			answer(original, strings.Join(lines, "\n"))
+			screen()
+		}, func(s *selectionScreen) { selection = s })
+		inOrder(t, got, "│ 理由23。\n", "│ 理由24。\n", "ls")
+		all := scrolledBack(selection, term)
+		if strings.Contains(got+all, "Why ") || strings.Contains(got, "Japanese") || strings.Contains(got, "理由0。") || !strings.Contains(all, "thinking\n  │ 理由0。\n  │ 理由1。\n") {
+			t.Fatalf("%s\nscrolled back\n%s", got, all)
+		}
 	})
 }
 
 func TestReplaceKeepsTheRestOfTheHistory(t *testing.T) {
-	term := newTestTerminal(20, 8)
-	c, s := recordedOn(term)
-	w := c.Out.(*selectionWriter)
-	s.located = true
+	var out strings.Builder
+	cols := 20
+	s := &selectionScreen{out: &out, width: func() int { return cols }, height: func() int { return 8 }, cols: cols, rows: 8, located: true}
+	w := &selectionWriter{s: s, dst: &out}
 	fmt.Fprint(w, "one\ntwo\n\033[31mthree\n")
 	first := w.nextLine() - 2
-	if moved, ok := w.replace(first, first+1, "a\nb\n"); !ok || moved != 1 || !slices.Equal(s.history, []string{"one", "a", "b", "\033[31mthree"}) {
-		t.Fatal(moved, ok, s.history)
-	}
-	size := 0
-	for _, line := range s.history {
-		size += len(line)
-	}
-	if s.size != size {
-		t.Fatal(s.size, size)
-	}
-	refuse := func(name, text string) {
+	check := func(name string, moved int, painted bool, history ...string) {
 		t.Helper()
-		if moved, ok := w.replace(first, first+1, text); ok || moved != 0 {
+		size := 0
+		for _, line := range s.history {
+			size += len(line)
+		}
+		if painted != (out.Len() > 0) || painted != (s.settled <= first) || s.size != size || len(history) > 0 && !slices.Equal(s.history, history) {
+			t.Error(name, moved, out.String(), s.settled, s.size, size, s.history)
+		}
+		out.Reset()
+	}
+	out.Reset()
+	check("painted", w.replace(first, first+1, "a\nb\n"), true, "one", "a", "b", "\033[31mthree")
+	if moved := w.replace(first, first+2, "two\n"); moved != -1 {
+		t.Error(moved)
+	}
+	out.Reset()
+
+	// The screen stays as it is, but the scroll view gets the text.
+	unpainted := func(name, text string) {
+		t.Helper()
+		old := s.history[first-s.base]
+		s.settled = 0
+		moved := w.replace(first, first+1, text)
+		if !strings.HasPrefix(strings.Join(s.history[first-s.base:], "\n")+"\n", text) || s.settled != first+1+moved {
+			t.Error(name, moved, s.settled, s.history)
+		}
+		check(name, moved, false)
+		w.replace(first, first+1+moved, old+"\n")
+		s.settled = 0
+		out.Reset()
+	}
+	unpainted("wider than the screen", strings.Repeat("x", 21)+"\n")
+	unpainted("of unknown width", strings.Repeat("x", 19)+"⚠\ufe0f\n")
+	unpainted("of unknown width in new terminals", strings.Repeat("x", 19)+"☰\n")
+	unpainted("of unknown width in Hindi", strings.Repeat("x", 18)+"का\n")
+	unpainted("of unknown width after a tab", "\t⚠\ufe0f"+strings.Repeat("x", 11)+"\n")
+	cols--
+	unpainted("while the screen changes its size", "a\n")
+	cols++
+	s.located = false
+	unpainted("at an unknown position", "a\n")
+	s.located = true
+	s.snapshot()
+	unpainted("behind the scroll view", "a\n")
+	s.view = nil
+	fmt.Fprint(w, strings.Repeat("x", 19)+"🎉\n")
+	out.Reset()
+	unpainted("above a row of unknown width", "a\n")
+	s.settle()
+	if moved := w.replace(first, first+1, "a\nb\n"); moved != 1 || out.Len() > 0 || s.settled != s.base+len(s.history) {
+		t.Error("before a loss of position", moved, out.String(), s.settled)
+	}
+
+	ignored := func(name, text string) {
+		t.Helper()
+		before := slices.Clone(s.history)
+		if moved := w.replace(first, first+1, text); moved != 0 || !slices.Equal(s.history, before) {
 			t.Error(name)
 		}
 	}
-	refuse("nothing to show", "")
-	refuse("wider than the screen", strings.Repeat("x", 21)+"\n")
-	refuse("taller than the screen", strings.Repeat("x\n", 7))
-	refuse("of unknown width", strings.Repeat("x", 19)+"⚠\ufe0f\n")
-	refuse("of unknown width in new terminals", strings.Repeat("x", 19)+"☰\n")
-	refuse("of unknown width in Hindi", strings.Repeat("x", 18)+"का\n")
-	refuse("of unknown width after a tab", "\t⚠\ufe0f"+strings.Repeat("x", 11)+"\n")
-	w.WriteFrame("", strings.Repeat("x", 19)+"☰", 0, 1)
-	s.located = true
-	refuse("below an input box of unknown height", "a\n")
-	s.settled = 0
-	term.cols--
-	refuse("while the screen changes its size", "a\n")
-	term.cols++
-	s.located = false
-	refuse("at an unknown position", "a\n")
-	s.located = true
-	s.snapshot()
-	refuse("behind the scroll view", "a\n")
-	s.view = nil
-	fmt.Fprint(w, strings.Repeat("x", 19)+"🎉\n")
-	refuse("above a row of unknown width", "a\n")
+	ignored("nothing to show", "")
 	first = w.nextLine()
 	fmt.Fprint(w, "x\n")
 	fmt.Fprint(w, strings.Repeat("x", maxSelectionBytes+1)+"\n")
-	refuse("dropped after a long line", "a\n")
+	ignored("dropped after a long line", "a\n")
 	first = w.nextLine()
 	fmt.Fprint(w, strings.Repeat("x\n", maxSelectionLines+1))
-	refuse("dropped from a long transcript", "a\n")
+	ignored("dropped from a long transcript", "a\n")
 	first = w.nextLine()
 	fmt.Fprint(w, "x\n")
 	fmt.Fprint(w, "\033[2J\033[H")
-	refuse("cleared", "a\n")
-	first = w.nextLine()
-	fmt.Fprint(w, "x\n")
-	term.cols = 10
-	w.WriteFrame("x", "x", 0, 1)
-	s.located = true
-	refuse("before a resize", "a\n")
+	ignored("cleared", "a\n")
 }
 
 // The view shows a frozen copy, so a translation waits until it is closed.
@@ -605,7 +693,7 @@ func TestTranslationWaitsForTheScrollView(t *testing.T) {
 	})
 }
 
-// Nothing can be replaced after the turn, so finished translations are shown.
+// The screen behind the view stays as it is, because the turn is over.
 func TestTranslationAtTheEndOfATurnWithoutAReply(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var selection *selectionScreen
@@ -618,8 +706,8 @@ func TestTranslationAtTheEndOfATurnWithoutAReply(t *testing.T) {
 			answer("Why.", "理由。")
 			synctest.Wait()
 		}, func(s *selectionScreen) { selection = s })
-		if !strings.Contains(got, "thinking (Japanese)\n  │ 理由。\n") {
-			t.Fatal(got)
+		if all := strings.Join(selection.history, "\n"); strings.Contains(got, "Japanese") || strings.Contains(all, "Why.") || !strings.Contains(all, "理由。") {
+			t.Fatal(got, all)
 		}
 	})
 }
@@ -707,7 +795,7 @@ func TestTranslationWithADraftOfUnknownHeight(t *testing.T) {
 	panel.dirty = true
 	panel.tick()
 	term.answer(s)
-	if panel.waiting() || panel.replace(passage{text: "FIRST\n", from: first, to: first}) {
+	if panel.waiting() || !panel.replace(passage{text: "FIRST\n", from: first, to: first}) || strings.Contains(strings.Join(term.screen(), "\n"), "FIRST") || !strings.Contains(strings.Join(s.history, "\n"), "FIRST") {
 		t.Error("replaced rows at an uncertain position")
 	}
 	panel.form.Press(lineinput.Key{Kind: lineinput.KeyEscape})

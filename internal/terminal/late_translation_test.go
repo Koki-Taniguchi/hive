@@ -119,7 +119,7 @@ func TestTranslationContinuesAfterTheTurn(t *testing.T) {
 	})
 }
 
-func TestLateTranslationLeavesOffScreenTextAlone(t *testing.T) {
+func TestLateTranslationOfOffScreenText(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := startLateSession(t, 12)
 		s.turn(func(h host.Events) {
@@ -131,6 +131,9 @@ func TestLateTranslationLeavesOffScreenTextAlone(t *testing.T) {
 			(<-s.calls).answer <- "理由。"
 			if got := s.screen(); got != before || !s.client.late.empty() {
 				t.Errorf("%s\nwant\n%s", got, before)
+			}
+			if all := scrolledBack(s.selection, s.term); strings.Contains(all, "Why.") || !strings.Contains(all, "│ 理由。\n") {
+				t.Error(all)
 			}
 		})
 	})

@@ -241,32 +241,48 @@ func (s *selectionScreen) move(rows, last int) {
 // them after a resize, and echoes typed answers that are not recorded here.
 func (s *selectionScreen) settle() { s.settled = s.base + len(s.history) }
 
-// replace changes finished lines in place while some of their rows are on
-// screen and the new ones fit. The cursor is below the transcript, where no
-// form is drawn. It returns how far the later lines moved. The rows below only
-// shift, because the history does not keep their links.
-func (w *selectionWriter) replace(first, end int, text string) (moved int, ok bool) {
-	w.s.mu.Lock()
-	defer w.s.mu.Unlock()
-	return w.replaceLocked(first, end, text)
-}
-
-func (w *selectionWriter) replaceLocked(first, end int, text string) (moved int, ok bool) {
+// replace changes finished lines, and returns how far the later ones moved.
+// The scroll view shows the change even when the rows have left the screen. The
+// caller holds the lock.
+func (w *selectionWriter) replace(first, end int, text string) (moved int) {
 	s := w.s
-	if s.view != nil || !s.located || s.width() != s.cols || s.height() != s.rows || first < s.base || first < s.settled || text == "" || s.partial != "" {
-		return 0, false
+	if first < s.base || text == "" {
+		return 0
 	}
 	lo, hi := first-s.base, end-s.base
 	lines := strings.Split(strings.TrimSuffix(text, "\n"), "\n")
-	if slices.ContainsFunc(s.history[lo:], s.mayWrap) || slices.ContainsFunc(lines, s.mayWrap) {
-		return 0, false
+	moved = len(lines) - (hi - lo)
+	if !w.repaint(lo, hi, lines) {
+		// The rows on the screen may no longer match the history up to here.
+		s.settled = max(s.settled, end) + moved
+	}
+	for _, line := range s.history[lo:hi] {
+		s.size -= len(line)
+	}
+	for _, line := range lines {
+		s.size += len(line)
+	}
+	s.history = slices.Replace(s.history, lo, hi, lines...)
+	return moved
+}
+
+// repaint shows lines in place of history[lo:hi] while some of those rows are
+// on the screen. The cursor is below the transcript, where no form is drawn.
+// The rows below only shift, because the history does not keep their links.
+func (w *selectionWriter) repaint(lo, hi int, lines []string) bool {
+	s := w.s
+	if s.view != nil || !s.located || s.width() != s.cols || s.height() != s.rows || s.base+lo < s.settled || s.partial != "" ||
+		slices.ContainsFunc(s.history[lo:], s.mayWrap) || slices.ContainsFunc(lines, s.mayWrap) || s.rowCount(lines) != len(lines) {
+		return false
 	}
 	below := s.rowCount(s.history[hi:])
 	old := min(s.rowCount(s.history[lo:hi]), s.frameTop-below)
-	rows := len(lines)
-	if old <= 0 || rows > s.rows-1-below || s.rowCount(lines) != rows {
-		return 0, false
+	if old <= 0 {
+		return false
 	}
+	// Only the end of a long text fits.
+	lines = lines[max(0, len(lines)-(s.rows-1-below)):]
+	rows := len(lines)
 	var b strings.Builder
 	b.WriteString(ansiReset + "\r")
 	if more := rows - old; more > 0 {
@@ -283,12 +299,7 @@ func (w *selectionWriter) replaceLocked(first, end int, text string) (moved int,
 	b.WriteString(s.carry)
 	_, _ = w.emit(b.String())
 	s.move(rows-old, s.rows-1)
-	for _, line := range s.history[lo:hi] {
-		s.size -= len(line)
-	}
-	s.size += len(text) - rows
-	s.history = slices.Replace(s.history, lo, hi, lines...)
-	return rows - (hi - lo), true
+	return true
 }
 
 // place remembers the lines that write adds.
@@ -304,21 +315,20 @@ func (w *selectionWriter) place(at *original, write func()) {
 
 // translate puts a translation in the place of its original, and moves the
 // ones below it. No form is drawn.
-func (w *selectionWriter) translate(p passage) bool {
+func (w *selectionWriter) translate(p passage) {
 	s := w.s
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	first, end := p.from.first, p.to.end
-	moved, ok := w.replaceLocked(first, end, p.from.render(p.text))
+	moved := w.replace(first, end, p.from.render(p.text))
 	s.originals = slices.DeleteFunc(s.originals, func(at *original) bool {
 		if at.first >= end {
 			at.first += moved
 			at.end += moved
 			return false
 		}
-		return at.first >= first || at.first < s.settled || at.first < s.base
+		return at.first >= first || at.first < s.base
 	})
-	return ok
 }
 
 // WriteFrame receives the editor's visible text separately from cursor moves.
