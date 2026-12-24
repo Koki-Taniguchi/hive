@@ -1,7 +1,6 @@
 package lineinput
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"errors"
@@ -45,7 +44,7 @@ func TestKeyDecoderSequences(t *testing.T) {
 		"\x1b[A", "\x1b[B", "\x1b[C", "\x1b[D", "\x1b[Z", "\x1b[H", "\x1b[F", "\x1b[3~", "\x1b[5~", "\x1b[6~",
 		"\x1b[1;5D", "\x1b[1;5C", "\x1b[13;2u", "\x1b[200~", "\x1b[201~", "\x1b[99Z",
 	}, "")
-	dec := NewKeyDecoder(bufio.NewReader(strings.NewReader(raw)))
+	dec := newDecoder(strings.NewReader(raw))
 	want := []Key{
 		{Kind: KeyRune, Rune: 'a'}, {Kind: KeyRune, Rune: 'あ'},
 		{Kind: KeyEnter}, {Kind: KeyAltEnter}, {Kind: KeyBackspace}, {Kind: KeyTab},
@@ -70,7 +69,7 @@ func TestKeyDecoderSequences(t *testing.T) {
 
 	// Standalone Escape and truncated sequences at EOF.
 	for _, seq := range []string{"\x1b", "\x1bO", "\x1b["} {
-		d := NewKeyDecoder(bufio.NewReader(strings.NewReader(seq)))
+		d := newDecoder(strings.NewReader(seq))
 		k, err := d.Next(context.Background())
 		if err != nil || k.Kind != KeyEscape {
 			t.Fatalf("seq %q: got (%v, %v)", seq, k, err)
@@ -79,7 +78,7 @@ func TestKeyDecoderSequences(t *testing.T) {
 
 	// Overlong CSI sequence terminates with KeyNone.
 	overlong := "\x1b[" + strings.Repeat("1", 40)
-	d := NewKeyDecoder(bufio.NewReader(strings.NewReader(overlong)))
+	d := newDecoder(strings.NewReader(overlong))
 	if k, err := d.Next(context.Background()); err != nil || k.Kind != KeyNone {
 		t.Fatalf("overlong CSI: got (%v, %v)", k, err)
 	}
@@ -87,7 +86,7 @@ func TestKeyDecoderSequences(t *testing.T) {
 	// Cancelled context.
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := NewKeyDecoder(bufio.NewReader(strings.NewReader("a"))).Next(ctx); !errors.Is(err, context.Canceled) {
+	if _, err := newDecoder(strings.NewReader("a")).Next(ctx); !errors.Is(err, context.Canceled) {
 		t.Fatalf("expected canceled, got %v", err)
 	}
 }
@@ -98,7 +97,7 @@ func TestKeyDecoderBlocksUntilCancel(t *testing.T) {
 	defer pr.Close()
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	d := NewKeyDecoder(bufio.NewReader(pr))
+	d := newDecoder(pr)
 	if _, err := d.Next(ctx); !errors.Is(err, context.Canceled) {
 		t.Fatalf("got %v", err)
 	}
@@ -118,7 +117,7 @@ func TestKeyDecoderBlocksUntilCancel(t *testing.T) {
 func TestKeyDecoderReadErrors(t *testing.T) {
 	errBoom := errors.New("boom")
 	for _, prefix := range []string{"\x1bO", "\x1b["} {
-		d := NewKeyDecoder(bufio.NewReader(io.MultiReader(strings.NewReader(prefix), errReader{err: errBoom})))
+		d := newDecoder(io.MultiReader(strings.NewReader(prefix), errReader{err: errBoom}))
 		if _, err := d.Next(context.Background()); !errors.Is(err, errBoom) {
 			t.Fatalf("prefix %q: got %v", prefix, err)
 		}
@@ -602,4 +601,8 @@ func TestArrowsMoveBetweenDisplayedRows(t *testing.T) {
 			}
 		})
 	}
+}
+
+func newDecoder(r io.Reader) *KeyDecoder {
+	return (&Editor{Reader: New(r, io.Discard)}).KeyDecoder()
 }

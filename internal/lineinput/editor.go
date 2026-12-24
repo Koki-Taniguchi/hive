@@ -86,7 +86,7 @@ func (e *Editor) History() []string {
 
 // KeyDecoder returns a decoder attached to the shared input buffer.
 func (e *Editor) KeyDecoder() *KeyDecoder {
-	return NewKeyDecoder(e.Reader.in)
+	return &KeyDecoder{r: e.Reader.in}
 }
 
 // Edit displays prompt and reads one submission. When Raw is unavailable or
@@ -247,7 +247,12 @@ func (e *Editor) applyKey(st *editState, k Key) editAction {
 		switch k.Kind {
 		case KeyPasteEnd:
 			st.pasting = false
-			st.commitPaste()
+			if st.histSearch {
+				line, _, _ := strings.Cut(strings.TrimSpace(string(st.pasteBuf)), "\n")
+				st.histQuery, st.pasteBuf = append(st.histQuery, []rune(line)...), nil
+			} else {
+				st.commitPaste()
+			}
 			st.popupDismissed = false
 			e.refreshPopup(st)
 			return editRedraw
@@ -297,6 +302,8 @@ func (e *Editor) applyKey(st *editState, k Key) editAction {
 			st.histQuery = nil
 			e.refreshPopup(st)
 			return editRedraw
+		case KeyPasteStart:
+			st.pasting = true
 		case KeyRune:
 			st.histQuery = append(st.histQuery, k.Rune)
 			e.refreshPopup(st)

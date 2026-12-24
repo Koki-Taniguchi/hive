@@ -1,7 +1,6 @@
 package lineinput
 
 import (
-	"bufio"
 	"bytes"
 	"errors"
 	"io"
@@ -11,7 +10,7 @@ import (
 
 func TestPollLeavesIncompleteKeysForNextRead(t *testing.T) {
 	var input bytes.Buffer
-	d := NewKeyDecoder(bufio.NewReader(&input))
+	d := newDecoder(&input)
 	ready := func() bool { return input.Len() > 0 }
 	for _, s := range []struct {
 		s string
@@ -21,6 +20,7 @@ func TestPollLeavesIncompleteKeysForNextRead(t *testing.T) {
 		{"\033", Key{}}, {"[", Key{}}, {"A", Key{Kind: KeyUp}},
 		{"\033O", Key{}}, {"D", Key{Kind: KeyLeft}},
 		{"\033[20", Key{}}, {"0~", Key{Kind: KeyPasteStart}},
+		{"\033", Key{}}, {"", Key{}}, {"[201~", Key{Kind: KeyPasteEnd}},
 		{"\033", Key{}}, {"", Key{Kind: KeyEscape}},
 		{"\033\003", Key{Kind: KeyEscape}}, {"", Key{Kind: KeyCtrlC}},
 		{"", Key{}},

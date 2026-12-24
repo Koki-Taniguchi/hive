@@ -321,21 +321,10 @@ func (a *asides) closeLocked() {
 	a.showLocked(nil)
 }
 
-func (a *asides) isPasting() bool {
-	if a == nil {
-		return false
-	}
+func (a *asides) setPasting(pasting bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return a.pasting
-}
-
-func (a *asides) endPaste() {
-	if a != nil {
-		a.mu.Lock()
-		defer a.mu.Unlock()
-		a.pasting = false
-	}
+	a.pasting = pasting
 }
 
 // printCard gives up on cards, which the terminal cannot show after all.

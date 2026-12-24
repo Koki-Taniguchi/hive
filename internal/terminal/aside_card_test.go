@@ -567,11 +567,12 @@ func TestWrapStyled(t *testing.T) {
 	}
 }
 
-// confirm asks for an approval in the running turn.
-func (s *cardSession) confirm() chan agent.Decision {
+// confirm asks for an approval in the running turn and gives time to see it.
+func (s *cardSession) confirm(ctx context.Context) chan agent.Decision {
 	decided := make(chan agent.Decision, 1)
-	go func() { decided <- s.events.Confirm(s.Context(), agent.Approval{Action: "codex command"}) }()
+	go func() { decided <- s.events.Confirm(ctx, agent.Approval{Action: "codex command"}) }()
 	s.settle()
+	time.Sleep(time.Second)
 	return decided
 }
 
@@ -605,7 +606,7 @@ func TestApprovalIgnoresKeysForTheInputBox(t *testing.T) {
 				s := startCardSession(t)
 				s.press(tc.before)
 				s.in.write(tc.late)
-				decided := s.confirm()
+				decided := s.confirm(t.Context())
 				s.press(tc.keys)
 				s.undecided(decided)
 				s.press(tc.release)
@@ -628,6 +629,91 @@ func TestApprovalIgnoresKeysForTheInputBox(t *testing.T) {
 					t.Fatal(s.screen())
 				}
 				s.end()
+				s.quit()
+			})
+		})
+	}
+}
+
+// A key that was on its way to the box when the menu opened is not a choice.
+func TestApprovalIgnoresKeysPressedAsItOpens(t *testing.T) {
+	for _, tc := range []struct {
+		keys    string
+		release string // ends the line in the box
+	}{
+		{"y", "\r"},
+		{"please say", "\r"},
+		{"ok\r", ""},
+		{"\x1b[200~a\rb\x1b[201~", "\r"},
+		{"\r", "\r"},
+		{"\x1b", "\r"},
+		{"\x1b[A", "\r"}, // to the last choice
+		{"\x1b[B", "\r"}, // to the denial, which the next Enter must not miss
+	} {
+		t.Run(fmt.Sprintf("%q", tc.keys), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				s := startCardSession(t)
+				decided := make(chan agent.Decision, 1)
+				go func() { decided <- s.events.Confirm(t.Context(), agent.Approval{Action: "codex command"}) }()
+				synctest.Wait()
+				time.Sleep(dialogGrace - time.Millisecond)
+				s.press(tc.keys)
+				s.undecided(decided)
+				if strings.Contains(s.screen(), "Typing is ignored here") != (tc.release != "") {
+					t.Error(s.screen())
+				}
+				s.press(tc.release)
+				s.undecided(decided)
+				s.press("\r") // the first choice
+				select {
+				case d := <-decided:
+					if !d.Allow {
+						t.Error(d)
+					}
+				default:
+					t.Errorf("no decision\n%s", s.screen())
+				}
+				s.end()
+				s.quit()
+			})
+		})
+	}
+}
+
+// The rest of a paste into a cancelled menu goes to the box, but neither
+// submits a message nor answers the next menu.
+func TestCancelledApprovalKeepsThePaste(t *testing.T) {
+	const paste, end = "\x1b[200~", "\x1b[201~"
+	for _, tc := range []struct{ name, between, late, after string }{
+		{"in the box", "one\rtwo" + end, "", "> one"},
+		{"in the next menu", "", "\rya" + end, "Type a follow-up"},
+		{"in both", "ye", "\rya" + end, "> ye"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				s := startCardSession(t)
+				ctx, cancel := context.WithCancel(t.Context())
+				first := s.confirm(ctx)
+				s.press(paste + "x")
+				cancel()
+				s.press(tc.between)
+				if d := <-first; d.Allow {
+					t.Fatal(d)
+				}
+				decided := s.confirm(t.Context())
+				s.press(tc.late)
+				s.undecided(decided)
+				s.press("\x03")
+				if d := <-decided; d.Allow {
+					t.Fatal(d)
+				}
+				s.settle()
+				if got := s.screen(); !strings.Contains(got, tc.after) || strings.Contains(got, "queued") {
+					t.Error(got)
+				}
+				s.press("\x15\x7f\x15")
+				s.end()
+				s.wantSent("slow")
 				s.quit()
 			})
 		})

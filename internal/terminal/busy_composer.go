@@ -28,7 +28,9 @@ type busyComposer struct {
 	asides         *asides
 	asideStamp     [2]int
 	cardOnly       bool   // leaves the keys after the card to the next prompt
+	interrupted    bool   // until the first dialog opens
 	client         Client // renders the card
+	in             *lineinput.Reader
 	keys           *lineinput.KeyDecoder
 	out            io.Writer
 	st             style
@@ -79,7 +81,7 @@ func (c Client) withComposerChrome(ed *lineinput.Editor, contextBar, limits func
 	}
 	b := &busyComposer{
 		form: ed.BeginPending(c.composerPrompt(dialogue{}, statusSummary{activeRun: "busy"}), "Type a follow-up"),
-		keys: ed.KeyDecoder(), out: c.Out, st: c.style(), width: c.width, contextBar: contextBar, limits: limits,
+		in:   ed.Reader, keys: ed.KeyDecoder(), out: c.Out, st: c.style(), width: c.width, contextBar: contextBar, limits: limits,
 		raw: ed.Raw, restore: restore, interrupt: make(chan struct{}, 1), client: c,
 	}
 	b.card = ed.BeginCard()
@@ -119,24 +121,29 @@ func (b *busyComposer) isTyping() bool {
 	return b.form.Typing() || b.asides.isOpen()
 }
 
-// isPasting reports whether the rest of a paste is still to come.
-func (b *busyComposer) isPasting() bool {
+// firstDialog reports whether no dialog has opened since suspend.
+func (b *busyComposer) firstDialog() bool {
 	if b == nil {
 		return false
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.form.Pasting() || b.asides.isPasting()
+	first := b.interrupted
+	b.interrupted = false
+	return first
 }
 
-// endPaste ends a paste whose end went to a dialog.
-func (b *busyComposer) endPaste() {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if b.form.Pasting() {
+// syncPaste follows a paste that started or ended in a dialog.
+func (b *busyComposer) syncPaste() {
+	pasting := b.in.Pasting()
+	switch {
+	case b.asides.isOpen():
+		b.asides.setPasting(pasting)
+	case pasting:
+		b.form.Press(lineinput.Key{Kind: lineinput.KeyPasteStart})
+	case b.form.Pasting():
 		b.form.Press(lineinput.Key{Kind: lineinput.KeyPasteEnd})
 	}
-	b.asides.endPaste()
 }
 
 // attach shows an open card from now on.
@@ -279,6 +286,7 @@ func (b *busyComposer) suspend() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.seq++ // a dialog prints next
+	b.interrupted = true
 	if b.restore != nil {
 		b.view.Clear(b.out, b.width())
 		b.flush()
@@ -296,6 +304,7 @@ func (b *busyComposer) suspend() {
 func (b *busyComposer) resume() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	b.syncPaste()
 	if restore, err := b.raw(); err == nil {
 		b.restore = restore
 		b.draw()

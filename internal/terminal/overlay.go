@@ -5,10 +5,14 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"time"
 
 	"github.com/Koki-Taniguchi/hive/internal/agent"
 	"github.com/Koki-Taniguchi/hive/internal/lineinput"
 )
+
+// dialogGrace is shorter than the time to see a dialog and react to it.
+const dialogGrace = 300 * time.Millisecond
 
 type overlayChoice struct {
 	key   rune // optional quick hotkey
@@ -35,7 +39,10 @@ func (c Client) chooseOverlay(ctx context.Context, w io.Writer, in lineReader, t
 	// Keys of a message in progress or a slash command must not pick a choice.
 	interrupted, _ := ctx.Value(interruptedInput{}).(*busyComposer)
 	typing := interrupted.isTyping()
-	pasting := interrupted.isPasting()
+	var early time.Time
+	if interrupted.firstDialog() {
+		early = time.Now().Add(dialogGrace)
+	}
 
 	menu := c.showMenu(reader, w, func(maxW int) []string {
 		var rows []string
@@ -71,17 +78,18 @@ func (c Client) chooseOverlay(ctx context.Context, w io.Writer, in lineReader, t
 		if kerr != nil || ctx.Err() != nil {
 			return -1, true
 		}
-		if k.Kind == lineinput.KeyPasteStart || k.Kind == lineinput.KeyPasteEnd {
-			pasting = k.Kind == lineinput.KeyPasteStart
-			if !pasting && interrupted != nil {
-				interrupted.endPaste()
-			}
-			continue
-		}
 		// Escape may be meant for the interrupted box.
 		cancel := k.Kind == lineinput.KeyCtrlC || k.Kind == lineinput.KeyCtrlD || k.Kind == lineinput.KeyEscape && interrupted == nil
-		if (typing || pasting) && !cancel {
-			if !pasting && (k.Kind == lineinput.KeyEnter || k.Kind == lineinput.KeyEscape) {
+		if !typing && !cancel && time.Now().Before(early) {
+			typing = true
+			menu.render()
+			continue
+		}
+		if k.Kind == lineinput.KeyPasteStart || k.Kind == lineinput.KeyPasteEnd {
+			continue
+		}
+		if (typing || reader.Pasting()) && !cancel {
+			if !reader.Pasting() && (k.Kind == lineinput.KeyEnter || k.Kind == lineinput.KeyEscape) {
 				typing = false
 				menu.render()
 			}

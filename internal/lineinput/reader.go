@@ -18,13 +18,56 @@ var errLineTooLong = errors.New("input too large")
 // A generic reader cannot be interrupted by context cancellation. A cancelled
 // read owns the line until the delimiter arrives. Its result is discarded.
 type Reader struct {
-	in   *bufio.Reader
+	in   *input
 	warn io.Writer
 	busy chan struct{}
 }
 
 func New(r io.Reader, warn io.Writer) *Reader {
-	return &Reader{in: bufio.NewReader(r), warn: warn, busy: make(chan struct{}, 1)}
+	return &Reader{in: &input{Reader: bufio.NewReader(r)}, warn: warn, busy: make(chan struct{}, 1)}
+}
+
+// input is the buffer that all readers of one terminal share. A cancelled wait
+// for a key goes on in the background but consumes nothing, so that the next
+// reader takes over the wait and the key. Nobody else may use the buffer
+// until the wait ends.
+type input struct {
+	*bufio.Reader
+	waiting chan error
+	pasting bool
+}
+
+// wait reports the arrival of a byte that is not buffered yet. The receiver
+// then resets waiting.
+func (in *input) wait() <-chan error {
+	if in.waiting == nil {
+		done := make(chan error, 1)
+		in.waiting = done
+		n := in.Reader.Buffered() + 1
+		go func() {
+			_, err := in.Peek(n)
+			done <- err
+		}()
+	}
+	return in.waiting
+}
+
+// Buffered is 0 during a wait and after one that failed, whose error stays
+// for the next reader.
+func (in *input) Buffered() int {
+	select {
+	case err := <-in.waiting:
+		if err != nil {
+			in.waiting <- err
+			return 0
+		}
+		in.waiting = nil
+	default:
+		if in.waiting != nil {
+			return 0
+		}
+	}
+	return in.Reader.Buffered()
 }
 
 // Buffered reports the number of unread bytes already buffered in memory.
@@ -34,6 +77,9 @@ func (c *Reader) Buffered() int {
 	}
 	return c.in.Buffered()
 }
+
+// Pasting reports a paste whose end is still to come, whoever read its start.
+func (c *Reader) Pasting() bool { return c.in.pasting }
 
 type result struct {
 	text string
@@ -69,10 +115,18 @@ func (c *Reader) ReadLine(ctx context.Context) (string, error) {
 		return "", err
 	}
 	done := make(chan result, 1)
+	waiting := c.in.waiting
+	c.in.waiting = nil
 	go func() {
-		line, err := readBoundedLine(c.in)
+		var v result
+		if waiting != nil {
+			v.err = <-waiting
+		}
+		if v.err == nil {
+			v.text, v.err = readBoundedLine(c.in.Reader)
+		}
 		<-c.busy
-		done <- result{line, err}
+		done <- v
 	}()
 	select {
 	case <-ctx.Done():

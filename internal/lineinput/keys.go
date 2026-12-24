@@ -1,7 +1,6 @@
 package lineinput
 
 import (
-	"bufio"
 	"context"
 	"io"
 	"strconv"
@@ -60,9 +59,9 @@ type Key struct {
 	Release      bool
 }
 
-// KeyDecoder reads UTF-8 runes and ANSI/VT escape sequences from a bufio.Reader.
+// KeyDecoder reads UTF-8 runes and ANSI/VT escape sequences from a shared buffer.
 type KeyDecoder struct {
-	r             *bufio.Reader
+	r             *input
 	escapePending bool
 	// A resize interrupts the wait, never the pending read. The callback
 	// runs on the caller's goroutine and must not consume input.
@@ -79,29 +78,17 @@ type KeyDecoder struct {
 	OnAbove  func()
 }
 
-// NewKeyDecoder wraps an existing bufio.Reader so buffered bytes are never lost.
-func NewKeyDecoder(r *bufio.Reader) *KeyDecoder {
-	return &KeyDecoder{r: r}
-}
-
 func (d *KeyDecoder) readRune(ctx context.Context) (rune, error) {
-	if err := ctx.Err(); err != nil {
-		return 0, err
-	}
-	if d.r.Buffered() > 0 {
-		r, _, err := d.r.ReadRune()
-		return r, err
-	}
-	type res struct {
-		r   rune
-		err error
-	}
-	ch := make(chan res, 1)
-	go func() {
-		r, _, err := d.r.ReadRune()
-		ch <- res{r, err}
-	}()
 	for {
+		if err := ctx.Err(); err != nil {
+			return 0, err // leaves the key to the next reader
+		}
+		if n := d.r.Buffered(); n > 0 {
+			if b, _ := d.r.Peek(n); d.r.wholeKey(b) {
+				r, _, err := d.r.ReadRune()
+				return r, err
+			}
+		}
 		select {
 		case <-ctx.Done():
 			return 0, ctx.Err()
@@ -127,8 +114,17 @@ func (d *KeyDecoder) readRune(ctx context.Context) (rune, error) {
 			}
 		case <-d.Above:
 			d.OnAbove()
-		case v := <-ch:
-			return v.r, v.err
+		case err := <-d.r.wait():
+			d.r.waiting = nil
+			if err != nil {
+				b, _ := d.r.Peek(d.r.Reader.Buffered())
+				if err == io.EOF && len(b) > 0 && b[0] == 0x1b {
+					// Nothing completes this sequence any more.
+					_, err = d.r.Discard(len(b))
+					return 0x1b, err
+				}
+				return 0, err
+			}
 		}
 	}
 }
@@ -245,7 +241,11 @@ func (d *KeyDecoder) decodeCSI() (Key, error) {
 		}
 		seq.WriteByte(b)
 		if b >= 0x40 && b <= 0x7e {
-			return parseCSI(seq.String()), nil
+			k := parseCSI(seq.String())
+			if k.Kind == KeyPasteStart || k.Kind == KeyPasteEnd {
+				d.r.pasting = k.Kind == KeyPasteStart
+			}
+			return k, nil
 		}
 	}
 	return Key{Kind: KeyNone}, nil

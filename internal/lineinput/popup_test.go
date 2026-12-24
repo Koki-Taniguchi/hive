@@ -136,6 +136,13 @@ func TestEditorCtrlRHistorySearchPopup(t *testing.T) {
 		t.Fatalf("missing history search UI: %q", out.String())
 	}
 
+	// A pasted line is searched for, but its end neither accepts nor submits.
+	edPaste, _, _ := newTestEditor("\x12\x1b[200~auth\r\rmore\r\x1b[201~\r now\r")
+	edPaste.history = ed.history
+	if got, err := edPaste.Edit(context.Background(), "› "); err != nil || got != "review auth middleware now" {
+		t.Fatalf("pasted search: got %q/%v", got, err)
+	}
+
 	// Escape cancels Ctrl+R without modifying buffer.
 	ed2, _, _ := newTestEditor("keep\x12fix\x1bx\r")
 	ed2.AddHistory("fix auth bug")
