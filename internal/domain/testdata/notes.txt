@@ -1,0 +1,12 @@
+write 000 1
+write 001 1
+retire 00 0
+write 010 1
+write 011 1
+retire 01 0
+write 100 1
+write 101 0
+retire 10 0
+write 110 1
+write 111 1
+retire 11 1

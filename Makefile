@@ -134,9 +134,13 @@ race: verify-go
 		cat "$$temp/log.$${job%%=*}"; echo "$$status race job $${job%%=*}"; \
 	done; exit $$failed
 
+# Tables of ExportRules.lean, by the package whose tests read them.
+SPEC_RULES := provider/start provider/launch provider/service usecase/reconnect usecase/grants usecase/fallback usecase/quota \
+	domain/goal domain/notes managed/ceiling remote/link acpclient/approval prwatch/repair terminal/replace
+
 spec:
 	@set -eu; cd spec; lake build --wfail; \
-	temp=$$(mktemp -d); trap 'rm -f "$$temp/window" "$$temp/completion" "$$temp/steering" "$$temp/decisions" "$$temp/leases" "$$temp/queue" "$$temp/permissions" "$$temp/ownership"; rmdir "$$temp"' EXIT; \
+	temp=$$(mktemp -d); trap 'rm -f "$$temp/window" "$$temp/completion" "$$temp/steering" "$$temp/decisions" "$$temp/leases" "$$temp/queue" "$$temp/permissions" "$$temp/ownership" "$$temp/rules"; rmdir "$$temp"' EXIT; \
 	lake env lean --run ExportWindow.lean > "$$temp/window"; \
 	cmp ../internal/history/testdata/window.txt "$$temp/window"; \
 	lake env lean --run ExportCompletion.lean > "$$temp/completion"; \
@@ -152,7 +156,11 @@ spec:
 	lake env lean --run ExportPermissions.lean > "$$temp/permissions"; \
 	cmp ../internal/policy/testdata/permissions.txt "$$temp/permissions"; \
 	lake env lean --run ExportOwnership.lean > "$$temp/ownership"; \
-	cmp ../internal/agent/testdata/ownership.txt "$$temp/ownership"
+	cmp ../internal/agent/testdata/ownership.txt "$$temp/ownership"; \
+	for table in $(SPEC_RULES); do \
+		lake env lean --run ExportRules.lean "$${table##*/}" > "$$temp/rules"; \
+		cmp "../internal/$${table%/*}/testdata/$${table##*/}.txt" "$$temp/rules"; \
+	done
 
 fuzz: verify-go
 	go test -run='^$$' -fuzz=FuzzBuild -fuzztime=20s -parallel=2 ./internal/history

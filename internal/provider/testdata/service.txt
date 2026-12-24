@@ -1,0 +1,8 @@
+000 declined
+001 declined
+010 unclear
+011 done
+100 unclear
+101 done
+110 unclear
+111 done

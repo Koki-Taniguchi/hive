@@ -353,4 +353,370 @@ theorem disjoint_owners_separate_file (a b f : List String)
             · left; simp [pathCovers, h1]
             · right; simp [pathCovers, h2]
 
+-- A CLI that fails with an internal error is started again only while no
+-- message has been sent, because a later failure may follow a side effect.
+def mayRestart (unsent internal limited : Bool) : Bool :=
+  unsent && internal && !limited
+
+theorem restart_only_unsent : ∀ u i l : Bool,
+    mayRestart u i l = true → u = true := by decide
+
+-- One entry per start: whether it failed in a way that allows another one.
+def starts : Nat → List Bool → Nat
+  | n + 1, true :: rest => starts n rest + 1
+  | _, _ => 1
+
+theorem starts_bounded (retries : Nat) (failed : List Bool) :
+    starts retries failed ≤ retries + 1 := by
+  induction retries generalizing failed with
+  | zero => simp [starts]
+  | succ n ih =>
+    cases failed with
+    | nil => simp [starts]
+    | cons f rest =>
+      cases f with
+      | false => simp [starts]
+      | true => simpa [starts] using ih rest
+
+-- Waits in seconds while the connection stays lost. The turn is given up
+-- when the next wait would end more than two hours after the first failure.
+def waits : Nat → Nat → Nat → List Nat
+  | 0, _, _ => []
+  | fuel + 1, elapsed, delay =>
+    if elapsed + delay > 7200 then []
+    else delay :: waits fuel (elapsed + delay) (min (2 * delay) 300)
+
+theorem waits_total (fuel elapsed delay : Nat) (h : elapsed ≤ 7200) :
+    elapsed + (waits fuel elapsed delay).sum ≤ 7200 := by
+  induction fuel generalizing elapsed delay with
+  | zero => simpa [waits] using h
+  | succ n ih =>
+    simp only [waits]
+    split
+    · simpa using h
+    · have := ih (elapsed + delay) (min (2 * delay) 300) (by omega)
+      simp only [List.sum_cons]
+      omega
+
+theorem wait_bounded (fuel elapsed delay : Nat) (h : delay ≤ 300) :
+    ∀ w ∈ waits fuel elapsed delay, w ≤ 300 := by
+  induction fuel generalizing elapsed delay with
+  | zero => simp [waits]
+  | succ n ih =>
+    simp only [waits]
+    split
+    · simp
+    · intro w hw
+      rcases List.mem_cons.mp hw with rfl | hw
+      · exact h
+      · exact ih _ _ (Nat.min_le_right _ _) w hw
+
+-- The goal of a conversation. A draft comes from a model, and only the user
+-- may replace a goal that they set or accepted. Text is an identifier here.
+structure Goal where
+  text : Option Nat
+  auto : Bool
+  cleared : Bool
+  proposal : Option Nat
+  revision : Nat
+  deriving DecidableEq
+
+def Goal.pin (s : Goal) (text : Option Nat) (auto : Bool) : Goal :=
+  ⟨text, auto, text.isNone, none, s.revision + 1⟩
+
+def Goal.propose (s : Goal) (text : Option Nat) : Goal :=
+  { s with proposal := text, revision := s.revision + 1 }
+
+-- An invalid draft is none. A change needs a reason, the first goal does not.
+def Goal.draft (s : Goal) (text : Option Nat) (reason : Bool) : Goal :=
+  if s.cleared || (s.proposal.isSome && !s.auto) || text.isNone then s
+  else if s.text.isNone then s.pin text true
+  else if s.text == text || !reason then s
+  else if s.auto then s.pin text true
+  else s.propose text
+
+def Goal.resolve (s : Goal) (accept : Bool) (expected : Nat) : Goal :=
+  if s.revision ≠ expected ∨ s.proposal = none then s
+  else if accept then s.pin s.proposal false
+  else s.propose none
+
+theorem draft_keeps_user_goal (s : Goal) (text : Option Nat) (reason : Bool)
+    (own : s.auto = false) (set : s.text.isSome = true) :
+    (s.draft text reason).text = s.text ∧ (s.draft text reason).auto = false := by
+  have some : s.text.isNone = false := by cases h : s.text <;> simp_all
+  unfold Goal.draft
+  split
+  · exact ⟨rfl, own⟩
+  · simp only [some, own, Bool.false_eq_true, ite_false]
+    split <;> simp [Goal.propose, own]
+
+theorem draft_keeps_cleared (s : Goal) (text : Option Nat) (reason : Bool)
+    (h : s.cleared = true) : s.draft text reason = s := by
+  simp [Goal.draft, h]
+
+theorem draft_keeps_pending (s : Goal) (text : Option Nat) (reason : Bool)
+    (own : s.auto = false) (h : s.proposal.isSome = true) :
+    s.draft text reason = s := by
+  simp [Goal.draft, own, h]
+
+theorem stale_answer (s : Goal) (accept : Bool) (expected : Nat)
+    (h : s.revision ≠ expected) : s.resolve accept expected = s := by
+  simp [Goal.resolve, h]
+
+-- Repeating an answer has no effect, because the first one moves the revision.
+theorem answer_once (s : Goal) (accept again : Bool) (expected : Nat) :
+    (s.resolve accept expected).resolve again expected =
+      s.resolve accept expected := by
+  by_cases h : s.revision ≠ expected ∨ s.proposal = none
+  · simp [Goal.resolve, h]
+  · apply stale_answer
+    have same : s.revision = expected := by omega
+    have open' : s.proposal ≠ none := fun e => h (Or.inr e)
+    cases accept <;> simp [Goal.resolve, Goal.pin, Goal.propose, same, open']
+
+-- Everything that can happen to a goal: drafts, answers and user edits.
+inductive GoalEvent where
+  | draft (text : Option Nat) (reason : Bool)
+  | resolve (accept : Bool) (expected : Nat)
+  | pin (text : Option Nat)
+
+def Goal.apply (s : Goal) : GoalEvent → Goal
+  | .draft text reason => s.draft text reason
+  | .resolve accept expected => s.resolve accept expected
+  | .pin text => s.pin text false
+
+theorem revision_monotone (s : Goal) (e : GoalEvent) :
+    s.revision ≤ (s.apply e).revision := by
+  cases e with
+  | draft text reason =>
+    simp only [Goal.apply, Goal.draft]
+    repeat' split
+    all_goals simp [Goal.pin, Goal.propose]
+  | resolve accept expected =>
+    simp only [Goal.apply, Goal.resolve]
+    repeat' split
+    all_goals simp [Goal.pin, Goal.propose]
+  | pin text => simp [Goal.apply, Goal.pin]
+
+theorem trace_monotone (es : List GoalEvent) (s : Goal) :
+    s.revision ≤ (es.foldl Goal.apply s).revision := by
+  induction es generalizing s with
+  | nil => exact Nat.le_refl _
+  | cons e es ih => exact Nat.le_trans (revision_monotone s e) (ih _)
+
+theorem answer_moves (s : Goal) (accept : Bool)
+    (h : s.proposal.isSome = true) :
+    s.revision < (s.resolve accept s.revision).revision := by
+  have : s.proposal ≠ none := by intro e; simp [e] at h
+  cases accept <;> simp [Goal.resolve, this, Goal.pin, Goal.propose]
+
+-- An answer that took effect can never take effect again, whatever happens in
+-- between, including another proposal.
+theorem no_late_answer (s : Goal) (accept again : Bool) (es : List GoalEvent)
+    (h : s.proposal.isSome = true) :
+    let now := es.foldl Goal.apply (s.resolve accept s.revision)
+    now.resolve again s.revision = now := by
+  apply stale_answer
+  have := answer_moves s accept h
+  have := trace_monotone es (s.resolve accept s.revision)
+  omega
+
+-- A note that the user wrote or imported is protected from agents. Undo
+-- belongs to the user. A retired note is merged into the one being written.
+def mayWriteNote (present byAgent agentWrites : Bool) : Bool :=
+  !agentWrites || !present || byAgent
+
+def mayRetireNote (present byAgent : Bool) : Bool := present && byAgent
+
+theorem user_note_protected : mayWriteNote true false true = false ∧
+    mayRetireNote true false = false := by decide
+
+-- The tools of a run stop working with it. A digest alone grants nothing.
+def grantValid (sameRun secret running enabled digest : Bool) : Bool :=
+  sameRun && secret && running && enabled && digest
+
+theorem grant_valid_iff : ∀ s k r e d : Bool, grantValid s k r e d = true ↔
+    s = true ∧ k = true ∧ r = true ∧ e = true ∧ d = true := by decide
+
+-- A plan and a read-only run start without any way to gain access.
+def mayLaunch (plan readOnly elevated tools : Bool) : Bool :=
+  if plan || readOnly then !(plan && readOnly) && !elevated && !tools else true
+
+theorem restricted_launch : ∀ p r e t : Bool, mayLaunch p r e t = true →
+    p = true ∨ r = true → e = false ∧ t = false := by decide
+
+-- A tool of a connected service. The service declares at the time of the call
+-- whether the tool only reads. Anything else needs an answer from the user.
+inductive ServiceCall where
+  | declined | done | unclear
+  deriving DecidableEq, Repr
+
+def serviceCall (reads confirmed replied : Bool) : ServiceCall :=
+  if !reads && !confirmed then .declined
+  else if replied then .done
+  else .unclear
+
+theorem service_write_confirmed : ∀ r c a : Bool,
+    serviceCall r c a ≠ .declined ↔ r = true ∨ c = true := by decide
+
+-- A sent call without a reply is never reported as not run.
+theorem service_unclear_iff : ∀ r c a : Bool,
+    serviceCall r c a = .unclear ↔ (r = true ∨ c = true) ∧ a = false := by decide
+
+inductive Mode where
+  | default | acceptEdits | workspaceWrite | auto | bypass
+  deriving DecidableEq, Repr
+
+def Mode.rank : Mode → Nat
+  | .default => 0
+  | .acceptEdits | .workspaceWrite => 1
+  | .auto => 2
+  | .bypass => 3
+
+-- An administrator's ceiling. An explicit request above it is refused.
+-- Ordinary turns do not consult this rule yet, only local commands and the
+-- choice of the interactive default do.
+def withinCeiling (requested : Mode) : Option Mode → Bool
+  | none => true
+  | some ceiling => requested.rank ≤ ceiling.rank
+
+theorem ceiling_holds (requested ceiling : Mode)
+    (h : withinCeiling requested (some ceiling) = true) :
+    requested.rank ≤ ceiling.rank := by
+  simpa [withinCeiling] using h
+
+theorem bypass_needs_bypass (ceiling : Mode)
+    (h : withinCeiling .bypass (some ceiling) = true) : ceiling = .bypass := by
+  cases ceiling <;> simp_all [withinCeiling, Mode.rank]
+
+inductive Level where
+  | readOnly | standard | full
+  deriving DecidableEq, Repr
+
+inductive Scope where
+  | read | write | files | full
+  deriving DecidableEq, Repr
+
+def Level.allows : Level → Scope → Bool
+  | .readOnly, s => s == .read
+  | .standard, s => s == .read || s == .write
+  | .full, _ => true
+
+-- The mode of a thread that is used across a link, or none for no runs.
+def Level.cap : Level → Mode → Option Mode
+  | .readOnly, _ => none
+  | .standard, .bypass => some .auto
+  | _, m => some m
+
+theorem cap_never_raises (l : Level) (m r : Mode) (h : l.cap m = some r) :
+    r.rank ≤ m.rank := by
+  cases l <;> cases m <;> simp [Level.cap] at h <;> subst h <;> decide
+
+theorem bypass_needs_full_link (l : Level) (m : Mode)
+    (h : l.cap m = some .bypass) : l = .full ∧ m = .bypass := by
+  cases l <;> cases m <;> simp_all [Level.cap]
+
+theorem read_only_link (s : Scope) (h : Level.readOnly.allows s = true) :
+    s = .read := by
+  cases s <;> simp_all [Level.allows]
+
+-- Requests of a generic ACP agent. Inside means below the workspace after
+-- resolving "..", which cannot see symbolic links. No turn uses this rule yet.
+inductive Action where
+  | read | search | edit | command | network
+  deriving DecidableEq, Repr
+
+def allowsAction (mode : Mode) (action : Action) (inside : Bool) : Bool :=
+  action == .read || action == .search || mode == .auto || mode == .bypass ||
+  mode == .acceptEdits && action == .edit && inside
+
+theorem edit_outside_asks (mode : Mode) (h : mode.rank ≤ 1) :
+    allowsAction mode .edit false = false := by
+  cases mode <;> simp_all [allowsAction, Mode.rank]
+
+theorem command_asks (mode : Mode) (inside : Bool) (h : mode.rank ≤ 1) :
+    allowsAction mode .command inside = false := by
+  cases mode <;> cases inside <;> simp_all [allowsAction, Mode.rank]
+
+-- A failed check of a pull request goes to the owner only for the commit and
+-- the branch that hive has verified, and a limited number of times.
+def mayRepair (complete sameBranch failing : Bool) (attempts limit : Nat) : Bool :=
+  complete && sameBranch && failing && attempts < limit
+
+def repairs (limit : Nat) : Nat → List Bool → Nat
+  | n, [] => n
+  | n, failing :: rest =>
+    repairs limit (if mayRepair true true failing n limit then n + 1 else n) rest
+
+theorem repairs_bounded (limit n : Nat) (failing : List Bool) (h : n ≤ limit) :
+    repairs limit n failing ≤ limit := by
+  induction failing generalizing n with
+  | nil => exact h
+  | cons f rest ih =>
+    simp only [repairs]
+    apply ih
+    split
+    · rename_i m
+      simp [mayRepair] at m
+      omega
+    · exact h
+
+-- A delegated task moves to the next model only when the first one is not
+-- available. Any other failure is reported, because the work may have run.
+inductive Failure where
+  | none | unavailable | limit | other
+  deriving DecidableEq, Repr
+
+def fallsBack (failure : Failure) (completed limited : Bool) : Bool :=
+  match failure with
+  | .unavailable | .limit => true
+  | .other => false
+  | .none => !completed && limited
+
+theorem no_fallback_after_success (limited : Bool) :
+    fallsBack .none true limited = false := by simp [fallsBack]
+
+theorem no_fallback_after_error (completed limited : Bool) :
+    fallsBack .other completed limited = false := by rfl
+
+-- A paused account opens early only after a newer reading that shows room.
+-- Low is none without a reading of the windows. Times are observation times.
+def recovered (paused account windows : Nat) (allowed low : Option Bool) : Bool :=
+  if paused < account ∧ windows ≤ account ∧ allowed.isSome then allowed == some true
+  else windows > paused && low == some true
+
+theorem recovery_is_newer (paused account windows : Nat) (allowed low : Option Bool)
+    (h : recovered paused account windows allowed low = true) :
+    paused < max account windows := by
+  unfold recovered at h
+  split at h
+  · omega
+  · simp at h
+    omega
+
+-- A translation takes the place of lines lo to hi of the transcript.
+def replaceLines (xs new : List Nat) (lo hi : Nat) : List Nat :=
+  xs.take lo ++ new ++ xs.drop hi
+
+theorem replace_keeps_before (xs new : List Nat) (lo hi i : Nat)
+    (h : i < lo) (size : lo ≤ xs.length) :
+    (replaceLines xs new lo hi)[i]? = xs[i]? := by
+  have : i < (xs.take lo).length := by simp; omega
+  simp [replaceLines, List.append_assoc, List.getElem?_append_left this, h]
+
+theorem replace_keeps_after (xs new : List Nat) (lo hi i : Nat)
+    (size : lo ≤ xs.length) :
+    (replaceLines xs new lo hi)[lo + new.length + i]? = xs[hi + i]? := by
+  have : (xs.take lo ++ new).length = lo + new.length := by simp; omega
+  rw [replaceLines, List.getElem?_append_right (by omega), this]
+  simp
+
+-- The history always changes. The screen changes only where hive knows which
+-- rows it shows, and otherwise keeps the original.
+def mayRepaint (located viewClosed unmoved visible : Bool) : Bool :=
+  located && viewClosed && unmoved && visible
+
+theorem repaint_iff : ∀ l v u o : Bool, mayRepaint l v u o = true ↔
+    l = true ∧ v = true ∧ u = true ∧ o = true := by decide
+
 end Hive

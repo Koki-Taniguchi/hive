@@ -1,0 +1,16 @@
+none 00 0
+none 01 1
+none 10 0
+none 11 0
+unavailable 00 1
+unavailable 01 1
+unavailable 10 1
+unavailable 11 1
+limit 00 1
+limit 01 1
+limit 10 1
+limit 11 1
+other 00 0
+other 01 0
+other 10 0
+other 11 0
