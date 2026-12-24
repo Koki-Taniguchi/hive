@@ -20,6 +20,8 @@ type Authorization struct {
 	requireIssuer                               bool
 }
 
+const googleIssuer = "https://accounts.google.com"
+
 type Consent func(context.Context, Authorization) (string, error)
 
 func (v Authorization) Matches(raw string) bool {
@@ -115,6 +117,11 @@ func (a Account) Login(ctx context.Context, redirect string, consent Consent) er
 	}
 	if len(scopes) > 0 {
 		q.Set("scope", strings.Join(scopes, " "))
+	}
+	if m.Issuer == googleIssuer {
+		// Google omits the refresh token otherwise, and access ends in an hour.
+		q.Set("access_type", "offline")
+		q.Set("prompt", "consent")
 	}
 	request := Authorization{URL: m.Authorization + "?" + q.Encode(), Redirect: redirect, Issuer: m.Issuer, State: state, TokenEndpoint: m.Token, requireIssuer: m.ResponseIssuer}
 	raw, err := consent(ctx, request)

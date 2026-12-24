@@ -96,6 +96,18 @@ func challenge(values []string) (string, []string) {
 	return "", nil
 }
 
+// An empty path and "/" name the same server. Google advertises one and
+// identifies itself with the other. Any other difference is another issuer.
+func sameIssuer(a, b string) bool {
+	root := func(issuer string) string {
+		if u, err := url.Parse(issuer); err == nil && u.Path == "/" {
+			return strings.TrimSuffix(issuer, "/")
+		}
+		return issuer
+	}
+	return root(a) == root(b)
+}
+
 // Discovery never sends a tool invocation or a saved bearer token.
 func (a Account) discover(ctx context.Context) (metadata, []string, error) {
 	spec := a.Server.Spec
@@ -143,7 +155,7 @@ func (a Account) discover(ctx context.Context) (metadata, []string, error) {
 		if a.fetch(ctx, address, nil, &m) != nil {
 			continue
 		}
-		if m.Issuer != issuer || !slices.Contains(m.PKCE, "S256") {
+		if !sameIssuer(m.Issuer, issuer) || !slices.Contains(m.PKCE, "S256") {
 			return metadata{}, nil, ErrMetadata
 		}
 		for _, endpoint := range []string{m.Authorization, m.Token} {

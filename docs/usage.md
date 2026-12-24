@@ -766,6 +766,25 @@ hive mcp remove docs
 - 登録した外部ツールは通常の送信に自動で追加されます。委任先には引き継ぎません。外部ツールの実行には、CLI からの確認要求に応じて hive の承認画面で回答します。
 - hive から起動した Claude Code、Codex、Antigravity、Pi は、CLI 自身に設定された MCP サーバー（プラグイン、Claude のコネクタ、Codex のアプリを含む）を読み込みません。使うものは hive に登録してください。CLI を直接起動した場合の動作と、CLI の設定ファイルは変わりません。汎用の ACP エージェントが独自に読み込む設定は止められません。
 
+#### Google の MCP を使う
+
+Gmail や Drive の公式 MCP には、自分の OAuth クライアントが必要です。
+
+1. [Google の手順](https://developers.google.com/workspace/gmail/api/guides/configure-mcp-server)に沿って、Google Cloud で使うサービスの API と MCP API を有効にし、同意画面を設定します。
+2. OAuth クライアントを作り、「Use this client for an AI-powered agent」を選びます。種類が Web application なら、リダイレクト URI に `http://127.0.0.1:8765/callback` を登録します。
+3. クライアントシークレットを環境変数（例: `GOOGLE_MCP_SECRET`）に設定してから、hive とサーバーを起動します。トークンの更新にも使うため、毎回必要です。
+
+```sh
+hive mcp add gmail --scope user --url https://gmailmcp.googleapis.com/mcp/v1 \
+  --client-id ID --client-secret-env-var GOOGLE_MCP_SECRET \
+  --oauth-scope https://www.googleapis.com/auth/gmail.readonly
+hive mcp login gmail --callback-port 8765
+```
+
+- Drive は `https://drivemcp.googleapis.com/mcp/v1` と `https://www.googleapis.com/auth/drive.readonly` を使います。書き込みが必要なときだけ権限を足してください。`--oauth-scope` を省くと、サーバーが案内するすべての権限を要求します。
+- Google は、ツールからの確認フォームに対応しないクライアント向けに、末尾が `/mcp/v1self` の URL も用意しています。書き込みなどのツールが確認待ちで失敗する場合は、こちらで登録してください。
+- `/mcp` のサインインは空いているポートを使います。ポートを固定する Web application のクライアントでは、`/mcp login gmail --callback-port 8765` と入力してください。
+
 ### スキルを管理する
 
 ```sh
@@ -780,6 +799,12 @@ hive skills enable aws-iam
 - `disable` は現在のプロジェクトの一覧から外します。`--scope user` で全プロジェクトに適用します。プロジェクトの設定を優先します。設定は `$HIVE_HOME/skills.json` に置き、次の送信から有効です。このファイルを読めないときはスキルを渡しません。
 - Claude Code と Codex は、自身のスキル一覧を使いません。プラグインに含まれるスキルも対象外です。使う場合は、スキルのフォルダを `~/.hive/skills` に置くか、リンクしてください。Antigravity では、組み込みのスキルと作業先の `.agents/skills` を止める設定がないため、これらは残ります。
 - Claude Code は、一覧にあるユーザーのスキルのフォルダを確認なしで読めます。Antigravity は作業先の外にある `SKILL.md` を読む前に確認を求めます。
+
+#### 対話画面で管理する
+
+`/mcp` で登録済みのサーバーと状態を一覧できます。サーバーを選ぶと、サインイン、サインアウト、有効化、無効化のうち、状態に合う操作が出ます。サインインを選ぶとブラウザが開きます。待っている間に Ctrl+C を押すと取り消せます。
+
+`/mcp add docs --url https://example.com/mcp --oauth` のように、`hive mcp` と同じ引数も使えます。対象は会話のプロジェクトです。`--no-browser` だけはシェルから `hive mcp login` で使ってください。
 
 #### OAuth でサインインする
 

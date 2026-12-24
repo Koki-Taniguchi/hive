@@ -153,6 +153,7 @@ The read-only `planner` receives your message and the current goal in a separate
 | `/goal [status\|accept\|reject\|set <text>\|check\|clear]` | View or edit the goal and review proposed changes. Goals and pending proposals survive compaction and resume. |
 | `/plan [text]` | Enter read-only plan mode |
 | `/memory [list\|auto on\|off\|import\|undo]` | Inspect, configure, or fact-check & import folder memories |
+| `/mcp [login\|enable\|disable\|add] …` | Pick an MCP server to sign in, sign out, enable or disable |
 | `/skills [list\|show\|check\|agents]` · `/skill <name>` | Inspect `AGENTS.md` / Agent Skills or invoke a skill (`$name`) |
 | `/diff` · `/git` · `/fork` · `/rewind` | Inspect diffs, branch conversations, or rewind turns/files |
 | `/check [on [command]\|off]` | Run `hk check` or your own command after turns that change files |

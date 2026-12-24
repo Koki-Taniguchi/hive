@@ -41,6 +41,7 @@ const commands = `/resume [id|title]   Resume a conversation (--all for other pr
 /usage               Token usage and limits (--refresh, --all, --since 7d, --group-by project|session)
 /memory              Show project memory notes
 /skills [agents]     List Agent Skills (SKILL.md) and AGENTS.md (/skill <name>)
+/mcp                 Sign in to, enable or disable MCP servers
 /btw [question]      Ask without stopping or steering the turn, or reopen the last answer
 /diff [run-id]       Show workspace diff (--path, --search)
 /check [on|off]      Configure post-turn hk/command checks
@@ -887,6 +888,9 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 			if err := c.Manage(ctx, strings.TrimPrefix(cmd, "/"), parsedArgs, d.id, c.API, c.Out); err != nil {
 				fmt.Fprintln(c.Err, Safe(err.Error()))
 			}
+			continue
+		case "/mcp":
+			c.handleMCP(ctx, d, arg, in)
 			continue
 		case "/skills":
 			if c.Manage == nil {

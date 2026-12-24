@@ -48,6 +48,7 @@ var popupCommands = []commandDoc{
 	{"/memory", "View or edit project memory notes", true},
 	{"/global-memory", "View or edit global memory notes", true},
 	{"/skills", "List or check discovered Agent Skills & AGENTS.md", true},
+	{"/mcp", "Sign in to, enable or disable MCP servers", true},
 	{"/skill", "Activate an Agent Skill by name", false},
 	{"/draft", "Stash or restore draft prompts & attachments", true},
 	{"/compact", "Compact prior conversation turns", true},
@@ -280,6 +281,15 @@ var commandOptions = map[string][]optionDoc{
 		{"disable", "Hide a skill from the agents of this project", false},
 		{"check", "Validate skill frontmatter", true},
 		{"agents", "Show loaded AGENTS.md hierarchy", true},
+	},
+	"/mcp": {
+		{"list", "List MCP servers", true},
+		{"add", "Add a server", false},
+		{"login", "Sign in with the browser", false},
+		{"logout", "Delete the saved sign-in", false},
+		{"enable", "Enable a server in this project", false},
+		{"disable", "Disable a server in this project", false},
+		{"remove", "Remove a server", false},
 	},
 	"/snooze": {
 		{"30m", "Snooze for 30 minutes", true},

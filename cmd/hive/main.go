@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -635,6 +636,7 @@ func (e endpoints) run(ctx context.Context, args []string, in *os.File, out, std
 		}
 		return saveLanguage(ctx, dir, code)
 	}
+	ui.MCPServers = func(project string) ([]terminal.MCPServer, error) { return listMCP(dir, project) }
 	ui.Checks = checks.Runner{Home: dir}
 	ui.Shell = shellinfra.Runner{}
 	ui.ShellPolicy = func() (shell.PolicyState, error) {
@@ -668,6 +670,11 @@ func (e endpoints) run(ctx context.Context, args []string, in *os.File, out, std
 			return manageMemoryImport(ctx, subArgs, exec, w)
 		case "skills":
 			return manageSkills(ctx, subArgs, w)
+		case "mcp":
+			if slices.Contains(subArgs, "--no-browser") {
+				return errors.New("run hive mcp login --no-browser in a shell")
+			}
+			return manageMCP(ctx, subArgs, strings.NewReader(""), w)
 		default:
 			return fmt.Errorf("unknown management command %q", kind)
 		}

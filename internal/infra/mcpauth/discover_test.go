@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"testing"
@@ -149,5 +150,54 @@ func TestFallbackAndUntrustedMetadata(t *testing.T) {
 	}
 	if err := a.Login(ctx, "https://some.invalid", nil); !errors.Is(err, ErrCallback) {
 		t.Fatal(err)
+	}
+}
+
+func TestIssuerRootSlash(t *testing.T) {
+	for _, v := range []struct {
+		a, b string
+		same bool
+	}{
+		{googleIssuer, googleIssuer + "/", true}, {googleIssuer, googleIssuer, true},
+		{issuerURL, issuerURL + "/", false}, {googleIssuer, googleIssuer + "//", false}, {googleIssuer, "https://accounts.google.com.evil/", false},
+	} {
+		if sameIssuer(v.a, v.b) != v.same || sameIssuer(v.b, v.a) != v.same {
+			t.Error(v)
+		}
+	}
+}
+
+// Google advertises its issuer with a slash and only sends a refresh token on request.
+func TestGoogleSignInAsksForOfflineAccess(t *testing.T) {
+	for _, issuer := range []string{googleIssuer, "https://id.example"} {
+		a := account(t)
+		a.Transport = roundTrip(func(req *http.Request) (*http.Response, error) {
+			switch req.URL.String() {
+			case serviceURL:
+				return response(200, nil), nil
+			case metadataURL:
+				return response(200, protected{Resource: serviceURL, Issuers: []string{issuer + "/"}}), nil
+			case issuer + "/.well-known/oauth-authorization-server":
+				m := serverMetadata()
+				m.Issuer = issuer
+				return response(200, m), nil
+			case registerURL:
+				return response(200, map[string]string{"client_id": "app"}), nil
+			}
+			return response(404, nil), nil
+		})
+		asked := false
+		_ = a.Login(t.Context(), redirectURL, func(_ context.Context, auth Authorization) (string, error) {
+			asked = true
+			u, _ := url.Parse(auth.URL)
+			google := issuer == googleIssuer
+			if q := u.Query(); (q.Get("access_type") == "offline") != google || (q.Get("prompt") == "consent") != google || auth.Issuer != issuer {
+				t.Error(auth.URL)
+			}
+			return "", io.EOF
+		})
+		if !asked {
+			t.Fatal("no consent for", issuer)
+		}
 	}
 }

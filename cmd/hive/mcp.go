@@ -26,7 +26,8 @@ hive mcp add <name> --url <url> [--bearer-token-env-var <env-var> | --oauth]
 hive mcp login <name> [--no-browser] [--callback-port <port>]
 hive mcp logout <name>
 hive mcp enable|disable|remove <name>
-Settings apply to the current project by default. Use --scope user for all projects.
+Settings apply to the current project by default. Use --project <dir> for another
+project, or --scope user for all projects.
 `
 
 type mcpOptions struct {
@@ -53,6 +54,7 @@ func parseMCP(args []string) (mcpOptions, error) {
 	f := flag.NewFlagSet("mcp", flag.ContinueOnError)
 	f.SetOutput(io.Discard)
 	scope := f.String("scope", "project", "")
+	project := f.String("project", "", "")
 	var login bool
 	var auth mcpconfig.OAuth
 	switch q.op {
@@ -105,7 +107,7 @@ func parseMCP(args []string) (mcpOptions, error) {
 	}
 	switch *scope {
 	case "project":
-		dir, err := os.Getwd()
+		dir, err := filepath.Abs(*project)
 		if err != nil {
 			return q, err
 		}
@@ -181,4 +183,17 @@ func manageMCP(ctx context.Context, args []string, in io.Reader, out io.Writer) 
 		fmt.Fprintln(out, strings.TrimSpace(fmt.Sprintf("%s  %s  %s  %s  %s", v.Name, v.Scope, v.Transport, v.State, terminal.Safe(v.Problem))))
 	}
 	return nil
+}
+
+// listMCP describes the servers of a project for the /mcp menu.
+func listMCP(dir, project string) ([]terminal.MCPServer, error) {
+	rows, err := (upstream.Settings{Home: dir}).List(project, os.LookupEnv)
+	if err != nil {
+		return nil, err
+	}
+	var servers []terminal.MCPServer
+	for _, v := range rows {
+		servers = append(servers, terminal.MCPServer(v))
+	}
+	return servers, nil
 }
