@@ -153,13 +153,13 @@ func TestStreamingRulesUseCurrentWidth(t *testing.T) {
 	md.Write("---")
 	md.Flush()
 	lines := strings.Split(strings.TrimSuffix(withoutSGR(out.String()), "\n"), "\n")
-	want := []int{129, 19, 35, 2, 2, 101}
+	want := []int{129, 0, 19, 0, 1, 0, 101}
 	if len(lines) != len(want) {
-		t.Fatalf("unexpected rules: %q", lines)
+		t.Fatalf("unexpected lines: %q", lines)
 	}
 	for i, line := range lines {
 		if w := lineinput.VisibleWidth(line); w != want[i] {
-			t.Errorf("rule %d: width %d, want %d: %q", i, w, want[i], line)
+			t.Errorf("line %d: width %d, want %d: %q", i, w, want[i], line)
 		}
 	}
 }

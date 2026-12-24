@@ -16,6 +16,7 @@ func (m *markdownStream) flushTable() {
 	}
 	rows := m.tableLines
 	m.tableLines = nil
+	m.blank = false
 
 	if len(rows) < 2 || !isTableSeparator(rows[1]) {
 		for _, r := range rows {

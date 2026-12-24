@@ -94,13 +94,13 @@ func TestMarkdownRendererFullElements(t *testing.T) {
 		"\033[36m1.\033[0m numbered item",
 		"\033[35m1.\033[0m nested numbered",
 		"┌", "┬", "┐", "├", "┼", "┤", "└", "┴", "┘",
-		"╭─", " go ", "╰",
+		"\n\n\033[2mgo\033[0m\n",
 		"\033[35mfunc\033[0m",
 		"\033[32m\"hi \\\"there\\\"\"\033[0m",
 		"\033[33m42\033[0m",
 		"\033[32m+added line\033[0m",
 		"\033[31m-removed line\033[0m",
-		"plain fence",
+		"\n\n\033[36mplain fence\033[0m",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("markdown missing %q in:\n%s", want, got)
@@ -111,6 +111,25 @@ func TestMarkdownRendererFullElements(t *testing.T) {
 	plain := (Client{}).renderMarkdown("# Title\x1b[31m")
 	if plain != "# Title\ufffd[31m" {
 		t.Fatalf("plain = %q", plain)
+	}
+}
+
+func TestCodeBlockSpacing(t *testing.T) {
+	c := Client{ANSI: true, Width: func() int { return 40 }}
+	for _, tt := range []struct{ name, in, want string }{
+		{"adds blank lines", "before\n```\nModel 'x'\n```\nafter", "before\n\n\033[36mModel 'x'\033[0m\n\nafter"},
+		{"keeps existing blank lines", "before\n\n```\nx\n```\n\nafter", "before\n\n\033[36mx\033[0m\n\nafter"},
+		{"no blank line at either end", "```\nx\n```", "\033[36mx\033[0m"},
+		{"label", "```sh\nls\n```\nafter", "\033[2msh\033[0m\nls\n\nafter"},
+		{"one line", "a\n```sh ls```\nb", "a\n\n\033[2msh\033[0m\nls\n\nb"},
+		{"adjacent blocks", "```\nx\n```\n```\ny\n```", "\033[36mx\033[0m\n\n\033[36my\033[0m"},
+		{"unclosed", "```\nx", "\033[36mx\033[0m"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := c.renderMarkdown(tt.in); got != tt.want {
+				t.Fatalf("got  %q\nwant %q", got, tt.want)
+			}
+		})
 	}
 }
 
@@ -132,7 +151,7 @@ func TestMarkdownStreamChunkedAndEdgeCases(t *testing.T) {
 	ms.Flush()
 
 	got := out.String()
-	if !strings.Contains(got, "| not | a table |") || !strings.Contains(got, "\033[35mdef\033[0m") || !strings.Contains(got, "╰") {
+	if !strings.Contains(got, "| not | a table |") || !strings.Contains(got, "\033[35mdef\033[0m") || strings.ContainsAny(got, "╭╰") {
 		t.Fatalf("stream output unexpected:\n%s", got)
 	}
 

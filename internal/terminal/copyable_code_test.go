@@ -68,13 +68,13 @@ func TestMarkdownCodeBlockCopyable(t *testing.T) {
 	c := Client{ANSI: true, Width: func() int { return width }}
 	got := c.renderMarkdown(doc)
 
-	// Raw escapes must stay neutralized, while syntax highlighting and framing remain.
+	// Raw escapes must stay neutralized, while syntax highlighting and the language label remain.
 	if strings.Contains(got, "\x1b[31mred") {
 		t.Fatalf("raw escape leaked in code block: %q", got)
 	}
 	for _, want := range []string{
 		"┌", "│", "┘", // table border preserved
-		"╭─", " sh ", "╰",
+		"\n\n\033[2msh\033[0m\n",
 		"\033[2m# script header\033[0m",
 		"\033[35mfor\033[0m",
 		"\033[32m\"$i │ keep\"\033[0m",
@@ -97,20 +97,22 @@ func TestMarkdownCodeBlockCopyable(t *testing.T) {
 		longLine,
 		"done",
 	}, "\n")
-	if !strings.Contains(plain, "\n"+wantBlock+"\n╰") {
+	if !strings.Contains(plain, "\n"+wantBlock+"\n\nsh\n") {
 		t.Fatalf("native markdown code block had stray prefix or lost structure:\n%s", plain)
 	}
-	if !strings.Contains(plain, "\necho \"│ inline\"\n╰") {
+	if !strings.Contains(plain, "\necho \"│ inline\"\n\ndiff\n") {
 		t.Fatalf("inline fence code line had stray prefix:\n%s", plain)
 	}
-	if !strings.Contains(plain, "\n+added\n-removed\n╰") {
+	if !strings.HasSuffix(plain, "\ndiff\n+added\n-removed") {
 		t.Fatalf("diff code block had stray prefix:\n%s", plain)
 	}
 
 	// Mouse selection via wrapSelection / selectedText reproduces exact indentation,
 	// blank line, literal │, and soft-wrapped long line without "│ ".
 	rows := wrapLinesForSelection(got, width)
-	start, end := rowRangeByMarkers(t, rows, "╭─ sh", "╰")
+	// The next block starts with a blank line and its label.
+	start, end := rowRangeByMarkers(t, rows, "sh", "│ inline")
+	end -= 2
 	if end-start < 7 {
 		t.Fatalf("expected long code line to soft-wrap at width %d, got rows %d..%d: %+v", width, start, end, rows[start:end+1])
 	}
@@ -370,7 +372,9 @@ func TestHistoryCopyableCommandsAndCodeBlocks(t *testing.T) {
 		t.Fatalf("history wide command selection mismatch:\ngot:  %q\nwant: %q", got, wideCmd)
 	}
 
-	s3, e3 := rowRangeByMarkers(t, rows, "╭─ go", "╰")
+	// A blank line and the label come first, and a blank line comes last.
+	s3, e3 := rowRangeByMarkers(t, rows, "Summary:", "┌")
+	s3, e3 = s3+2, e3-1
 	wantCode := "func f() string {\n  // keep indent\n\n  return \"│ ok\"\n}"
 	if got := selectedText(rows, width, screenPoint{0, s3}, screenPoint{width - 1, e3}); got != wantCode {
 		t.Fatalf("history markdown code selection mismatch:\ngot:\n%q\nwant:\n%q", got, wantCode)

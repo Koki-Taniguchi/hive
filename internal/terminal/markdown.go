@@ -22,10 +22,12 @@ type markdownStream struct {
 	fenceLang  string
 	tableLines []string
 	endedNL    bool
+	blank      bool // nothing is above, or the line above is empty
+	afterFence bool
 }
 
 func newMarkdownStream(w io.Writer, st style, width func() int) *markdownStream {
-	return &markdownStream{w: w, st: st, width: width, endedNL: true}
+	return &markdownStream{w: w, st: st, width: width, endedNL: true, blank: true}
 }
 
 func (m *markdownStream) Write(chunk string) {
@@ -54,11 +56,8 @@ func (m *markdownStream) Flush() {
 		m.buf.Reset()
 	}
 	m.flushTable()
-	if m.inFence {
-		m.emitFenceFooter()
-		m.inFence = false
-		m.fenceLang = ""
-	}
+	m.inFence = false
+	m.fenceLang = ""
 }
 
 func (m *markdownStream) emitLine(raw string) {
@@ -71,9 +70,9 @@ func (m *markdownStream) emitLine(raw string) {
 		if !m.inFence {
 			if lang, body, closed, ok := parseInlineFence(trimmed); ok {
 				m.emitFenceHeader(lang)
-				fmt.Fprintln(m.w, m.highlightCodeLine(body, lang))
+				m.println(m.highlightCodeLine(body, lang))
 				if closed {
-					m.emitFenceFooter()
+					m.afterFence = true
 				} else {
 					m.inFence = true
 					m.fenceLang = lang
@@ -84,16 +83,20 @@ func (m *markdownStream) emitLine(raw string) {
 			m.fenceLang = strings.TrimSpace(strings.TrimPrefix(trimmed, "```"))
 			m.emitFenceHeader(m.fenceLang)
 		} else {
-			m.emitFenceFooter()
+			m.afterFence = true
 			m.inFence = false
 			m.fenceLang = ""
 		}
 		return
 	}
 	if m.inFence {
-		fmt.Fprintln(m.w, m.highlightCodeLine(line, m.fenceLang))
+		m.println(m.highlightCodeLine(line, m.fenceLang))
 		return
 	}
+	if m.afterFence && !m.blank && trimmed != "" {
+		m.println("")
+	}
+	m.afterFence = false
 
 	line = repairMarkdownLine(line)
 	trimmed = strings.TrimSpace(line)
@@ -105,22 +108,24 @@ func (m *markdownStream) emitLine(raw string) {
 	}
 	m.flushTable()
 
-	fmt.Fprintln(m.w, m.formatBlockLine(line))
+	m.println(m.formatBlockLine(line))
 }
 
+// A code block has no frame. Blank lines and color set it apart, and its
+// lines carry no decoration, so copying them yields the exact code.
 func (m *markdownStream) emitFenceHeader(lang string) {
-	cols := lineinput.TerminalWidth(m.width)
-	if lang != "" && cols >= 6 {
-		label := " " + truncateCells(field(lang), cols-5) + " "
-		rem := cols - lineinput.VisibleWidth(label) - 2
-		fmt.Fprintf(m.w, "%s%s%s\n", m.st.dim("╭─"), m.st.boldCyan(label), m.st.dim(strings.Repeat("─", rem)))
-		return
+	if !m.blank {
+		m.println("")
 	}
-	fmt.Fprintln(m.w, m.st.dim("╭"+strings.Repeat("─", cols-1)))
+	m.afterFence = false
+	if lang != "" {
+		m.println(m.st.dim(truncateCells(field(lang), lineinput.TerminalWidth(m.width))))
+	}
 }
 
-func (m *markdownStream) emitFenceFooter() {
-	fmt.Fprintln(m.w, m.st.dim("╰"+strings.Repeat("─", lineinput.TerminalWidth(m.width)-1)))
+func (m *markdownStream) println(line string) {
+	fmt.Fprintln(m.w, line)
+	m.blank = line == ""
 }
 
 func (m *markdownStream) formatBlockLine(line string) string {
@@ -528,11 +533,15 @@ var codeKeywords = map[string]bool{
 // highlightCodeLine applies lightweight syntax highlighting for diffs,
 // comments, strings, numbers, and common keywords without external grammars.
 func (m *markdownStream) highlightCodeLine(line, lang string) string {
+	if lang == "" {
+		// Often output or a message rather than code. Match inline `code`.
+		return m.st.cyan(line)
+	}
 	if lang == "diff" || lang == "patch" {
 		return m.st.diffLine(line)
 	}
 	trimmed := strings.TrimSpace(line)
-	if strings.HasPrefix(trimmed, "//") || strings.HasPrefix(trimmed, "#") && lang != "" {
+	if strings.HasPrefix(trimmed, "//") || strings.HasPrefix(trimmed, "#") {
 		return m.st.dim(line)
 	}
 	var b strings.Builder
