@@ -22,6 +22,8 @@ type Tools struct {
 	Write        bool   `json:"write,omitempty"`
 	Threads      bool   `json:"threads,omitempty"`
 	PR           bool   `json:"pr,omitempty"`
+	// Services are the connectors that hive calls through another CLI, by line.
+	Services string `json:"services,omitempty"`
 }
 
 // Anchor identifies the exact conversation prefix a native session represents.

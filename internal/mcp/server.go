@@ -128,6 +128,9 @@ func validID(id json.RawMessage) bool {
 func toolResult(v any, err error) object {
 	raw, marshalErr := json.Marshal(v)
 	text := string(raw)
+	if plain, ok := v.(agent.PlainText); ok {
+		text = string(plain)
+	}
 	failed := err != nil || marshalErr != nil
 	if failed {
 		var full domain.MemoryFullError

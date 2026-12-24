@@ -295,7 +295,7 @@ func (s *codexTurn) allowTool(raw json.RawMessage) bool {
 	if decode(raw, &q) != nil || !s.servers[q.ServerName] || q.Mode != "form" || len(q.RequestedSchema.Properties) != 0 || q.Meta.Kind != "mcp_tool_call" || strings.TrimSpace(q.Meta.Tool) == "" || len(q.Meta.Params) == 0 {
 		return false
 	}
-	return s.hooks.Ask(s.req.Key, "codex mcp__"+q.ServerName+"__"+q.Meta.Tool, string(q.Meta.Params))
+	return agent.AsksItself(q.ServerName, q.Meta.Tool) || s.hooks.Ask(s.req.Key, "codex mcp__"+q.ServerName+"__"+q.Meta.Tool, string(q.Meta.Params))
 }
 
 func (s *codexTurn) notice(p packet) error {

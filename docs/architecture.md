@@ -165,11 +165,15 @@ hive の子プロセスは [MCP の stdio 通信](https://modelcontextprotocol.i
 
 ### CLI 独自の MCP とスキル
 
-MCP とスキルは hive だけが渡します。Claude Code は `--strict-mcp-config` と `--disable-slash-commands` で起動します。Codex は `plugins`、`apps`、`skill_mcp_dependency_install` とスキルの指示を起動時に無効にし、`config/read` で反映を確かめてから、設定にある MCP サーバーを `thread/start` で名前ごとに停止します。確認できないときは送信しません。Antigravity は `--gemini-dir` で設定ディレクトリごと切り替えます。Pi は以前から専用の設定だけを読みます。
+MCP とスキルは hive だけが渡します。Claude Code は `--strict-mcp-config` と `--disable-slash-commands` で起動します。Codex は `plugins`、`apps`、`skill_mcp_dependency_install` とスキルの指示を起動時に無効にし、`config/read` で反映を確かめてから、設定にある MCP サーバーを `thread/start` で名前ごとに停止します。確認できないときは送信しません。Antigravity は `--gemini-dir` で設定ディレクトリごと切り替えます。Pi には専用の設定だけを読ませます。`--no-extensions` は内蔵の MCP も止めるため `-e builtin:mcp` で戻し、`exposure` を `direct` にしてツールを直接見せます。hive の道具は委任先やユーザーの返事を待つため、Pi の既定では60秒の時間制限を1時間に延ばします。
 
 ユーザーが許可したコネクタだけは例外です。`provider/connectors.go` が起動時の指定を組み立てます。Claude Code では `--strict-mcp-config` の代わりに `allowedMcpServers` を渡し、hive のコマンドの完全一致とコネクタのアドレスだけを許可します。最初のメッセージの前に `mcp_status` で接続を待ち、許可外のサーバーがあれば送信しません。Codex では `apps._default` と設定済みのアプリを止めて選んだものだけを有効にし、`app/installed` で確かめます。
 
 コネクタの書き込みは、権限モードによらず確認します。Claude Code には `mcp__claude_ai_*` の `ask` 規則を渡し、`mcp_status` で読み取り専用とされたツールだけ hive が自動で許可します。Codex にはアプリの承認方法を `writes`、確認先を `user` と指定します。`bypassPermissions` では Codex の承認方針を `on-request` に変え、コマンドとファイル変更の確認は hive が自動で許可します。
+
+別の CLI のコネクタは `usecase/services.go` が仲介します。対象は、許可済みで、そのターンの CLI が同じ名前のものを持たないサービスだけです。`service_tools` と `service_call` は、委任と同じ中継で親プロセスに届きます。`provider/services.go` は、そのコネクタだけを有効にした一時的な CLI を起動します。Codex は `mcpServer/tool/call` で直接実行します。Claude Code はモデルに空の引数で呼ばせ、`can_use_tool` の返答で hive が引数を差し替えます。許可するのは指定した道具の1回だけです。
+
+書き込みの確認は、保存した一覧ではなく、実行直前にサービスから得た宣言で判断します。hive が確認するため、`service_tools` と `service_call` への CLI 側の確認は自動で許可します。送信後に結果を得られなかった場合は、実行済みの可能性があると伝え、再試行しません。結果は区切りで囲み、信頼しないデータとして返します。
 
 Codex は外部ツールの実行前に `mcpServer/elicitation/request` で確認を求めます。hive が渡したサーバーの、入力欄のない1回分の実行だけを承認画面に出し、それ以外は断ります。
 

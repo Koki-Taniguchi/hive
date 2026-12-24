@@ -60,6 +60,7 @@ type Service struct {
 	Upstreams     UpstreamRegistry
 	Relay         agent.Delegate
 	PRTools       PRTools
+	ServiceCache  ServiceCache
 	Workspaces    Workspaces
 	Home          string
 	Tx            tx.Runner

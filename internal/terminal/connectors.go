@@ -69,7 +69,7 @@ func (c Client) chooseConnectors(ctx context.Context, d dialogue, in lineReader,
 			label := fmt.Sprintf("%-28s %s", field(v.Name), state)
 			items[i] = pickerItem{key: v.ID, label: label, search: strings.ToLower(label)}
 		}
-		index, _, err := c.pickInteractive(ctx, in, a.title+" (only "+a.provider+" can use them)", items)
+		index, _, err := c.pickInteractive(ctx, in, a.title, items)
 		if err != nil || index < 0 {
 			return
 		}

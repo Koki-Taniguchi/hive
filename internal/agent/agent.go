@@ -4,6 +4,7 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"time"
@@ -232,7 +233,13 @@ type Connection struct {
 	ReadLimits func(context.Context) (Allowance, error)
 	// ReadConnectors lists what the user connected to the CLI's own account.
 	ReadConnectors func(context.Context) ([]Connector, error)
-	Target         policy.Target
-	Resumable      bool
-	Driver         Driver
+	// ReadServiceTools lists the tools of a connector. With a tool name, it
+	// returns only that tool with its arguments.
+	ReadServiceTools func(context.Context, Connector, string) ([]ServiceTool, error)
+	// CallService runs one tool with exactly these arguments. It calls confirm
+	// first unless the service itself declares the tool read-only right now.
+	CallService func(ctx context.Context, c Connector, tool string, args json.RawMessage, confirm func() bool) (ServiceReply, error)
+	Target      policy.Target
+	Resumable   bool
+	Driver      Driver
 }

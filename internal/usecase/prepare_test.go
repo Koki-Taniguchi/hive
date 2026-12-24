@@ -37,7 +37,7 @@ func TestPreparedTurnMatchesTheRealOne(t *testing.T) {
 	s.Agents = agents
 	s.ContextLoader = stubWorkspaceContext{list: []skills.Skill{{Name: "own", Description: "d", Scope: skills.ScopeUser, Dir: "/skills/own"}, {Name: "repo", Description: "d", Scope: skills.ScopeProject, Dir: "/project/repo"}}}
 	s.Upstreams = &snapshots{choose: func(string, string) *agent.Upstreams {
-		return &agent.Upstreams{Identity: "x", Servers: map[string]agent.Upstream{"docs": nil}}
+		return &agent.Upstreams{Identity: "x", Servers: map[string]agent.Upstream{"docs": nil}, Connectors: allConnectors("", "").Connectors}
 	}}
 	send(t, s, follow("one"))
 	for i, c := range []usecase.Submit{

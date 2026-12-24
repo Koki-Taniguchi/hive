@@ -25,6 +25,7 @@ type dispatch struct {
 	settingsWarning bool
 	contextLoader   WorkspaceContext
 	selectUpstreams agent.SelectUpstreams
+	services        []connectedService
 	origin          domain.Effect
 	parent          domain.Thread
 	receipt         domain.Receipt
@@ -134,6 +135,10 @@ func (s *Service) prepare(ctx context.Context, r tx.ReadOnlyTx, c Submit, held b
 	at := thread.Anchor(conn.Target, notes.Revision)
 	at.Permission = mode
 	tools := c.selectTools(thread, auto, plan, d.selectUpstreams)
+	d.services = s.otherServices(tools.connectors, conn.Target.Provider, thread.Project, d.settings)
+	if tools.access.Services = serviceNames(d.services); len(d.services) > 0 {
+		tools.access.Enabled = true
+	}
 	tools.access.PR = s.PRTools != nil && tools.access.Enabled
 	at.Tools = tools.access
 	if c.IncludeGlobal {
@@ -233,6 +238,7 @@ func (d *dispatch) buildContext(c Submit) error {
 	if d.outcome.Turn.At.Tools.Write {
 		guides += agent.MemoryGuide
 	}
+	guides += serviceGuide(d.outcome.Turn.At.Tools.Services)
 	user, project := d.settings.Instructions(d.before.Project)
 	d.outcome.Turn.UserInstructions, d.outcome.Turn.ProjectInstructions = user != "", project != ""
 	d.outcome.Turn.SettingsWarning = d.settingsWarning

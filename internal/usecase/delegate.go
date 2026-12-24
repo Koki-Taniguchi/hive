@@ -170,6 +170,9 @@ func (s *Service) bindDelegationWithCleanup(ctx context.Context, d *dispatch, h 
 		}
 		// Shadow checks need a live checklist even on MCP-only turns. Their
 		// relay has no authority to create or control child agents.
+		if a.Op == "service_tools" || a.Op == "service_call" {
+			return remind(s.useService(run, d.services, turn.Key, hooks, a))
+		}
 		if turn.At.Tools.Targets == "" && a.Op != "steps" {
 			return agent.Child{}, ErrToolDenied
 		}

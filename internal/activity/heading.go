@@ -59,7 +59,7 @@ func actionName(name string) string {
 	}
 	switch op {
 	case "thread_list", "thread_read", "memory_read", "memory_search", "memory_write",
-		"delegate_task", "spawn_agent", "wait_agents", "report_quota", "update_steps",
+		"service_tools", "service_call", "delegate_task", "spawn_agent", "wait_agents", "report_quota", "update_steps",
 		"pr_read", "pr_create", "pr_update", "pr_comment", "pr_merge",
 		"exec_command", "write_stdin", "apply_patch", "update_plan", "read_file", "list_files",
 		"search_files", "list_directory", "fetch", "search", "Agent", "Task":

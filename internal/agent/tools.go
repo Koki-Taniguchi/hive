@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"encoding/json"
 	"strings"
 
 	"github.com/Koki-Taniguchi/hive/internal/activity"
@@ -64,6 +65,10 @@ type ToolInput struct {
 	ExpectedHeadSHA string          `json:"expected_head_sha,omitempty"`
 	DeleteBranch    bool            `json:"delete_branch,omitempty"`
 	Steps           []activity.Step `json:"steps,omitempty"`
+
+	Service   string          `json:"service,omitempty"`
+	Tool      string          `json:"tool,omitempty"`
+	Arguments json.RawMessage `json:"arguments,omitempty"`
 }
 
 // ValidReplaces reports whether Replaces names 1..16 distinct, non-blank

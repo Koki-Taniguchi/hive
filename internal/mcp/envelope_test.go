@@ -162,6 +162,7 @@ func TestSuccessAndErrorToolContent(t *testing.T) {
 		failed bool
 	}{
 		{"success", object{"value": "ok"}, nil, false},
+		{"plain", agent.PlainText(`{"value":"ok"}`), nil, false},
 		{"backend", "private", errors.New("private"), true},
 		{"unencodable", make(chan string), nil, true},
 	} {

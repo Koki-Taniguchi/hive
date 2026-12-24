@@ -49,8 +49,8 @@ func agyPermissionWithMode(raw json.RawMessage, prompting bool, session, run str
 	var req struct {
 		SessionID string
 		ToolCall  struct {
-			Title    string
-			RawInput json.RawMessage
+			Name, Title string
+			RawInput    json.RawMessage
 		}
 		Options []acpOption
 	}
@@ -60,9 +60,14 @@ func agyPermissionWithMode(raw json.RawMessage, prompting bool, session, run str
 	opt := oneShotOptions(req.Options)
 	input := string(req.ToolCall.RawInput)
 	if opt.allow != "" && strings.TrimSpace(req.ToolCall.Title) != "" && input != "" && input != "null" {
-		if mode == policy.Auto || h.Ask(run, "agy "+req.ToolCall.Title, input) {
+		if mode == policy.Auto || agyAsksItself(req.ToolCall.Name, req.ToolCall.RawInput) || h.Ask(run, "agy "+req.ToolCall.Title, input) {
 			return opt.allow
 		}
 	}
 	return opt.reject
+}
+
+func agyAsksItself(name string, input json.RawMessage) bool {
+	var call struct{ ServerName, ToolName string }
+	return name == "call_mcp_tool" && json.Unmarshal(input, &call) == nil && agent.AsksItself(call.ServerName, call.ToolName)
 }

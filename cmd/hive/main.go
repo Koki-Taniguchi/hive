@@ -768,9 +768,10 @@ func localService(db *journal.DB, dir, exe string) *usecase.Service {
 			return p, err
 		},
 		Tx: db, Locks: db, Threads: db, Conversation: db, Receipts: db, Outbox: db, Queues: db, Sessions: db, Memories: db, Quotas: db,
-		Upstreams: upstream.Gateway{Settings: upstream.Settings{Home: dir}, Env: os.Environ()},
-		PRTools:   prToolAdapter{home: dir, client: scm.GitHub{}},
-		Agents:    registry, Now: time.Now, Home: dir, Workspaces: gitwork.Repository{Home: dir},
+		Upstreams:    upstream.Gateway{Settings: upstream.Settings{Home: dir}, Env: os.Environ()},
+		PRTools:      prToolAdapter{home: dir, client: scm.GitHub{}},
+		ServiceCache: upstream.ServiceTools{Dir: filepath.Join(dir, "service-tools"), Now: time.Now},
+		Agents:       registry, Now: time.Now, Home: dir, Workspaces: gitwork.Repository{Home: dir},
 	}
 	return service
 }

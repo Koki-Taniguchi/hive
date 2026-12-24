@@ -22,7 +22,7 @@ var (
 // Plan mode may expose read-only memory, but providers reject any live
 // delegation callback in a plan. Keep admission and tool dispatch in sync.
 func hasStepRelay(turn domain.Turn) bool {
-	return !turn.Plan && (turn.At.Tools.Targets != "" || turn.Shadow && turn.At.Tools.Enabled)
+	return !turn.Plan && (turn.At.Tools.Targets != "" || turn.At.Tools.Services != "" || turn.Shadow && turn.At.Tools.Enabled)
 }
 
 // End the provider's ability to ask questions and delegate before the

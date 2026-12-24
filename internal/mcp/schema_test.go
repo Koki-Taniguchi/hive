@@ -26,15 +26,21 @@ func byName(t *testing.T, grant policy.Tools) map[string]schema {
 }
 
 func TestToolVisibilityForEveryGrant(t *testing.T) {
-	// The 6 independent grants do not imply each other.
-	for mask := range 64 {
-		t.Run(fmt.Sprintf("%06b", mask), func(t *testing.T) {
+	// The 7 independent grants do not imply each other.
+	for mask := range 128 {
+		t.Run(fmt.Sprintf("%07b", mask), func(t *testing.T) {
 			p := policy.Tools{Enabled: true, Threads: mask&1 != 0, Project: mask&2 != 0, Global: mask&4 != 0, Write: mask&8 != 0, PR: mask&32 != 0}
 			if mask&16 != 0 {
 				p.Targets = "claude/opus,pi"
 			}
+			if mask&64 != 0 {
+				p.Services = "Drive\nMail"
+			}
 			tools := byName(t, p)
 			want := []string{"thread_read", "update_steps"}
+			if p.Services != "" {
+				want = append(want, "service_tools", "service_call")
+			}
 			if p.Threads {
 				want = append(want, "thread_list")
 			}
@@ -95,8 +101,9 @@ func TestExtendedEffortsRequireCodexTarget(t *testing.T) {
 }
 
 func TestPublishedToolArguments(t *testing.T) {
-	grant := policy.Tools{Enabled: true, Threads: true, Project: true, Write: true, PR: true, Targets: "agy,claude/opus"}
+	grant := policy.Tools{Enabled: true, Threads: true, Project: true, Write: true, PR: true, Targets: "agy,claude/opus", Services: "Drive\nMail"}
 	tools := byName(t, grant)
+	services := object{"type": "string", "enum": []string{"Drive", "Mail"}}
 	str := object{"type": "string"}
 	text := object{"type": "string", "minLength": 1}
 	flag := object{"type": "boolean"}
@@ -156,6 +163,8 @@ func TestPublishedToolArguments(t *testing.T) {
 			"name": str, "text": str, "revision": count,
 			"replaces": {"type": "array", "items": str, "minItems": 1, "maxItems": 16},
 		}},
+		{"service_tools", []string{"service"}, map[string]object{"service": services, "query": str, "tool": str}},
+		{"service_call", []string{"service", "tool", "arguments"}, map[string]object{"service": services, "tool": text, "arguments": {"type": "object"}}},
 		{"pr_read", nil, map[string]object{"url": str}},
 		{"pr_create", []string{"title"}, map[string]object{"title": text, "body": str, "base": str, "head": str, "draft": flag}},
 		{"pr_update", []string{"url"}, map[string]object{"url": text, "title": str, "body": str, "base": str}},
@@ -187,11 +196,13 @@ func TestPublishedToolArguments(t *testing.T) {
 }
 
 func TestRequiredAndNullableFieldsCannotReachBackend(t *testing.T) {
-	tools := available(policy.Tools{Enabled: true, Project: true, Write: true, PR: true, Targets: "pi"})
+	tools := available(policy.Tools{Enabled: true, Project: true, Write: true, PR: true, Targets: "pi", Services: "Drive\nMail"})
 	for _, tc := range []struct {
 		name string
 		args object
 	}{
+		{"service_tools", object{"service": "Drive"}},
+		{"service_call", object{"service": "Mail", "tool": "find", "arguments": object{"q": 1}}},
 		{"pr_create", object{"title": "t"}},
 		{"pr_update", object{"url": "u", "title": "t"}},
 		{"pr_comment", object{"url": "u", "body": "b"}},
@@ -232,7 +243,7 @@ func TestRequiredAndNullableFieldsCannotReachBackend(t *testing.T) {
 }
 
 func TestInvalidCallReturnsNoSelectedTool(t *testing.T) {
-	tools := available(policy.Tools{Enabled: true, Global: true, Targets: "pi"})
+	tools := available(policy.Tools{Enabled: true, Global: true, Targets: "pi", Services: "Drive"})
 	for _, data := range []string{
 		"[", `{"name":"unknown"}`, `{"name":"memory_search","arguments":null}`, `{"name":"memory_search","arguments":[]}`,
 		`{"name":"memory_search","arguments":{"query":null}}`, `{"name":"memory_search","arguments":{"scope":"project"}}`,
@@ -241,6 +252,9 @@ func TestInvalidCallReturnsNoSelectedTool(t *testing.T) {
 		`{"name":"spawn_agent","arguments":{"task":"task","target":"pi","effort":"bogus"}}`,
 		`{"name":"spawn_agent","arguments":{"task":"task","target":"pi","paths":["../escape"]}}`,
 		`{"name":"spawn_agent","arguments":{"task":"task","target":"pi","paths":[]}}`,
+		`{"name":"service_tools","arguments":{"service":"drive"}}`,
+		`{"name":"service_call","arguments":{"service":"Drive","tool":"x","arguments":[]}}`,
+		`{"name":"service_call","arguments":{"service":"Mail","tool":"x","arguments":{}}}`,
 		`{"name":"wait_agents","arguments":{"threads":[]}}`,
 		`{"name":"wait_agents","arguments":{"threads":[""]}}`,
 		`{"name":"wait_agents","arguments":{"threads":["a","b","c","d","e","f","g","h","i"]}}`,

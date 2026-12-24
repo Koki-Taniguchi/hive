@@ -211,6 +211,11 @@ func (t *claudeTurn) run() (err error) {
 	}
 }
 
+func claudeAsksItself(r agent.Request, tool string) bool {
+	parts := strings.Split(tool, "__")
+	return r.Servers != nil && len(parts) == 3 && parts[0] == "mcp" && agent.AsksItself(parts[1], parts[2])
+}
+
 // next handles one message and reports whether the turn is complete.
 func (t *claudeTurn) next() (done bool, err error) {
 	w, r, h, out := t.w, t.req, t.hooks, t.out
@@ -254,7 +259,7 @@ func (t *claudeTurn) next() (done bool, err error) {
 			var input object
 			if t.sent && m.Request.Tool == "AskUserQuestion" {
 				body = claudeQuestion(m.Request.Input, h, r.Key)
-			} else if t.sent && t.readOnly[m.Request.Tool] {
+			} else if t.sent && (t.readOnly[m.Request.Tool] || claudeAsksItself(r, m.Request.Tool)) {
 				body = object{"behavior": "allow", "updatedInput": m.Request.Input}
 			} else if t.sent && m.Request.Tool != "" && decode(m.Request.Input, &input) == nil {
 				d := h.Review(agent.Approval{Run: r.Key, Action: "claude " + m.Request.Tool, Details: string(m.Request.Input), Feedback: true})

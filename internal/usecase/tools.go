@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/Koki-Taniguchi/hive/internal/activity"
@@ -131,6 +132,16 @@ func (s *Service) CallTool(ctx context.Context, g agent.Grant, tool string, a ag
 		return s.reportQuota(ctx, g, a)
 	case "pr_read", "pr_create", "pr_update", "pr_comment", "pr_merge":
 		return s.callPR(ctx, turn.At, tool, a)
+	case "service_tools", "service_call":
+		if s.Relay == nil || !a.ValidService(access.Services) || tool == "service_call" && !a.ValidServiceCall(access.Services) {
+			return nil, ErrToolDenied
+		}
+		a.Op = tool
+		child, err := s.Relay(ctx, a)
+		if err != nil {
+			return nil, err
+		}
+		return agent.PlainText(strings.TrimSpace(child.Text + "\n" + child.Notice)), nil
 	case "delegate_task":
 		if s.Relay == nil || !a.CanDelegate(access.Targets) {
 			return nil, ErrToolDenied

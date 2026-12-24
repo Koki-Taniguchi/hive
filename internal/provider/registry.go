@@ -138,6 +138,7 @@ func (r *Registry) Resolve(provider, model string) (agent.Connection, error) {
 	}
 	if provider == "claude" || provider == "codex" {
 		conn.ReadConnectors = a.readConnectors
+		conn.ReadServiceTools, conn.CallService = a.readServiceTools, a.callService
 	}
 	return conn, nil
 }
