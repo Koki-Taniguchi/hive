@@ -119,11 +119,19 @@ func Run(ctx context.Context, opts Options, api host.Executor, out io.Writer) (S
 		if err != nil {
 			return summary, fmt.Errorf("LLM fact-check failed (%w); re-run with --no-llm to save locally verified notes only", err)
 		}
-		reply := ""
-		if res.Outcome != nil {
-			reply = res.Outcome.Turn.Reply.Text
+		if res.Outcome == nil {
+			return summary, errors.New("LLM fact-check returned no result")
 		}
-		verified, dropped, err := memimport.ParseLLMVerification(reply)
+		// A failed or stopped turn is not a Go error.
+		turn := res.Outcome.Turn
+		if turn.Status != domain.Completed {
+			reason := string(turn.Status)
+			if turn.Failure != "" {
+				reason += ": " + turn.Failure
+			}
+			return summary, fmt.Errorf("LLM fact-check did not finish (%s); nothing was saved, so run it again or pass --verifier or --no-llm", reason)
+		}
+		verified, dropped, err := memimport.ParseLLMVerification(turn.Reply.Text)
 		if err != nil {
 			return summary, fmt.Errorf("parse LLM fact-check reply: %w (re-run with --no-llm to save locally verified notes only)", err)
 		}

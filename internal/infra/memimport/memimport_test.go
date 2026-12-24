@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -124,6 +125,7 @@ func TestCollectFourCLIsAndRunTwoLayerVerification(t *testing.T) {
 
 	// Test DryRun JSON output.
 	var dryBuf bytes.Buffer
+	status, failure := domain.Completed, ""
 	memState := domain.Memory{Project: project, Revision: 1, Notes: map[string]string{}}
 	api := fakeExecutor(func(_ context.Context, req host.Request, _ host.Events) (host.Response, error) {
 		switch req.Op {
@@ -135,7 +137,7 @@ func TestCollectFourCLIsAndRunTwoLayerVerification(t *testing.T) {
 				t.Errorf("LLM prompt missing NFR-08 <imported_memory> wrapper")
 			}
 			reply := `[{"name":"demo-engine","text":"Keep DemoEngine inside internal/core.go","status":"verified","reason":"verified file & type"},{"name":"stale-route","text":"Edit internal/deleted_old.go","status":"stale","reason":"file does not exist"}]`
-			return host.Response{Outcome: &usecase.Outcome{Turn: domain.Turn{Reply: agent.Result{Text: reply}}}}, nil
+			return host.Response{Outcome: &usecase.Outcome{Turn: domain.Turn{Status: status, Failure: failure, Reply: agent.Result{Text: reply}}}}, nil
 		case host.EditNote:
 			if req.Expected != nil && *req.Expected != memState.Revision {
 				return host.Response{}, domain.ErrMemoryChanged
@@ -170,6 +172,13 @@ func TestCollectFourCLIsAndRunTwoLayerVerification(t *testing.T) {
 	}
 	if memState.Notes["demo-engine"] != "Keep DemoEngine inside internal/core.go" {
 		t.Fatalf("saved note mismatch: %+v", memState.Notes)
+	}
+
+	// A turn that did not finish must report why, even with a usable reply.
+	status, failure = domain.Failed, "config/read rejected by provider (code -32603)"
+	revision := memState.Revision
+	if _, err := Run(context.Background(), Options{Project: project, Getenv: getenv}, api, io.Discard); err == nil || !strings.Contains(err.Error(), "(failed: "+failure+")") || memState.Revision != revision {
+		t.Fatalf("failed turn: %v", err)
 	}
 
 	// Test --no-llm local-only run.
