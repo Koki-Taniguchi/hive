@@ -356,7 +356,9 @@ func TestConcurrentProcesses(t *testing.T) {
 			t.Fatal(v)
 		}
 	}
-	results(t, w.run(t, "", 1, "upgrade", "--json"), upgrade.Busy, upgrade.Busy, upgrade.Busy, upgrade.Busy)
+	// Running turns do not stop an upgrade. It goes on to inspect each CLI and
+	// finds no updater for these fixtures.
+	results(t, w.run(t, "", 1, "upgrade", "--json"), upgrade.Unsupported, upgrade.Unsupported, upgrade.Unsupported, upgrade.Unsupported)
 	w.run(t, "", 1, "thread", "clear", "A")
 	w.run(t, "", 1, "thread", "send", "--json", "A", "blocked")
 	raw = w.run(t, "", 0, args(0)...)

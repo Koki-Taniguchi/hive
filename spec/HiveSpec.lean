@@ -62,29 +62,34 @@ def allowOnce (live matching eligible accepted : Bool) : Bool :=
 theorem grant_iff : ∀ l m e a : Bool, allowOnce l m e a = true ↔
     l = true ∧ m = true ∧ e = true ∧ a = true := by decide
 
--- One CLI can have many users, or one updater, or neither.
+-- One CLI can have many users and at most one updater. An update never waits
+-- for the users. When nobody uses the CLI, the updater also holds it alone,
+-- so that no turn starts on a half-installed program.
 structure Leases where
   users : Nat
   updating : Bool
+  alone : Bool
 
-def Leases.safe (s : Leases) : Prop := s.updating = true → s.users = 0
+def Leases.safe (s : Leases) : Prop :=
+  s.alone = true → s.users = 0 ∧ s.updating = true
 
-def Leases.mayUse (s : Leases) : Bool := !s.updating
-def Leases.mayUpgrade (s : Leases) : Bool := !s.updating && s.users == 0
+def Leases.mayUse (s : Leases) : Bool := !s.alone
+def Leases.mayUpgrade (s : Leases) : Bool := !s.updating
+def Leases.mayHold (s : Leases) : Bool := !s.alone && s.users == 0
 
 inductive Event where
   | start | finish | upgrade | unlock
 
 def step (s : Leases) : Event → Leases
-  | .start => if s.mayUse then ⟨s.users + 1, false⟩ else s
+  | .start => if s.mayUse then { s with users := s.users + 1 } else s
   | .finish => { s with users := s.users - 1 }
-  | .upgrade => if s.mayUpgrade then ⟨s.users, true⟩ else s
-  | .unlock => { s with updating := false }
+  | .upgrade => if s.mayUpgrade then ⟨s.users, true, s.mayHold⟩ else s
+  | .unlock => { s with updating := false, alone := false }
 
 theorem step_safe (s : Leases) (a : Event) (h : s.safe) : (step s a).safe := by
-  rcases s with ⟨n, u⟩
-  cases a <;> cases u <;> simp_all [step, Leases.safe, Leases.mayUse, Leases.mayUpgrade]
-  split <;> simp_all
+  rcases s with ⟨n, u, o⟩
+  cases a <;> cases u <;> cases o <;>
+    simp_all [step, Leases.safe, Leases.mayUse, Leases.mayUpgrade, Leases.mayHold]
 
 theorem trace_safe (xs : List Event) (s : Leases) (h : s.safe) :
     (xs.foldl step s).safe := by
@@ -92,9 +97,20 @@ theorem trace_safe (xs : List Event) (s : Leases) (h : s.safe) :
   | nil => exact h
   | cons a xs ih => exact ih _ (step_safe s a h)
 
-theorem active_blocks_upgrade (n : Nat) :
-    step ⟨n+1, false⟩ .upgrade = ⟨n+1, false⟩ := by
+-- However many turns are running, the update starts and leaves them running.
+-- It holds the CLI alone exactly when there are none.
+theorem active_never_blocks_upgrade (n : Nat) :
+    step ⟨n, false, false⟩ .upgrade = ⟨n, true, n == 0⟩ := by
+  simp [step, Leases.mayUpgrade, Leases.mayHold]
+
+theorem one_updater (n : Nat) (o : Bool) :
+    step ⟨n, true, o⟩ .upgrade = ⟨n, true, o⟩ := by
   simp [step, Leases.mayUpgrade]
+
+-- A new turn is refused exactly while an updater holds the CLI alone.
+theorem start_refused_iff (s : Leases) : step s .start = s ↔ s.alone = true := by
+  rcases s with ⟨n, u, o⟩
+  cases o <;> simp [step, Leases.mayUse]
 
 -- The running server must match the owner of the waiting list. An empty
 -- server ID is the offline client, even when the owner is also empty.

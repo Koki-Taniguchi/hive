@@ -130,12 +130,34 @@ func TestUpgradeLeasesAcrossProcesses(t *testing.T) {
 		return end
 	}
 	a, b := hold(), hold()
-	results(t, w.run(t, "", 1, "upgrade", "--json", "claude", "pi"), upgrade.Busy, upgrade.OK)
+	// Turns that are running never stop an update.
+	raw := w.run(t, "", 0, "upgrade", "--json", "claude", "pi")
+	results(t, raw, upgrade.OK, upgrade.OK)
+	if strings.Count(raw, "running turns keep the old version") != 1 {
+		t.Fatal(raw)
+	}
+	if raw := w.run(t, "", 0, "upgrade", "claude"); !strings.Contains(raw, "completed (in use by hive; running turns keep the old version)") {
+		t.Fatal(raw)
+	}
 	a()
-	results(t, w.run(t, "", 1, "upgrade", "--json", "claude"), upgrade.Busy)
 	b()
-	results(t, w.run(t, "", 0, "upgrade", "--json", "claude"), upgrade.OK)
-	if got := actions(t, w); got != "pi update --self --no-approve\nclaude update\n" {
+	raw = w.run(t, "", 0, "upgrade", "--json", "claude")
+	results(t, raw, upgrade.OK)
+	if strings.Contains(raw, "in use") {
+		t.Fatal(raw)
+	}
+	want := "claude update\npi update --self --no-approve\nclaude update\nclaude update\n"
+	if got := actions(t, w); got != want {
+		t.Fatal(got)
+	}
+	// Only another updater of the same CLI does.
+	finish, ok, err := db.TryInstall(t.Context(), "claude")
+	if !ok || err != nil {
+		t.Fatal(err)
+	}
+	defer finish()
+	results(t, w.run(t, "", 1, "upgrade", "--json", "claude", "pi"), upgrade.Busy, upgrade.OK)
+	if got := actions(t, w); got != want+"pi update --self --no-approve\n" {
 		t.Fatal(got)
 	}
 	end, ok, err := db.TryUpgrade(context.Background(), "codex")

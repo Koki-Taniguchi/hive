@@ -66,6 +66,9 @@ type Executor interface {
 	Execute(context.Context, Plan) error
 }
 type Locker interface {
+	// TryInstall admits one updater of a CLI, even while the CLI is in use.
+	TryInstall(context.Context, string) (release func(), acquired bool, err error)
+	// TryUpgrade keeps new turns out. It is not acquired while a turn runs.
 	TryUpgrade(context.Context, string) (release func(), acquired bool, err error)
 }
 
@@ -81,18 +84,29 @@ func (s Service) one(ctx context.Context, name string, dry bool, progress func(P
 		v.State, v.Reason = Failed, err.Error()
 		return v
 	}
-	// Take the lease *before* inspecting mutable links. Plan-only mode never
+	inUse := false
+	// Take the leases *before* inspecting mutable links. Plan-only mode never
 	// starts a child or creates a file, including a lock file.
 	if !dry {
-		release, ok, err := s.Locks.TryUpgrade(ctx, name)
+		release, ok, err := s.Locks.TryInstall(ctx, name)
 		if err != nil {
 			return fail(err)
 		}
 		if !ok {
-			v.State, v.Reason = Busy, "provider in use by hive"
+			v.State, v.Reason = Busy, "another upgrade is running"
 			return v
 		}
 		defer release()
+		// Running turns never stop an update. They keep the program they
+		// started with, and new turns are held back only if there are none.
+		alone, ok, err := s.Locks.TryUpgrade(ctx, name)
+		if err != nil {
+			return fail(err)
+		}
+		if ok {
+			defer alone()
+		}
+		inUse = !ok
 	}
 	plan, err := s.Inspect.Inspect(name)
 	v.Plan = plan
@@ -117,6 +131,9 @@ func (s Service) one(ctx context.Context, name string, dry bool, progress func(P
 		return fail(err)
 	}
 	v.State = OK
+	if inUse {
+		v.Reason = "in use by hive; running turns keep the old version"
+	}
 	return v
 }
 

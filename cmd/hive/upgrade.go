@@ -20,7 +20,9 @@ const upgradeHelp = `hive upgrade [--dry-run] [--json] [claude codex agy pi ...]
   With no arguments, updates all 4 CLIs in order. Does not update hive itself.
   --dry-run   Show upgrade commands without running external programs.
   --json      Write the result array as JSON to stdout.
-  Not-installed, unknown-origin, or busy CLIs are skipped; remaining updates continue.
+  CLIs in use by hive are updated too; running turns keep the old version.
+  Not-installed or unknown-origin CLIs, and CLIs that another hive upgrade is
+  updating, are skipped; remaining updates continue.
 `
 
 func describe(p upgrade.Plan) string {
@@ -82,6 +84,9 @@ func upgradeCLI(ctx context.Context, args []string, out, stderr io.Writer) int {
 			detail = describe(r.Plan)
 		case upgrade.OK:
 			detail = "upgrade command completed"
+			if r.Reason != "" {
+				detail += " (" + r.Reason + ")"
+			}
 		default:
 			status = 1
 		}

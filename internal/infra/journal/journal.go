@@ -174,6 +174,12 @@ func (db *DB) TryUseProvider(ctx context.Context, name string) (func(), bool, er
 	return db.tryLock(ctx, "@provider/"+name, syscall.LOCK_SH)
 }
 
+// One updater at a time may run for each CLI, whether or not the CLI is in use.
+func (db *DB) TryInstall(ctx context.Context, name string) (func(), bool, error) {
+	return db.tryLock(ctx, "@install/"+name, syscall.LOCK_EX)
+}
+
+// TryUpgrade holds an idle CLI alone, so no invocation starts meanwhile.
 func (db *DB) TryUpgrade(ctx context.Context, name string) (func(), bool, error) {
 	return db.tryLock(ctx, "@provider/"+name, syscall.LOCK_EX)
 }

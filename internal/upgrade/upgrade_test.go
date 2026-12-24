@@ -5,6 +5,7 @@ import (
 	"errors"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -92,22 +93,34 @@ func TestUnknownInstallations(t *testing.T) {
 }
 
 type fake struct {
-	events []string
-	stop   context.CancelFunc
-	held   bool
-	fault  string
+	events     []string
+	stop       context.CancelFunc
+	held       bool
+	installing bool
+	fault      string
 }
 
 func (f *fake) Inspect(name string) (Plan, error) {
 	f.events = append(f.events, "inspect "+name)
 	return Plan{Provider: name, Program: "/bin/" + name}, map[string]error{"missing": ErrMissing, "unknown": ErrUnknown, "broken": errors.New("bad link")}[f.fault]
 }
+func (f *fake) TryInstall(ctx context.Context, name string) (func(), bool, error) {
+	f.events = append(f.events, "install "+name)
+	if f.fault == "install" {
+		return nil, false, errors.New("lock failed")
+	}
+	if f.installing || f.fault == "busy" {
+		return nil, false, nil
+	}
+	f.installing = true
+	return func() { f.installing = false; f.events = append(f.events, "end "+name) }, true, nil
+}
 func (f *fake) TryUpgrade(ctx context.Context, name string) (func(), bool, error) {
 	f.events = append(f.events, "lock "+name)
 	if f.fault == "lock" {
 		return nil, false, errors.New("lock failed")
 	}
-	if f.held || f.fault == "busy" {
+	if f.held || f.fault == "in use" {
 		return nil, false, nil
 	}
 	f.held = true
@@ -141,15 +154,21 @@ func TestApply(t *testing.T) {
 	}
 	f.events = nil
 	got, err := s.Apply(ctx, []string{"antigravity", "agy", "pi", "pi"}, false, func(p Plan) { f.events = append(f.events, "start "+p.Provider) })
-	if err != nil || len(got) != 2 || got[0].State != OK || got[1].State != OK || !slices.Equal(f.events, []string{"lock agy", "inspect agy", "start agy", "run agy", "release agy", "lock pi", "inspect pi", "start pi", "run pi", "release pi"}) {
+	if err != nil || len(got) != 2 || got[0].State != OK || got[1].State != OK || !slices.Equal(f.events, []string{"install agy", "lock agy", "inspect agy", "start agy", "run agy", "release agy", "end agy", "install pi", "lock pi", "inspect pi", "start pi", "run pi", "release pi", "end pi"}) {
 		t.Fatal(got, err, f)
 	}
-	for cause, want := range map[string]State{"busy": Busy, "unknown": Unsupported, "missing": Missing, "broken": Failed, "lock": Failed, "run": Failed} {
+	for cause, want := range map[string]State{"busy": Busy, "unknown": Unsupported, "missing": Missing, "broken": Failed, "install": Failed, "lock": Failed, "run": Failed} {
 		f.fault = cause
 		got, err := s.Apply(ctx, []string{"codex"}, false, nil)
-		if err != nil || len(got) != 1 || got[0].Provider != "codex" || got[0].State != want || got[0].Reason == "" || f.held {
+		if err != nil || len(got) != 1 || got[0].Provider != "codex" || got[0].State != want || got[0].Reason == "" || f.held || f.installing {
 			t.Fatal(cause, got, err, f)
 		}
+	}
+	// A running turn does not stop the update, and its lease is not released.
+	f.fault, f.events = "in use", nil
+	got, err = s.Apply(ctx, []string{"codex"}, false, nil)
+	if err != nil || len(got) != 1 || got[0].State != OK || !strings.Contains(got[0].Reason, "in use") || !slices.Equal(f.events, []string{"install codex", "lock codex", "inspect codex", "run codex", "end codex"}) {
+		t.Fatal(got, err, f)
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
