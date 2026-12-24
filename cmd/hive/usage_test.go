@@ -52,7 +52,15 @@ func TestUsageOnResumedConversation(t *testing.T) {
 	}
 	put("bad")
 	invoke(t, 1, args...)
-	invoke(t, 0, "usage", "abc")
+	if got := invoke(t, 0, "usage", "abc"); !strings.Contains(got, "turn 38") || strings.Contains(got, "Tokens by model") {
+		t.Fatal(got)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if got := invoke(t, 0, "usage", "abc"); !strings.Contains(got, "\n  codex/test   76  76   76\n  total        76  76   76\n") {
+		t.Fatal(got)
+	}
 }
 func TestRefreshAllDoesNotCreateConversations(t *testing.T) {
 	w := setup(t)

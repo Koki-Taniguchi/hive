@@ -157,7 +157,7 @@ The read-only `planner` receives your message and the current goal in a separate
 | `/skills [list\|show\|check\|agents]` · `/skill <name>` | Inspect `AGENTS.md` / Agent Skills or invoke a skill (`$name`) |
 | `/diff` · `/git` · `/fork` · `/rewind` | Inspect diffs, branch conversations, or rewind turns/files |
 | `/check [on [command]\|off]` | Run `hk check` or your own command after turns that change files |
-| `/status` · `/usage` | Check runs, context, tokens and the latest known limits for Claude, Codex and Antigravity. Refresh with `/usage --refresh --all`. |
+| `/status` · `/usage` | Check runs, context, tokens per model for the last 24 hours, 7 days and 30 days, and the latest known limits for Claude, Codex and Antigravity. Refresh with `/usage --refresh --all`. |
 | `/draft save\|pop` | Stash or restore your in-progress draft and file mentions |
 | `/bg` · `/follow` · `/stop` · `/steer` · `/queue` · `/busy` | Run turns in background, steer active runs, manage turn queue and busy-input mode |
 | `! <command>` · `/shell [--show N\|--remove N\|--clear]` | Run a local `/bin/sh` command (2m limit, `Ctrl+C` to abort) in the working directory and attach its output once to your next prompt |

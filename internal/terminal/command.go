@@ -101,7 +101,7 @@ hive queue edit <id> <request-id> <prompt> Replace queued prompt text
 hive queue cancel <id> <request-id>        Cancel a queued turn
 hive queue now <id> <request-id>           Move queued turn to front and run
 hive queue pause <id> | resume <id>        Pause or resume queue execution
-hive usage [id]                            Show recent token usage and quota
+hive usage [id]                            Show latest usage, quota and tokens by model
 hive usage --refresh [--provider <name> | --all]  Refresh quota without starting a turn
 hive usage --since 24h|7d|30d|90d|all [--model <name>] [id]  Usage by provider and model
 hive usage --group-by project|session [--since <period>] [--model <name>] [id]
@@ -294,6 +294,9 @@ func (c Client) Run(ctx context.Context, args []string) int {
 	if err == nil && q.Op != "" {
 		var r host.Response
 		r, err = c.call(ctx, q, machine, nil)
+		if err == nil && !machine && isLatestUsage(q) {
+			c.showTotals(ctx, q.Thread)
+		}
 		if err == nil && r.Steered != nil && r.Steered.Delivery != agent.Accepted && r.Steered.Delivery != agent.Queued {
 			return 1
 		}

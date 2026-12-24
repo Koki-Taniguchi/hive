@@ -3,6 +3,7 @@ package terminal
 import (
 	"bytes"
 	"context"
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
@@ -251,4 +252,63 @@ func TestGroupedReportOutput(t *testing.T) {
 	}
 	row := "  pi/default  [p]  ? tokens  measured 0/1 turns\n    in ?  out ?\n"
 	check("[one]  fix\\nit  /a\n" + row + "[two]  /a\n" + row)
+}
+
+func TestUsageTotals(t *testing.T) {
+	row := func(provider, model, profile string, turns, measured int, tokens int64) meter.Group {
+		return meter.Group{Provider: provider, Model: model, Profile: profile, Turns: turns, Measured: measured, Tokens: tokens}
+	}
+	reports := map[string][]meter.Group{
+		"24h": {row("claude", "opus", "a", 1, 1, 705), row("codex", "", "b", 1, 0, 0)},
+		"7d":  {row("claude", "opus", "a", 1, 1, 705), row("codex", "", "b", 2, 1, 2_000_000)},
+		"30d": {
+			row("agy", "x\x1b", "b", 1, 1, 0), row("claude", "opus", "a", 1, 1, 705), row("claude", "opus", "b", 2, 1, 12_000),
+			row("codex", "", "b", 2, 1, 2_000_000), row("pi", "local", "p", 1, 0, 0),
+		},
+	}
+	var asked []string
+	var fail error
+	api := fakeAPI(func(_ context.Context, q host.Request, _ host.Events) (host.Response, error) {
+		if q.Period == "" {
+			return host.Response{}, nil
+		}
+		asked = append(asked, q.Period+q.Thread)
+		return host.Response{Report: &meter.Report{Period: q.Period, Rows: reports[q.Period]}}, fail
+	})
+	const table = "                 24h    7d    30d\n" +
+		"  codex/default    ?  2.0M   2.0M\n" +
+		"  claude/opus    705   705  12.7k\n" +
+		"  agy/x�           -     -      0\n" +
+		"  pi/local         -     -      ?\n" +
+		"  total          705  2.0M   2.0M\n" +
+		"  3 turns without token counts are not included\n"
+	for _, tc := range []struct{ args, scope, asked string }{
+		{"usage", "all conversations", "24h 7d 30d"},
+		{"usage th", "this conversation", "24hth 7dth 30dth"},
+	} {
+		asked = nil
+		n, out, e := client(t, api, "", false, strings.Fields(tc.args)...)
+		if want := "Tokens by model (" + tc.scope + ", including cached input)\n" + table; n != 0 || !strings.HasSuffix(out, want) || strings.Join(asked, " ") != tc.asked {
+			t.Errorf("%s: %d, asked %q, %s\ngot\n%s\nwant\n%s", tc.args, n, asked, e, out, want)
+		}
+	}
+	if _, out, _ := client(t, api, "/usage\n/exit\n", true); !strings.Contains(out, table) {
+		t.Error(out)
+	}
+	for _, args := range []string{"usage --json", "usage --provider codex", "usage --since 7d"} {
+		if n, out, e := client(t, api, "", false, strings.Fields(args)...); n != 0 || strings.Contains(out, "Tokens by model") {
+			t.Error(args, n, out, e)
+		}
+	}
+	if _, out, _ := client(t, api, "/status\n/exit\n", true); strings.Contains(out, "Tokens by model") {
+		t.Error(out)
+	}
+	clear(reports)
+	if n, out, e := client(t, api, "", false, "usage"); n != 0 || strings.Contains(out, "Tokens by model") {
+		t.Error(n, out, e)
+	}
+	fail = errors.New("broken")
+	if n, out, e := client(t, api, "", false, "usage"); n != 0 || !strings.Contains(out, "No usage records yet") || !strings.Contains(e, "tokens by model: broken") {
+		t.Error(n, out, e)
+	}
 }

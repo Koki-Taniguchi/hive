@@ -11,6 +11,7 @@ import (
 	"github.com/Koki-Taniguchi/hive/internal/domain"
 	"github.com/Koki-Taniguchi/hive/internal/host"
 	"github.com/Koki-Taniguchi/hive/internal/lineinput"
+	"github.com/Koki-Taniguchi/hive/internal/meter"
 	"github.com/Koki-Taniguchi/hive/internal/models"
 	"github.com/Koki-Taniguchi/hive/internal/policy"
 	"github.com/Koki-Taniguchi/hive/internal/usecase"
@@ -36,6 +37,9 @@ func TestClearAndResumeDoNotRewriteParent(t *testing.T) {
 		case host.Status:
 			return host.Response{Status: &usecase.ThreadStatus{Thread: old}}, nil
 		case host.Usage:
+			if q.Period != "" {
+				return host.Response{Report: &meter.Report{Period: q.Period}}, nil
+			}
 			usage = append(usage, q.Thread)
 			if len(usage) == 2 {
 				return host.Response{}, errors.New("usage unavailable")

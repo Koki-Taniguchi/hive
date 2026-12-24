@@ -1121,6 +1121,9 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 				limitsDirty = true
 			}
 		}
+		if cmd == "/usage" && isLatestUsage(q) {
+			c.showTotals(ctx, q.Thread)
+		}
 		if r.Accepted != nil {
 			info.activeRun = r.Accepted.Key
 		}

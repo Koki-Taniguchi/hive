@@ -1,14 +1,21 @@
 package terminal
 
 import (
+	"cmp"
+	"context"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"maps"
+	"slices"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/Koki-Taniguchi/hive/internal/host"
 	"github.com/Koki-Taniguchi/hive/internal/meter"
+	"github.com/Koki-Taniguchi/hive/internal/usecase"
 )
 
 func usageRequest(args []string, id string, interactive bool, current string) (host.Request, bool, error) {
@@ -57,6 +64,109 @@ func usageRequest(args []string, id string, interactive bool, current string) (h
 		q.Thread = f.Arg(0)
 	}
 	return q, machine, nil
+}
+
+// isLatestUsage reports a request for the latest usage of each profile.
+func isLatestUsage(q host.Request) bool {
+	return q.Op == host.Usage && q.Period == "" && !q.Refresh && q.Provider == "" && !q.CurrentProfiles
+}
+
+// totalPeriods ends with the longest one, which covers the models of the others.
+var totalPeriods = [...]string{"24h", "7d", "30d"}
+
+type modelTotal struct {
+	name  string
+	cells [len(totalPeriods)]meter.Group
+}
+
+func (m *modelTotal) add(period int, g meter.Group) {
+	c := &m.cells[period]
+	c.Turns += g.Turns
+	c.Measured += g.Measured
+	c.Tokens += g.Tokens
+}
+
+// showTotals adds the tokens by model to the latest usage, which stays valid
+// without them.
+func (c Client) showTotals(ctx context.Context, thread string) {
+	rows, err := c.modelTotals(ctx, thread)
+	if err != nil {
+		fmt.Fprintln(c.Err, c.style().errorLine("tokens by model: "+err.Error()))
+	} else if len(rows) > 0 {
+		renderTotals(c.Out, rows, thread != "", c.style())
+	}
+}
+
+// modelTotals merges the profiles of each model. The last row is the total.
+func (c Client) modelTotals(ctx context.Context, thread string) ([]*modelTotal, error) {
+	models := map[[2]string]*modelTotal{}
+	total := modelTotal{name: "total"}
+	last := len(totalPeriods) - 1
+	for i, period := range totalPeriods {
+		q := host.Request{Op: host.Usage, Thread: thread, Period: period}
+		r, err := c.API.Call(ctx, q, host.Events{})
+		if err != nil {
+			return nil, err
+		}
+		if !responseMatches(q, r) {
+			return nil, usecase.ErrChanged
+		}
+		for _, g := range r.Report.Rows {
+			k := [2]string{g.Provider, g.Model}
+			if models[k] == nil {
+				models[k] = &modelTotal{name: field(g.Provider) + "/" + field(cmp.Or(g.Model, "default"))}
+			}
+			models[k].add(i, g)
+			total.add(i, g)
+		}
+	}
+	if len(models) == 0 {
+		return nil, nil
+	}
+	rows := slices.SortedFunc(maps.Values(models), func(a, b *modelTotal) int {
+		return cmp.Or(cmp.Compare(b.cells[last].Tokens, a.cells[last].Tokens), strings.Compare(a.name, b.name))
+	})
+	return append(rows, &total), nil
+}
+
+func renderTotals(w io.Writer, rows []*modelTotal, scoped bool, st style) {
+	scope := "all conversations"
+	if scoped {
+		scope = "this conversation"
+	}
+	fmt.Fprintf(w, "%s %s\n", st.bold("Tokens by model"), st.dim("("+scope+", including cached input)"))
+	var names int
+	var widths [len(totalPeriods)]int
+	texts := make([][len(totalPeriods)]string, len(rows))
+	for i, m := range rows {
+		names = max(names, utf8.RuneCountInString(m.name))
+		for j, g := range m.cells {
+			switch {
+			case g.Measured > 0:
+				texts[i][j] = tokenCount(g.Tokens)
+			case g.Turns > 0:
+				texts[i][j] = "?"
+			default:
+				texts[i][j] = "-"
+			}
+			widths[j] = max(widths[j], len(totalPeriods[j]), len(texts[i][j]))
+		}
+	}
+	line := func(name string, cells [len(totalPeriods)]string) string {
+		s := fmt.Sprintf("  %-*s", names, name)
+		for j, text := range cells {
+			s += fmt.Sprintf("  %*s", widths[j], text)
+		}
+		return s
+	}
+	fmt.Fprintln(w, st.dim(line("", totalPeriods)))
+	for i, m := range rows {
+		fmt.Fprintln(w, line(m.name, texts[i]))
+	}
+	all := rows[len(rows)-1].cells[len(totalPeriods)-1]
+	if n := all.Turns - all.Measured; n > 0 {
+		fmt.Fprintf(w, "  %s\n", st.dim(fmt.Sprintf("%d turns without token counts are not included", n)))
+	}
 }
 
 func renderReport(w io.Writer, v meter.Report) {

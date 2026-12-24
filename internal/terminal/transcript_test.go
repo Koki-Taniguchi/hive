@@ -14,6 +14,7 @@ import (
 	"github.com/Koki-Taniguchi/hive/internal/domain"
 	"github.com/Koki-Taniguchi/hive/internal/host"
 	"github.com/Koki-Taniguchi/hive/internal/lineinput"
+	"github.com/Koki-Taniguchi/hive/internal/meter"
 	"github.com/Koki-Taniguchi/hive/internal/models"
 	"github.com/Koki-Taniguchi/hive/internal/policy"
 	"github.com/Koki-Taniguchi/hive/internal/usecase"
@@ -30,6 +31,9 @@ func TestBackgroundTranscript(t *testing.T) {
 	th := domain.Thread{Active: "running", Epoch: 2, Target: target, Project: dir}
 	var ops []host.Op
 	api := fakeAPI(func(ctx context.Context, q host.Request, h host.Events) (host.Response, error) {
+		if q.Period != "" {
+			return host.Response{Report: &meter.Report{Period: q.Period}}, nil
+		}
 		ops = append(ops, q.Op)
 		switch q.Op {
 		case host.Models:

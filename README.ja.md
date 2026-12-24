@@ -163,7 +163,7 @@ hive --resume <thread-id>
 | `/skills [list\|show\|check\|agents]` · `/skill <name>` | `AGENTS.md`・Agent Skills の確認・呼び出し（`$name`） |
 | `/diff` · `/git` · `/fork` · `/rewind` | 差分表示・ブランチ分岐・ターン／ファイルの巻き戻し |
 | `/check [on [command]\|off]` | ファイルが変わったターンの後に `hk check` か任意のコマンドを実行 |
-| `/status` · `/usage` | 実行状態、コンテキスト残量、トークン使用量を確認。Claude、Codex、Antigravity の利用枠は `/usage --refresh --all` で更新 |
+| `/status` · `/usage` | 実行状態、コンテキスト残量、モデル別の累計トークン数（24 時間、7 日、30 日）を確認。Claude、Codex、Antigravity の利用枠は `/usage --refresh --all` で更新 |
 | `/draft save\|pop` | 入力中の下書きと添付ファイルを退避・復元 |
 | `/bg` · `/follow` · `/stop` · `/steer` · `/queue` · `/busy` | バックグラウンド実行・軌道修正・送信キュー操作・実行中入力モードの設定 |
 | `! <command>` · `/shell [--show N\|--remove N\|--clear]` | 作業ディレクトリで非対話 `/bin/sh`（2分制限・`Ctrl+C` 中断）を実行し、結果を次の質問に 1 回添付 |
