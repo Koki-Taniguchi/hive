@@ -92,7 +92,7 @@ func TestExactMCPArguments(t *testing.T) {
 	if got := codexArgs(r); !slices.Equal(got, codex) {
 		t.Fatal(got)
 	}
-	base := []string{"--mode", "rpc", "--no-builtin-tools", "--no-extensions", "--no-approve", "--no-skills", "--no-prompt-templates", "--agent-dir", "/temporary"}
+	base := []string{"--mode", "rpc", "--no-builtin-tools", "--no-extensions", "-e", "builtin:mcp", "--no-approve", "--no-skills", "--no-prompt-templates", "--agent-dir", "/temporary"}
 	if got := piArgs(r); !slices.Equal(got, append(base, "--tools", "mcp__hive__*,mcp__one__*", "--no-session")) {
 		t.Fatal(got)
 	}

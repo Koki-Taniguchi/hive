@@ -174,7 +174,24 @@ func configurePi(home, dir string, set *agent.ToolSet, env []string) error {
 			return err
 		}
 	}
-	data, _ := json.Marshal(set)
+	// By default Pi offers MCP tools only to its codemode extension, which hive
+	// does not load.
+	type server struct {
+		agent.ToolCommand
+		Exposure string `json:"exposure"`
+		Timeout  int    `json:"timeout,omitempty"` // seconds
+	}
+	servers := map[string]server{}
+	for name, command := range set.Servers {
+		servers[name] = server{ToolCommand: command, Exposure: "direct"}
+	}
+	// Hive's own tools wait for child agents and for answers of the user. After
+	// Pi's default minute, a call could still run although Pi reported a failure.
+	if own, ok := servers["hive"]; ok {
+		own.Timeout = 3600
+		servers["hive"] = own
+	}
+	data, _ := json.Marshal(map[string]any{"mcpServers": servers})
 	return os.WriteFile(filepath.Join(set.PiDir, "mcp.json"), data, 0600)
 }
 

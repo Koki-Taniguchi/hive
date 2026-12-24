@@ -33,7 +33,7 @@ func piArgs(r agent.Request) []string {
 		for _, name := range slices.Sorted(maps.Keys(r.Servers.Servers)) {
 			allow = append(allow, "mcp__"+name+"__*")
 		}
-		args = []string{"--mode", "rpc", "--no-builtin-tools", "--no-extensions", "--no-approve", "--no-skills", "--no-prompt-templates", "--agent-dir", r.Servers.PiDir}
+		args = []string{"--mode", "rpc", "--no-builtin-tools", "--no-extensions", "-e", "builtin:mcp", "--no-approve", "--no-skills", "--no-prompt-templates", "--agent-dir", r.Servers.PiDir}
 		if !r.Ephemeral {
 			args = append(args, "--session-dir", r.Servers.SessionDir)
 		}

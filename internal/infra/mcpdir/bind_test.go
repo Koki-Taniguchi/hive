@@ -42,7 +42,7 @@ func TestPrivateGrantsAndPiDirectory(t *testing.T) {
 		if binary == "pi" {
 			var got agent.ToolSet
 			v, err := os.ReadFile(filepath.Join(set.PiDir, "mcp.json"))
-			if err != nil || json.Unmarshal(v, &got) != nil || len(got.Servers) != 1 || got.Servers["hive"].Command != b.Executable || strings.Contains(string(v), "user-data") || set.SessionDir != filepath.Join(home, "pi-sessions") {
+			if err != nil || json.Unmarshal(v, &got) != nil || len(got.Servers) != 1 || got.Servers["hive"].Command != b.Executable || !strings.Contains(string(v), `"exposure":"direct","timeout":3600`) || strings.Contains(string(v), "user-data") || set.SessionDir != filepath.Join(home, "pi-sessions") {
 				t.Fatal(string(v), err)
 			}
 			auth, err := os.Readlink(filepath.Join(set.PiDir, "auth.json"))
