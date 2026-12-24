@@ -370,7 +370,9 @@ hive に登録した MCP サーバーのツールは、削除や外部通信に�
   - 既定の8ロールは `orchestrator`・`compactor`・`planner`・`review` が `codex/gpt-6.3-astra`（xhigh）、`coding` が `agy/gemini-4-neon`（high）、`writer` と `search` が `agy/gemini-4-hydrogen`（それぞれ medium と low）、`fast` が `claude/haiku`（low）です。
     `planner` は既定で `orchestrator` のモデル、推論レベル、フォールバックを継承し、`/team set planner claude/haiku low` のように個別に設定できます。
   - 利用枠が 95% 以上・上限停止中・未導入・無効な CLI は、送信前および実行時に自動でフォールバック先へ切り替わります。
-    `search` と `fast` の最後のフォールバック先は `pi` です。モデルは指定せず、Pi の `settings.json` の `defaultProvider` と `defaultModel` に従います。
+    `search` と `fast` の最後のフォールバック先は `pi` です。モデルは指定せず、Pi が選ぶモデルを使います。
+    hive が MCP サーバーを渡す実行では Pi の `settings.json` を読まないため、`defaultProvider` と `defaultModel` は反映されません。使うモデルを決めるには、`~/.hive/userdata/settings.json` の `defaults.team.roles.<role>.fallback` に `{"provider": "pi", "model": "プロバイダ名/モデルID"}` を書いてください。
+    hive は Pi を拡張機能なしで起動します。拡張機能だけが登録するモデルを使うには、`models.json` にも登録してください。
     hive は API キーの環境変数を Pi に渡しません。キーは Pi の `auth.json` か `models.json` に設定してください。
   - 単独の依頼は `delegate_task`、独立した複数の依頼は `spawn_agent` で最大 8 件まで並列に実行できます。
     子ごとに `effort` を指定でき、`worktree: true` で作業ディレクトリを分けられます。

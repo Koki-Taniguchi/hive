@@ -489,8 +489,9 @@ func TestDelegationRosterByRole(t *testing.T) {
 
 	// 1. Lead Supervisor (orchestrator) instructions.
 	targets, orchGuide := DelegationRoster(roles, MemberSpec{Provider: "codex", Model: "gpt-6.3-astra"}, "")
-	for _, want := range []string{"codex/gpt-6.3-astra", "claude/claude-opus-5-6", "agy/gemini-4-hydrogen", "pi/deepseek/deepseek-chat"} {
-		if !strings.Contains(targets, want) {
+	// Pi has no model that every user can reach, so Pi picks one.
+	for _, want := range []string{"codex/gpt-6.3-astra", "claude/claude-opus-5-6", "agy/gemini-4-hydrogen", "pi"} {
+		if !slices.Contains(strings.Split(targets, ","), want) {
 			t.Errorf("targets missing %q: %s", want, targets)
 		}
 	}

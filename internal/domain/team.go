@@ -100,8 +100,8 @@ type TeamConfig struct {
 //   - orchestrator / review / compactor / planner: Codex Astra 6.3 (xhigh)
 //   - coding:                Antigravity Neon 4 (high) -> fallback Claude Opus 5.6 (high) / Codex Astra 6.3
 //   - writer:                Antigravity Hydrogen 4 (medium) -> fallback Claude Opus 5.6 (medium) / Antigravity Neon 4
-//   - search / research:     Antigravity Hydrogen 4 (low) -> Claude Haiku 5.5 / Codex Luna 6 / Pi DeepSeek
-//   - fast:                  Claude Haiku 5.5 (low) -> Antigravity Hydrogen 4 (low) / Pi DeepSeek
+//   - search / research:     Antigravity Hydrogen 4 (low) -> Claude Haiku 5.5 / Codex Luna 6 / Pi (model chosen by Pi)
+//   - fast:                  Claude Haiku 5.5 (low) -> Antigravity Hydrogen 4 (low) / Pi (model chosen by Pi)
 func DefaultTeam() []RoleSpec {
 	orchPrimary := MemberSpec{Provider: "codex", Model: "gpt-6.3-astra", Effort: policy.EffortXHigh}
 	orchFallback := []MemberSpec{
@@ -176,7 +176,7 @@ func DefaultTeam() []RoleSpec {
 			Fallback: []MemberSpec{
 				{Provider: "claude", Model: "claude-haiku-5-5", Effort: policy.EffortLow},
 				{Provider: "codex", Model: "gpt-6-luna", Effort: policy.EffortLow},
-				{Provider: "pi", Model: "deepseek/deepseek-chat", Effort: policy.EffortLow},
+				{Provider: "pi", Effort: policy.EffortLow},
 			},
 		},
 		{
@@ -187,7 +187,7 @@ func DefaultTeam() []RoleSpec {
 			Fallback: []MemberSpec{
 				{Provider: "agy", Model: "gemini-4-hydrogen", Effort: policy.EffortLow},
 				{Provider: "codex", Model: "gpt-6-luna", Effort: policy.EffortLow},
-				{Provider: "pi", Model: "deepseek/deepseek-chat", Effort: policy.EffortLow},
+				{Provider: "pi", Effort: policy.EffortLow},
 			},
 		},
 	}
