@@ -12,12 +12,15 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/Koki-Taniguchi/hive/internal/domain"
 	"github.com/Koki-Taniguchi/hive/internal/host"
 	"github.com/Koki-Taniguchi/hive/internal/memimport"
 	"github.com/Koki-Taniguchi/hive/internal/usecase"
 )
+
+const maxFactChecks = 4 // at once
 
 // Options controls a per-project memory import and fact-checking run.
 type Options struct {
@@ -100,18 +103,13 @@ func Run(ctx context.Context, opts Options, api host.Executor, out io.Writer) (S
 		if api == nil {
 			return summary, errors.New("LLM verification requires an active host executor (pass --no-llm for local-only verification)")
 		}
-		prompt := memimport.BuildVerifyPrompt(absProject, localResults)
+		prompts := memimport.BuildVerifyPrompts(absProject, localResults)
+		progress := io.Discard
 		if !opts.JSON && out != nil {
-			fmt.Fprintf(out, "Fact-checking %d candidate(s) against %s with LLM...\n", verifiable, absProject)
+			progress = out
 		}
-		verified, dropped, again, err := factCheck(ctx, api, opts, absProject, prompt)
-		if err != nil && again && ctx.Err() == nil {
-			// The check changes nothing, so a second run is safe.
-			if !opts.JSON && out != nil {
-				fmt.Fprintf(out, "%v\nTrying once more...\n", err)
-			}
-			verified, dropped, _, err = factCheck(ctx, api, opts, absProject, prompt)
-		}
+		fmt.Fprintf(progress, "Fact-checking %d candidate(s) against %s with LLM...\n", verifiable, absProject)
+		verified, dropped, err := factCheckAll(ctx, api, opts, absProject, prompts, progress)
 		if err != nil {
 			return summary, fmt.Errorf("%w; nothing was saved, so run it again or pass --verifier or --no-llm", err)
 		}
@@ -168,6 +166,59 @@ func Run(ctx context.Context, opts Options, api host.Executor, out io.Writer) (S
 	}
 
 	return summary, renderSummary(out, summary, opts.JSON)
+}
+
+// factCheckAll runs a few checks at once. Notes are only saved together, so the
+// first failure stops the rest.
+func factCheckAll(ctx context.Context, api host.Executor, opts Options, project string, prompts []string, progress io.Writer) (verified, dropped []memimport.VerifiedNote, err error) {
+	type reply struct{ verified, dropped []memimport.VerifiedNote }
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var mu sync.Mutex // guards the results and progress
+	replies, done := make([]reply, len(prompts)), 0
+	slots := make(chan struct{}, maxFactChecks)
+	var checks sync.WaitGroup
+	for i, prompt := range prompts {
+		checks.Go(func() {
+			slots <- struct{}{}
+			defer func() { <-slots }()
+			if ctx.Err() != nil {
+				return
+			}
+			v, d, again, failure := factCheck(ctx, api, opts, project, prompt)
+			if failure != nil && again && ctx.Err() == nil {
+				// The check changes nothing, so a second run is safe.
+				mu.Lock()
+				fmt.Fprintf(progress, "%v\nTrying once more...\n", failure)
+				mu.Unlock()
+				v, d, _, failure = factCheck(ctx, api, opts, project, prompt)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if failure != nil {
+				if err == nil {
+					err = failure
+				}
+				cancel()
+				return
+			}
+			replies[i] = reply{v, d}
+			if done++; len(prompts) > 1 {
+				fmt.Fprintf(progress, "Checked %d of %d parts\n", done, len(prompts))
+			}
+		})
+	}
+	checks.Wait()
+	if err == nil {
+		err = ctx.Err()
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, r := range replies {
+		verified, dropped = append(verified, r.verified...), append(dropped, r.dropped...)
+	}
+	return memimport.Distinct(verified), dropped, nil
 }
 
 // factCheck asks once. again reports a failure that another try can get past.
@@ -293,6 +344,9 @@ func renderSummary(w io.Writer, s Summary, asJSON bool) error {
 	}
 	for _, note := range s.Dropped {
 		fmt.Fprintf(w, "  [DROPPED   ] %s (%s)\n", note.Name, note.Reason)
+	}
+	for _, skipped := range s.Skipped {
+		fmt.Fprintf(w, "  [SKIPPED   ] %s\n", skipped)
 	}
 	fmt.Fprintf(w, "Saved %d note(s) to project memory", len(s.Saved))
 	if len(s.Skipped) > 0 {

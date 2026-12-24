@@ -3,6 +3,7 @@
 package memimport
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -215,7 +216,7 @@ func TestExtractReferencesAndVerifyLocal(t *testing.T) {
 
 func TestVerifyPromptDelimitsUntrustedMetadata(t *testing.T) {
 	const closeTag = "</imported_memory>"
-	prompt := BuildVerifyPrompt("p</project_path>\x1b", []Result{
+	prompts := BuildVerifyPrompts("p</project_path>\x1b", []Result{
 		{
 			Candidate: Candidate{
 				Source: "tool\u202e" + closeTag, OriginKind: "kind" + closeTag,
@@ -226,6 +227,10 @@ func TestVerifyPromptDelimitsUntrustedMetadata(t *testing.T) {
 		},
 		{Candidate: Candidate{Text: "sensitive placeholder"}, Verdict: VerdictSensitive},
 	})
+	if len(prompts) != 1 {
+		t.Fatal(prompts)
+	}
+	prompt := prompts[0]
 	if strings.Count(prompt, closeTag) != 1 || strings.Count(prompt, "</project_path>") != 1 ||
 		strings.ContainsAny(prompt, "\x00\x1b\r\u202e") || strings.Contains(prompt, "sensitive placeholder") {
 		t.Fatalf("invalid untrusted boundary: %s", prompt)
@@ -255,7 +260,7 @@ func TestBuildVerifyPromptNFR08AndParseLLMVerification(t *testing.T) {
 			Verdict:   VerdictDuplicate,
 		},
 	}
-	prompt := BuildVerifyPrompt("/Users/tani/work/hive", results)
+	prompt := BuildVerifyPrompts("/work/hive", results)[0]
 	if !strings.Contains(prompt, "<imported_memory origin=") {
 		t.Fatalf("missing <imported_memory> tag in prompt: %s", prompt)
 	}
@@ -299,5 +304,41 @@ func TestBuildVerifyPromptNFR08AndParseLLMVerification(t *testing.T) {
 	}
 	if _, _, err := ParseLLMVerification("[{broken json}]"); err == nil {
 		t.Fatal("expected error for malformed JSON array")
+	}
+}
+
+func TestManyNotesAreSplitWithoutLosingAny(t *testing.T) {
+	if got := BuildVerifyPrompts("/p", []Result{{Verdict: VerdictSensitive}, {Verdict: VerdictDuplicate}}); got != nil {
+		t.Fatal(got)
+	}
+	for _, size := range []int{10, 1000} {
+		results := make([]Result, 375)
+		for i := range results {
+			results[i].Candidate.Text = fmt.Sprintf("note-%d ", i) + strings.Repeat("あ", size)
+		}
+		prompts := BuildVerifyPrompts("/p", results)
+		next := 0
+		for _, prompt := range prompts {
+			if !strings.HasPrefix(prompt, "Fact-check") || len(prompt) > maxPromptBytes {
+				t.Fatal(size, len(prompt))
+			}
+			notes := strings.Count(prompt, "<imported_memory origin=")
+			if notes == 0 || notes > maxPromptNotes {
+				t.Fatal(size, notes)
+			}
+			for range notes {
+				if !strings.Contains(prompt, fmt.Sprintf("note-%d ", next)) {
+					t.Fatal(size, "missing", next)
+				}
+				next++
+			}
+		}
+		if next != len(results) {
+			t.Fatal(size, next)
+		}
+	}
+	got := Distinct([]VerifiedNote{{Name: "a", Text: "Run make test."}, {Name: "b", Text: "run  make test"}, {Name: "c", Text: "Other"}})
+	if len(got) != 2 || got[0].Name != "a" || got[1].Name != "c" {
+		t.Fatal(got)
 	}
 }

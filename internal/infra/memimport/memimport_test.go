@@ -3,12 +3,17 @@ package memimport
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/Koki-Taniguchi/hive/internal/agent"
 	"github.com/Koki-Taniguchi/hive/internal/domain"
@@ -214,5 +219,60 @@ func TestCollectFourCLIsAndRunTwoLayerVerification(t *testing.T) {
 	// Test invalid provider rejection.
 	if _, _, err := Collect(context.Background(), project, []string{"bogus"}, getenv); err == nil {
 		t.Fatal("expected error for unknown provider")
+	}
+}
+
+func TestManyCandidatesAreCheckedInParts(t *testing.T) {
+	project := t.TempDir()
+	for i := range 100 {
+		writeTestFile(t, filepath.Join(project, ".pi", fmt.Sprintf("rule-%03d.md", i)), fmt.Sprintf("## Rule %d\nAlways keep the unique behaviour number %d as it is today.\n", i, i))
+	}
+	getenv := func(string) string { return filepath.Join(project, "no-home") }
+	var mu sync.Mutex
+	var running, most, sends, saves int
+	var fail string
+	api := fakeExecutor(func(ctx context.Context, req host.Request, _ host.Events) (host.Response, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch req.Op {
+		case host.Notes:
+			return host.Response{Memory: &domain.Memory{Project: project}}, nil
+		case host.EditNote:
+			if saves++; saves == 2 {
+				return host.Response{}, errors.New("project memory is full")
+			}
+			return host.Response{}, nil
+		}
+		if err := domain.ValidatePrompt(req.Submit.Text); err != nil {
+			t.Error(err)
+		}
+		sends++
+		running++
+		most = max(most, running)
+		mu.Unlock()
+		time.Sleep(20 * time.Millisecond)
+		mu.Lock()
+		running--
+		if fail != "" && strings.Contains(req.Submit.Text, fail) {
+			return host.Response{Outcome: &usecase.Outcome{Turn: domain.Turn{Status: domain.Completed, Reply: agent.Result{Text: "Sorry."}}}}, nil
+		}
+		reply := fmt.Sprintf(`[{"name":"shared","text":"The same fact","status":"verified"},{"name":"own","text":"Fact %x","status":"verified"}]`, sha256.Sum256([]byte(req.Submit.Text)))
+		return host.Response{Outcome: &usecase.Outcome{Turn: domain.Turn{Status: domain.Completed, Reply: agent.Result{Text: reply}}}}, nil
+	})
+	var out bytes.Buffer
+	sum, err := Run(t.Context(), Options{Project: project, Getenv: getenv}, api, &out)
+	if err != nil || sends != 3 || most < 2 || most > maxFactChecks || len(sum.Verified) != 4 || len(sum.Saved) != 3 || len(sum.Skipped) != 1 {
+		t.Fatalf("%v after %d (%d at once): %+v", err, sends, most, sum)
+	}
+	names := map[string]bool{}
+	for _, name := range sum.Saved {
+		names[name] = true
+	}
+	if text := out.String(); len(names) != 3 || !strings.Contains(text, "Checked 3 of 3 parts") || !strings.Contains(text, "[SKIPPED   ] own (project memory is full)") {
+		t.Fatal(names, text)
+	}
+	saves, fail = 0, "number 99 "
+	if _, err := Run(t.Context(), Options{Project: project, Getenv: getenv}, api, io.Discard); err == nil || !strings.Contains(err.Error(), "nothing was saved") || saves != 0 {
+		t.Fatal(err, saves)
 	}
 }
