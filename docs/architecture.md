@@ -165,7 +165,7 @@ hive の子プロセスは [MCP の stdio 通信](https://modelcontextprotocol.i
 
 ### CLI 独自の MCP とスキル
 
-MCP とスキルは hive だけが渡します。Claude Code は `--strict-mcp-config` と `--disable-slash-commands` で起動します。Codex は `plugins`、`apps`、`skill_mcp_dependency_install` とスキルの指示を起動時に無効にし、`config/read` で反映を確かめてから、設定にある MCP サーバーを `thread/start` で名前ごとに停止します。確認できないときは送信しません。Antigravity は `--gemini-dir` で設定ディレクトリごと切り替えます。Antigravity は既定では MCP ツールの定義をファイルに書き出し、モデルに読ませます。Claude Code も既定ではツールを検索させてから渡します。hive のツールだけは、Antigravity では `eagerMcpServers`、Claude Code では `alwaysLoad` で最初から渡します。Pi には専用の設定だけを読ませます。`--no-extensions` は内蔵の MCP も止めるため `-e builtin:mcp` で戻し、`exposure` を `direct` にしてツールを直接見せます。hive の道具は委任先やユーザーの返事を待つため、Pi の既定では60秒の時間制限を1時間に延ばします。
+MCP とスキルは hive だけが渡します。Claude Code は `--strict-mcp-config` と `--disable-slash-commands` で起動します。Codex は `plugins`、`apps`、`skill_mcp_dependency_install` とスキルの指示を起動時に無効にし、`config/read` で反映を確かめてから、設定にある MCP サーバーを `thread/start` で名前ごとに停止します。確認できないときは送信しません。Antigravity は `--gemini-dir` で設定ディレクトリごと切り替えます。Antigravity は既定では MCP ツールの定義をファイルに書き出し、モデルに読ませます。Claude Code と Codex も、既定ではツールを検索させてから渡します。hive のツールだけは、Antigravity では `eagerMcpServers`、Claude Code では `alwaysLoad`、Codex では `omit_tools_from` で最初から渡します。Pi には専用の設定だけを読ませます。`--no-extensions` は内蔵の MCP も止めるため `-e builtin:mcp` で戻し、`exposure` を `direct` にしてツールを直接見せます。hive の道具は委任先やユーザーの返事を待つため、Pi の既定では60秒の時間制限を1時間に延ばします。
 
 ユーザーが許可したコネクタだけは例外です。`provider/connectors.go` が起動時の指定を組み立てます。Claude Code では `--strict-mcp-config` の代わりに `allowedMcpServers` を渡し、hive のコマンドの完全一致とコネクタのアドレスだけを許可します。最初のメッセージの前に `mcp_status` で接続を待ち、許可外のサーバーがあれば送信しません。Codex では `apps._default` と設定済みのアプリを止めて選んだものだけを有効にし、`app/installed` で確かめます。
 

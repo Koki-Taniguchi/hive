@@ -88,7 +88,7 @@ func TestExactMCPArguments(t *testing.T) {
 		"one":  {Command: "/bin/hive", Args: []string{"mcp", "proxy", "a b"}},
 		"hive": {Command: "/bin/hive", Args: []string{"mcp", "serve", "x"}},
 	}, PiDir: "/temporary", SessionDir: "/native"}
-	codex := append(temporaryCodexArgs(), "-c", `mcp_servers.hive.command="/bin/hive"`, "-c", `mcp_servers.hive.args=["mcp","serve","x"]`, "-c", `mcp_servers.one.command="/bin/hive"`, "-c", `mcp_servers.one.args=["mcp","proxy","a b"]`)
+	codex := append(temporaryCodexArgs(), "-c", `mcp_servers.hive.command="/bin/hive"`, "-c", `mcp_servers.hive.args=["mcp","serve","x"]`, "-c", `mcp_servers.hive.omit_tools_from=["deferred"]`, "-c", `mcp_servers.one.command="/bin/hive"`, "-c", `mcp_servers.one.args=["mcp","proxy","a b"]`)
 	if got := codexArgs(r); !slices.Equal(got, codex) {
 		t.Fatal(got)
 	}

@@ -86,7 +86,7 @@ func fakeCodex() int {
 			return 30
 		}
 	}
-	if len(args) == 6 && args[2] == "-c" && args[4] == "-c" && strings.HasPrefix(args[3], "mcp_servers.hive.command=") && strings.HasPrefix(args[5], `mcp_servers.hive.args=["mcp","serve","--session",`) {
+	if len(args) == 8 && args[7] == `mcp_servers.hive.omit_tools_from=["deferred"]` && args[2] == "-c" && args[4] == "-c" && strings.HasPrefix(args[3], "mcp_servers.hive.command=") && strings.HasPrefix(args[5], `mcp_servers.hive.args=["mcp","serve","--session",`) {
 		args = args[:2]
 	}
 	if strings.Join(args, " ") != "app-server --stdio" || os.Getenv("HIVE_TEST_SECRET") != "" || os.Getenv("HIVE_HOME") != "" {

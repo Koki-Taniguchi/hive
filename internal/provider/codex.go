@@ -36,6 +36,10 @@ func codexArgs(r agent.Request) []string {
 			argv, _ := json.Marshal(server.Args)
 			key := "mcp_servers." + name
 			args = append(args, "-c", key+".command="+string(cmd), "-c", key+".args="+string(argv))
+			if name == "hive" {
+				// Otherwise the model has to search for each tool before a call.
+				args = append(args, "-c", key+`.omit_tools_from=["deferred"]`)
+			}
 		}
 	}
 	return args
