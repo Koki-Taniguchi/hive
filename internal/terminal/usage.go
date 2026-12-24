@@ -153,11 +153,12 @@ func renderTotals(w io.Writer, rows []*modelTotal, scoped bool, st style) {
 		}
 	}
 	line := func(name string, cells [len(totalPeriods)]string) string {
-		s := fmt.Sprintf("  %-*s", names, name)
+		var s strings.Builder
+		fmt.Fprintf(&s, "  %-*s", names, name)
 		for j, text := range cells {
-			s += fmt.Sprintf("  %*s", widths[j], text)
+			fmt.Fprintf(&s, "  %*s", widths[j], text)
 		}
-		return s
+		return s.String()
 	}
 	fmt.Fprintln(w, st.dim(line("", totalPeriods)))
 	for i, m := range rows {
