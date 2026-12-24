@@ -44,7 +44,7 @@ func (s *Service) selectRun(thread domain.Thread, c Submit, settings domain.Sett
 	}
 	chosen := settings.Choose(thread.Project, name)
 	if chosen.Disabled {
-		return runOptions{}, ErrProviderDisabled
+		return runOptions{}, s.disabled(chosen.Provider)
 	}
 	if err := c.Effort.ValidateFor(chosen.Provider); err != nil {
 		return runOptions{}, err
@@ -81,6 +81,9 @@ func (s *Service) selectRun(thread domain.Thread, c Submit, settings domain.Sett
 	}
 	if c.ReadOnly {
 		mode = ""
+	}
+	if err := s.mayRun(conn.Target, mode); err != nil {
+		return runOptions{}, err
 	}
 	// Do not inherit a stronger choice made in another terminal after the
 	// current client displayed the conversation. A downgrade is safe.

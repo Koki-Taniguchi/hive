@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/Koki-Taniguchi/hive/internal/domain"
 	"github.com/Koki-Taniguchi/hive/internal/policy"
 )
 
@@ -109,9 +110,15 @@ func (p Policy) Validate() error {
 		}
 	}
 	if p.Defaults.Provider != "" {
+		if !slices.Contains(providers, canonical(p.Defaults.Provider)) {
+			return fmt.Errorf("%w: unknown defaults.provider %q", ErrInvalidPolicy, p.Defaults.Provider)
+		}
 		if err := p.CheckProvider(p.Defaults.Provider); err != nil {
 			return fmt.Errorf("%w: defaults.provider is disallowed", ErrInvalidPolicy)
 		}
+	}
+	if err := domain.ValidateModel(p.Defaults.Model); err != nil {
+		return fmt.Errorf("%w: defaults.model: %v", ErrInvalidPolicy, err)
 	}
 	return nil
 }
@@ -157,11 +164,13 @@ func (p Policy) EnforcePermission(requested policy.Permission) (policy.Permissio
 	return requested, nil
 }
 
-// CheckProvider verifies provider is permitted by AllowedProviders/DeniedProviders.
+func canonical(name string) string {
+	return policy.CanonicalProvider(strings.ToLower(strings.TrimSpace(name)))
+}
+
+// CheckProvider verifies provider is permitted by AllowedProviders,
+// DeniedProviders and a locked provider.
 func (p Policy) CheckProvider(provider string) error {
-	canonical := func(name string) string {
-		return policy.CanonicalProvider(strings.ToLower(strings.TrimSpace(name)))
-	}
 	norm := canonical(provider)
 	if norm == "" {
 		return nil
@@ -170,6 +179,9 @@ func (p Policy) CheckProvider(provider string) error {
 		if canonical(d) == norm {
 			return fmt.Errorf("%w: provider %q is denied", ErrPolicyViolation, provider)
 		}
+	}
+	if p.IsLocked("provider") && norm != p.provider() {
+		return fmt.Errorf("%w: provider is locked to %q", ErrPolicyViolation, p.provider())
 	}
 	if len(p.AllowedProviders) > 0 {
 		for _, a := range p.AllowedProviders {

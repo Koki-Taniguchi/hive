@@ -56,7 +56,10 @@ func manageSkills(ctx context.Context, args []string, out io.Writer) error {
 	fs.StringVar(&project, "project", "", "project directory")
 	fs.BoolVar(&asJSON, "json", false, "JSON output")
 	fs.StringVar(&scope, "scope", "project", "project or user")
-	if err := fs.Parse(tail); err != nil {
+	if err := fs.Parse(tail); errors.Is(err, flag.ErrHelp) {
+		_, err := io.WriteString(out, skillsHelp)
+		return err
+	} else if err != nil {
 		return fmt.Errorf("%w (run hive skills --help)", err)
 	}
 	resolved, err := (localProjects{}).Resolve(project)

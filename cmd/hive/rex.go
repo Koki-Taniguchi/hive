@@ -392,13 +392,12 @@ func manageRex(args []string, out io.Writer) error {
 		return err
 	case "install":
 		fs := flag.NewFlagSet("rex install", flag.ContinueOnError)
-		fs.SetOutput(io.Discard)
 		var initFile, dryRun bool
 		var dirFlag string
-		fs.BoolVar(&initFile, "init", false, "")
-		fs.BoolVar(&dryRun, "dry-run", false, "")
-		fs.StringVar(&dirFlag, "dir", "", "")
-		if err := fs.Parse(args[1:]); err != nil {
+		fs.BoolVar(&initFile, "init", false, "also load it from ~/.config/rex/init.lua")
+		fs.BoolVar(&dryRun, "dry-run", false, "show the changes without writing")
+		fs.StringVar(&dirFlag, "dir", "", "Rex config directory (default ~/.config/rex)")
+		if err := parseFlags(fs, args[1:], out); err != nil {
 			return err
 		}
 		if fs.NArg() != 0 {

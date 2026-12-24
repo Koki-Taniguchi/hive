@@ -15,6 +15,7 @@ import (
 	"github.com/Koki-Taniguchi/hive/internal/domain/repository"
 	"github.com/Koki-Taniguchi/hive/internal/domain/tx"
 	"github.com/Koki-Taniguchi/hive/internal/meter"
+	"github.com/Koki-Taniguchi/hive/internal/policy"
 	"github.com/Koki-Taniguchi/hive/internal/skills"
 )
 
@@ -51,6 +52,7 @@ type WorkspaceContext interface {
 
 type Service struct {
 	CheckProvider func(string) error
+	CheckRun      func(policy.Target, policy.Permission) error
 	ModelCache    ModelCache
 	ModelRevision func(string) (string, error)
 	Installed     func(string) bool
@@ -100,6 +102,24 @@ func (c Submit) ThreadID() string {
 func (c Submit) receipt() domain.Receipt {
 	data, _ := json.Marshal(c)
 	return domain.Receipt{Key: c.Key, Thread: c.ThreadID(), Fingerprint: fmt.Sprintf("%x", sha256.Sum256(data))}
+}
+
+// disabled says why a CLI is off: by the administrator or by the user.
+func (s *Service) disabled(provider string) error {
+	if s.CheckProvider != nil {
+		if err := s.CheckProvider(provider); err != nil {
+			return err
+		}
+	}
+	return ErrProviderDisabled
+}
+
+// mayRun asks the administrator's policy about an exact turn.
+func (s *Service) mayRun(target policy.Target, mode policy.Permission) error {
+	if s.CheckRun == nil {
+		return nil
+	}
+	return s.CheckRun(target, mode)
 }
 
 func (s *Service) settings() (domain.Settings, bool) {

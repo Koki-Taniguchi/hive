@@ -35,7 +35,7 @@ func TestDependencyDirection(t *testing.T) {
 	deps := map[string][]string{
 		"mention": nil, "lineinput": nil, "activity": nil, "check": nil, "policy": nil, "history": {"activity", "mention"}, "upgrade": nil, "domain/tx": nil, "queue": nil, "catalog": nil, "memory": nil, "mcpconfig": nil, "meter": nil, "models": nil, "transcript": nil,
 		"schedule": nil, "webhook": nil, "prwatch": nil, "service": nil, "guardian": nil,
-		"remote": {"policy"}, "extmcp": {"remote"}, "managed": {"policy"}, "shell": {"policy", "managed"},
+		"remote": {"policy"}, "extmcp": {"remote"}, "managed": {"domain", "policy"}, "shell": {"policy", "managed"},
 		"workflow": nil, "acpclient": {"policy"}, "memimport": {"memory"}, "skills": nil,
 		"agent": {"policy", "meter", "activity", "models"}, "domain": {"agent", "policy", "catalog", "history", "models", "mention"},
 		"domain/repository": {"domain", "domain/tx", "policy", "queue"},

@@ -139,11 +139,8 @@ type endpoints struct {
 // Managed policy ceilings and explicit administrator defaults take precedence
 // over the interactive DANGEROUS default.
 func allowDefaultDangerous(p managed.Policy) bool {
-	if p.Defaults.Permission != "" {
-		return false
-	}
-	_, err := p.EnforcePermission(policy.Bypass)
-	return err == nil
+	top := p.Ceiling()
+	return p.Defaults.Permission == "" && (top == "" || top == policy.Bypass)
 }
 
 // Pin an explicit managed policy path to its startup absolute path before
@@ -169,6 +166,9 @@ func pinManagedPolicyPathWith(resolve func() (string, error), setenv func(string
 
 func (e endpoints) run(ctx context.Context, args []string, in *os.File, out, stderr io.Writer) int {
 	fail := func(err error) int {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0 // parseFlags has shown the usage
+		}
 		fmt.Fprintln(stderr, "hive:", terminal.Safe(err.Error()))
 		return 1
 	}
@@ -253,11 +253,10 @@ func (e endpoints) run(ctx context.Context, args []string, in *os.File, out, std
 			serve = sf.Op == ""
 		case "up":
 			fs := flag.NewFlagSet("up", flag.ContinueOnError)
-			fs.SetOutput(io.Discard)
 			listen := fs.String("listen", service.DefaultListenAddr, "remote/MCP HTTP listen address")
 			publicURL := fs.String("public-url", "", "optional public URL (e.g. Tailscale Funnel)")
 			webhookAddr := fs.String("webhook-listen", "", "optional webhook HTTP listen address")
-			if err := fs.Parse(args[1:]); err != nil {
+			if err := parseFlags(fs, args[1:], out); err != nil {
 				return fail(err)
 			}
 			upPublicURL = *publicURL
@@ -624,7 +623,7 @@ func (e endpoints) run(ctx context.Context, args []string, in *os.File, out, std
 	ui.ResumeToken = resumeToken
 	ui.ResumePID = os.Getpid()
 	ui.ResumeBin = "hive"
-	ui.Settings = func() (domain.Settings, error) { return readSettings(dir) }
+	ui.Settings = func() (domain.Settings, error) { return effectiveSettings(dir) }
 	ui.SaveRole = func(ctx context.Context, roleID string, spec *domain.MemberSpec) error {
 		return saveTeamRole(ctx, dir, roleID, spec)
 	}
@@ -684,6 +683,13 @@ func (e endpoints) run(ctx context.Context, args []string, in *os.File, out, std
 			return fmt.Errorf("unknown management command %q", kind)
 		}
 	}
+	manage := ui.Manage
+	ui.Manage = func(ctx context.Context, kind string, subArgs []string, threadID string, exec host.Executor, w io.Writer) error {
+		if err := manage(ctx, kind, subArgs, threadID, exec, w); !errors.Is(err, flag.ErrHelp) {
+			return err
+		}
+		return nil
+	}
 	ui.Interrupts = e.interrupts
 	ui.OnREPL = e.onREPL
 	ui.DefaultOrch = true
@@ -693,7 +699,7 @@ func (e endpoints) run(ctx context.Context, args []string, in *os.File, out, std
 			if checkProvider(dir, provider) != nil {
 				return false
 			}
-			cfg, err := readSettings(dir)
+			cfg, err := effectiveSettings(dir)
 			return err == nil && !cfg.Choose(project, provider).Disabled
 		}
 	}
@@ -742,6 +748,27 @@ func checkProvider(dir, name string) error {
 	return policy.CheckProvider(name)
 }
 
+// Every turn is checked against the policy as it is now, whoever asked for it.
+func checkRun(dir string, target policy.Target, mode policy.Permission) error {
+	p, _, active, err := managedinfra.Load(dir)
+	if err != nil || !active {
+		return err
+	}
+	return p.CheckRun(target, mode)
+}
+
+func effectiveSettings(dir string) (domain.Settings, error) {
+	v, err := readSettings(dir)
+	if err != nil {
+		return v, err
+	}
+	p, _, active, err := managedinfra.Load(dir)
+	if err != nil || !active {
+		return v, err
+	}
+	return p.Apply(v), nil
+}
+
 func localService(db *journal.DB, dir, exe string) *usecase.Service {
 	registry := provider.New(stdio.Process{PrivateDir: dir, Exits: &exits}, os.Environ())
 	service := &usecase.Service{}
@@ -750,6 +777,7 @@ func localService(db *journal.DB, dir, exe string) *usecase.Service {
 	*service = usecase.Service{
 		ModelCache:    modelcache.Cache{Dir: filepath.Join(dir, "models")},
 		CheckProvider: func(name string) error { return checkProvider(dir, name) },
+		CheckRun:      func(target policy.Target, mode policy.Permission) error { return checkRun(dir, target, mode) },
 		ModelRevision: func(name string) (string, error) {
 			if err := checkProvider(dir, name); err != nil {
 				return "", err
@@ -757,7 +785,7 @@ func localService(db *journal.DB, dir, exe string) *usecase.Service {
 			return modelcache.Revision(name)
 		},
 		Installed:     func(name string) bool { _, e := exec.LookPath(name); return e == nil },
-		Settings:      func() (domain.Settings, error) { return readSettings(dir) },
+		Settings:      func() (domain.Settings, error) { return effectiveSettings(dir) },
 		ContextLoader: skillsfs.Loader{Getenv: os.Getenv, Home: dir},
 		Prices: func() (meter.Prices, error) {
 			var p meter.Prices

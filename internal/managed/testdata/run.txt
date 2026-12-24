@@ -1,0 +1,212 @@
+target 00000 0
+target 00001 0
+target 00010 0
+target 00011 0
+target 00100 0
+target 00101 0
+target 00110 0
+target 00111 0
+target 01000 0
+target 01001 0
+target 01010 0
+target 01011 0
+target 01100 0
+target 01101 0
+target 01110 0
+target 01111 0
+target 10000 1
+target 10001 1
+target 10010 0
+target 10011 1
+target 10100 1
+target 10101 1
+target 10110 0
+target 10111 1
+target 11000 0
+target 11001 0
+target 11010 0
+target 11011 0
+target 11100 1
+target 11101 1
+target 11110 0
+target 11111 1
+mode default none none 1
+mode default none default 1
+mode default none acceptEdits 1
+mode default none workspace-write 1
+mode default none auto 1
+mode default none bypassPermissions 1
+mode default default none 1
+mode default default default 1
+mode default default acceptEdits 1
+mode default default workspace-write 1
+mode default default auto 1
+mode default default bypassPermissions 1
+mode default acceptEdits none 1
+mode default acceptEdits default 1
+mode default acceptEdits acceptEdits 1
+mode default acceptEdits workspace-write 1
+mode default acceptEdits auto 1
+mode default acceptEdits bypassPermissions 1
+mode default workspace-write none 1
+mode default workspace-write default 1
+mode default workspace-write acceptEdits 1
+mode default workspace-write workspace-write 1
+mode default workspace-write auto 1
+mode default workspace-write bypassPermissions 1
+mode default auto none 1
+mode default auto default 1
+mode default auto acceptEdits 1
+mode default auto workspace-write 1
+mode default auto auto 1
+mode default auto bypassPermissions 1
+mode default bypassPermissions none 1
+mode default bypassPermissions default 1
+mode default bypassPermissions acceptEdits 1
+mode default bypassPermissions workspace-write 1
+mode default bypassPermissions auto 1
+mode default bypassPermissions bypassPermissions 1
+mode acceptEdits none none 1
+mode acceptEdits none default 0
+mode acceptEdits none acceptEdits 1
+mode acceptEdits none workspace-write 1
+mode acceptEdits none auto 1
+mode acceptEdits none bypassPermissions 1
+mode acceptEdits default none 0
+mode acceptEdits default default 0
+mode acceptEdits default acceptEdits 0
+mode acceptEdits default workspace-write 0
+mode acceptEdits default auto 0
+mode acceptEdits default bypassPermissions 0
+mode acceptEdits acceptEdits none 1
+mode acceptEdits acceptEdits default 0
+mode acceptEdits acceptEdits acceptEdits 1
+mode acceptEdits acceptEdits workspace-write 1
+mode acceptEdits acceptEdits auto 1
+mode acceptEdits acceptEdits bypassPermissions 1
+mode acceptEdits workspace-write none 1
+mode acceptEdits workspace-write default 0
+mode acceptEdits workspace-write acceptEdits 1
+mode acceptEdits workspace-write workspace-write 1
+mode acceptEdits workspace-write auto 1
+mode acceptEdits workspace-write bypassPermissions 1
+mode acceptEdits auto none 1
+mode acceptEdits auto default 0
+mode acceptEdits auto acceptEdits 1
+mode acceptEdits auto workspace-write 1
+mode acceptEdits auto auto 1
+mode acceptEdits auto bypassPermissions 1
+mode acceptEdits bypassPermissions none 1
+mode acceptEdits bypassPermissions default 0
+mode acceptEdits bypassPermissions acceptEdits 1
+mode acceptEdits bypassPermissions workspace-write 1
+mode acceptEdits bypassPermissions auto 1
+mode acceptEdits bypassPermissions bypassPermissions 1
+mode workspace-write none none 1
+mode workspace-write none default 0
+mode workspace-write none acceptEdits 1
+mode workspace-write none workspace-write 1
+mode workspace-write none auto 1
+mode workspace-write none bypassPermissions 1
+mode workspace-write default none 0
+mode workspace-write default default 0
+mode workspace-write default acceptEdits 0
+mode workspace-write default workspace-write 0
+mode workspace-write default auto 0
+mode workspace-write default bypassPermissions 0
+mode workspace-write acceptEdits none 1
+mode workspace-write acceptEdits default 0
+mode workspace-write acceptEdits acceptEdits 1
+mode workspace-write acceptEdits workspace-write 1
+mode workspace-write acceptEdits auto 1
+mode workspace-write acceptEdits bypassPermissions 1
+mode workspace-write workspace-write none 1
+mode workspace-write workspace-write default 0
+mode workspace-write workspace-write acceptEdits 1
+mode workspace-write workspace-write workspace-write 1
+mode workspace-write workspace-write auto 1
+mode workspace-write workspace-write bypassPermissions 1
+mode workspace-write auto none 1
+mode workspace-write auto default 0
+mode workspace-write auto acceptEdits 1
+mode workspace-write auto workspace-write 1
+mode workspace-write auto auto 1
+mode workspace-write auto bypassPermissions 1
+mode workspace-write bypassPermissions none 1
+mode workspace-write bypassPermissions default 0
+mode workspace-write bypassPermissions acceptEdits 1
+mode workspace-write bypassPermissions workspace-write 1
+mode workspace-write bypassPermissions auto 1
+mode workspace-write bypassPermissions bypassPermissions 1
+mode auto none none 1
+mode auto none default 0
+mode auto none acceptEdits 0
+mode auto none workspace-write 0
+mode auto none auto 1
+mode auto none bypassPermissions 1
+mode auto default none 0
+mode auto default default 0
+mode auto default acceptEdits 0
+mode auto default workspace-write 0
+mode auto default auto 0
+mode auto default bypassPermissions 0
+mode auto acceptEdits none 0
+mode auto acceptEdits default 0
+mode auto acceptEdits acceptEdits 0
+mode auto acceptEdits workspace-write 0
+mode auto acceptEdits auto 0
+mode auto acceptEdits bypassPermissions 0
+mode auto workspace-write none 0
+mode auto workspace-write default 0
+mode auto workspace-write acceptEdits 0
+mode auto workspace-write workspace-write 0
+mode auto workspace-write auto 0
+mode auto workspace-write bypassPermissions 0
+mode auto auto none 1
+mode auto auto default 0
+mode auto auto acceptEdits 0
+mode auto auto workspace-write 0
+mode auto auto auto 1
+mode auto auto bypassPermissions 1
+mode auto bypassPermissions none 1
+mode auto bypassPermissions default 0
+mode auto bypassPermissions acceptEdits 0
+mode auto bypassPermissions workspace-write 0
+mode auto bypassPermissions auto 1
+mode auto bypassPermissions bypassPermissions 1
+mode bypassPermissions none none 1
+mode bypassPermissions none default 0
+mode bypassPermissions none acceptEdits 0
+mode bypassPermissions none workspace-write 0
+mode bypassPermissions none auto 0
+mode bypassPermissions none bypassPermissions 1
+mode bypassPermissions default none 0
+mode bypassPermissions default default 0
+mode bypassPermissions default acceptEdits 0
+mode bypassPermissions default workspace-write 0
+mode bypassPermissions default auto 0
+mode bypassPermissions default bypassPermissions 0
+mode bypassPermissions acceptEdits none 0
+mode bypassPermissions acceptEdits default 0
+mode bypassPermissions acceptEdits acceptEdits 0
+mode bypassPermissions acceptEdits workspace-write 0
+mode bypassPermissions acceptEdits auto 0
+mode bypassPermissions acceptEdits bypassPermissions 0
+mode bypassPermissions workspace-write none 0
+mode bypassPermissions workspace-write default 0
+mode bypassPermissions workspace-write acceptEdits 0
+mode bypassPermissions workspace-write workspace-write 0
+mode bypassPermissions workspace-write auto 0
+mode bypassPermissions workspace-write bypassPermissions 0
+mode bypassPermissions auto none 0
+mode bypassPermissions auto default 0
+mode bypassPermissions auto acceptEdits 0
+mode bypassPermissions auto workspace-write 0
+mode bypassPermissions auto auto 0
+mode bypassPermissions auto bypassPermissions 0
+mode bypassPermissions bypassPermissions none 1
+mode bypassPermissions bypassPermissions default 0
+mode bypassPermissions bypassPermissions acceptEdits 0
+mode bypassPermissions bypassPermissions workspace-write 0
+mode bypassPermissions bypassPermissions auto 0
+mode bypassPermissions bypassPermissions bypassPermissions 1

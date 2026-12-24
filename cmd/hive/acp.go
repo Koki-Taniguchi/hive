@@ -58,7 +58,6 @@ func manageACPProviders(ctx context.Context, home string, args []string, out io.
 
 	case "add":
 		fs := flag.NewFlagSet("providers acp add", flag.ContinueOnError)
-		fs.SetOutput(io.Discard)
 		fromReg := fs.String("from-registry", "", "add a built-in ACP Registry agent by ID")
 		id := fs.String("id", "", "custom agent ID")
 		name := fs.String("name", "", "display name")
@@ -67,7 +66,7 @@ func manageACPProviders(ctx context.Context, home string, args []string, out io.
 		sha := fs.String("sha256", "", "optional expected SHA-256 hex digest")
 		var argFlags stringList
 		fs.Var(&argFlags, "arg", "argument passed directly without shell expansion (repeatable)")
-		if err := fs.Parse(args[1:]); err != nil {
+		if err := parseFlags(fs, args[1:], out); err != nil {
 			return err
 		}
 		if strings.TrimSpace(*fromReg) != "" {

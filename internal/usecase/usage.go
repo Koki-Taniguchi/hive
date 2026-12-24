@@ -227,6 +227,9 @@ func (s *Service) probeLimits(ctx context.Context, c agent.Connection, at time.T
 	if c.ReadLimits == nil {
 		return "unsupported", x, nil
 	}
+	if s.CheckProvider != nil && s.CheckProvider(x.Provider) != nil {
+		return "disabled", x, nil
+	}
 	unlock, ok, err := s.Locks.TryUseProvider(ctx, x.Provider)
 	if err != nil {
 		return "", x, err

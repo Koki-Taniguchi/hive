@@ -104,7 +104,10 @@ func (s *Service) Configure(ctx context.Context, id, provider, model string) err
 			return ErrPlanUnavailable
 		}
 		if cfg.Choose(t.Project, conn.Target.Provider).Disabled {
-			return ErrProviderDisabled
+			return s.disabled(conn.Target.Provider)
+		}
+		if err := s.mayRun(conn.Target, ""); err != nil {
+			return err
 		}
 		if conn.Target.Provider != t.Target.Provider || conn.Target.Profile != t.Target.Profile {
 			t.Permission = ""

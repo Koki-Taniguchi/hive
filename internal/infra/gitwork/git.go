@@ -223,19 +223,32 @@ func (r Repository) Remove(ctx context.Context, t domain.Thread) error {
 	})
 }
 
+// Pruned counts the outcome of a cleanup.
+type Pruned struct {
+	Removed  int
+	Unmerged []string // branches kept because only they hold some commits
+}
+
+// pruneIdle decides what to delete for a child that is not running. Commits
+// that no other branch or tag has are never deleted, not even by force.
+func pruneIdle(clean, merged, force bool) (worktree, branch bool) {
+	worktree = force || clean && merged
+	return worktree, worktree && merged
+}
+
 // PruneChildWorktrees removes stale hive/child-* worktrees under
-// <Home>/worktrees that are no longer active and optionally prunes dirty ones
-// when force is true. Returns the number of removed worktrees.
-func (r Repository) PruneChildWorktrees(ctx context.Context, force bool, active map[string]bool) (int, error) {
+// <Home>/worktrees that are no longer active. Worktrees with uncommitted
+// changes or unmerged commits stay unless force is true.
+func (r Repository) PruneChildWorktrees(ctx context.Context, force bool, active map[string]bool) (Pruned, error) {
+	var out Pruned
 	root := filepath.Join(r.Home, "worktrees")
 	entries, err := os.ReadDir(root)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return 0, nil
+			return out, nil
 		}
-		return 0, err
+		return out, err
 	}
-	removed := 0
 	for _, entry := range entries {
 		name := entry.Name()
 		if !strings.HasPrefix(name, "child-") || active[name] {
@@ -246,12 +259,6 @@ func (r Repository) PruneChildWorktrees(ctx context.Context, force bool, active 
 		if err != nil || !strings.HasPrefix(branch, "hive/child-") {
 			continue
 		}
-		if !force {
-			st, err := git(ctx, wtDir, "", "status", "--porcelain")
-			if err != nil || strings.TrimSpace(st) != "" {
-				continue
-			}
-		}
 		common, err := git(ctx, wtDir, "", "rev-parse", "--path-format=absolute", "--git-common-dir")
 		if err != nil {
 			continue
@@ -259,15 +266,29 @@ func (r Repository) PruneChildWorktrees(ctx context.Context, force bool, active 
 		project := filepath.Dir(common)
 		lockName := fmt.Sprintf("worktree-%x", sha256.Sum256([]byte(common)))
 		if err := (private.Store{Dir: r.Home}).Locked(ctx, lockName, func(private.Document) error {
+			status, err := git(ctx, wtDir, "", "status", "--porcelain")
+			clean := err == nil && strings.TrimSpace(status) == ""
+			own, err := git(ctx, project, "", "rev-list", "--max-count=1", "refs/heads/"+branch, "--not", "--exclude="+branch, "--branches", "--remotes", "--tags", "HEAD")
+			merged := err == nil && strings.TrimSpace(own) == ""
+			if !merged {
+				out.Unmerged = append(out.Unmerged, branch)
+			}
+			dropWorktree, dropBranch := pruneIdle(clean, merged, force)
+			if !dropWorktree {
+				return nil
+			}
 			if _, err := git(ctx, project, "", "worktree", "remove", "--force", "--", wtDir); err != nil {
 				return err
 			}
+			out.Removed++
 			_, _ = git(ctx, project, "", "worktree", "prune")
-			_, _ = git(ctx, project, "", "branch", "-D", "--", branch)
+			if dropBranch {
+				_, _ = git(ctx, project, "", "branch", "-D", "--", branch)
+			}
 			return nil
-		}); err == nil {
-			removed++
+		}); err != nil {
+			continue
 		}
 	}
-	return removed, nil
+	return out, nil
 }

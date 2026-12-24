@@ -36,12 +36,11 @@ Commands:
 
 func managePair(ctx context.Context, home string, args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("pair", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
 	label := fs.String("label", "", "pairing label (e.g. laptop)")
 	level := fs.String("level", string(remote.LevelStandard), "read_only | standard | full_access")
 	scopesRaw := fs.String("scopes", "", "comma-separated scopes for standard level (read,write,scm,files,terminal)")
 	ttl := fs.Duration("ttl", remote.DefaultPairingTTL, "code expiration duration")
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args, out); err != nil {
 		return err
 	}
 	lvl, err := parseAccessLevel(*level)
@@ -161,11 +160,10 @@ func manageAuth(ctx context.Context, home string, args []string, out io.Writer) 
 			return errors.New("usage: hive auth token create --label NAME [--level standard] [--scopes read,write]")
 		}
 		fs := flag.NewFlagSet("auth token create", flag.ContinueOnError)
-		fs.SetOutput(io.Discard)
 		label := fs.String("label", "", "token label")
 		level := fs.String("level", string(remote.LevelStandard), "read_only | standard | full_access")
 		scopesRaw := fs.String("scopes", "read,write", "comma-separated scopes")
-		if err := fs.Parse(args[2:]); err != nil {
+		if err := parseFlags(fs, args[2:], out); err != nil {
 			return err
 		}
 		lvl, err := parseAccessLevel(*level)
@@ -239,12 +237,11 @@ func manageEnvironment(ctx context.Context, home string, args []string, out io.W
 		switch args[1] {
 		case "add":
 			fs := flag.NewFlagSet("environment link add", flag.ContinueOnError)
-			fs.SetOutput(io.Discard)
 			name := fs.String("name", "", "link name")
 			targetURL := fs.String("url", "", "target hive HTTP/HTTPS URL")
 			token := fs.String("token", "", "bearer token issued by the target environment")
 			level := fs.String("level", string(remote.LevelReadOnly), "read_only | standard | full_access")
-			if err := fs.Parse(args[2:]); err != nil {
+			if err := parseFlags(fs, args[2:], out); err != nil {
 				return err
 			}
 			lvl, err := parseAccessLevel(*level)

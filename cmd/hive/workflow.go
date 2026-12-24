@@ -63,9 +63,8 @@ func manageWorkflows(ctx context.Context, home string, args []string, exec host.
 
 	case "add":
 		fs := flag.NewFlagSet("workflow add", flag.ContinueOnError)
-		fs.SetOutput(io.Discard)
 		filePath := fs.String("file", "", "path to workflow JSON definition")
-		if err := fs.Parse(args[1:]); err != nil {
+		if err := parseFlags(fs, args[1:], out); err != nil {
 			return err
 		}
 		if strings.TrimSpace(*filePath) == "" {
@@ -123,11 +122,10 @@ func manageWorkflows(ctx context.Context, home string, args []string, exec host.
 			return errors.New("usage: hive workflow run <workflow-id> [--target NAME] [--state JSON]")
 		}
 		wfID := args[1]
-		fs := flag.NewFlagSet("workflow run", flag.ContinueOnError)
-		fs.SetOutput(io.Discard)
+		fs := flag.NewFlagSet("workflow run <workflow-id>", flag.ContinueOnError)
 		target := fs.String("target", "", "optional run target label")
 		stateJSON := fs.String("state", "", "optional initial shared state JSON object")
-		if err := fs.Parse(args[2:]); err != nil {
+		if err := parseFlags(fs, afterID(args[1:]), out); err != nil {
 			return err
 		}
 		var initState map[string]any
@@ -184,11 +182,10 @@ func manageWorkflows(ctx context.Context, home string, args []string, exec host.
 			return errors.New("usage: hive workflow approve <run-id> [--reject] [--answer TEXT]")
 		}
 		runID := args[1]
-		fs := flag.NewFlagSet("workflow approve", flag.ContinueOnError)
-		fs.SetOutput(io.Discard)
+		fs := flag.NewFlagSet("workflow approve <run-id>", flag.ContinueOnError)
 		reject := fs.Bool("reject", false, "reject approval step")
 		answer := fs.String("answer", "", "optional response stored in workflow state")
-		if err := fs.Parse(args[2:]); err != nil {
+		if err := parseFlags(fs, afterID(args[1:]), out); err != nil {
 			return err
 		}
 		run, err := runner.Approve(ctx, runID, !*reject, *answer)

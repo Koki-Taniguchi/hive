@@ -573,9 +573,7 @@ def Mode.rank : Mode → Nat
   | .auto => 2
   | .bypass => 3
 
--- An administrator's ceiling. An explicit request above it is refused.
--- Ordinary turns do not consult this rule yet, only local commands and the
--- choice of the interactive default do.
+-- An administrator's ceiling. A request above it is refused, not lowered.
 def withinCeiling (requested : Mode) : Option Mode → Bool
   | none => true
   | some ceiling => requested.rank ≤ ceiling.rank
@@ -588,6 +586,51 @@ theorem ceiling_holds (requested ceiling : Mode)
 theorem bypass_needs_bypass (ceiling : Mode)
     (h : withinCeiling .bypass (some ceiling) = true) : ceiling = .bypass := by
   cases ceiling <;> simp_all [withinCeiling, Mode.rank]
+
+-- A locked mode is a ceiling too, so that plan mode and read-only work can
+-- still use less. The stricter of the two applies.
+def topMode : Option Mode → Option Mode → Option Mode
+  | none, locked => locked
+  | limit, none => limit
+  | some limit, some locked => some (if limit.rank ≤ locked.rank then limit else locked)
+
+theorem topMode_exact (requested : Mode) (limit locked : Option Mode) :
+    withinCeiling requested (topMode limit locked) =
+      (withinCeiling requested limit && withinCeiling requested locked) := by
+  cases requested <;> rcases limit with _ | limit <;> rcases locked with _ | locked <;>
+    try cases limit <;> try cases locked
+  all_goals try cases locked
+  all_goals decide
+
+-- Every turn passes this rule when it is accepted, whether the user, a queue,
+-- a schedule or another agent asked for it. A locked provider or model must be
+-- the locked one.
+def mayRun (allowed providerLocked sameProvider modelLocked sameModel within : Bool) : Bool :=
+  allowed && (!providerLocked || sameProvider) && (!modelLocked || sameModel) && within
+
+theorem mayRun_exact (allowed providerLocked sameProvider modelLocked sameModel : Bool)
+    (requested : Mode) (limit locked : Option Mode) :
+    mayRun allowed providerLocked sameProvider modelLocked sameModel
+        (withinCeiling requested (topMode limit locked)) = true ↔
+      allowed = true ∧ (providerLocked = true → sameProvider = true) ∧
+      (modelLocked = true → sameModel = true) ∧
+      withinCeiling requested limit = true ∧ withinCeiling requested locked = true := by
+  rw [topMode_exact]
+  cases allowed <;> cases providerLocked <;> cases sameProvider <;> cases modelLocked <;>
+    cases sameModel <;> simp [mayRun]
+
+-- Cleaning up after a child that is not running. The result says whether its
+-- worktree and its branch are deleted.
+def prune (clean merged force : Bool) : Bool × Bool :=
+  let worktree := force || clean && merged
+  (worktree, worktree && merged)
+
+theorem prune_keeps_commits (clean force : Bool) : (prune clean false force).2 = false := by
+  cases clean <;> cases force <;> decide
+
+theorem prune_keeps_work (clean merged : Bool) (h : (prune clean merged false).1 = true) :
+    clean = true ∧ merged = true := by
+  cases clean <;> cases merged <;> simp_all [prune]
 
 inductive Level where
   | readOnly | standard | full

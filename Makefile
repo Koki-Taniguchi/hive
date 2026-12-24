@@ -136,7 +136,7 @@ race: verify-go
 
 # Tables of ExportRules.lean, by the package whose tests read them.
 SPEC_RULES := provider/start provider/launch provider/service usecase/reconnect usecase/grants usecase/fallback usecase/quota \
-	domain/goal domain/notes managed/ceiling remote/link acpclient/approval prwatch/repair terminal/replace
+	domain/goal domain/notes managed/ceiling managed/run infra/gitwork/prune remote/link acpclient/approval prwatch/repair terminal/replace
 
 spec:
 	@set -eu; cd spec; lake build --wfail; \

@@ -202,6 +202,14 @@ func TestPlanGoalFallback(t *testing.T) {
 				return nil
 			}
 		}, []string{"codex"}, "Export"},
+		{"locked model", func(b *planBench) {
+			b.CheckRun = func(v policy.Target, _ policy.Permission) error {
+				if v.Model == "opus" {
+					return errors.New("locked")
+				}
+				return nil
+			}
+		}, []string{"codex"}, "Export"},
 		{"denied alias", func(b *planBench) {
 			role := b.settings.Defaults.Team.Roles["planner"]
 			role.Primary = domain.MemberSpec{Provider: "antigravity", Model: "gemini-4-neon"}

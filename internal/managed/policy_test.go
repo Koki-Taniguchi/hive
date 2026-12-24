@@ -99,6 +99,8 @@ func TestParseFailuresAndTemplates(t *testing.T) {
 		`{"version":1,"locked":["bogus"]}`,
 		`{"version":1,"allowed_providers":[""]}`,
 		`{"version":1,"denied_providers":[" "]}`,
+		`{"version":1,"defaults":{"provider":"unknown"}}`,
+		`{"version":1,"defaults":{"model":"-bad"}}`,
 		`{"version":1,"max_permission":"default","defaults":{"permission_mode":"auto"}}`,
 		`{"version":1,"denied_providers":["claude"],"defaults":{"provider":"claude"}}`,
 	}

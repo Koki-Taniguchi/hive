@@ -40,9 +40,8 @@ func manageSchedules(ctx context.Context, home string, args []string, exec host.
 	switch args[0] {
 	case "list", "ls":
 		fs := flag.NewFlagSet("schedule list", flag.ContinueOnError)
-		fs.SetOutput(io.Discard)
 		project := fs.String("project", "", "filter by project directory")
-		if err := fs.Parse(args[1:]); err != nil {
+		if err := parseFlags(fs, args[1:], out); err != nil {
 			return err
 		}
 		tasks, err := store.List()
@@ -77,7 +76,6 @@ func manageSchedules(ctx context.Context, home string, args []string, exec host.
 
 	case "add":
 		fs := flag.NewFlagSet("schedule add", flag.ContinueOnError)
-		fs.SetOutput(io.Discard)
 		name := fs.String("name", "", "task name")
 		prompt := fs.String("prompt", "", "prompt to send")
 		project := fs.String("project", "", "project directory (default: current directory)")
@@ -92,7 +90,7 @@ func manageSchedules(ctx context.Context, home string, args []string, exec host.
 		effort := fs.String("effort", "", "reasoning effort override")
 		mode := fs.String("mode", "", "permission mode (default|plan|accept-edits|auto|full-access)")
 		silent := fs.Bool("silent", true, "settle silently when reply is empty")
-		if err := fs.Parse(args[1:]); err != nil {
+		if err := parseFlags(fs, args[1:], out); err != nil {
 			return err
 		}
 		proj := strings.TrimSpace(*project)
@@ -193,22 +191,21 @@ func manageSchedules(ctx context.Context, home string, args []string, exec host.
 			return errors.New("usage: hive schedule edit <id> [flags]")
 		}
 		id := args[1]
-		fs := flag.NewFlagSet("schedule edit", flag.ContinueOnError)
-		fs.SetOutput(io.Discard)
-		name := fs.String("name", "", "")
-		prompt := fs.String("prompt", "", "")
-		cronExpr := fs.String("cron", "", "")
-		intervalStr := fs.String("interval", "", "")
-		runAtStr := fs.String("at", "", "")
-		target := fs.String("target", "", "")
-		threadID := fs.String("thread", "", "")
-		delivery := fs.String("delivery", "", "")
-		providerName := fs.String("provider", "", "")
-		modelName := fs.String("model", "", "")
-		effort := fs.String("effort", "", "")
-		mode := fs.String("mode", "", "")
-		silent := fs.Bool("silent", true, "")
-		if err := fs.Parse(args[2:]); err != nil {
+		fs := flag.NewFlagSet("schedule edit <id>", flag.ContinueOnError)
+		name := fs.String("name", "", "task name")
+		prompt := fs.String("prompt", "", "prompt to send")
+		cronExpr := fs.String("cron", "", "5-field cron expression or @hourly/@daily/@weekly")
+		intervalStr := fs.String("interval", "", "repeat interval duration (e.g. 5m, 1h)")
+		runAtStr := fs.String("at", "", "one-shot RFC3339 timestamp")
+		target := fs.String("target", "", "new_thread | reuse_thread | fresh_session")
+		threadID := fs.String("thread", "", "target thread ID for reuse_thread/fresh_session")
+		delivery := fs.String("delivery", "", "queue | steer_or_start")
+		providerName := fs.String("provider", "", "provider override")
+		modelName := fs.String("model", "", "model override")
+		effort := fs.String("effort", "", "reasoning effort override")
+		mode := fs.String("mode", "", "permission mode (default|plan|accept-edits|auto|full-access)")
+		silent := fs.Bool("silent", true, "settle silently when reply is empty")
+		if err := parseFlags(fs, afterID(args[1:]), out); err != nil {
 			return err
 		}
 		var patch schedule.Patch

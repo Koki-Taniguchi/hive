@@ -137,6 +137,8 @@ func refreshMessage(state string) string {
 		return "provider does not support quota fetch"
 	case "busy":
 		return "provider update in progress"
+	case "disabled":
+		return "provider blocked by managed policy"
 	case "not_installed":
 		return "provider CLI not installed"
 	default:

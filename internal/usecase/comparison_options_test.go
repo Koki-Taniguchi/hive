@@ -74,4 +74,15 @@ func TestComparisonRejectsEitherDisabledNameOrResolvedProvider(t *testing.T) {
 			t.Fatal(name, err)
 		}
 	}
+	s.Settings = nil
+	blocked := errors.New("blocked")
+	s.CheckRun = func(v policy.Target, _ policy.Permission) error {
+		if v.Provider == "claude" {
+			return blocked
+		}
+		return nil
+	}
+	if _, err := s.members(c, []string{"codex", "pi"}); !errors.Is(err, blocked) {
+		t.Fatal(err)
+	}
 }

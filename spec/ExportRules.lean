@@ -83,6 +83,26 @@ private def ceiling : IO Unit := do
     for (limit, top) in modes do
       IO.println s!"{name} {top} {bit (withinCeiling requested (some limit))}"
 
+private def run : IO Unit := do
+  for allowed in [false, true] do
+    for providerLocked in [false, true] do
+      for sameProvider in [false, true] do
+        for modelLocked in [false, true] do
+          for sameModel in [false, true] do
+            IO.println s!"target {row [allowed, providerLocked, sameProvider, modelLocked, sameModel]} {bit (mayRun allowed providerLocked sameProvider modelLocked sameModel true)}"
+  let limits := ("none", none) :: modes.map fun (mode, name) => (name, some mode)
+  for (requested, name) in modes do
+    for (top, limit) in limits do
+      for (held, locked) in limits do
+        IO.println s!"mode {name} {top} {held} {bit (mayRun true false false false false (withinCeiling requested (topMode limit locked)))}"
+
+private def pruneTable : IO Unit := do
+  for clean in [false, true] do
+    for merged in [false, true] do
+      for force in [false, true] do
+        let (worktree, branch) := prune clean merged force
+        IO.println s!"{row [clean, merged, force]} {row [worktree, branch]}"
+
 private def link : IO Unit := do
   for (level, name) in [(Level.readOnly, "read_only"), (.standard, "standard"), (.full, "full_access")] do
     for (scope, wanted) in [(Scope.read, "read"), (.write, "write"), (.files, "files"), (.full, "full_access")] do
@@ -139,6 +159,8 @@ def main : List String → IO UInt32
   | ["launch"] => do launch; return 0
   | ["service"] => do service; return 0
   | ["ceiling"] => do ceiling; return 0
+  | ["run"] => do run; return 0
+  | ["prune"] => do pruneTable; return 0
   | ["link"] => do link; return 0
   | ["approval"] => do approval; return 0
   | ["repair"] => do repair; return 0

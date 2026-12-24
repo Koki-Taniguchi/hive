@@ -137,7 +137,7 @@ func (s *Service) runRoleCandidates(
 			continue
 		}
 		conn, err := s.Agents.Resolve(m.Provider, m.Model)
-		if err != nil || planLimited(quotas, conn.Target, s.Now()) {
+		if err != nil || s.mayRun(conn.Target, "") != nil || planLimited(quotas, conn.Target, s.Now()) {
 			continue
 		}
 		unlock, free, err := s.Locks.TryUseProvider(ctx, conn.Target.Provider)

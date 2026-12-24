@@ -237,6 +237,15 @@ Codex がファイル変更を求めると、同じ実行の差分を `│` 付�
 
 `bypassPermissions` はコマンド実行やファイルの変更を確認なしで許すため、実行環境と依頼内容を信頼できる場合だけ使用してください。プロバイダが追加の確認を求めた場合、hive は自動で許可しません。委任の確認やメモの書き込み権限は別に扱います。
 
+hive に登録した MCP サーバーのツールは、DANGEROUS では確認なしで動きます。`auto` では各 CLI の自動審査に任せ、Antigravity では hive が許可します。
+
+次の確認は DANGEROUS モードでも出ます。
+
+- `/mcp` で許可した Claude のコネクタと Codex のアプリでの送信、作成、変更、削除（[詳細](#claude-のコネクタと-chatgpt-のアプリを使う)）。
+- Claude Code が、どのモードでも[自動で許可しない](https://code.claude.com/docs/en/permission-modes#actions-no-mode-auto-approves)と決めている操作。`/` やホームなどへの `rm`、利用者の設定にある `ask` 規則など。
+- キューに登録した依頼の操作。キューの項目は DANGEROUS を引き継ぎません。
+- `!` の後に貼り付けたローカルコマンド。
+
 成功した依頼の権限は同じ会話・CLI・設定先で引き継ぎます。単発の `/permissions bypassPermissions`、キューでの実行、失敗や中断の後は `default` に戻ります。一方、セッション全体の DANGEROUS モードが有効な間は、`/new`・`/clear`・`/worktree`・`/scratch`・`/resume`・`/rewind`・`/fork`・`/bg` の後も維持されます（ただし計画モードのスレッド、設定ファイルに権限指定がある新しい会話、非 `default` 権限が保存された再開スレッドには引き継ぎません。`/dangerous off`・`/permissions default`・`Shift+Tab` で解除した後は自動で再有効化しません）。キューの項目は登録時に明示されたモードだけを使い、DANGEROUS モード中でも `bypassPermissions` は付与しません（`/queue add` や `/busy queue` は権限指定なしで登録され、`/steer` は権限を持たずに送信されます）。実行中の入力欄に打ち込んだ依頼はキューの項目ではなく、実行が終わった後にその時点のモードで通常の送信として実行します。単発の `/permissions bypassPermissions` は対話中のキュー・追加指示には適用できません。
 
 ### 長い作業の方針を確認する
@@ -299,6 +308,7 @@ Codex がファイル変更を求めると、同じ実行の差分を `│` 付�
 `/persistent status` で動作状態を確認できます。
 通常は承認が必要な操作に対して Guardian が判断の参考を表示します。
 起動時に `--persistent` を明示すると、判定できた要求を自動で許可・拒否し、残りを手動承認に回します。
+hive に登録した MCP サーバーのツールは、削除や外部通信に見える場合と、ルールや依頼文の禁止に当たる場合を除いて許可します。
 `/persistent rule <指示>` は対話セッション内の承認審査用ルールを追加します。
 同じ画面で会話を切り替えてもルールは有効です。
 バイナリの自動再読み込み後はルールを復元できないため、Guardian の自動判定も解除します。
@@ -360,6 +370,8 @@ Codex がファイル変更を求めると、同じ実行の差分を `│` 付�
   - 既定の8ロールは `orchestrator`・`compactor`・`planner`・`review` が `codex/gpt-6.3-astra`（xhigh）、`coding` が `agy/gemini-4-neon`（high）、`writer` と `search` が `agy/gemini-4-hydrogen`（それぞれ medium と low）、`fast` が `claude/haiku`（low）です。
     `planner` は既定で `orchestrator` のモデル、推論レベル、フォールバックを継承し、`/team set planner claude/haiku low` のように個別に設定できます。
   - 利用枠が 95% 以上・上限停止中・未導入・無効な CLI は、送信前および実行時に自動でフォールバック先へ切り替わります。
+    `search` と `fast` の最後のフォールバック先は `pi` です。モデルは指定せず、Pi の `settings.json` の `defaultProvider` と `defaultModel` に従います。
+    hive は API キーの環境変数を Pi に渡しません。キーは Pi の `auth.json` か `models.json` に設定してください。
   - 単独の依頼は `delegate_task`、独立した複数の依頼は `spawn_agent` で最大 8 件まで並列に実行できます。
     子ごとに `effort` を指定でき、`worktree: true` で作業ディレクトリを分けられます。
     子の権限は親の権限が上限です。
@@ -728,6 +740,8 @@ hive memory import --provider claude,codex --no-llm
 /memory import
 ```
 
+候補が多いときは、40件以下に分けて最大4つを並行して裏どりします。すべて終わってから保存するため、1つでも失敗すると何も保存しません。プロジェクトメモは128件、128 KiB までです。収まらなかったメモは、`[SKIPPED]` の行に理由を表示します。
+
 LLM による裏どりが失敗したときと、返答を読み取れなかったときは、1回だけやり直します。利用枠の上限に達した場合と、途中で止めた場合はやり直しません。
 
 取り込んだメモは通常のプロジェクトメモと同様に `/memory list` で確認でき、不要な変更は `/memory undo` で取り消せます。
@@ -951,7 +965,7 @@ hive git worktrees mail
 - **`--checkpoints` を指定すると、Git が無視するファイルを除き、新規ファイルも Git オブジェクトに残ります。** 秘密情報や大きなファイルの除外設定を先に確認してください。通常のリポジトリでもこのオプションで記録を有効化できます。記録中は同じ作業先での別ターンを受け付けません。
 - `hive thread start --scratch 'アイデアを整理して'` で空の専用ディレクトリを用意します。`--provider` を省略すると全体設定の CLI を使い、モデルと権限は明示したときだけ指定します。`hive thread move ID パス` で待機列が空の停止中スレッドを新しい作業先に切り替えられます。ファイルは元の場所に残り、会話は新しい区切りから始まります。
 - 対話画面では `/worktree main`、`/scratch`、`/git`、`/diff`、`/diff リクエストID` が使えます。専用ディレクトリは `HIVE_HOME` 配下に残ります。
-- `hive worktree prune` で、委任先が使い終えた worktree と `hive/child-*` ブランチを削除できます。**マージしていないコミットがあっても、ブランチごと消えます。** 未コミットの変更があるものは残します。それも削除するには `--force` を付けます。
+- `hive worktree prune` で、委任先が使い終えた worktree と `hive/child-*` ブランチを削除できます。未コミットの変更か、ほかのブランチやタグに含まれないコミットがあるものは残します。`--force` を付けると、その worktree も削除します。**未コミットの変更は失われますが、マージしていないコミットを持つブランチは `--force` でも残り、名前を表示します。** スカッシュマージ済みのブランチも残ります。
 - `/scratch` の作業先は最初の依頼を受理したときに決まります。それまでは直前のプロジェクトのメモを表示・更新しません。`/memory on` と `/memory off` で次の送信時の共有を選ぶことはできます。`/bg` の後で作業先が未確定のときは `/status` で再確認できます。
 
 対話中の `/diff` は開いている会話の作業先を使います。オプションは `hive git diff` と同じ順序で実行 ID の前に置き、スレッド ID は省略します。空白を含むパスや検索語は二重引用符で囲んでください。二重引用符そのものは `""` と書きます。シェルによる変数やワイルドカードの展開は行いません。
@@ -1192,14 +1206,20 @@ hive workflow pause <run-id> | resume <run-id> | cancel <run-id>
 
 ### 管理ポリシー（`hive policy`）
 
-管理者が既定値、変更禁止項目（`locked`）、上限（`max_permission`、Webhook・中継・worktree コマンド・テレメトリ・更新の可否、プロバイダ許可/拒否リスト）を JSON で定義できます。**ただし、現在の版では通常の送信を制限できません。** 実際に効くのは次の範囲だけです。
+管理者が既定値、変更禁止項目（`locked`）、上限（`max_permission`、Webhook・中継・worktree コマンド・テレメトリ・更新の可否、プロバイダ許可/拒否リスト）を JSON で定義できます。ポリシーは依頼を受け付けるたびに読み直し、対話、`-p`、キュー、委任、比較、予約、Webhook、リモートのどこから来た依頼にも同じ規則を当てます。
 
-- `max_permission` と `defaults.permission_mode`: 対話画面の既定を DANGEROUS にしないことと、`!` で実行するローカルコマンドの制限。`--permission-mode` で上限を超える権限を指定しても拒否しません。
-- `allowed_providers` と `denied_providers`: 方針を作るモデルの選択と、コネクタを仲介する CLI の選択。`--provider` で指定した CLI は拒否しません。
+- `max_permission`: 上限を超える権限の依頼を拒否します。黙って弱い権限で実行することはありません。設定ファイルにある上限を超えた既定値は `default` として扱います。対話画面の既定は DANGEROUS になりません。`!` で実行するローカルコマンドも制限します。
+- `allowed_providers` と `denied_providers`: 使えない CLI への依頼を拒否します。ロールの自動選択、委任先、モデル一覧、残量の確認でも避けます。
+- `defaults`: 利用者が設定していない項目の既定値です。`model` は `defaults.provider`（省略時は `codex`）だけに使い、ほかの CLI は各 CLI の既定モデルで動きます。`permission_mode` は、その CLI が対応していない場合と `bypassPermissions` の場合は使いません。
+- `locked`: `provider`、`model`、`permission_mode` を `defaults` の値に固定します。利用者の設定より優先し、`--provider` や `--model` で別の値を指定した依頼は拒否します。`permission_mode` を固定しても、それより弱い権限と計画モードは使えます。`defaults` に値がない項目は組み込みの既定値に固定します。
 - `allow_webhooks`: `hive webhook` と Webhook の受信。
-- `allow_worktree_commands` と `locked` の `permission_mode`: `!` で実行するローカルコマンド。
+- `allow_worktree_commands`: `!` で実行するローカルコマンド。
 
-既定のモデルやプロバイダ、その他の `locked`、`allow_relay`、`allow_telemetry`、`allow_updates` は、書式の検査と `hive policy` での表示だけに対応しています。
+上限を後から下げた場合、以前の強い権限やモデルが残る会話は、`/permissions` や `/model` で変えるまで送信できません。
+
+`model` を固定すると、すべてのロールがそのモデルになります。他の CLI の代わりに Claude のコネクタを呼び出すときの軽いモデルは対象外です。`provider` を固定すると、ほかの CLI への委任もできません。
+
+`allow_relay`、`allow_telemetry`、`allow_updates` と、`locked` のそれ以外の項目は、書式の検査と `hive policy` での表示だけに対応しています。
 
 `HIVE_MANAGED_POLICY`、`~/.hive/managed-policy.json`、`/etc/hive/managed-policy.json` の順に探索し、読めない・壊れたポリシーが存在する場合は起動を拒否します（fail-closed）。
 

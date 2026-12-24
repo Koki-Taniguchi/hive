@@ -50,9 +50,8 @@ func manageWebhooks(ctx context.Context, home string, args []string, exec host.E
 	switch args[0] {
 	case "list", "ls":
 		fs := flag.NewFlagSet("webhook list", flag.ContinueOnError)
-		fs.SetOutput(io.Discard)
-		project := fs.String("project", "", "")
-		if err := fs.Parse(args[1:]); err != nil {
+		project := fs.String("project", "", "only this project directory")
+		if err := parseFlags(fs, args[1:], out); err != nil {
 			return err
 		}
 		hooks, err := store.ListHooks()
@@ -87,7 +86,6 @@ func manageWebhooks(ctx context.Context, home string, args []string, exec host.E
 
 	case "add":
 		fs := flag.NewFlagSet("webhook add", flag.ContinueOnError)
-		fs.SetOutput(io.Discard)
 		name := fs.String("name", "", "webhook name")
 		prompt := fs.String("prompt", "", "prompt template (e.g. 'Triage {{event}}: {{issue.title}}')")
 		project := fs.String("project", "", "project directory")
@@ -96,14 +94,14 @@ func manageWebhooks(ctx context.Context, home string, args []string, exec host.E
 		threadID := fs.String("thread", "", "target thread ID")
 		coalesce := fs.Int("coalesce", 0, "coalesce window in seconds (0 or 10..3600)")
 		rateLimit := fs.Int("rate-limit", 0, "requests per minute (0 = default 60)")
-		providerName := fs.String("provider", "", "")
-		modelName := fs.String("model", "", "")
-		effort := fs.String("effort", "", "")
-		mode := fs.String("mode", "", "")
+		providerName := fs.String("provider", "", "provider override")
+		modelName := fs.String("model", "", "model override")
+		effort := fs.String("effort", "", "reasoning effort override")
+		mode := fs.String("mode", "", "permission mode (default|plan|accept-edits|auto|full-access)")
 		disabled := fs.Bool("disabled", false, "create in disabled state")
 		var filterFlags stringList
 		fs.Var(&filterFlags, "filter", "filter rule path:op:value (repeatable)")
-		if err := fs.Parse(args[1:]); err != nil {
+		if err := parseFlags(fs, args[1:], out); err != nil {
 			return err
 		}
 		proj := strings.TrimSpace(*project)
@@ -149,10 +147,9 @@ func manageWebhooks(ctx context.Context, home string, args []string, exec host.E
 			return errors.New("usage: hive webhook show <id> [--show-secret]")
 		}
 		id := args[1]
-		fs := flag.NewFlagSet("webhook show", flag.ContinueOnError)
-		fs.SetOutput(io.Discard)
-		showSecret := fs.Bool("show-secret", false, "")
-		if err := fs.Parse(args[2:]); err != nil {
+		fs := flag.NewFlagSet("webhook show <id>", flag.ContinueOnError)
+		showSecret := fs.Bool("show-secret", false, "print the HMAC secret")
+		if err := parseFlags(fs, afterID(args[1:]), out); err != nil {
 			return err
 		}
 		h, ok, err := store.GetHook(id)
@@ -228,8 +225,7 @@ func manageWebhooks(ctx context.Context, home string, args []string, exec host.E
 		return nil
 
 	case "deliveries":
-		fs := flag.NewFlagSet("webhook deliveries", flag.ContinueOnError)
-		fs.SetOutput(io.Discard)
+		fs := flag.NewFlagSet("webhook deliveries [id]", flag.ContinueOnError)
 		limit := fs.Int("limit", 20, "max entries")
 		hookID := ""
 		rest := args[1:]
@@ -237,7 +233,7 @@ func manageWebhooks(ctx context.Context, home string, args []string, exec host.E
 			hookID = rest[0]
 			rest = rest[1:]
 		}
-		if err := fs.Parse(rest); err != nil {
+		if err := parseFlags(fs, rest, out); err != nil {
 			return err
 		}
 		records, err := store.ListDeliveries(hookID, *limit)
@@ -259,11 +255,10 @@ func manageWebhooks(ctx context.Context, home string, args []string, exec host.E
 			return errors.New("usage: hive webhook test <id> [--event NAME] [--payload JSON]")
 		}
 		id := args[1]
-		fs := flag.NewFlagSet("webhook test", flag.ContinueOnError)
-		fs.SetOutput(io.Discard)
+		fs := flag.NewFlagSet("webhook test <id>", flag.ContinueOnError)
 		evType := fs.String("event", "test", "event type header")
 		payload := fs.String("payload", `{"action":"test"}`, "JSON payload")
-		if err := fs.Parse(args[2:]); err != nil {
+		if err := parseFlags(fs, afterID(args[1:]), out); err != nil {
 			return err
 		}
 		h, ok, err := store.GetHook(id)
@@ -294,9 +289,8 @@ func manageWebhooks(ctx context.Context, home string, args []string, exec host.E
 
 	case "serve":
 		fs := flag.NewFlagSet("webhook serve", flag.ContinueOnError)
-		fs.SetOutput(io.Discard)
 		listen := fs.String("listen", "127.0.0.1:8787", "address to bind (default localhost-only)")
-		if err := fs.Parse(args[1:]); err != nil {
+		if err := parseFlags(fs, args[1:], out); err != nil {
 			return err
 		}
 		var disp automation.Dispatcher

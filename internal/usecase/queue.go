@@ -90,6 +90,9 @@ func (s *Service) Enqueue(ctx context.Context, c Submit, server string) (Enqueue
 		if err = c.Permission.Validate(conn.Target.Provider); err != nil {
 			return err
 		}
+		if err = s.mayRun(conn.Target, c.Permission); err != nil {
+			return err
+		}
 		state, err := s.Queues.Queue(ctx, w, c.Thread)
 		if err != nil {
 			return err
@@ -105,7 +108,7 @@ func (s *Service) Enqueue(ctx context.Context, c Submit, server string) (Enqueue
 			result.Replayed = true
 		} else {
 			if cfg.Choose(thread.Project, conn.Target.Provider).Disabled {
-				return ErrProviderDisabled
+				return s.disabled(conn.Target.Provider)
 			}
 			state, err = state.Add(c.Key, server)
 			if err != nil {

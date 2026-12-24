@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -390,17 +391,56 @@ func TestRemoveAndPruneChildWorktrees(t *testing.T) {
 	}
 
 	n, err := r.PruneChildWorktrees(ctx, false, map[string]bool{"child-3333": true})
-	if err != nil || n != 0 {
-		t.Fatalf("non-force prune = (%d, %v), want (0, nil)", n, err)
+	if err != nil || n.Removed != 0 || n.Unmerged != nil {
+		t.Fatalf("non-force prune = (%v, %v), want (0, nil)", n, err)
 	}
 	n, err = r.PruneChildWorktrees(ctx, true, map[string]bool{"child-3333": true})
-	if err != nil || n != 1 {
-		t.Fatalf("force prune = (%d, %v), want (1, nil)", n, err)
+	if err != nil || n.Removed != 1 || n.Unmerged != nil {
+		t.Fatalf("force prune = (%v, %v), want (1, nil)", n, err)
 	}
 	if _, err := os.Stat(child2.Dir()); !os.IsNotExist(err) {
 		t.Fatal("child2 worktree still exists after force prune")
 	}
 	if _, err := os.Stat(childActive.Dir()); err != nil {
 		t.Fatal("active worktree should not be pruned")
+	}
+}
+
+func TestPruneNeverDeletesUnmergedCommits(t *testing.T) {
+	r, th := fixture(t, "sha1")
+	ctx := t.Context()
+	var children []domain.Thread
+	for _, id := range []string{"child-ahead", "child-merged", "child-same"} {
+		child := domain.Thread{ID: id, Project: th.Project, Workspace: domain.Workspace{
+			Base: "HEAD", Branch: "hive/" + id, Directory: filepath.Join(r.Home, "worktrees", id),
+		}}
+		if err := r.Prepare(ctx, child, true); err != nil {
+			t.Fatal(err)
+		}
+		children = append(children, child)
+	}
+	for _, child := range children[:2] {
+		write(t, child.Dir(), child.ID, "work\n")
+		must(t, child.Dir(), "add", ".")
+		commit(t, child.Dir(), child.ID)
+	}
+	must(t, th.Project, "merge", "--ff-only", "hive/child-merged")
+	check := func(force bool, removed int, ahead bool) {
+		t.Helper()
+		got, err := r.PruneChildWorktrees(ctx, force, nil)
+		if err != nil || got.Removed != removed || !slices.Equal(got.Unmerged, []string{"hive/child-ahead"}) {
+			t.Fatal(got, err)
+		}
+		if _, err := os.Stat(children[0].Dir()); (err == nil) != ahead {
+			t.Fatal(err)
+		}
+		if text := must(t, th.Project, "branch", "--list", "hive/*", "--format=%(refname:short)"); strings.TrimSpace(text) != "hive/child-ahead" {
+			t.Fatal(text)
+		}
+	}
+	check(false, 2, true)
+	check(true, 1, false)
+	if text := must(t, th.Project, "show", "hive/child-ahead:child-ahead"); strings.TrimSpace(text) != "work" {
+		t.Fatal(text)
 	}
 }

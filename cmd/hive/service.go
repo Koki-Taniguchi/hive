@@ -39,12 +39,11 @@ func manageService(ctx context.Context, home string, args []string, mgr sysservi
 	switch args[0] {
 	case "install":
 		fs := flag.NewFlagSet("service install", flag.ContinueOnError)
-		fs.SetOutput(io.Discard)
 		remoteListen := fs.String("remote-listen", service.DefaultListenAddr, "remote/MCP HTTP listen address (localhost-only by default)")
 		webhookListen := fs.String("webhook-listen", "", "optional webhook HTTP listen address")
 		memHigh := fs.Int("mem-high-mb", 0, "optional systemd MemoryHigh in MB")
 		memMax := fs.Int("mem-max-mb", 0, "optional systemd MemoryMax in MB")
-		if err := fs.Parse(args[1:]); err != nil {
+		if err := parseFlags(fs, args[1:], out); err != nil {
 			return err
 		}
 		exe, err := os.Executable()
@@ -100,11 +99,10 @@ func manageService(ctx context.Context, home string, args []string, mgr sysservi
 
 	case "protect":
 		fs := flag.NewFlagSet("service protect", flag.ContinueOnError)
-		fs.SetOutput(io.Discard)
 		memHigh := fs.Int("mem-high-mb", 2048, "soft memory limit in MB")
 		memMax := fs.Int("mem-max-mb", 4096, "hard memory limit in MB")
 		remoteListen := fs.String("remote-listen", service.DefaultListenAddr, "remote/MCP HTTP listen address")
-		if err := fs.Parse(args[1:]); err != nil {
+		if err := parseFlags(fs, args[1:], out); err != nil {
 			return err
 		}
 		exe, err := os.Executable()
@@ -130,9 +128,8 @@ func manageService(ctx context.Context, home string, args []string, mgr sysservi
 
 func runDoctor(ctx context.Context, home string, args []string, server host.Executor, mgr sysservice.Manager, out io.Writer) error {
 	fs := flag.NewFlagSet("doctor", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
 	asJSON := fs.Bool("json", false, "output JSON report")
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlags(fs, args, out); err != nil {
 		return err
 	}
 	var info *host.ServerInfo

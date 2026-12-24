@@ -35,7 +35,7 @@
 | `internal/remote` | 1回限りのペアリングコード、30日失効のスコープ付きセッション、片方向の環境リンクと権限上限（`CapPermission`）、RTT/優先順による複数経路選択を外部入出力なしで行う |
 | `internal/extmcp` | 外部エージェント向け MCP サーバー（JSON-RPC 2.0・セッション権限によるツール絞り込みと検査）を外部入出力なしで行う |
 | `internal/service` | macOS `launchd` plist・Linux `systemd --user` ユニット生成、メモリ保護設定、`hive doctor` 診断評価、版差分判定を外部入出力なしで行う |
-| `internal/managed` | 管理ポリシー JSON の厳格な検証、権限上限・プロバイダ制限・ロック項目の判定、テンプレート生成を外部入出力なしで行う |
+| `internal/managed` | 管理ポリシー JSON の厳格な検証、権限上限・プロバイダ制限・ロック項目の判定（`CheckRun`）、既定値と固定の設定への反映（`Apply`）、テンプレート生成を外部入出力なしで行う |
 | `internal/workflow` | 多段階ワークフロー（agent/code/approval）の定義検証、同時実行制御、リトライ・失敗ポリシー、承認再開、サーバー再起動後の回復対象抽出を外部入出力なしで行う |
 | `internal/acpclient` | 汎用 ACP Registry、コマンド/チェックサム検証、プロトコル版ネゴシエーション（v2-preview → v1）、権限モード別の承認判定（ACP-07）を外部入出力なしで行う。使っているのは登録処理だけで、会話の実行にはまだつないでいない |
 | `internal/infra` | ファイル、Unix ソケット、子プロセス、更新プログラム、SCM（`infra/scm`）、予約・PR監視・Webhook（`infra/automation`）、リモート HTTP/MCP（`infra/remote`）、OS 常駐サービスと診断（`infra/sysservice`）、管理ポリシー読込（`infra/managed`）、ワークフロー永続化と実行（`infra/workflows`）、ACP 設定保存（`infra/acpstore`）、変更後のチェック（`infra/checks`）、ジャーナル（`infra/journal`）、ローカル通信（`infra/ipc`）、CLI の起動（`infra/stdio`）、外部 MCP の接続と認可（`infra/upstream`・`mcphttp`・`mcpauth`・`mcpdir`）、CLI 履歴とメモの読み取り（`infra/native`・`memimport`）、指示とスキルの探索（`infra/skillsfs`）、ローカルコマンドの実行（`infra/shell`）を扱う |
@@ -183,7 +183,7 @@ MCP とスキルは hive だけが渡します。Claude Code は `--strict-mcp-c
 
 ユーザーが許可したコネクタだけは例外です。`provider/connectors.go` が起動時の指定を組み立てます。Claude Code では `--strict-mcp-config` の代わりに `allowedMcpServers` を渡し、hive のコマンドの完全一致とコネクタのアドレスだけを許可します。最初のメッセージの前に `mcp_status` で接続を待ち、許可外のサーバーがあれば送信しません。Codex では `apps._default` と設定済みのアプリを止めて選んだものだけを有効にし、`app/installed` で確かめます。
 
-コネクタの書き込みは、権限モードによらず確認します。Claude Code には `mcp__claude_ai_*` の `ask` 規則を渡し、`mcp_status` で読み取り専用とされたツールだけ hive が自動で許可します。Codex にはアプリの承認方法を `writes`、確認先を `user` と指定します。`bypassPermissions` では Codex の承認方針を `on-request` に変え、コマンドとファイル変更の確認は hive が自動で許可します。
+コネクタの書き込みは、権限モードによらず確認します。Claude Code には `mcp__claude_ai_*` の `ask` 規則を渡し、`mcp_status` で読み取り専用とされたツールだけ hive が自動で許可します。Codex にはアプリの承認方法を `writes`、確認先を `user` と指定します。`bypassPermissions` では Codex の承認方針を `on-request` に変え、コマンド、ファイル変更、hive に登録した MCP ツールの確認は hive が自動で許可します。
 
 別の CLI のコネクタは `usecase/services.go` が仲介します。対象は、許可済みで、そのターンの CLI が同じ名前のものを持たないサービスだけです。`service_tools` と `service_call` は、委任と同じ中継で親プロセスに届きます。`provider/services.go` は、そのコネクタだけを有効にした一時的な CLI を起動します。Codex は `mcpServer/tool/call` で直接実行します。Claude Code はモデルに空の引数で呼ばせ、`can_use_tool` の返答で hive が引数を差し替えます。許可するのは指定した道具の1回だけです。
 
@@ -200,6 +200,8 @@ hive が起動する4つの CLI では `Resumable` が常に偽です。既存�
 文脈の容量は同じプロファイルとモデルによる直近の観測値から決めます。既に使用した量は引き継ぎません。履歴の受け渡しに失敗したら停止します。Antigravity は認証ファイルと、MCP・プラグイン・スキル以外の設定をリンクした専用ディレクトリを使います。実行元と子プロセスが同じロックを持ち、異常終了後の回収時に他の実行と区別します。
 
 `policy.SelectPermission` は実行のたびに送信先と明示指定を検証します。実行時の値は `Turn.At` に残し、完了時に `Turn.NextPermission` で次回の候補を決めます。キューに登録した依頼は前の依頼の権限を引き継ぎません。別の端末が表示後に権限を変更した場合、再開元が把握していない強い権限での送信を拒否します。
+
+管理ポリシーは `usecase` の `selectRun` が、送信先と権限を決めた直後に `CheckRun` で調べます。対話、キュー、委任、予約、リモートの依頼はすべてここを通ります。目標を作る補助の実行だけは別の経路のため、`runRoleCandidates` で調べます。設定への反映は、ロールの自動選択が拒否される候補を選ばないための補助です。設定ファイルが壊れていても `CheckRun` は省きません。
 
 Codex は `thread/start` 応答の `sandbox`、`approvalPolicy`、`approvalsReviewer` を照合します。通常と作業先への書き込みモードでは、追加の書き込み先や無制限のネットワーク利用が有効なら送信前に停止します。計画の依頼だけで `experimentalApi` と `collaborationMode/list` を使い、`turn/start` に `collaborationMode` を指定します。`config/read` で起動時に無効化した拡張機能と作業先の MCP 設定を調べ、`thread/start` で外部サーバーを名前ごとに停止します。空の設定表だけではファイルの設定が残り、スレッドに表を渡すとコマンドラインで追加したサーバーが消えるため、必要なときだけ hive の読み取り用 MCP を明示します。
 
@@ -272,7 +274,9 @@ Codex のファイル変更は `item/started` と `item/fileChange/patchUpdated`
 | メモと道具の許可 | ユーザーのメモをエージェントが変更・統合できない。道具は実行中のターンだけが使える |
 | 読み取り専用と計画 | 権限や委任を付けた起動を拒否する |
 | コネクタ | 書き込みはユーザーの確認後だけ送る。返事のない送信を「未実行」と報告しない |
-| 権限の上限 | 判定関数が、管理ポリシーとリモート接続の上限を超える権限を認めない。管理ポリシーの判定は、通常の送信ではまだ呼んでいない |
+| 権限の上限 | 判定関数が、管理ポリシーとリモート接続の上限を超える権限を認めない。固定した権限と上限の両方がある場合は、弱い方に従う |
+| 依頼の受付 | 許可された CLI で、固定した CLI とモデルに一致し、権限が上限以内の依頼だけを実行する |
+| worktree の後始末 | マージしていないコミットを持つブランチは、強制の指定があっても消さない。未コミットの変更は、強制の指定がなければ消さない |
 | ACP の承認（会話の実行には未接続） | 通常と編集のモードでは、作業先の外の編集とコマンドを自動で許可しない |
 | PR の修正依頼 | 回数の上限を超えない |
 | 委任先の切り替え | 完了した作業と、理由が分からない失敗を別のモデルでやり直さない |

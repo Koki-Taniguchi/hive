@@ -72,25 +72,10 @@ func FromManaged(pol managed.Policy, active bool) PolicyState {
 	if !active {
 		return PolicyState{}
 	}
-	maxPerm := pol.MaxPermission
-	if pol.IsLocked("permission_mode") {
-		locked := pol.Defaults.Permission
-		if locked == "" {
-			locked = policy.Default
-		}
-		if maxPerm == "" {
-			maxPerm = locked
-		} else {
-			clamp := managed.Policy{Version: 1, MaxPermission: locked}
-			if _, err := clamp.EnforcePermission(maxPerm); err != nil {
-				maxPerm = locked
-			}
-		}
-	}
 	return PolicyState{
 		Active:          true,
 		DisableCommands: !pol.WorktreeCommandsAllowed(),
-		MaxPermission:   maxPerm,
+		MaxPermission:   pol.Ceiling(),
 	}
 }
 

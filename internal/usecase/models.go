@@ -72,6 +72,9 @@ func (s *Service) modelCatalog(ctx context.Context, project, provider string, mo
 	var state string
 	if mode != offline {
 		if choice.Disabled {
+			if err := s.disabled(choice.Provider); !errors.Is(err, ErrProviderDisabled) {
+				return models.Catalog{}, err
+			}
 			state = "disabled"
 		} else {
 			state, snapshot, err = s.refreshModels(ctx, c, key, mode)

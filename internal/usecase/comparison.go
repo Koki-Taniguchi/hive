@@ -95,7 +95,7 @@ func (s *Service) members(c Submit, choices []string) (Comparison, error) {
 		}
 		target := conn.Target
 		if selected.Disabled || cfg.Choose(c.Project, target.Provider).Disabled {
-			return Comparison{}, ErrProviderDisabled
+			return Comparison{}, s.disabled(target.Provider)
 		}
 		if seen[target] {
 			return Comparison{}, errors.New("duplicate CLI and model specified")
@@ -108,6 +108,9 @@ func (s *Service) members(c Submit, choices []string) (Comparison, error) {
 			return Comparison{}, err
 		}
 		if err := c.Permission.Validate(target.Provider); err != nil {
+			return Comparison{}, err
+		}
+		if err := s.mayRun(target, c.Permission); err != nil {
 			return Comparison{}, err
 		}
 		m := Member{Key: v.memberKey(i), Provider: target.Provider, Model: target.Model}

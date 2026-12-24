@@ -137,6 +137,11 @@ func TestRefreshFallbackAndScope(t *testing.T) {
 			t.Fatal(v, err)
 		}
 	}
+	s.CheckProvider = func(string) error { return errors.New("denied") }
+	if v, err = s.CheckUsage(ctx, "claude", true); err != nil || len(v) != 1 || v[0].Check != "disabled" {
+		t.Fatal(v, err)
+	}
+	s.CheckProvider = nil
 	current = time.Unix(9, 0)
 	send(t, s, usecase.Submit{Thread: "y", Key: "z", Provider: "codex", Text: "other"})
 	v, err = s.Usage(ctx, "y")
