@@ -319,7 +319,7 @@ func readPage(thread domain.Thread, items []domain.Turn, offset int) map[string]
 		if summary := v.Reply.Activity.Summary(); summary != nil {
 			row["activity"] = summary
 		}
-		for role, text := range map[string]string{"user": v.Prompt, "assistant": v.Reply.Text} {
+		for role, text := range map[string]string{"user": v.UserText(), "assistant": v.Reply.Text} {
 			chunk := textPrefix(text, messageBytes)
 			row[role] = chunk
 			row[role+"_bytes"] = len(text)
@@ -340,7 +340,7 @@ func readMessage(thread domain.Thread, items []domain.Turn, a agent.ToolInput) (
 		if v.Key != a.Request {
 			continue
 		}
-		text := v.Prompt
+		text := v.UserText()
 		if a.Role == "assistant" {
 			text = v.Reply.Text
 		}

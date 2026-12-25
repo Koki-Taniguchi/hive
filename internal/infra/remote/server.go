@@ -151,27 +151,26 @@ func (b HostBackend) ShowThread(ctx context.Context, threadID string) (any, erro
 	return withoutVerbatim(res).Timeline, nil
 }
 
-// withoutVerbatim drops full commands and reasoning from every turn in a
-// response. They can hold secrets, and a paired client may be read-only. They
-// would also push long threads past the client's response size limit.
+// withoutVerbatim drops full commands, their output and reasoning from every
+// turn in a response. They can hold secrets, and a paired client may be
+// read-only. They would also push long threads past the client's response size
+// limit.
 func withoutVerbatim(r host.Response) host.Response {
 	if r.Timeline != nil {
 		tl := *r.Timeline
 		tl.Turns = slices.Clone(tl.Turns)
 		for i := range tl.Turns {
-			reply := &tl.Turns[i].Reply
-			reply.Activity = reply.Activity.WithoutVerbatim()
+			tl.Turns[i] = tl.Turns[i].WithoutVerbatim()
 		}
 		r.Timeline = &tl
 	}
 	if r.Outcome != nil {
 		out := *r.Outcome
-		out.Turn.Reply.Activity = out.Turn.Reply.Activity.WithoutVerbatim()
+		out.Turn = out.Turn.WithoutVerbatim()
 		r.Outcome = &out
 	}
 	if r.Pending != nil {
-		turn := *r.Pending
-		turn.Reply.Activity = turn.Reply.Activity.WithoutVerbatim()
+		turn := r.Pending.WithoutVerbatim()
 		r.Pending = &turn
 	}
 	return r

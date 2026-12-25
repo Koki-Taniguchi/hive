@@ -45,7 +45,7 @@ const commands = `/resume [id|title]   Resume a conversation (--all for other pr
 /btw [question]      Ask without stopping or steering the turn, or reopen the last answer
 /diff [run-id]       Show workspace diff (--path, --search)
 /check [on|off]      Configure post-turn hk/command checks
-!<command>           Run a local shell command and attach output (/shell)
+!<command>           Run a local shell command and send its output to the agent
 /fork [text]         Fork from current conversation
 /rewind <run-id>     Rewind thread to a specific turn
 /rename <title>      Rename current conversation
@@ -275,12 +275,13 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 			IsFile:        c.IsFile,
 			ANSI:          c.ANSI,
 			Chrome:        true,
+			ShellPrompt:   st.boldMagenta("! "),
 			Placeholder:   "Ask anything (/ commands · @ files/agents · Ctrl+R history)",
 			FooterChanged: footerChanged,
 			Footer: func(w int) string {
 				probe.collect(&info)
 				startProbe()
-				info.persistent = pg.enabled
+				info.persistent, info.shell = pg.enabled, ed.TypingShell()
 				info.stepsDone, info.stepsTotal, _ = activity.StepSummary(steps.snapshot())
 				return c.composerFooter(d, info, orch, len(drafts.items), w)
 			},
@@ -557,7 +558,7 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 		}
 		var line string
 		var err error
-		isRepair := false
+		isRepair, ranShell := false, false
 		var shellSource shellInput
 		fromQueue := len(queued) > 0
 		if fromQueue {
@@ -636,14 +637,22 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 			}
 		}
 		if strings.HasPrefix(line, "!") {
-			if c.handleShellBang(ctx, &d, in, line, shellSource) && shellSource == shellTyped && ed != nil && !shell.HasSensitive(line) {
+			ran, message := c.handleShellBang(ctx, &d, in, line, shellSource)
+			if ran && shellSource == shellTyped && ed != nil && !shell.HasSensitive(strings.TrimPrefix(line, "!")) {
 				ed.AddHistory(line)
 			}
-			continue
+			if message == "" {
+				continue
+			}
+			line, ranShell = message, true
+			bgCompact.join(ctx, c)
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
 		}
 		if !isRepair {
 			checks.attempts = 0
-			if ed != nil {
+			if ed != nil && !ranShell {
 				ed.AddHistory(line)
 			}
 		}
@@ -1026,7 +1035,7 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 				fmt.Fprintln(c.Err, "Unknown command (see /help)")
 				continue
 			}
-			if !isRepair {
+			if !isRepair && !ranShell {
 				pg.recordUserPrompt(line)
 			}
 			var orchTargets, orchGuide string
@@ -1037,6 +1046,8 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 				if isRepair {
 					// Check output is untrusted and must not pick the model.
 					intent = "Fix the failing check"
+				} else if ranShell {
+					intent = "Continue with the result" // a command names no role
 				}
 				routedRole, orchTargets, orchGuide = c.routeOrchestrated(ctx, &d, &orch, intent)
 				routed = routedRole.ID != ""
@@ -1054,7 +1065,8 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 				fmt.Fprintln(c.Err, st.errorLine(err.Error()))
 				continue
 			}
-			q.Submit.SkipAutoGoal = isRepair
+			q.Submit.SkipAutoGoal = isRepair || ranShell
+			q.Submit.RanShell = ranShell
 			if orchTargets != "" && q.Op == host.Send {
 				q.Submit.Delegate = true
 				q.Submit.AutoDelegate = true
@@ -1069,7 +1081,7 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 				queueCtrl.stopSteer()
 				c.afterCheck(ctx, turn, &checks, before, r, err)
 				interrupted := finishTurn(q.Op, queueCtrl, err)
-				if !isRepair {
+				if !isRepair && !ranShell { // the command would run again
 					reviseStopped(typed, r, err)
 				}
 				if interrupted {
@@ -1126,7 +1138,7 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 		}
 		interrupted := finishTurn(q.Op, queueCtrl, err)
 		// Another /fork would branch off the thread of the first one.
-		if q.Op == host.Send && !q.Detach && !isRepair && cmd != "/fork" {
+		if q.Op == host.Send && !q.Detach && !isRepair && !ranShell && cmd != "/fork" {
 			reviseStopped(typed, r, err)
 		}
 		if interrupted {

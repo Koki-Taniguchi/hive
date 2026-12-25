@@ -325,6 +325,33 @@ func TestRedactSecretsAndHasSensitive(t *testing.T) {
 	}
 }
 
+func TestCommandArgumentsWithSecrets(t *testing.T) {
+	for in, want := range map[string]string{
+		"curl -u alice:examplePass https://example.invalid": "curl -u [REDACTED] https://example.invalid",
+		"curl --user='a:1b2' x":                             "curl --user=[REDACTED] x",
+		"tool --api-key abc --verbose":                      "tool --api-key [REDACTED] --verbose",
+		"echo glpat-abcdefghijklmnop1234":                   "echo [REDACTED]",
+		"curl -ualice:123456 x":                             "curl -u[REDACTED] x",
+		`curl -u "alice:pass word" x`:                       "curl -u [REDACTED] x",
+		"curl -u 7:x9 x":                                    "curl -u [REDACTED] x",
+		"tool --token 'secret value' x":                     "tool --token [REDACTED] x",
+		`tool --token "$TOKEN" --password $PW`:              `tool --token "$TOKEN" --password $PW`,
+		"docker run -u $(id -u):$(id -g) x":                 "docker run -u $(id -u):$(id -g) x",
+		`docker run -u "$(id -u):$(id -g)" x`:               `docker run -u "$(id -u):$(id -g)" x`,
+		"docker run --user=1000:1000 x":                     "docker run --user=1000:1000 x",
+		"docker run -u 1000:1000 x":                         "docker run -u 1000:1000 x",
+		"tool --token --verbose":                            "tool --token --verbose",
+	} {
+		if got := BuildEntry(Result{Command: in}).Command; got != want || HasSensitive(in) != (in != want) {
+			t.Errorf("%q: got %q", in, got)
+		}
+	}
+	const help = "  --token string  Token to use"
+	if got, changed := RedactSecrets(help); got != help || changed {
+		t.Error("changed a help text", got)
+	}
+}
+
 func TestSanitizeEscapeAndClean(t *testing.T) {
 	raw := "\x1b[31mred\x1b[0m \x1b]0;title\x07 \x1bPignored\x1b\\ \x1b(B \x1b" +
 		"\r\nline2\rline3\x00\u202ebidi\tkeep\xff"

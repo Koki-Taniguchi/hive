@@ -160,7 +160,7 @@ The read-only `planner` receives your message and the current goal in a separate
 | `/status` · `/usage` | Check runs, context, tokens per model for the last 24 hours, 7 days and 30 days, and the latest known limits for Claude, Codex and Antigravity. Refresh with `/usage --refresh --all`. |
 | `/draft save\|pop` | Stash or restore your in-progress draft and file mentions |
 | `/bg` · `/follow` · `/stop` · `/steer` · `/queue` · `/busy` | Run turns in background, steer active runs, manage turn queue and busy-input mode |
-| `! <command>` · `/shell [--show N\|--remove N\|--clear]` | Run a local `/bin/sh` command (2m limit, `Ctrl+C` to abort) in the working directory and attach its output once to your next prompt |
+| `! <command>` · `/shell [--show N\|--remove N\|--clear]` | Run a local `/bin/sh` command (2m limit, `Ctrl+C` to abort) in the working directory and send its output to the agent, which answers or goes on with its work |
 | `/language [code\|none]` | Replace live reasoning with a translation from the `fast` role as soon as it is ready, even after it scrolls off the screen or the turn ends (off by default) |
 | `/btw [question]` | Ask about the conversation or the running work without stopping it. Without a question, reopen the last answer |
 | `/schedule` · `/pr` · `/webhook` | Manage scheduled tasks, PR watchers, and HMAC webhooks |
@@ -177,7 +177,7 @@ Type `/btw <question>` to ask something, even during a response. A card takes th
 
 If Claude, Codex or Pi loses its network connection, Hive keeps the turn running and reconnects. It waits 2 seconds, doubles the wait up to 5 minutes, and gives up after 2 hours without progress. A retry after partial work starts a new CLI session with a record of what was already done. Press `Ctrl+C` to stop waiting. If a CLI reports an internal error while it starts, before it receives your message, Hive retries in a new process after 0.5 and 2 seconds.
 
-While idle, type `! git status --short` to run a local command without starting a model turn. Hive uses non-interactive `/bin/sh` in the current workspace. Press `Ctrl+C` to cancel, or let the two-minute timeout expire. Hive attaches bounded stdout, stderr and the exit code to your next prompt once. Secret masking is best effort. Inspect the attachment with `/shell --show 1` or discard it with `/shell --clear`.
+While idle, type `!` to switch the input box to shell mode, then a command such as `git status --short`. Hive runs it with non-interactive `/bin/sh` in the current workspace and sends the command, bounded stdout, stderr and the exit code to the agent as your message. The agent goes on with its work or explains the result. `Backspace` or `Esc` on an empty command leaves shell mode. Press `Ctrl+C` to cancel a command without sending anything, or let the two-minute timeout expire. The output is saved with the conversation, and secret masking is best effort. If sending fails, the output goes with your next prompt. Inspect it with `/shell --show 1` or discard it with `/shell --clear`.
 
 Type `!` yourself before pasting a command. Hive asks for confirmation for pasted commands and outside DANGEROUS mode. Hive blocks local execution from the queue, in plan mode, or when managed policy forbids it. Use `\!` to send a literal leading exclamation mark.
 

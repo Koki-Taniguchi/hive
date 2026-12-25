@@ -69,7 +69,7 @@ func (s *Service) alignSteps(ctx context.Context, g agent.Grant, steps []activit
 		if thread.GoalAuto {
 			source = "auto_goal"
 		}
-		if goal == "" {
+		if goal == "" && !turn.RanShell {
 			goal, source = turn.Prompt, "current_request"
 		}
 		return nil
@@ -77,7 +77,7 @@ func (s *Service) alignSteps(ctx context.Context, g agent.Grant, steps []activit
 		return nil, err
 	}
 	// A prompt is not validated like a goal. Never repeat a credential from it.
-	if domain.ContainsSecret(goal) {
+	if goal == "" || domain.ContainsSecret(goal) {
 		return nil, nil
 	}
 	goal = boundGoal(goal)

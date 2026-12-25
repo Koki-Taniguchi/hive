@@ -164,6 +164,8 @@ type Turn struct {
 	At                  policy.Anchor       `json:"at"`
 	Route               policy.Route        `json:"route"`
 	Prompt              string              `json:"prompt"`
+	ShellContext        string              `json:"shell_context,omitempty"` // see Submission
+	RanShell            bool                `json:"ran_shell,omitempty"`
 	Files               []mention.Reference `json:"files,omitempty"`
 	Steers              []Steer             `json:"steers,omitempty"`
 	Omitted             int                 `json:"omitted,omitempty"`
@@ -181,6 +183,16 @@ type Turn struct {
 // from another request in the same thread. Empty identities are never valid.
 func (t Turn) MatchesRequest(thread, key string) bool {
 	return thread != "" && key != "" && t.At.Thread == thread && t.Key == key
+}
+
+// UserText is everything that the user sent, for agents that read it later.
+func (t Turn) UserText() string { return t.Prompt + t.ShellContext }
+
+// WithoutVerbatim drops full commands, their output and reasoning.
+func (t Turn) WithoutVerbatim() Turn {
+	t.ShellContext = ""
+	t.Reply.Activity = t.Reply.Activity.WithoutVerbatim()
+	return t
 }
 
 // NextPermission excludes a one-off bypass, a rejected negotiation and
@@ -209,6 +221,8 @@ type Submission struct {
 	Shadow bool `json:"shadow,omitempty"`
 	// SkipAutoGoal suppresses planning for synthetic turns without changing reminders.
 	SkipAutoGoal bool `json:"skip_auto_goal,omitempty"`
+	// RanShell marks a turn that a "!" command started instead of a request.
+	RanShell bool `json:"ran_shell,omitempty"`
 	// Temporary marks a new thread that only carries one result to its client.
 	// It starts archived, and its run ends when that client disconnects.
 	Temporary          bool              `json:"temporary,omitempty"`
@@ -230,6 +244,7 @@ type Submission struct {
 	Worktree           bool              `json:"worktree,omitempty"`
 	Branch             string            `json:"branch,omitempty"`
 	Base               string            `json:"base,omitempty"`
+	CopyOf             string            `json:"-"` // directory whose current files a new worktree starts with; removed after the turn, never set by a client
 	Scratch            bool              `json:"scratch,omitempty"`
 	Checkpoints        bool              `json:"checkpoints,omitempty"`
 	Key                string            `json:"key"`
@@ -244,10 +259,9 @@ type Submission struct {
 	MCP                bool              `json:"mcp,omitempty"`
 	WriteMemory        bool              `json:"write_memory,omitempty"`
 	ReadThreads        bool              `json:"read_threads,omitempty"`
-	CopyOf             string            `json:"-"` // directory whose current files a new worktree starts with; removed after the turn, never set by a client
 	ForceHandoff       bool              `json:"force_handoff,omitempty"`
 	HistoryBudget      int               `json:"history_budget,omitempty"`
-	ShellContext       string            `json:"shell_context,omitempty"`
+	ShellContext       string            `json:"shell_context,omitempty"` // data after the text that remote clients never see: redacted output of local commands, or a conversation to summarize
 	Files              mention.Batch     `json:"files,omitzero"`
 }
 

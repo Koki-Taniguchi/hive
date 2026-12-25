@@ -76,7 +76,7 @@ func (h *bgCompactHarness) api() host.Executor {
 				},
 			}, nil
 		case host.Send:
-			if strings.Contains(q.Submit.Text, "<conversation_history>") {
+			if q.Submit.Temporary {
 				defer exitedOnce.Do(func() { close(h.compactorExited) })
 				h.mu.Lock()
 				h.order = append(h.order, "compactor")

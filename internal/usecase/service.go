@@ -193,7 +193,7 @@ func (s *Service) execute(ctx context.Context, c Submit, h agent.Hooks, d dispat
 		h.Started(c.ThreadID(), c.Key)
 	}
 	turn := d.outcome.Turn
-	if !c.Shadow || c.SkipAutoGoal || s.Settings == nil || d.settingsWarning ||
+	if !c.Shadow || c.SkipAutoGoal || c.RanShell || s.Settings == nil || d.settingsWarning ||
 		d.origin.Key != "" || d.before.DelegatedBy != "" || d.before.GoalCleared || d.before.GoalPending() || !safeGoalPrompt(c.Text) {
 		d.planner = nil
 	}

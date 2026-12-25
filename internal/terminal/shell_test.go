@@ -84,7 +84,7 @@ func shellStubHost(sent *[]usecase.Submit) fakeAPI {
 	})
 }
 
-func TestREPLBangExecutesLocallyAndAttachesOnce(t *testing.T) {
+func TestREPLBangSendsItsOutputAsATurn(t *testing.T) {
 	var out, errOut bytes.Buffer
 	var sent []usecase.Submit
 	sh := &fakeShell{
@@ -126,13 +126,17 @@ func TestREPLBangExecutesLocallyAndAttachesOnce(t *testing.T) {
 	if sh.count() != 2 || sh.calls[0].command != "go test ./..." || sh.calls[1].command != "echo second" || sh.calls[0].dir != "/repo" {
 		t.Fatalf("unexpected shell calls: %+v", sh.calls)
 	}
-	// Running ! alone must NOT trigger extra model calls.
-	if len(sent) != 2 {
-		t.Fatalf("expected 2 model turns, got %d: %+v", len(sent), sent)
+	var texts []string
+	for _, q := range sent {
+		texts = append(texts, q.Text)
+	}
+	if want := []string{"!go test ./...", "!echo second", "fix the failing test", "follow up without shell"}; !slices.Equal(texts, want) {
+		t.Fatalf("turns = %q, want %q", texts, want)
 	}
 	first := sent[0].ShellContext
-	if sent[0].Text != "fix the failing test" {
-		t.Fatalf("user prompt should lead turn text: %q", first)
+	// A command is no request, so it must not become the goal.
+	if !sent[0].SkipAutoGoal || sent[2].SkipAutoGoal {
+		t.Fatalf("unexpected first turn: %+v", sent[0])
 	}
 	if !strings.Contains(first, "<user_shell_command>") ||
 		!strings.Contains(first, "&lt;/user_shell_command&gt;") ||
@@ -145,9 +149,9 @@ func TestREPLBangExecutesLocallyAndAttachesOnce(t *testing.T) {
 	if strings.Contains(first, "supersecret999") || strings.Contains(first, "\x1b") {
 		t.Fatalf("secret or ANSI leaked into model prompt:\n%s", first)
 	}
-	// Attached shell context is consumed after admission and NOT repeated on turn 2.
-	if sent[1].Text != "follow up without shell" || sent[1].ShellContext != "" {
-		t.Fatalf("second turn unexpectedly carried shell context: %q", sent[1].Text)
+	// Each output goes with its own command only.
+	if strings.Contains(sent[1].ShellContext, "go test") || sent[2].ShellContext != "" || sent[3].ShellContext != "" {
+		t.Fatalf("shell output sent twice: %+v", sent[1:])
 	}
 	// Terminal output showed stdout, stderr, exit code, and redaction notice.
 	if !strings.Contains(out.String(), "FAIL") || strings.Contains(out.String(), "\x1b[31m") {
@@ -183,8 +187,8 @@ func TestREPLBangPermissionsPlanAndManagedPolicy(t *testing.T) {
 		if !strings.Contains(errOut.String(), "Local shell command cancelled.") {
 			t.Fatalf("expected cancellation message, got %q", errOut.String())
 		}
-		if len(sent) != 0 {
-			t.Fatalf("no model turn expected, got %d", len(sent))
+		if len(sent) != 1 || sent[0].Text != "!echo two" {
+			t.Fatalf("only the approved command starts a turn, got %+v", sent)
 		}
 	})
 
@@ -298,13 +302,13 @@ func TestREPLBangBlocksImplicitSources(t *testing.T) {
 		var sent []usecase.Submit
 		sh := &fakeShell{}
 		// 1) Paste "!echo pwned" + Enter -> refused
-		// 2) Type "!TOKEN=secret123 echo ok" + Enter -> runs, excluded from history
-		// 3) Type "!echo safe" + Enter -> runs, added to history
+		// 2) Type "!echo safe" + Enter -> runs, added to history
+		// 3) Type "!TOKEN=secret123 echo ok" + Enter -> runs, excluded from history
 		// 4) Press Up + Enter -> recalls "!echo safe" and runs it again
 		// 5) Exit
 		rawInput := "\x1b[200~!echo pwned\x1b[201~\r" +
-			"!TOKEN=secret123 echo ok\r" +
 			"!echo safe\r" +
+			"!TOKEN=secret123 echo ok\r" +
 			"\x1b[A\r" +
 			"/exit\r"
 		c := Client{
@@ -326,11 +330,11 @@ func TestREPLBangBlocksImplicitSources(t *testing.T) {
 		if sh.count() != 3 {
 			t.Fatalf("expected 3 runs (1 sensitive + 2 safe), got %+v", sh.calls)
 		}
-		if sh.calls[0].command != "TOKEN=secret123 echo ok" || sh.calls[1].command != "echo safe" || sh.calls[2].command != "echo safe" {
+		if sh.calls[0].command != "echo safe" || sh.calls[1].command != "TOKEN=secret123 echo ok" || sh.calls[2].command != "echo safe" {
 			t.Fatalf("unexpected shell call sequence: %+v", sh.calls)
 		}
-		if len(sent) != 0 {
-			t.Fatalf("refused paste must not be sent to model: %+v", sent)
+		if len(sent) != 3 || sent[0].Text != "!echo safe" || sent[1].Text != "!TOKEN=[REDACTED] echo ok" || sent[2].Text != "!echo safe" {
+			t.Fatalf("the refused paste or a secret was sent to the model: %+v", sent)
 		}
 		if !strings.Contains(errOut.String(), "Refused to run '!' command") {
 			t.Fatalf("expected paste refusal warning, got %q", errOut.String())
@@ -527,9 +531,16 @@ func TestREPLShellSlashManagementEscapeCancelAndEdgeCases(t *testing.T) {
 		"/exit",
 	}, "\n") + "\n"
 
+	// Outputs wait for the next prompt while the agent cannot be reached.
+	stub := shellStubHost(&sent)
 	c := Client{
-		Projects:                   fixtureProjects{},
-		API:                        shellStubHost(&sent),
+		Projects: fixtureProjects{},
+		API: fakeAPI(func(ctx context.Context, q host.Request, h host.Events) (host.Response, error) {
+			if q.Op == host.Send && q.Submit.ShellContext != "" {
+				return host.Response{}, errors.New("agent is offline")
+			}
+			return stub.Call(ctx, q, h)
+		}),
 		Shell:                      sh,
 		Interrupts:                 interrupts,
 		DefaultDangerousPermission: true,
@@ -547,17 +558,19 @@ func TestREPLShellSlashManagementEscapeCancelAndEdgeCases(t *testing.T) {
 		t.Fatalf("unexpected sent turns: %+v", sent)
 	}
 	if !strings.Contains(errOut.String(), "Usage: !<command>") ||
-		!strings.Contains(errOut.String(), "output not attached") ||
+		!strings.Contains(errOut.String(), "output not sent") ||
 		!strings.Contains(errOut.String(), "exec boom") ||
+		!strings.Contains(errOut.String(), "sending 2 outputs to the agent") ||
+		!strings.Contains(errOut.String(), "agent is offline") ||
 		!strings.Contains(errOut.String(), "timed out") ||
 		!strings.Contains(errOut.String(), "(stdout display truncated)") ||
 		!strings.Contains(errOut.String(), "(stderr display truncated)") ||
 		!strings.Contains(errOut.String(), "workspace is assigned") {
 		t.Fatalf("missing expected stderr diagnostics:\n%s", errOut.String())
 	}
-	if !strings.Contains(out.String(), "Attached shell outputs: 2") ||
+	if !strings.Contains(out.String(), "Waiting shell outputs: 2") ||
 		!strings.Contains(out.String(), "Removed shell output #1") ||
-		!strings.Contains(out.String(), "Cleared all attached shell outputs") {
+		!strings.Contains(out.String(), "Cleared all waiting shell outputs") {
 		t.Fatalf("missing expected /shell outputs:\n%s", out.String())
 	}
 }
@@ -654,13 +667,12 @@ func TestREPLShellClearWorktreeQueueAddAndOrchestration(t *testing.T) {
 	if sh.count() != 1 || sh.calls[0].dir != "/repo-wt" || sh.calls[0].command != "echo in-wt" {
 		t.Fatalf("expected single shell run in worktree /repo-wt, got %+v", sh.calls)
 	}
-	// After /clear, the pending shell output must not leak into the fresh turn.
-	if len(sent) != 1 || sent[0].Text != "fresh prompt after clear" {
+	// The output continued the thread and must not leak into the fresh turn.
+	if len(sent) != 2 || sent[0].Thread != "wt1" || sent[1].Text != "fresh prompt after clear" || sent[1].ShellContext != "" {
 		t.Fatalf("expected clean prompt after /clear, got %+v", sent)
 	}
 
-	// 2. With orchestration enabled, ! does not invoke model or routing,
-	// and next prompt routes on user text while attaching shell output.
+	// 2. With orchestration enabled, the words of a command select no role.
 	sent = nil
 	sh2 := &fakeShell{}
 	out.Reset()
@@ -672,15 +684,15 @@ func TestREPLShellClearWorktreeQueueAddAndOrchestration(t *testing.T) {
 		DefaultOrch:                true,
 		DefaultDangerousPermission: true,
 		Interactive:                true,
-		In:                         strings.NewReader("!echo orch-out\nexplain error\n/exit\n"),
+		In:                         strings.NewReader("/orch mode direct\n!echo review this\n/exit\n"),
 		Out:                        &out,
 		Err:                        &errOut,
 	}
 	if err := c2.repl(t.Context(), launch{dir: "/repo", provider: "codex"}, lineinput.New(c2.In, c2.Err)); err != nil {
 		t.Fatal(err)
 	}
-	if sh2.count() != 1 || len(sent) != 1 || sent[0].Text != "explain error" || !strings.Contains(sent[0].ShellContext, "<user_shell_command>") {
-		t.Fatalf("orchestrated shell attach failed: calls=%+v sent=%+v", sh2.calls, sent)
+	if sh2.count() != 1 || len(sent) != 1 || sent[0].Text != "!echo review this" || !strings.Contains(sent[0].ShellContext, "ok: echo review this") || strings.Contains(errOut.String(), "review & audit") {
+		t.Fatalf("orchestrated shell turn failed: calls=%+v sent=%+v err=%s", sh2.calls, sent, errOut.String())
 	}
 }
 
@@ -698,7 +710,90 @@ func TestBangTypedBeforePasteAlwaysConfirms(t *testing.T) {
 	if err := c.repl(t.Context(), launch{dir: "/repo", provider: "codex"}, lineinput.New(c.In, c.Err)); err != nil {
 		t.Fatal(err)
 	}
-	if sh.count() != 1 || sh.calls[0].command != "echo ok" || len(sent) != 0 {
+	if sh.count() != 1 || sh.calls[0].command != "echo ok" || len(sent) != 1 || sent[0].Text != "!echo ok" {
 		t.Fatalf("calls=%v sent=%v err=%s", sh.calls, sent, errOut.String())
+	}
+}
+
+func TestUnsentShellOutputGoesWithTheNextPrompt(t *testing.T) {
+	var out, errOut bytes.Buffer
+	var sent []usecase.Submit
+	stub, calls := shellStubHost(&sent), 0
+	c := Client{
+		Projects: fixtureProjects{}, Shell: &fakeShell{}, DefaultDangerousPermission: true, Interactive: true,
+		API: fakeAPI(func(ctx context.Context, q host.Request, h host.Events) (host.Response, error) {
+			if q.Op == host.Send {
+				if calls++; calls == 1 {
+					return host.Response{}, errors.New("agent is offline")
+				}
+			}
+			return stub.Call(ctx, q, h)
+		}),
+		In:  strings.NewReader("!echo hi\n\\!explain it\nthanks\n!pwd\n/exit\n"),
+		Out: &out, Err: &errOut,
+	}
+	if err := c.repl(t.Context(), launch{dir: "/repo", provider: "codex"}, lineinput.New(c.In, c.Err)); err != nil {
+		t.Fatal(err)
+	}
+	if len(sent) != 3 || sent[0].Text != "!explain it" || sent[0].RanShell || !strings.Contains(sent[0].ShellContext, "ok: echo hi") || sent[1].ShellContext != "" || !sent[2].RanShell {
+		t.Fatalf("sent %+v", sent)
+	}
+}
+
+func TestShellOutputWaitsWhileAnotherRunIsActive(t *testing.T) {
+	var out, errOut bytes.Buffer
+	var sent []usecase.Submit
+	c := Client{
+		Projects: fixtureProjects{}, API: shellStubHost(&sent), Shell: &fakeShell{}, DefaultDangerousPermission: true, Interactive: true,
+		In:  strings.NewReader("/busy steer\n!echo hi\n/shell\n/exit\n"),
+		Out: &out, Err: &errOut,
+	}
+	thread := domain.Thread{ID: "t1", Project: "/repo", Target: policy.Target{Provider: "codex"}}
+	if err := c.repl(t.Context(), launch{dir: "/repo", provider: "codex", selected: thread}, lineinput.New(c.In, c.Err)); err != nil {
+		t.Fatal(err)
+	}
+	if len(sent) != 0 || !strings.Contains(errOut.String(), "cannot attach local shell output") || !strings.Contains(out.String(), "Waiting shell outputs: 1") {
+		t.Fatalf("sent %+v out %s err %s", sent, out.String(), errOut.String())
+	}
+}
+
+func TestStoppedShellTurnDoesNotOfferTheCommandAgain(t *testing.T) {
+	var out, errOut bytes.Buffer
+	sh := &fakeShell{}
+	c := Client{
+		Projects: fixtureProjects{}, Shell: sh, DefaultDangerousPermission: true, Interactive: true, ANSI: true,
+		API: fakeAPI(func(_ context.Context, q host.Request, _ host.Events) (host.Response, error) {
+			if q.Op != host.Send {
+				return host.Response{}, nil
+			}
+			return host.Response{Outcome: &usecase.Outcome{Turn: domain.Turn{Key: q.Submit.Key, Status: domain.Interrupted,
+				At: policy.Anchor{Thread: q.Submit.ThreadID(), Project: "/repo", Target: policy.Target{Provider: "codex"}}}}}, nil
+		}),
+		Raw:   func() (func(), error) { return func() {}, nil },
+		Width: func() int { return 80 },
+		In:    strings.NewReader("!echo hi\r\r/exit\r"),
+		Out:   &out, Err: &errOut,
+	}
+	if err := c.repl(t.Context(), launch{dir: "/repo", provider: "codex"}, lineinput.New(c.In, c.Err)); err != nil {
+		t.Fatal(err)
+	}
+	if sh.count() != 1 || strings.Contains(errOut.String(), "Refused") {
+		t.Fatalf("calls %+v err %s", sh.calls, errOut.String())
+	}
+	// The input box announces the mode before the command runs.
+	if got := out.String(); !strings.Contains(got, "\033[1;35m! \033[0m") || !strings.Contains(withoutSGR(got), "! shell mode · runs here and sends the output to the agent") {
+		t.Fatalf("no shell mode in %q", got)
+	}
+}
+
+func TestHistoryShowsTheOutputOfAShellTurn(t *testing.T) {
+	turn := domain.Turn{Key: "r1", Prompt: "!ls", ShellContext: "\n\n<user_shell_command>a.txt</user_shell_command>", Status: domain.Completed}
+	for op, want := range map[host.Op]bool{host.Show: true, host.Context: false} {
+		var out bytes.Buffer
+		c := Client{Out: &out, Err: &out}
+		c.render(op, host.Response{Timeline: &usecase.Timeline{Thread: domain.Thread{ID: "t1"}, Turns: []domain.Turn{turn}}}, "")
+		if got := out.String(); !strings.Contains(got, "› !ls") || strings.Contains(got, "a.txt") != want {
+			t.Fatalf("%s: %q", op, got)
+		}
 	}
 }

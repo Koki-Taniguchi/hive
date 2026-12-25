@@ -34,7 +34,7 @@ func TestPastedImagesInTheREPL(t *testing.T) {
 	if err := c.repl(t.Context(), launch{dir: "/repo", provider: "codex"}, lineinput.New(in, c.Err)); err != nil {
 		t.Fatal(err)
 	}
-	if len(sent) != 1 || sent[0].Text != "[#Image1:/t/a.png][#Image2:/t/a.png] compare" {
+	if len(sent) != 2 || sent[0].Text != "[#Image1:/t/a.png][#Image2:/t/a.png] compare" || sent[1].Text != "!open /t/a.png /t/a.png" {
 		t.Fatalf("sent %+v", sent)
 	}
 	if !strings.Contains(out.String(), "› [#Image1][#Image2] compare") || strings.Contains(out.String(), "#Image1:") {

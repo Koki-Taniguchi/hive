@@ -453,10 +453,14 @@ func (c Client) popup(d dialogue, prefix string, cachedFiles func(dir string) []
 		}
 		if files := cachedFiles(d.dir); len(files) > 0 {
 			for _, p := range filterWorkspaceFiles(files, query, 12) {
+				insert := p + " "
+				if strings.HasPrefix(p, "!") {
+					insert = "./" + insert // a leading "!" would run the name as a command
+				}
 				items = append(items, lineinput.PopupItem{
 					Label:       "@" + p,
 					Description: "file",
-					Insert:      p + " ",
+					Insert:      insert,
 				})
 			}
 		}

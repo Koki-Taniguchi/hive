@@ -21,6 +21,7 @@ func (e *Editor) BeginPending(prompt, placeholder string) *Pending {
 	}
 	st := e.pending
 	st.prompt, st.placeholder = prompt, placeholder
+	st.shellPrompt = "" // commands wait for the end of the turn
 	st.ansi, st.chrome, st.histIdx = e.ANSI, e.Chrome, len(e.history)
 	// No callbacks into the running turn's mutable settings or workspace.
 	return &Pending{editor: Editor{history: e.history, OnEvent: e.OnEvent, IsFile: e.IsFile}, st: st}
@@ -76,7 +77,7 @@ func (p *Pending) Pasting() bool { return p.st.pasting }
 func (e *Editor) HasDraft() bool { return e.pending != nil && len(e.pending.buf) > 0 }
 
 func (st *editState) swapDraft(next editState) {
-	next.prompt, next.placeholder = st.prompt, st.placeholder
+	next.prompt, next.shellPrompt, next.placeholder = st.prompt, st.shellPrompt, st.placeholder
 	next.ansi, next.chrome = st.ansi, st.chrome
 	next.width, next.cursorRow, next.header, next.footer = st.width, st.cursorRow, st.header, st.footer
 	next.frame = st.frame

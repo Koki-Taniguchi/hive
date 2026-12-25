@@ -64,10 +64,10 @@ func TestInteractiveBangShellEndToEnd(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("run failed (%d): %s", code, stderr.String())
 	}
-	if len(got) != 1 {
-		t.Fatalf("expected 1 model turn, got %d", len(got))
+	if len(got) != 2 || got[1].Text != "explain marker" || got[1].ShellContext != "" {
+		t.Fatalf("unexpected model turns: %+v", got)
 	}
-	if got[0].Text != "explain marker" ||
+	if !strings.HasPrefix(got[0].Text, "!cat marker.txt") ||
 		!strings.Contains(got[0].ShellContext, "<user_shell_command>") ||
 		!strings.Contains(got[0].ShellContext, "hello-project") ||
 		!strings.Contains(got[0].ShellContext, "HIVE=") ||

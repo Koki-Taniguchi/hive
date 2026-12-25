@@ -72,7 +72,7 @@ func (s *Service) selectRun(thread domain.Thread, c Submit, settings domain.Sett
 	if plan || c.ReadOnly {
 		requested = policy.Default
 	}
-	if plan || !c.Files.Empty() || c.ShellContext != "" {
+	if plan || !c.Files.Empty() {
 		conn.Resumable = false
 	}
 	mode, err := policy.SelectPermission(thread.Target, conn.Target, thread.Permission, requested, queued)

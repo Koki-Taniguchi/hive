@@ -161,13 +161,14 @@ func (s *Service) prepare(ctx context.Context, r tx.ReadOnlyTx, c Submit, held b
 	// the goal changed, was cleared or no longer applies.
 	d.goal = thread.ShadowGoal(c.Shadow)
 	sized := c
+	sized.Text += c.ShellContext
 	if d.goal != 0 {
 		d.reminder = alignmentReminder(thread.Goal)
-		sized.Text = d.reminder + c.Text
+		sized.Text = d.reminder + sized.Text
 	}
 	route, window := sized.selectRoute(at, prev, conn.Resumable && thread.GoalDelivered == d.goal, thread.CompactedThrough != "")
 	d.window = window
-	d.outcome.Turn = domain.Turn{Shadow: c.Shadow, Plan: plan, Queued: d.server != "", Key: c.Key, At: at, Route: route, Prompt: c.Text, Status: domain.Running, ToolWarning: tools.warning}
+	d.outcome.Turn = domain.Turn{Shadow: c.Shadow, Plan: plan, Queued: d.server != "", Key: c.Key, At: at, Route: route, Prompt: c.Text, ShellContext: c.ShellContext, RanShell: c.RanShell, Status: domain.Running, ToolWarning: tools.warning}
 	d.request = agent.Request{Plan: plan, Permission: mode, Effort: c.Effort, Ephemeral: !conn.Resumable, Upstreams: tools.upstreams, Connectors: tools.connectors[conn.Target.Provider], Access: tools.access, Key: c.Key, Dir: thread.Dir(), Disposable: c.CopyOf != "", Model: conn.Target.Model, Prompt: c.Text}
 	if c.Temporary {
 		d.request.ReadOnly, d.request.Ephemeral, d.request.Permission = true, true, ""
@@ -245,7 +246,11 @@ func (d *dispatch) buildContext(c Submit) error {
 	combinedProject := project
 	if d.contextLoader != nil {
 		agentsDoc, avail := d.loadWorkspace()
-		activated := skills.ResolveMentions(guides+d.request.Prompt, avail)
+		mentions := guides
+		if !c.RanShell { // $name is a variable there
+			mentions += d.request.Prompt
+		}
+		activated := skills.ResolveMentions(mentions, avail)
 		var parts []string
 		if combinedProject != "" {
 			parts = append(parts, combinedProject)
@@ -261,11 +266,15 @@ func (d *dispatch) buildContext(c Submit) error {
 		}
 		combinedProject = strings.Join(parts, "\n\n")
 	}
-	// One-turn attachments must not participate in skill selection, memory
-	// extraction or the persistent user prompt.
+	// File bodies and shell output must not participate in skill selection,
+	// memory extraction or the saved prompt.
 	// The pinned goal is quoted here too, never in the instructions, and the
 	// saved prompt stays exactly what the user wrote.
-	d.request.Prompt = d.reminder + d.request.Prompt + c.ShellContext
+	var guide string
+	if c.RanShell {
+		guide = agent.ShellGuide // only for this turn, so it is not saved
+	}
+	d.request.Prompt = d.reminder + d.request.Prompt + guide + c.ShellContext
 	if d.request.Plan {
 		d.request.Prompt = agent.PlanGuide + d.request.Prompt
 	}
@@ -280,7 +289,7 @@ func (d *dispatch) buildContext(c Submit) error {
 		if window := v.Reply.Usage.Window(); d.request.Ephemeral && v.At.Target == d.connection.Target && window != 0 {
 			d.window = window
 		}
-		item := history.Exchange{Files: v.Files, Activity: v.Reply.Activity.Summary(), Imported: v.Route == policy.Imported, User: v.Prompt, Assistant: v.Reply.Text, Outcome: string(v.Status)}
+		item := history.Exchange{Files: v.Files, Activity: v.Reply.Activity.Summary(), Imported: v.Route == policy.Imported, User: v.UserText(), Assistant: v.Reply.Text, Outcome: string(v.Status)}
 		for _, extra := range v.Steers {
 			if extra.Delivery == agent.Accepted || extra.Delivery == agent.Queued {
 				item.Steers = append(item.Steers, history.Instruction{Text: extra.Text, Delivery: string(extra.Delivery)})

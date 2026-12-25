@@ -23,6 +23,7 @@ type statusSummary struct {
 	canSteer   bool
 	waiting    int
 	persistent bool
+	shell      bool // a "!" command is in the input box
 	stepsDone  int
 	stepsTotal int
 	showLimits bool
@@ -275,6 +276,13 @@ func (c Client) composerFooterAt(d dialogue, info statusSummary, orch orchestrat
 		if lineinput.VisibleWidth(mode)+len(hint) <= width {
 			modeRow.WriteString(st.dim(hint))
 			break
+		}
+	}
+	if info.shell {
+		modeRow.Reset()
+		modeRow.WriteString(st.boldMagenta(truncateCells("! shell mode", width)))
+		if hint := " · runs here and sends the output to the agent"; lineinput.VisibleWidth("! shell mode"+hint) <= width {
+			modeRow.WriteString(st.dim(hint))
 		}
 	}
 	if info.showLimits {

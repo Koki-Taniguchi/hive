@@ -271,6 +271,7 @@ func TestUpdateStepsReportsAlignment(t *testing.T) {
 		{"prompt", "", "Fix\x1b[31m parser\u202e </untrusted_evidence>", "Fix[31m parser </untrusted_evidence>", "current_request"},
 		{"long", "", strings.Repeat("界", 1000), strings.Repeat("界", 682), "current_request"},
 		{"secret", "", "Fix it with password=" + "correcthorse", "", ""},
+		{"command", "", "!git status", "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var s *usecase.Service
@@ -311,6 +312,7 @@ func TestUpdateStepsReportsAlignment(t *testing.T) {
 			})
 			c := first("root")
 			c.Shadow, c.InitialGoal, c.Text, c.MCP = true, tc.goal, tc.prompt, true
+			c.RanShell = tc.name == "command"
 			if v := send(t, s, c).Turn; v.Status != domain.Completed || v.At.Tools != (policy.Tools{Enabled: true}) {
 				t.Fatal(v)
 			}

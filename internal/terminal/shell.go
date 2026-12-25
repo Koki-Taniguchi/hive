@@ -14,11 +14,11 @@ import (
 	"github.com/Koki-Taniguchi/hive/internal/shell"
 )
 
-const shellHelp = `!<command>                Run local command and attach output to next prompt
-/shell                    List attached shell command outputs
-/shell --show <index>     Preview one attached shell output
-/shell --remove <index>   Remove one attached shell output
-/shell --clear            Clear all attached shell outputs`
+const shellHelp = `!<command>                Run local command and send its output to the agent
+/shell                    List shell outputs that wait for the next prompt
+/shell --show <index>     Preview one waiting shell output
+/shell --remove <index>   Remove one waiting shell output
+/shell --clear            Clear all waiting shell outputs`
 
 // ShellRunner executes explicit user-typed "!" commands in the local workspace.
 type ShellRunner interface {
@@ -36,7 +36,9 @@ const (
 	shellConfirmPaste
 )
 
-func (c Client) handleShellBang(ctx context.Context, d *dialogue, in lineReader, line string, source shellInput) bool {
+// handleShellBang reports whether the command ran, and the message that sends
+// its output to the agent. The message is empty if there is nothing to send.
+func (c Client) handleShellBang(ctx context.Context, d *dialogue, in lineReader, line string, source shellInput) (ran bool, message string) {
 	if full := lineinput.ImagePaths(line); full != line {
 		line = full
 		if source == shellTyped {
@@ -45,24 +47,24 @@ func (c Client) handleShellBang(ctx context.Context, d *dialogue, in lineReader,
 	}
 	cmd, isShell, parseErr := shell.Parse(line)
 	if !isShell {
-		return false
+		return false, ""
 	}
 	st := c.style()
 	if source == shellIndirect {
 		fmt.Fprintln(c.Err, st.yellow("Refused to run '!' command from pasted, queued, or restored input. Type ! first, then paste the command."))
-		return false
+		return false, ""
 	}
 	if parseErr != nil {
 		fmt.Fprintln(c.Err, st.errorLine(parseErr.Error()))
-		return false
+		return false, ""
 	}
 	if cmd == "" {
-		fmt.Fprintln(c.Err, "Usage: !<command>  Run a local shell command and attach output to the next prompt (/shell to inspect or clear)")
-		return false
+		fmt.Fprintln(c.Err, "Usage: !<command>  Run a local shell command and send its output to the agent")
+		return false, ""
 	}
 	if c.Shell == nil {
 		fmt.Fprintln(c.Err, "Local shell commands are unavailable in this session")
-		return false
+		return false, ""
 	}
 
 	var polState shell.PolicyState
@@ -89,7 +91,7 @@ func (c Client) handleShellBang(ctx context.Context, d *dialogue, in lineReader,
 	switch access.Decision {
 	case shell.AccessDeny:
 		fmt.Fprintln(c.Err, st.errorLine(access.Reason))
-		return false
+		return false, ""
 	case shell.AccessConfirm:
 		details, _ := json.Marshal(map[string]string{
 			"command": cmd,
@@ -102,7 +104,7 @@ func (c Client) handleShellBang(ctx context.Context, d *dialogue, in lineReader,
 		})
 		if !dec.Allow {
 			fmt.Fprintln(c.Err, st.dim("Local shell command cancelled."))
-			return false
+			return false, ""
 		}
 	}
 
@@ -114,16 +116,16 @@ func (c Client) handleShellBang(ctx context.Context, d *dialogue, in lineReader,
 	if err != nil {
 		if runCtx.Err() != nil && ctx.Err() == nil {
 			fmt.Fprintln(c.Err, st.dim("! command cancelled."))
-			return true
+			return true, ""
 		}
 		fmt.Fprintln(c.Err, st.errorLine(err.Error()))
-		return true
+		return true, ""
 	}
 
 	c.renderShellStreams(res, st)
 	if res.Cancelled {
-		fmt.Fprintf(c.Err, "%s\n", st.dim(fmt.Sprintf("! cancelled (%.1fs) · output not attached", res.Duration.Seconds())))
-		return true
+		fmt.Fprintf(c.Err, "%s\n", st.dim(fmt.Sprintf("! cancelled (%.1fs) · output not sent", res.Duration.Seconds())))
+		return true, ""
 	}
 
 	next, entry, dropped := d.shells.Add(res)
@@ -138,11 +140,10 @@ func (c Client) handleShellBang(ctx context.Context, d *dialogue, in lineReader,
 	default:
 		statusText = st.red(fmt.Sprintf("✗ exit %d (%.1fs)", res.ExitCode, res.Duration.Seconds()))
 	}
-	unit := "command"
-	if d.shells.Len() != 1 {
-		unit = "commands"
+	meta := "sending output to the agent"
+	if n := d.shells.Len(); n > 1 {
+		meta = fmt.Sprintf("sending %d outputs to the agent", n)
 	}
-	meta := fmt.Sprintf("attached to next prompt (%d %s, %d B)", d.shells.Len(), unit, d.shells.Bytes())
 	if res.StdoutTruncated || res.StderrTruncated || entry.StdoutTruncated || entry.StderrTruncated {
 		meta += " · output truncated"
 	}
@@ -151,9 +152,9 @@ func (c Client) handleShellBang(ctx context.Context, d *dialogue, in lineReader,
 	}
 	fmt.Fprintf(c.Err, "%s %s\n", statusText, st.dim("· "+meta))
 	if entry.Redacted {
-		fmt.Fprintln(c.Err, st.yellow("Redacted potential secret values from attached shell output."))
+		fmt.Fprintln(c.Err, st.yellow("Redacted potential secret values from the shell output."))
 	}
-	return true
+	return true, "!" + entry.Command
 }
 
 func (c Client) renderShellStreams(res shell.Result, st style) {
@@ -202,14 +203,14 @@ func (c Client) handleShellSlash(d *dialogue, arg string) error {
 			}
 			fmt.Fprintf(c.Out, "%d  ! %s  [%s, %d B]\n", i+1, label, status, len(entry.Formatted))
 		}
-		fmt.Fprintf(c.Out, "Attached shell outputs: %d  (%d / %d bytes)\n%s\n", d.shells.Len(), d.shells.Bytes(), shell.MaxBatchBytes, shellHelp)
+		fmt.Fprintf(c.Out, "Waiting shell outputs: %d  (%d / %d bytes)\n%s\n", d.shells.Len(), d.shells.Bytes(), shell.MaxBatchBytes, shellHelp)
 		return nil
 	case "--clear":
 		if tail != "" {
 			return errors.New(shellHelp)
 		}
 		d.shells = shell.Batch{}
-		fmt.Fprintln(c.Out, "Cleared all attached shell outputs")
+		fmt.Fprintln(c.Out, "Cleared all waiting shell outputs")
 		return nil
 	case "--show", "--remove":
 		n, err := strconv.Atoi(tail)

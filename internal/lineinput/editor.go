@@ -46,15 +46,21 @@ type Editor struct {
 	IsFile       func(path string) bool // pasted images stay paths without it
 	Echo         func(text string) string
 	Placeholder  string
-	Footer       func(width int) string
-	Chrome       bool
-	ANSI         bool
+	// ShellPrompt replaces the prompt and the leading "!" of a shell command.
+	ShellPrompt string
+	Footer      func(width int) string
+	Chrome      bool
+	ANSI        bool
 
 	history         []string
 	pending         *editState
 	lastPasted      bool
 	lastTypedPrefix bool
+	typingShell     bool
 }
+
+// TypingShell reports whether the input box holds a "!" command, for Footer.
+func (e *Editor) TypingShell() bool { return e.typingShell }
 
 // LastPasted reports whether the most recently submitted line contained any
 // bracketed-paste input.
@@ -117,12 +123,12 @@ func (e *Editor) EditWithInitial(ctx context.Context, prompt, initial string) (s
 	if st == nil {
 		st = &editState{}
 	}
-	st.prompt, st.placeholder = prompt, e.Placeholder
+	st.prompt, st.shellPrompt, st.placeholder = prompt, e.ShellPrompt, e.Placeholder
 	st.queuedImages = ""
 	st.frame = editFrame{}
 	st.ansi, st.chrome = e.ANSI, e.Chrome
 	st.width, st.histIdx = TerminalWidth(e.Width), len(e.history)
-	st.header, st.footer = "", e.footerText(st.width)
+	st.header = ""
 	if initial != "" {
 		// A failed send may return a queued message for editing while
 		// the user already has an unfinished draft.
@@ -131,6 +137,10 @@ func (e *Editor) EditWithInitial(ctx context.Context, prompt, initial string) (s
 		}
 		st.setText(initial)
 	}
+	if e.typingShell = st.shell(); e.typingShell {
+		st.cursor = max(1, st.cursor)
+	}
+	st.footer = e.footerText(st.width)
 	dec.Resize = e.Resize
 	dec.Redraw = e.FooterChanged
 	if e.FooterChanged != nil {
@@ -184,7 +194,15 @@ func (e *Editor) EditWithInitial(ctx context.Context, prompt, initial string) (s
 		if !st.pasting || k.Kind == KeyPasteEnd {
 			e.syncWidth(st)
 		}
-		switch e.applyKey(st, k) {
+		action := e.applyKey(st, k)
+		if shell := st.shell(); shell != e.typingShell {
+			e.typingShell = shell
+			st.footer = e.footerText(st.width)
+		}
+		if e.typingShell {
+			st.cursor = max(1, st.cursor) // "!" is the prompt
+		}
+		switch action {
 		case editRedraw:
 			st.render(e.Out)
 		case editClear:
@@ -325,6 +343,10 @@ func (e *Editor) applyKey(st *editState, k Key) editAction {
 		}
 		if st.savedDraft != nil {
 			st.swapDraft(*st.savedDraft)
+			return editRedraw
+		}
+		if st.shell() && len(st.buf) == 1 {
+			st.deleteRange(0, 1)
 			return editRedraw
 		}
 	case KeyCtrlR:
@@ -564,6 +586,7 @@ func longestCommonPrefix(items []string) string {
 type editState struct {
 	savedDraft     *editState
 	prompt         string
+	shellPrompt    string
 	promptWidth    int
 	width          int
 	buf            []rune
@@ -686,9 +709,23 @@ func (s *editState) endsWithBackslash() bool {
 	return s.cursor > 0 && s.cursor == len(s.buf) && s.buf[s.cursor-1] == '\\'
 }
 
+// shell reports a "!" command, whose "!" is displayed as the prompt.
+func (s *editState) shell() bool {
+	return s.shellPrompt != "" && len(s.buf) > 0 && s.buf[0] == '!'
+}
+
+// start is where the text of the user begins. Behind an empty command it is 0,
+// so that the next deletion removes the "!".
+func (s *editState) start() int {
+	if s.shell() && s.cursor > 1 {
+		return 1
+	}
+	return 0
+}
+
 func (s *editState) lineStart() int {
 	i := s.cursor
-	for i > 0 && s.buf[i-1] != '\n' {
+	for i > s.start() && s.buf[i-1] != '\n' {
 		i--
 	}
 	return i
@@ -704,10 +741,10 @@ func (s *editState) lineEnd() int {
 
 func (s *editState) prevWord() int {
 	i := s.cursor
-	for i > 0 && unicode.IsSpace(s.buf[i-1]) {
+	for i > s.start() && unicode.IsSpace(s.buf[i-1]) {
 		i--
 	}
-	for i > 0 && !unicode.IsSpace(s.buf[i-1]) {
+	for i > s.start() && !unicode.IsSpace(s.buf[i-1]) {
 		i--
 	}
 	return i
@@ -749,7 +786,11 @@ type frameWriter interface {
 func (s *editState) writeRule(b *strings.Builder) {
 	rule := strings.Repeat("─", s.width)
 	if s.ansi {
-		b.WriteString("\033[2m")
+		if s.shell() {
+			b.WriteString("\033[35m")
+		} else {
+			b.WriteString("\033[2m")
+		}
 		b.WriteString(rule)
 		b.WriteString("\033[0m")
 	} else {
@@ -819,6 +860,9 @@ func (s *editState) eachPosition(width int, visit func(i, row, col int)) {
 			col = 0
 		}
 		visit(i, row, min(col, width-1))
+		if i == 0 && s.shell() {
+			continue // part of the prompt
+		}
 		if r == '\n' {
 			row++
 			addPrefix(contWidth)
@@ -896,9 +940,12 @@ func (s *editState) renderFrame(w io.Writer, cleared bool) {
 		b.WriteString("\r\n")
 	}
 
-	prompt := s.prompt
+	prompt, plain, text := s.prompt, "> ", s.buf
+	if s.shell() {
+		prompt, plain, text = s.shellPrompt, "! ", s.buf[1:]
+	}
 	if VisibleWidth(prompt) >= s.width {
-		prompt = truncateWidth("> ", s.width-1)
+		prompt = truncateWidth(plain, s.width-1)
 	}
 	s.promptWidth = VisibleWidth(prompt)
 	b.WriteString(prompt)
@@ -916,7 +963,7 @@ func (s *editState) renderFrame(w io.Writer, cleared bool) {
 	}
 
 	cont := s.continuation()
-	for _, r := range s.buf {
+	for _, r := range text {
 		if r == '\n' {
 			b.WriteString("\r\n")
 			b.WriteString(cont)

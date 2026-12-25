@@ -187,6 +187,9 @@ func (c Client) renderTimeline(op host.Op, v *usecase.Timeline, pending *domain.
 			}
 			fmt.Fprintf(w, "%s %s\n[%s%s / %s / %s]\n", st.boldCyan("›"), Safe(userText(turn.Prompt)), st.provider(target(turn.At.Target)), mode, st.state(field(string(turn.Status))), st.dim(field(turn.Key)))
 		}
+		if turn.ShellContext != "" && op == host.Show {
+			fmt.Fprintln(w, st.dim(Safe(strings.TrimSpace(turn.ShellContext))))
+		}
 		for _, ref := range turn.Files {
 			fmt.Fprintf(w, "  ↳ file %s\n", fileLabel(ref))
 		}

@@ -116,7 +116,7 @@ func (s *Service) recordMemory(ctx context.Context, w tx.WritableTx, project str
 // whole transaction back with the same semantics as saving the reply.
 func (s *Service) rememberPreference(ctx context.Context, w tx.WritableTx, t domain.Thread, turn *domain.Turn) error {
 	access := turn.At.Tools
-	if !access.Write || access.AutoSince == 0 || t.Workspace.Scratch || turn.Status != domain.Completed {
+	if !access.Write || access.AutoSince == 0 || t.Workspace.Scratch || turn.Status != domain.Completed || turn.RanShell {
 		return nil
 	}
 	c, ok := memory.Extract(turn.Prompt)

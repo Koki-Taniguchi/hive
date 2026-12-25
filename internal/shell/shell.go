@@ -285,7 +285,7 @@ func (b Batch) PromptContext() string {
 // BuildEntry creates a sanitized, redacted, bounded Entry from a raw Result.
 func BuildEntry(res Result) Entry {
 	cmdClean := CleanText(res.Command)
-	cmdRedacted, redCmd := RedactSecrets(cmdClean)
+	cmdRedacted, redCmd := redactCommand(cmdClean)
 	cmdDisplay := collapseInline(cmdRedacted)
 	cmdBounded, cmdTrunc := truncateEscapedMiddleUTF8(cmdDisplay, maxCommandEscapedBytes, inlineTruncatedSep)
 
@@ -385,10 +385,14 @@ var (
 	urlCredRe       = regexp.MustCompile(`(?i)\b((?:https?|postgres(?:ql)?|mysql|redis|rediss|mongodb(?:\+srv)?|amqps?|ftps?|ssh|ldaps?)://[^/\s:@]*:)([^/\s@]+)(@)`)
 	authHeaderRe    = regexp.MustCompile(`(?i)(\bauthorization\s*[:=]\s*(?:bearer|basic|token|digest)\s+)([^\s"',;}\]]+)`)
 	bearerRe        = regexp.MustCompile(`(?i)(\bbearer\s+)([A-Za-z0-9._~+/=-]{12,})`)
-	tokenPrefixRe   = regexp.MustCompile(`\b(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|(?:AKIA|ASIA)[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9-]{10,}|AIza[A-Za-z0-9_-]{20,}|npm_[A-Za-z0-9]{20,}|eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})\b`)
+	tokenPrefixRe   = regexp.MustCompile(`\b(?:sk-[A-Za-z0-9_-]{16,}|[sr]k_(?:live|test)_[A-Za-z0-9]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|glpat-[A-Za-z0-9_-]{16,}|github_pat_[A-Za-z0-9_]{20,}|(?:AKIA|ASIA)[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9-]{10,}|AIza[A-Za-z0-9_-]{20,}|npm_[A-Za-z0-9]{20,}|eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})\b`)
 	kvDoubleQuoteRe = regexp.MustCompile(`(?i)((?:^|[\s"'{\[,;])(?:--?)?[A-Z0-9_.-]*(?:PASSWORD|PASSWD|SECRET|TOKEN|API[_-]?KEY|ACCESS[_-]?KEY|PRIVATE[_-]?KEY|CLIENT[_-]?SECRET|AUTH[_-]?TOKEN|WEBHOOK[_-]?SECRET|CREDENTIAL|COOKIE)[A-Z0-9_.-]*["']?\s*[:=]\s*")([^"\n]+)(")`)
 	kvSingleQuoteRe = regexp.MustCompile(`(?i)((?:^|[\s"'{\[,;])(?:--?)?[A-Z0-9_.-]*(?:PASSWORD|PASSWD|SECRET|TOKEN|API[_-]?KEY|ACCESS[_-]?KEY|PRIVATE[_-]?KEY|CLIENT[_-]?SECRET|AUTH[_-]?TOKEN|WEBHOOK[_-]?SECRET|CREDENTIAL|COOKIE)[A-Z0-9_.-]*["']?\s*[:=]\s*')([^'\n]+)(')`)
 	kvSecretRe      = regexp.MustCompile(`(?i)((?:^|[\s"'{\[,;])(?:--?)?[A-Z0-9_.-]*(?:PASSWORD|PASSWD|SECRET|TOKEN|API[_-]?KEY|ACCESS[_-]?KEY|PRIVATE[_-]?KEY|CLIENT[_-]?SECRET|AUTH[_-]?TOKEN|WEBHOOK[_-]?SECRET|CREDENTIAL|COOKIE)[A-Z0-9_.-]*["']?\s*[:=]\s*["']?)([^\s"',;}\]]+)`)
+	// Only for commands: in their output, "--token string" is a help text.
+	// Variables and numeric user:group pairs are no secrets.
+	argCredRe   = regexp.MustCompile(`(?i)((?:^|\s)(?:-u|--user|--proxy-user)[\s=]*)("[^\s"':=$()]*[^\s"':=$()\d][^\s"':=$()]*:[^"$\n][^"\n]*"|'[^\s"':=$()]*[^\s"':=$()\d][^\s"':=$()]*:[^'\n]+'|[^\s"':=$()]*[^\s"':=$()\d][^\s"':=$()]*:[^\s"'$][^\s"']*|\d+:\d*[^\s"'$\d][^\s"']*)`)
+	argSecretRe = regexp.MustCompile(`(?i)((?:^|\s)--?[\w-]*(?:passw(?:or)?d|passphrase|token|secret|api-?key|access-?key|credentials?)\s+)("[^"$\n][^"\n]*"|'[^'\n]+'|[^\s"'$-][^\s"']*)`)
 )
 
 const (
@@ -396,11 +400,18 @@ const (
 	redactedPEM         = "[REDACTED PRIVATE KEY]"
 )
 
-// HasSensitive reports whether raw looks like it contains credentials or secret
-// material (used to keep secrets out of interactive editor history).
-func HasSensitive(raw string) bool {
-	_, changed := RedactSecrets(raw)
+// HasSensitive reports whether a command looks like it contains credentials or
+// secret material (used to keep secrets out of interactive editor history).
+func HasSensitive(command string) bool {
+	_, changed := redactCommand(command)
 	return changed
+}
+
+func redactCommand(raw string) (string, bool) {
+	s, changed := RedactSecrets(raw)
+	s = replaceSubmatchGroup(s, argCredRe, 2, &changed)
+	s = replaceSubmatchGroup(s, argSecretRe, 2, &changed)
+	return s, changed
 }
 
 // RedactSecrets replaces recognizable tokens, private keys, URL credentials,

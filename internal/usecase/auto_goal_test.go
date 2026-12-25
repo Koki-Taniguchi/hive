@@ -333,7 +333,7 @@ func TestAutoGoalDraftCannotOverwriteANewerGoal(t *testing.T) {
 
 func TestAutoGoalGates(t *testing.T) {
 	ctx := t.Context()
-	for _, name := range []string{"plain", "repair", "manual", "clear", "secret", "control", "no settings", "bad settings", "workspace", "delegated"} {
+	for _, name := range []string{"plain", "repair", "command", "manual", "clear", "secret", "control", "no settings", "bad settings", "workspace", "delegated"} {
 		t.Run(name, func(t *testing.T) {
 			s, last := goalBench(t)
 			s.Settings = autoGoalTestSettings
@@ -346,6 +346,8 @@ func TestAutoGoalGates(t *testing.T) {
 				setGoal(t, s, "Existing goal", 0)
 				c = shadow("repair")
 				c.SkipAutoGoal = true
+			case "command":
+				c.Text, c.RanShell = "!go test ./...", true
 			case "manual":
 				c.InitialGoal = "Manual"
 			case "clear":

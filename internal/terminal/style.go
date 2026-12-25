@@ -43,6 +43,9 @@ func (s style) cyan(text string) string       { return s.wrap("36", text) }
 func (s style) boldRed(text string) string    { return s.wrap("1;31", text) }
 func (s style) boldYellow(text string) string { return s.wrap("1;33", text) }
 func (s style) boldCyan(text string) string   { return s.wrap("1;36", text) }
+func (s style) boldMagenta(text string) string {
+	return s.wrap("1;35", text)
+}
 
 func (s style) provider(text string) string {
 	if !s.on {

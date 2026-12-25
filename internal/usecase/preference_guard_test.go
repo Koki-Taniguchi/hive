@@ -31,7 +31,7 @@ func TestAutomaticPreferenceChecksBeforeStorage(t *testing.T) {
 		name  string
 		reads int
 	}{
-		{"scratch", 0}, {"manual", 0}, {"implicit", 0}, {"disabled", 0},
+		{"scratch", 0}, {"manual", 0}, {"implicit", 0}, {"disabled", 0}, {"command", 0},
 		{"interrupted", 0}, {"generation", 1}, {"revision", 1}, {"store", 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -47,6 +47,8 @@ func TestAutomaticPreferenceChecksBeforeStorage(t *testing.T) {
 				v.At.Tools.AutoSince = 0
 			case "implicit":
 				v.Prompt = "どんな使い方がある?"
+			case "command":
+				v.Prompt, v.RanShell = "!echo 今後は簡潔に回答して", true
 			case "disabled":
 				v.At.Tools.Write = false
 			case "interrupted":

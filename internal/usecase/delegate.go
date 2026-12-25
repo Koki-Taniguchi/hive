@@ -229,10 +229,12 @@ func (s *Service) bindDelegationWithCleanup(ctx context.Context, d *dispatch, h 
 					}
 					return err
 				})
-				if goal == "" {
+				if goal == "" && !turn.RanShell {
 					goal = turn.Prompt
 				}
-				warnings = stepWarnings(boundGoal(goal), current)
+				if goal != "" {
+					warnings = stepWarnings(boundGoal(goal), current)
+				}
 				gap = activity.StepGap(previous, current)
 				if gap != "" {
 					warnings = append(warnings, gap)
@@ -752,11 +754,11 @@ func (s *Service) mergeSubagent(ctx context.Context, pool *subagentPool, parent 
 	if childThread.Workspace.Branch == "" || childThread.Workspace.Directory == "" {
 		return agent.Child{}, ErrToolDenied
 	}
-	pool.mergeMu.Lock()
-	defer pool.mergeMu.Unlock()
 	if isCopy(childThread) {
 		return agent.Child{}, fmt.Errorf("%w: a review only had a disposable copy, there is nothing to merge", ErrToolDenied)
 	}
+	pool.mergeMu.Lock()
+	defer pool.mergeMu.Unlock()
 
 	mergeNum := pool.nextActivityNumber()
 	res, err := integrator.MergeWorktree(ctx, t.Dir(), childThread)

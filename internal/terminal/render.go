@@ -284,7 +284,7 @@ func (c Client) call(ctx context.Context, q host.Request, machine bool, interact
 					return ans
 				}
 			}
-			if q.Op == host.Send && !q.Submit.Plan && !q.Detach && agent.Targets(q.Submit.Text) != "" {
+			if q.Op == host.Send && !q.Submit.Plan && !q.Detach && !q.Submit.RanShell && agent.Targets(q.Submit.Text) != "" {
 				q.Submit.Delegate = true
 			}
 		}

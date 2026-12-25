@@ -35,7 +35,10 @@ func (c Submit) selectTools(thread domain.Thread, auto uint64, plan bool, select
 		return result
 	}
 	if c.Delegate {
-		targets := agent.Targets(c.Text)
+		var targets string
+		if !c.RanShell { // "@" belongs to the command there
+			targets = agent.Targets(c.Text)
+		}
 		if c.DelegateTargets != "" {
 			if targets != "" {
 				targets += "," + c.DelegateTargets

@@ -223,7 +223,7 @@ func TestHostBackendShowThreadStripsScriptsThoughtsAndClipped(t *testing.T) {
 
 func TestRemoteRPCNeverReturnsScriptsOrReasoning(t *testing.T) {
 	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
-	turn := domain.Turn{Key: "k", Reply: agent.Result{Text: "answer", Activity: activity.Log{
+	turn := domain.Turn{Key: "k", ShellContext: "verbatim-output", Reply: agent.Result{Text: "answer", Activity: activity.Log{
 		Items:    []activity.Item{{Number: 1, Kind: activity.Command, State: activity.Completed}},
 		Headings: map[int]activity.Heading{1: {Tool: "Bash", Subject: "git diff"}},
 		Scripts:  map[int]string{1: "verbatim-script"},

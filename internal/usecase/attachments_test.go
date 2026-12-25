@@ -13,6 +13,7 @@ import (
 	"github.com/Koki-Taniguchi/hive/internal/history"
 	"github.com/Koki-Taniguchi/hive/internal/mention"
 	"github.com/Koki-Taniguchi/hive/internal/policy"
+	"github.com/Koki-Taniguchi/hive/internal/skills"
 	"github.com/Koki-Taniguchi/hive/internal/usecase"
 )
 
@@ -140,7 +141,7 @@ func TestFileSelectionCannotMoveOrEnterWaitingLog(t *testing.T) {
 	}
 }
 
-func TestShellResultIsOnlyAttachedToSelectedTurn(t *testing.T) {
+func TestShellResultStaysInTheConversation(t *testing.T) {
 	ctx, fixture := t.Context(), newStore(t)
 	var requests []agent.Request
 	s := open(t, fixture, func(_ context.Context, r agent.Request, _ agent.Hooks) (agent.Result, error) {
@@ -155,12 +156,36 @@ func TestShellResultIsOnlyAttachedToSelectedTurn(t *testing.T) {
 	}
 	v := send(t, s, c)
 	r := requests[1]
-	if !r.Ephemeral || r.ResumeID != "" || !strings.HasSuffix(r.Prompt, c.ShellContext) || v.Turn.Prompt != c.Text || v.Turn.Reply.Session != "" {
+	// The CLI keeps its own session, so the work in progress goes on.
+	if r.Ephemeral || r.ResumeID != "id-root" || !strings.HasSuffix(r.Prompt, c.ShellContext) || v.Turn.Prompt != c.Text || v.Turn.ShellContext != c.ShellContext {
 		t.Fatal(r, v)
 	}
-	send(t, s, follow("more"))
-	next := requests[2]
-	if strings.Contains(next.Context+next.Prompt+fixture.Records(t), "private-marker") {
-		t.Fatal("transient shell result persisted")
+	// Another CLI has to learn the result from hive.
+	other := follow("more")
+	other.Provider = "b"
+	send(t, s, other)
+	if next := requests[2]; next.ResumeID != "" || strings.Count(next.Context, "private-marker") != 1 {
+		t.Fatalf("handoff %q", next.Context)
+	}
+}
+
+func TestShellCommandIsNoRequest(t *testing.T) {
+	var requests []agent.Request
+	s := open(t, newStore(t), func(_ context.Context, r agent.Request, _ agent.Hooks) (agent.Result, error) {
+		requests = append(requests, r)
+		return agent.Result{Text: "answer"}, nil
+	})
+	s.ContextLoader = stubWorkspaceContext{list: []skills.Skill{{Name: "rex", Description: "Manage panes", Body: "rex-body"}}}
+	c := first("root")
+	c.Text, c.ShellContext, c.RanShell = "!echo $rex", "\n\n<user_shell_command>out</user_shell_command>", true
+	send(t, s, c)
+	c = follow("literal") // with output that could not be sent before
+	c.Text, c.ShellContext = "!echo $rex", "\n\n<user_shell_command>late</user_shell_command>"
+	send(t, s, c)
+	if !strings.Contains(requests[0].Prompt, c.Text+agent.ShellGuide+"\n\n<user_shell_command>") || strings.Contains(requests[1].Prompt+requests[1].Context, agent.ShellGuide) || !strings.Contains(requests[1].Context, "user_shell_command") {
+		t.Fatalf("prompts: %q / %q after %q", requests[0].Prompt, requests[1].Prompt, requests[1].Context)
+	}
+	if strings.Contains(requests[0].Instructions, "rex-body") || !strings.Contains(requests[1].Instructions, "rex-body") {
+		t.Fatalf("skills: %q / %q", requests[0].Instructions, requests[1].Instructions)
 	}
 }

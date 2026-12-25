@@ -66,6 +66,11 @@ func TestTerminalPopupSlashMentionAndAt(t *testing.T) {
 		t.Fatalf("unexpected wordStart: %d", p.Start)
 	}
 
+	// A file name never starts a local command.
+	if p := c.popup(dialogue{dir: "/repo"}, "@pwd", func(string) []string { return []string{"!pwd"} }); len(p.Items) != 1 || p.Items[0].Insert != "./!pwd " {
+		t.Fatal(p)
+	}
+
 	// Plain text returns no popup.
 	if p := c.popup(dialogue{dir: "/repo"}, "hello world", files); len(p.Items) != 0 {
 		t.Fatal(p)

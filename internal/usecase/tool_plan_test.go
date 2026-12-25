@@ -70,6 +70,7 @@ func TestSelectToolsCombinesExplicitAndAutomaticGrants(t *testing.T) {
 		{"ordinary", Submit{Text: "@pi", IncludeMemory: true, IncludeGlobal: true}, 0, false, policy.Tools{}},
 		{"no_mentions", Submit{Text: "hello", Delegate: true}, 0, false, policy.Tools{}},
 		{"mention", Submit{Text: "@pi", Delegate: true}, 0, false, policy.Tools{Enabled: true, Targets: "pi"}},
+		{"command", Submit{Text: "!echo @pi", RanShell: true, Delegate: true, DelegateTargets: "claude"}, 0, false, policy.Tools{Enabled: true, Targets: "claude"}},
 		{"local", Submit{MCP: true}, 0, false, policy.Tools{Enabled: true}},
 		{"explicit", Submit{MCP: true, IncludeMemory: true, WriteMemory: true}, 0, false, policy.Tools{Enabled: true, Project: true, Write: true}},
 		{"auto", Submit{}, 5, false, policy.Tools{Enabled: true, Project: true, Write: true, AutoSince: 5}},
