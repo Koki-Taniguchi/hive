@@ -82,6 +82,9 @@ const moreCommands = `/new [provider]    New conversation       /threads [state]
 Start with // or \! to send a literal leading / or !
 `
 
+// reviseWindow is how long a sent message may be stopped to edit it again.
+const reviseWindow = 10 * time.Second
+
 func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 	if c.Err != nil {
 		c.Err = &lockedWriter{w: c.Err}
@@ -338,8 +341,11 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 		return c.withComposerChrome(ed, contextFn, limitsFn)
 	}
 	var admitted atomic.Value
+	var turnStarted time.Time
+	var replaced bool // by a message typed during the turn
 	beginTurn := func(opts busyQueueOptions) (Client, host.Events, busyQueueControl) {
 		admitted.Store("")
+		turnStarted, replaced = c.currentTime(), false
 		turn := compose()
 		turn.project = d.modelProject()
 		base := events
@@ -370,6 +376,7 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 		if ed != nil && ctrl.steered != nil {
 			for _, msg := range ctrl.steered() {
 				ed.AddHistory(msg)
+				replaced = true
 			}
 		}
 		// A started turn is already saved, so continue its thread after any error.
@@ -397,6 +404,13 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 			}
 		}
 		return false
+	}
+	// A message stopped right away was probably sent by mistake.
+	reviseStopped := func(text string, r host.Response, err error) {
+		stopped := errors.Is(err, errTurnInterrupted) || err == nil && r.Outcome != nil && r.Outcome.Turn.Status == domain.Interrupted
+		if stopped && ed != nil && !replaced && !ed.HasDraft() && len(queued) == 0 && nextInitial == "" && c.currentTime().Sub(turnStarted) <= reviseWindow {
+			nextInitial = text
+		}
 	}
 	var watchProject string
 	defer func() {
@@ -475,6 +489,10 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 		queueCtrl.stopSteer()
 		c.afterCheck(ctx, turn, &checks, before, v, err)
 		interrupted := finishTurn(host.Send, queueCtrl, err)
+		// In the input box, these would run a command instead.
+		if strings.IndexAny(initial.prompt, `/!\`) != 0 {
+			reviseStopped(initial.prompt, v, err)
+		}
 		if err == nil {
 			d.applied(host.Send, v)
 			if v.Outcome != nil {
@@ -629,6 +647,7 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 				ed.AddHistory(line)
 			}
 		}
+		typed := line
 		var q host.Request
 		cmd, arg := split(line)
 		switch cmd {
@@ -1049,7 +1068,11 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 				r, err := turn.sendWithFallback(ctx, &d, &orch, routedRole, q, submissionOptions{key: newID(), directFork: cmd == "/fork", skipShell: isRepair, budget: initial.budget, mcp: initial.mcp, configured: c.Settings != nil}, &turnEvents)
 				queueCtrl.stopSteer()
 				c.afterCheck(ctx, turn, &checks, before, r, err)
-				if finishTurn(q.Op, queueCtrl, err) {
+				interrupted := finishTurn(q.Op, queueCtrl, err)
+				if !isRepair {
+					reviseStopped(typed, r, err)
+				}
+				if interrupted {
 					continue
 				}
 				if err != nil {
@@ -1101,7 +1124,12 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 		if q.Op == host.Send && !q.Detach {
 			c.afterCheck(ctx, turn, &checks, before, r, err)
 		}
-		if finishTurn(q.Op, queueCtrl, err) {
+		interrupted := finishTurn(q.Op, queueCtrl, err)
+		// Another /fork would branch off the thread of the first one.
+		if q.Op == host.Send && !q.Detach && !isRepair && cmd != "/fork" {
+			reviseStopped(typed, r, err)
+		}
+		if interrupted {
 			continue
 		}
 		if err != nil {

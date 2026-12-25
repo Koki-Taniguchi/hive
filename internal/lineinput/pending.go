@@ -72,6 +72,9 @@ func (p *Pending) Typing() bool { return p.st.pasting || p.st.histSearch || len(
 // Pasting reports a paste whose end is still to come.
 func (p *Pending) Pasting() bool { return p.st.pasting }
 
+// HasDraft reports text that the next prompt starts with.
+func (e *Editor) HasDraft() bool { return e.pending != nil && len(e.pending.buf) > 0 }
+
 func (st *editState) swapDraft(next editState) {
 	next.prompt, next.placeholder = st.prompt, st.placeholder
 	next.ansi, next.chrome = st.ansi, st.chrome
