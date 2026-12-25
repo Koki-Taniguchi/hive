@@ -73,3 +73,19 @@ func TestCodexTrustsOnlyTheServersOfHive(t *testing.T) {
 		}
 	}
 }
+
+// Codex would save the project as trusted because it may write to the copy.
+func TestCodexDoesNotTrustADisposableCopy(t *testing.T) {
+	for disposable, want := range map[bool]string{
+		false: `{"mcp_servers":{}}`,
+		true:  `{"mcp_servers":{},"projects":{"/workspace":{"trust_level":"untrusted"}}}`,
+	} {
+		r := request()
+		r.Disposable = disposable
+		f := script(`{"id":1,"result":{}}{"id":2,"result":{"config":{"features":{"plugins":false,"apps":false,"skill_mcp_dependency_install":false},"mcp_servers":{}}}}`)
+		_ = codexRun(f, r, agent.Hooks{}, &answer{})
+		if got := string(mustJSON(f.sent[3]["params"].(object)["config"])); got != want {
+			t.Error(got)
+		}
+	}
+}

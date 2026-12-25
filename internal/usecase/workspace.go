@@ -24,6 +24,21 @@ type WorkspaceRemover interface {
 	Remove(context.Context, domain.Thread) error
 }
 
+// WorkspaceCopier is an optional extension implemented by Workspaces adapters
+// that can start a worktree with the uncommitted files of another directory.
+type WorkspaceCopier interface {
+	// CopyBase returns the commit of dir, and fails if dir cannot be copied.
+	CopyBase(ctx context.Context, dir string) (commit string, err error)
+	// Copy creates the worktree of t at its base with the current files of dir.
+	Copy(ctx context.Context, dir string, t domain.Thread) error
+}
+
+// CopyBranch names the branch of a child's disposable copy. The name also
+// tells a copy from a worktree that holds work of its own.
+func CopyBranch(id string) string { return "hive/" + id + "-copy" }
+
+func isCopy(t domain.Thread) bool { return t.Workspace.Branch == CopyBranch(t.ID) }
+
 // WorktreeSummary reports changed files and diff stats for a child worktree.
 type WorktreeSummary struct {
 	Worktree     string
@@ -67,6 +82,9 @@ func (s *Service) planWorkspace(t *domain.Thread, c Submit) error {
 		if w.Branch == "" {
 			w.Branch = "hive/" + c.Key
 		}
+		if c.CopyOf == "" && w.Branch == CopyBranch(c.Key) {
+			return errors.New("this branch name is reserved for review copies") // prune would delete the work
+		}
 		w.Base = c.Base
 		if w.Base == "" {
 			w.Base = "HEAD"
@@ -81,14 +99,29 @@ func (s *Service) planWorkspace(t *domain.Thread, c Submit) error {
 func (s *Service) runInWorkspace(ctx context.Context, d *dispatch, c Submit, h agent.Hooks, turn *domain.Turn, goals *goalRun) (agent.Result, error) {
 	t := d.before
 	create := c.Thread == "" && (c.Parent == "" || c.Worktree)
-	if s.Workspaces != nil {
+	captures := t.Workspace.Captures() && c.CopyOf == ""
+	if c.CopyOf != "" {
+		copier, canCopy := s.Workspaces.(WorkspaceCopier)
+		remover, canRemove := s.Workspaces.(WorkspaceRemover)
+		if !canCopy || !canRemove {
+			return agent.Result{}, errors.New("workspace support is unavailable")
+		}
+		if err := copier.Copy(ctx, c.CopyOf, t); err != nil {
+			return agent.Result{}, err
+		}
+		defer func() {
+			clean, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+			defer cancel()
+			_ = remover.Remove(clean, t)
+		}()
+	} else if s.Workspaces != nil {
 		if err := s.Workspaces.Prepare(ctx, t, create); err != nil {
 			return agent.Result{}, err
 		}
 	} else if t.Workspace != (domain.Workspace{}) {
 		return agent.Result{}, errors.New("workspace support is unavailable")
 	}
-	if t.Workspace.Captures() {
+	if captures {
 		before, err := s.Workspaces.Capture(ctx, t, turn.Key, "before")
 		if err != nil {
 			return agent.Result{}, err
@@ -117,7 +150,7 @@ func (s *Service) runInWorkspace(ctx context.Context, d *dispatch, c Submit, h a
 		err = stopped
 	}
 	goals.markRunDone()
-	if t.Workspace.Captures() {
+	if captures {
 		save, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 		defer cancel()
 		after, captureErr := s.Workspaces.Capture(save, t, d.outcome.Turn.Key, "after")

@@ -629,7 +629,51 @@ func (s *Service) authorizeChild(ctx context.Context, parent domain.Turn, t doma
 			return Submit{}, agent.Approval{}, ErrToolDenied
 		}
 	}
-	return child, approval, nil
+	return s.copyForReview(ctx, parent, t, child, role), approval, nil
+}
+
+const reviewCopyNote = `The working directory is a disposable copy of %[1]s, including its uncommitted changes, so builds and tests may write there and in $TMPDIR. The home directory is read-only: point caches into $TMPDIR, for example GOCACHE="${TMPDIR:-/tmp}/go-build" for Go. The copy is deleted when you finish: report findings and do not fix them. Git metadata, the network and local sockets are blocked, so report checks that need them as not run, not as findings. Ignored files such as dependencies and untracked files over 32 MiB are not copied; link or read them from %[1]s if a check needs them.`
+
+// Codex blocks every write in its read-only sandbox, so a review could not run
+// tests. Give it a writable copy of the parent's files instead. Without one the
+// child stays read-only.
+func (s *Service) copyForReview(ctx context.Context, parent domain.Turn, t domain.Thread, child Submit, role domain.RoleSpec) Submit {
+	if role.ID != "review" || !role.ReadOnly || policy.CanonicalProvider(child.Provider) != "codex" ||
+		!parent.At.Tools.AutoDelegate || t.Workspace.Scratch || !domain.ValidProject(s.Home) {
+		return child
+	}
+	switch parent.At.Permission {
+	case policy.WorkspaceWrite, policy.Auto, policy.Bypass:
+	default:
+		return child
+	}
+	copier, canCopy := s.Workspaces.(WorkspaceCopier)
+	_, canRemove := s.Workspaces.(WorkspaceRemover)
+	if !canCopy || !canRemove || s.mayRun(policy.Target{Provider: child.Provider, Model: child.Model}, policy.WorkspaceWrite) != nil {
+		return child
+	}
+	// A retry must repeat the first submission to get its receipt, even if the
+	// parent has committed since then.
+	var prior domain.Thread
+	var retry bool
+	if err := s.Tx.RunReadOnly(ctx, func(r tx.ReadOnlyTx) error {
+		var err error
+		prior, retry, err = s.Threads.Thread(ctx, r, child.Key)
+		return err
+	}); err != nil || retry && !isCopy(prior) {
+		return child
+	}
+	base := prior.Workspace.Base
+	if !retry {
+		var err error
+		if base, err = copier.CopyBase(ctx, t.Dir()); err != nil {
+			return child
+		}
+	}
+	child.Worktree, child.Base, child.Branch, child.CopyOf = true, base, CopyBranch(child.Key), t.Dir()
+	child.Permission, child.ReadOnly = policy.WorkspaceWrite, false
+	child.RoleInstructions = strings.TrimSpace(child.RoleInstructions + "\n\n" + fmt.Sprintf(reviewCopyNote, t.Dir()))
+	return child
 }
 
 func (s *Service) delegate(ctx context.Context, parent domain.Turn, t domain.Thread, h agent.Hooks, a agent.ToolInput) (agent.Child, error) {
@@ -661,7 +705,7 @@ func (s *Service) attachWorktreeMeta(ctx context.Context, childThreadID string, 
 		var err error
 		childThread, found, err = s.Threads.Thread(ctx, r, childThreadID)
 		return err
-	}); err != nil || !found || childThread.Workspace.Branch == "" {
+	}); err != nil || !found || childThread.Workspace.Branch == "" || isCopy(childThread) {
 		return
 	}
 	sum, err := integrator.SummarizeWorktree(ctx, childThread)
@@ -710,6 +754,9 @@ func (s *Service) mergeSubagent(ctx context.Context, pool *subagentPool, parent 
 	}
 	pool.mergeMu.Lock()
 	defer pool.mergeMu.Unlock()
+	if isCopy(childThread) {
+		return agent.Child{}, fmt.Errorf("%w: a review only had a disposable copy, there is nothing to merge", ErrToolDenied)
+	}
 
 	mergeNum := pool.nextActivityNumber()
 	res, err := integrator.MergeWorktree(ctx, t.Dir(), childThread)

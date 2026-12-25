@@ -244,6 +244,7 @@ type Submission struct {
 	MCP                bool              `json:"mcp,omitempty"`
 	WriteMemory        bool              `json:"write_memory,omitempty"`
 	ReadThreads        bool              `json:"read_threads,omitempty"`
+	CopyOf             string            `json:"-"` // directory whose current files a new worktree starts with; removed after the turn, never set by a client
 	ForceHandoff       bool              `json:"force_handoff,omitempty"`
 	HistoryBudget      int               `json:"history_budget,omitempty"`
 	ShellContext       string            `json:"shell_context,omitempty"`

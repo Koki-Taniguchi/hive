@@ -92,6 +92,11 @@ func openCodex(w Wire, req agent.Request, h agent.Hooks, out *answer) (opened, e
 	if err != nil {
 		return opened{}, err
 	}
+	if req.Disposable {
+		// Codex saves a project as trusted once it may write there, and then
+		// runs programs from the project's settings outside the sandbox.
+		config["projects"] = object{req.Dir: object{"trust_level": "untrusted"}}
+	}
 	params["config"] = config
 	if len(req.Connectors) > 0 {
 		names[codexAppServer] = codexAppServer

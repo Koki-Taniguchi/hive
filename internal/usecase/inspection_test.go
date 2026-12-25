@@ -103,4 +103,8 @@ func TestForkWorkspaceCreationHasExplicitBranchAndBase(t *testing.T) {
 	if w.created != 2 || len(w.prepared) != 3 || w.prepared[2].Workspace != want {
 		t.Fatal(w)
 	}
+	// Prune would take it for a review copy and delete the user's work.
+	if _, err := s.Send(t.Context(), usecase.Submit{Parent: "root", Key: "child-x", Text: "fork", Worktree: true, Branch: usecase.CopyBranch("child-x")}, agent.Hooks{}); err == nil || w.created != 2 {
+		t.Fatal(err, w)
+	}
 }

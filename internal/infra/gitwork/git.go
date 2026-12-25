@@ -16,9 +16,15 @@ import (
 
 	"github.com/Koki-Taniguchi/hive/internal/domain"
 	"github.com/Koki-Taniguchi/hive/internal/infra/private"
+	"github.com/Koki-Taniguchi/hive/internal/usecase"
 )
 
-type Repository struct{ Home string }
+type Repository struct {
+	Home string
+	// Temp lists the directories that a sandboxed CLI may write to besides its
+	// workspace.
+	Temp []string
+}
 
 // Keep output bounded even for a diff against a huge repository.
 type bounded struct {
@@ -211,6 +217,9 @@ func (r Repository) Remove(ctx context.Context, t domain.Thread) error {
 	name := fmt.Sprintf("worktree-%x", sha256.Sum256([]byte(common)))
 	return private.Store{Dir: r.Home}.Locked(ctx, name, func(private.Document) error {
 		if _, err := os.Lstat(clean); err == nil {
+			if ws.Branch == usecase.CopyBranch(filepath.Base(clean)) {
+				makeDeletable(clean)
+			}
 			if _, err := git(ctx, t.Project, "", "worktree", "remove", "--force", "--", clean); err != nil {
 				return err
 			}
@@ -238,7 +247,8 @@ func pruneIdle(clean, merged, force bool) (worktree, branch bool) {
 
 // PruneChildWorktrees removes stale hive/child-* worktrees under
 // <Home>/worktrees that are no longer active. Worktrees with uncommitted
-// changes or unmerged commits stay unless force is true.
+// changes or unmerged commits stay unless force is true. The changes in a
+// disposable copy are not its own, so they do not count.
 func (r Repository) PruneChildWorktrees(ctx context.Context, force bool, active map[string]bool) (Pruned, error) {
 	var out Pruned
 	root := filepath.Join(r.Home, "worktrees")
@@ -267,7 +277,8 @@ func (r Repository) PruneChildWorktrees(ctx context.Context, force bool, active 
 		lockName := fmt.Sprintf("worktree-%x", sha256.Sum256([]byte(common)))
 		if err := (private.Store{Dir: r.Home}).Locked(ctx, lockName, func(private.Document) error {
 			status, err := git(ctx, wtDir, "", "status", "--porcelain")
-			clean := err == nil && strings.TrimSpace(status) == ""
+			copied := branch == usecase.CopyBranch(name)
+			clean := copied || err == nil && strings.TrimSpace(status) == ""
 			own, err := git(ctx, project, "", "rev-list", "--max-count=1", "refs/heads/"+branch, "--not", "--exclude="+branch, "--branches", "--remotes", "--tags", "HEAD")
 			merged := err == nil && strings.TrimSpace(own) == ""
 			if !merged {
@@ -276,6 +287,9 @@ func (r Repository) PruneChildWorktrees(ctx context.Context, force bool, active 
 			dropWorktree, dropBranch := pruneIdle(clean, merged, force)
 			if !dropWorktree {
 				return nil
+			}
+			if copied {
+				makeDeletable(wtDir)
 			}
 			if _, err := git(ctx, project, "", "worktree", "remove", "--force", "--", wtDir); err != nil {
 				return err

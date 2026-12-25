@@ -30,6 +30,8 @@ type Request struct {
 	Effort     policy.Effort
 	// Ephemeral is enforced by the adapter, independently of prompt content.
 	Ephemeral bool
+	// Disposable marks Dir as a copy that is deleted after the turn.
+	Disposable bool
 	// Quick asks for the least reasoning that the CLI allows, unless Effort
 	// asks for more than low.
 	Quick     bool

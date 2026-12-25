@@ -805,7 +805,7 @@ func localService(db *journal.DB, dir, exe string) *usecase.Service {
 		Upstreams:    upstream.Gateway{Settings: upstream.Settings{Home: dir}, Env: os.Environ()},
 		PRTools:      prToolAdapter{home: dir, client: scm.GitHub{}},
 		ServiceCache: upstream.ServiceTools{Dir: filepath.Join(dir, "service-tools"), Now: time.Now},
-		Agents:       registry, Now: time.Now, Home: dir, Workspaces: gitwork.Repository{Home: dir},
+		Agents:       registry, Now: time.Now, Home: dir, Workspaces: gitwork.Repository{Home: dir, Temp: []string{"/tmp", os.TempDir()}},
 	}
 	return service
 }
