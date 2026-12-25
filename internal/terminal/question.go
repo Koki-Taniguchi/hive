@@ -74,6 +74,7 @@ func (c Client) readAnswer(ctx context.Context, in lineReader, prompt string) (s
 			Out:     c.Err,
 			Width:   c.Width,
 			Resize:  c.Resize,
+			IsFile:  c.IsFile,
 			ANSI:    c.ANSI,
 			OnCtrlC: func(bool) bool { return true },
 			OnEvent: func(k lineinput.Key) bool {

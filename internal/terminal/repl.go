@@ -269,6 +269,7 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 			Raw:           c.Raw,
 			Width:         c.Width,
 			Resize:        c.Resize,
+			IsFile:        c.IsFile,
 			ANSI:          c.ANSI,
 			Chrome:        true,
 			Placeholder:   "Ask anything (/ commands · @ files/agents · Ctrl+R history)",
@@ -866,7 +867,7 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 		case "/steer", "/queue":
 			if cmd == "/steer" {
 				if arg != "" && d.id != "" {
-					if _, body := split(arg); body == "" && info.activeRun != "" {
+					if _, body := split(arg); (body == "" || strings.HasPrefix(arg, "[#Image")) && info.activeRun != "" {
 						arg = info.activeRun + " " + arg
 					}
 				}

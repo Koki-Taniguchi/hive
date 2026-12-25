@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/Koki-Taniguchi/hive/internal/agent"
+	"github.com/Koki-Taniguchi/hive/internal/lineinput"
 	"github.com/Koki-Taniguchi/hive/internal/policy"
 	"github.com/Koki-Taniguchi/hive/internal/shell"
 )
@@ -36,6 +37,12 @@ const (
 )
 
 func (c Client) handleShellBang(ctx context.Context, d *dialogue, in lineReader, line string, source shellInput) bool {
+	if full := lineinput.ImagePaths(line); full != line {
+		line = full
+		if source == shellTyped {
+			source = shellConfirmPaste // the input box did not show the paths
+		}
+	}
 	cmd, isShell, parseErr := shell.Parse(line)
 	if !isShell {
 		return false

@@ -23,7 +23,7 @@ func (e *Editor) BeginPending(prompt, placeholder string) *Pending {
 	st.prompt, st.placeholder = prompt, placeholder
 	st.ansi, st.chrome, st.histIdx = e.ANSI, e.Chrome, len(e.history)
 	// No callbacks into the running turn's mutable settings or workspace.
-	return &Pending{editor: Editor{history: e.history, OnEvent: e.OnEvent}, st: st}
+	return &Pending{editor: Editor{history: e.history, OnEvent: e.OnEvent, IsFile: e.IsFile}, st: st}
 }
 
 // BeginCard returns a view that takes the place of the input. It has a title
@@ -53,7 +53,7 @@ func (p *Pending) Recall(message string) bool {
 	saved := *st
 	saved.cursorRow, saved.width = 0, 0
 	saved.frame = editFrame{}
-	st.swapDraft(editState{savedDraft: &saved, histIdx: len(p.editor.history)})
+	st.swapDraft(editState{savedDraft: &saved, histIdx: len(p.editor.history), queuedImages: st.queuedImages + imageLabels(st.expandPastes())})
 	st.setText(message)
 	return true
 }
@@ -92,11 +92,12 @@ func (p *Pending) Press(k Key) (message string, interrupt bool) {
 		return "", false
 	}
 	message = st.expandPastes()
+	next := editState{histIdx: len(p.editor.history)}
 	if st.savedDraft != nil {
-		st.swapDraft(*st.savedDraft)
-	} else {
-		st.swapDraft(editState{histIdx: len(p.editor.history)})
+		next = *st.savedDraft
 	}
+	next.queuedImages = st.queuedImages + imageLabels(message)
+	st.swapDraft(next)
 	return message, false
 }
 

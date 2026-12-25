@@ -43,6 +43,7 @@ type Editor struct {
 	OnBackTab    func() (prompt string)
 	OnCtrlC      func(empty bool) (quit bool)
 	OnEvent      func(Key) bool
+	IsFile       func(path string) bool // pasted images stay paths without it
 	Echo         func(text string) string
 	Placeholder  string
 	Footer       func(width int) string
@@ -117,6 +118,7 @@ func (e *Editor) EditWithInitial(ctx context.Context, prompt, initial string) (s
 		st = &editState{}
 	}
 	st.prompt, st.placeholder = prompt, e.Placeholder
+	st.queuedImages = ""
 	st.frame = editFrame{}
 	st.ansi, st.chrome = e.ANSI, e.Chrome
 	st.width, st.histIdx = TerminalWidth(e.Width), len(e.history)
@@ -126,7 +128,6 @@ func (e *Editor) EditWithInitial(ctx context.Context, prompt, initial string) (s
 		// the user already has an unfinished draft.
 		if len(st.buf) > 0 {
 			initial += "\n" + st.expandPastes()
-			st.pastes = nil
 		}
 		st.setText(initial)
 	}
@@ -251,7 +252,7 @@ func (e *Editor) applyKey(st *editState, k Key) editAction {
 				line, _, _ := strings.Cut(strings.TrimSpace(string(st.pasteBuf)), "\n")
 				st.histQuery, st.pasteBuf = append(st.histQuery, []rune(line)...), nil
 			} else {
-				st.commitPaste()
+				st.commitPaste(e.IsFile)
 			}
 			st.popupDismissed = false
 			e.refreshPopup(st)
@@ -360,7 +361,7 @@ func (e *Editor) applyKey(st *editState, k Key) editAction {
 		return editRedraw
 	case KeyBackspace:
 		if st.cursor > 0 {
-			st.deleteRange(st.cursor-1, st.cursor)
+			st.deleteRange(st.backspaceStart(), st.cursor)
 			st.popupDismissed = false
 			e.refreshPopup(st)
 			return editRedraw
@@ -470,7 +471,8 @@ func (e *Editor) applyKey(st *editState, k Key) editAction {
 		if st.histIdx < len(e.history) {
 			st.histIdx++
 			if st.histIdx == len(e.history) {
-				st.setText(st.draft)
+				st.buf = []rune(st.draft)
+				st.cursor = len(st.buf)
 				st.pasted = st.draftPasted
 				st.pasteMin = st.draftPasteMin
 				st.pastes = slices.Clone(st.draftPastes)
@@ -577,6 +579,7 @@ type editState struct {
 	pasteBuf       []rune
 	pasteSeq       int
 	pastes         []pasteBlock
+	queuedImages   string // labels in earlier follow-ups, which can be sent together with this one
 	ansi           bool
 	chrome         bool
 	placeholder    string
@@ -641,14 +644,14 @@ func (s *editState) deleteRange(start, end int) {
 }
 
 func (s *editState) setText(text string) {
-	s.buf = []rune(text)
+	s.pastes = nil
+	s.buf = []rune(s.collapseImages(text))
 	s.cursor = len(s.buf)
 }
 
 func (s *editState) setHistoryText(text string) {
 	s.setText(text)
 	s.pasted, s.pasteMin = false, 0
-	s.pastes = nil
 }
 
 func (s *editState) clearPasteIfEmpty() {

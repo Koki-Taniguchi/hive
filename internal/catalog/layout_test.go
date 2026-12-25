@@ -119,8 +119,10 @@ func TestReversibleMoveProperty(t *testing.T) {
 func TestLocalTitle(t *testing.T) {
 	for in, want := range map[string]string{
 		"a b": "a b",
-		"  新規 \t  会話\n  \u202eを\x00調査   ": "新規 会話 を 調査",
-		"\x00\t": "", "x": "x", strings.Repeat("蜂", 72): strings.Repeat("蜂", 72),
+		"  新規 \t  会話\n  \u202eを\x00調査   ":             "新規 会話 を 調査",
+		"[#Image1:/t/my\\ a.png][#Image2:/b.jpg] fix": "[#Image1][#Image2] fix",
+		"[#Image1:/$(x).png]":                         "[#Image1:/$(x).png]",
+		"\x00\t":                                      "", "x": "x", strings.Repeat("蜂", 72): strings.Repeat("蜂", 72),
 		strings.Repeat("蜂", 73):           strings.Repeat("蜂", 71) + "…",
 		strings.Repeat("y", 70) + "   xx": strings.Repeat("y", 70) + "…",
 	} {

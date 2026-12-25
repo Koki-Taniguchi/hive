@@ -2,13 +2,18 @@ package catalog
 
 import (
 	"errors"
+	"regexp"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 )
 
+// imageLabel is an image in a prompt. Its path would fill the whole title.
+var imageLabel = regexp.MustCompile(`\[(#Image\d+):/(?:\\.|[\w@%+=:,./\x{80}-\x{10FFFF}-])*\.(?i:png|jpe?g|gif|webp)\]`)
+
 // Title produces a short local label without sending content to another CLI.
 func Title(text string) string {
+	text = imageLabel.ReplaceAllString(text, "[$1]")
 	var b []rune
 	space := false
 	for _, r := range text {

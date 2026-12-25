@@ -73,7 +73,7 @@ func (e *Editor) buildHistoryPopup(query []rune) Popup {
 		if !ok {
 			continue
 		}
-		label := strings.NewReplacer("\n", " ↵ ", "\t", " ").Replace(entry)
+		label := strings.NewReplacer("\n", " ↵ ", "\t", " ").Replace(CollapseImages(entry))
 		items = append(items, PopupItem{
 			Label:  label,
 			Insert: entry,

@@ -204,7 +204,7 @@ func (s style) banner(dir, choice string, width int) string {
 // a visible start. Plain output keeps the editor's own echo.
 func (s style) userTurn(text string) string {
 	var b strings.Builder
-	for i, line := range strings.Split(Safe(text), "\n") {
+	for i, line := range strings.Split(Safe(lineinput.CollapseImages(text)), "\n") {
 		mark := "  "
 		if i == 0 {
 			mark = "› "

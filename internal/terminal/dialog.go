@@ -8,6 +8,7 @@ import (
 
 	"github.com/Koki-Taniguchi/hive/internal/domain"
 	"github.com/Koki-Taniguchi/hive/internal/host"
+	"github.com/Koki-Taniguchi/hive/internal/lineinput"
 	"github.com/Koki-Taniguchi/hive/internal/usecase"
 )
 
@@ -67,7 +68,7 @@ func (c Client) openSelectedWithPrompts(ctx context.Context, t domain.Thread) (d
 	if p := v.Pending; p != nil {
 		// The committed context never contains a running turn. Display its
 		// question once here, regardless of a concurrent completion.
-		fmt.Fprintf(c.Out, "› %s\n[%s] Following active run (press Ctrl+C to detach)\n", Safe(p.Prompt), field(p.Key))
+		fmt.Fprintf(c.Out, "› %s\n[%s] Following active run (press Ctrl+C to detach)\n", Safe(lineinput.CollapseImages(p.Prompt)), field(p.Key))
 		r, err := c.call(ctx, host.Request{Op: host.Follow, Thread: t.ID, Key: t.Active}, false, nil)
 		if err != nil {
 			return domain.Thread{}, nil, err

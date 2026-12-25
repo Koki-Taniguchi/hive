@@ -37,7 +37,7 @@ func TestLargePasteCollapsesToPlaceholderAndExpandsOnSubmit(t *testing.T) {
 	}
 	st := editState{buf: []rune("a"), cursor: 1, pastes: []pasteBlock{{token: "a", content: strings.Repeat("z", MaxBytes)}}}
 	st.pasteBuf = []rune("line1\nline2\nline3\nline4")
-	st.commitPaste()
+	st.commitPaste(nil)
 	if len(st.pastes) != 1 {
 		t.Fatalf("oversized paste should be rejected, got %d pastes", len(st.pastes))
 	}

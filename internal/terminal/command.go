@@ -187,6 +187,7 @@ type Client struct {
 	CopySelection              func(string)
 	Resize                     <-chan struct{}
 	HasInput                   func() bool
+	IsFile                     func(path string) bool
 	Capabilities               func(string) agent.Capabilities
 	Activity                   string
 	Verbose                    bool

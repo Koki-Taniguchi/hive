@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/Koki-Taniguchi/hive/internal/lineinput"
 	"github.com/Koki-Taniguchi/hive/internal/mention"
 )
 
@@ -69,7 +70,7 @@ func (c Client) handleDraft(d *dialogue, box *draftBox, arg string, hasEditor bo
 			return "", nil
 		}
 		for i, item := range box.items {
-			preview := field(item.text)
+			preview := field(lineinput.CollapseImages(item.text))
 			if len([]rune(preview)) > 60 {
 				preview = string([]rune(preview)[:60]) + "…"
 			}

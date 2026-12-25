@@ -215,7 +215,7 @@ func latestPreview(items []busyItem) string {
 	if len(items) == 0 {
 		return ""
 	}
-	return truncateCells(field(items[len(items)-1].text), 80)
+	return truncateCells(field(lineinput.CollapseImages(items[len(items)-1].text)), 80)
 }
 
 func (b *busyQueue) latest() string {
@@ -678,7 +678,7 @@ func (c Client) runBusySteer(pollCtx, steerCallCtx context.Context, bq *busyQueu
 }
 
 func previewBusyText(text string) string {
-	preview := field(text)
+	preview := field(lineinput.CollapseImages(text))
 	if runes := []rune(preview); len(runes) > 80 {
 		return string(runes[:79]) + "…"
 	}

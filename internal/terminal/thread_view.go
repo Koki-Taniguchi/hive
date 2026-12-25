@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/Koki-Taniguchi/hive/internal/domain"
+	"github.com/Koki-Taniguchi/hive/internal/lineinput"
 	"github.com/Koki-Taniguchi/hive/internal/usecase"
 )
 
@@ -69,7 +70,7 @@ func renderQueue(w io.Writer, v *usecase.QueueView) {
 	}
 	fmt.Fprintf(w, "[%s] %s  (%d)\n", field(v.Thread), label, len(v.Items))
 	for i, item := range v.Items {
-		fmt.Fprintf(w, "%d. request=%s  %s\n", i+1, field(item.Key), field(item.Text))
+		fmt.Fprintf(w, "%d. request=%s  %s\n", i+1, field(item.Key), field(lineinput.CollapseImages(item.Text)))
 	}
 }
 

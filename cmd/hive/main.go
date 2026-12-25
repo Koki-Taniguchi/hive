@@ -126,6 +126,11 @@ func sameFile(a, b io.Writer) bool {
 	return err == nil && err2 == nil && os.SameFile(i, j)
 }
 
+func isRegularFile(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.Mode().IsRegular()
+}
+
 // The client and server share the same command path when tests substitute
 // an in-process endpoint for a bound Unix socket.
 type endpoints struct {
@@ -606,6 +611,7 @@ func (e endpoints) run(ctx context.Context, args []string, in *os.File, out, std
 		}
 		ui.Resize = resize
 		ui.HasInput = term.HasInput
+		ui.IsFile = isRegularFile
 	}
 	if watcher != nil && ui.Interactive {
 		if os.Getenv(reloadNoticeEnv) == "1" {

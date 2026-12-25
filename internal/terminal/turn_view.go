@@ -7,6 +7,7 @@ import (
 
 	"github.com/Koki-Taniguchi/hive/internal/domain"
 	"github.com/Koki-Taniguchi/hive/internal/host"
+	"github.com/Koki-Taniguchi/hive/internal/lineinput"
 	"github.com/Koki-Taniguchi/hive/internal/policy"
 	"github.com/Koki-Taniguchi/hive/internal/usecase"
 )
@@ -159,6 +160,12 @@ func (c Client) renderTimeline(op host.Op, v *usecase.Timeline, pending *domain.
 	}
 	var epoch uint64
 	var source string
+	userText := func(text string) string {
+		if op == host.Show {
+			return text // the full history also tells where an image is
+		}
+		return lineinput.CollapseImages(text)
+	}
 	for _, turn := range v.Turns {
 		if source != turn.At.Thread && turn.At.Thread != "" && turn.At.Thread != v.Thread.ID {
 			fmt.Fprintf(w, "--- Handoff from %s ---\n", field(turn.At.Thread))
@@ -171,20 +178,20 @@ func (c Client) renderTimeline(op host.Op, v *usecase.Timeline, pending *domain.
 		if turn.Route == policy.Imported {
 			fmt.Fprintf(w, "%s\n", st.dim(fmt.Sprintf("[Imported %s / %s]", target(turn.At.Target), field(turn.Key))))
 			if turn.Prompt != "" {
-				fmt.Fprintf(w, "%s %s\n", st.boldCyan("›"), Safe(turn.Prompt))
+				fmt.Fprintf(w, "%s %s\n", st.boldCyan("›"), Safe(userText(turn.Prompt)))
 			}
 		} else {
 			mode := ""
 			if turn.Plan {
 				mode = " plan"
 			}
-			fmt.Fprintf(w, "%s %s\n[%s%s / %s / %s]\n", st.boldCyan("›"), Safe(turn.Prompt), st.provider(target(turn.At.Target)), mode, st.state(field(string(turn.Status))), st.dim(field(turn.Key)))
+			fmt.Fprintf(w, "%s %s\n[%s%s / %s / %s]\n", st.boldCyan("›"), Safe(userText(turn.Prompt)), st.provider(target(turn.At.Target)), mode, st.state(field(string(turn.Status))), st.dim(field(turn.Key)))
 		}
 		for _, ref := range turn.Files {
 			fmt.Fprintf(w, "  ↳ file %s\n", fileLabel(ref))
 		}
 		for _, extra := range turn.Steers {
-			fmt.Fprintf(w, "  ↳ steer %s [%s] %s\n", field(extra.Key), field(string(extra.Delivery)), field(extra.Text))
+			fmt.Fprintf(w, "  ↳ steer %s [%s] %s\n", field(extra.Key), field(string(extra.Delivery)), field(userText(extra.Text)))
 		}
 		c.pastActivity(w, turn.Reply.Activity, op == host.Show)
 		if turn.Reply.Text != "" {
