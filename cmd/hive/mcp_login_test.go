@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -181,5 +182,36 @@ func TestHeadlessLogin(t *testing.T) {
 	flow.listen = func(string, string) (net.Listener, error) { return nil, fmt.Errorf("disabled") }
 	if err := flow.run(t.Context(), upstream.Settings{Home: os.Getenv("HIVE_HOME")}, mcpOptions{name: "test", op: "login", scope: w.dir}); err == nil || !strings.Contains(err.Error(), "--no-browser") {
 		t.Fatal(err)
+	}
+}
+
+func TestConnectRelaysToRegisteredServer(t *testing.T) {
+	w := setup(t)
+	isolate(t, w)
+	t.Chdir(w.dir)
+	invoke(t, 0, "mcp", "add", "echo", "--", "/bin/cat")
+	invoke(t, 0, "mcp", "add", "locked", "--url", "https://mcp.invalid", "--oauth")
+	invoke(t, 1, "mcp", "connect")
+	invoke(t, 1, "mcp", "connect", "missing")
+	invoke(t, 1, "mcp", "connect", "locked")
+	const message = `{"jsonrpc":"2.0","id":1,"method":"ping"}` + "\n"
+	var out strings.Builder
+	if err := manageMCP(t.Context(), []string{"connect", "echo"}, strings.NewReader(message), &out); err != nil || out.String() != message {
+		t.Fatal(err, out.String())
+	}
+	// The caller still waits for an answer when the server ends.
+	invoke(t, 0, "mcp", "add", "gone", "--", "/usr/bin/false")
+	open, caller := io.Pipe()
+	defer caller.Close()
+	if err := manageMCP(t.Context(), []string{"connect", "gone"}, open, io.Discard); err == nil {
+		t.Fatal("a failed server was not reported")
+	}
+	policy := filepath.Join(t.TempDir(), "policy.json")
+	if err := os.WriteFile(policy, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HIVE_MANAGED_POLICY", policy)
+	if err := manageMCP(t.Context(), []string{"connect", "echo"}, strings.NewReader(message), io.Discard); err == nil {
+		t.Fatal("connected under an invalid policy")
 	}
 }

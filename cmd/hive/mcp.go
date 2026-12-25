@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 
+	managedinfra "github.com/Koki-Taniguchi/hive/internal/infra/managed"
 	"github.com/Koki-Taniguchi/hive/internal/infra/upstream"
 	"github.com/Koki-Taniguchi/hive/internal/mcpconfig"
 	"github.com/Koki-Taniguchi/hive/internal/terminal"
@@ -25,6 +26,7 @@ hive mcp add <name> --url <url> [--bearer-token-env-var <env-var> | --oauth]
   --client-id <id> --client-secret-env-var <env-var> --oauth-scope <scope> (repeatable)
 hive mcp login <name> [--no-browser] [--callback-port <port>]
 hive mcp logout <name>
+hive mcp connect <name>   Relay MCP messages between stdin/stdout and the server
 hive mcp enable|disable|remove <name>
 Settings apply to the current project by default. Use --project <dir> for another
 project, or --scope user for all projects.
@@ -87,7 +89,7 @@ func parseMCP(args []string) (mcpOptions, error) {
 	case "login":
 		f.BoolVar(&q.headless, "no-browser", false, "")
 		f.IntVar(&q.port, "callback-port", 0, "")
-	case "enable", "disable", "remove", "logout":
+	case "enable", "disable", "remove", "logout", "connect":
 	default:
 		return q, bad
 	}
@@ -147,6 +149,9 @@ func manageMCP(ctx context.Context, args []string, in io.Reader, out io.Writer) 
 		return err
 	}
 	store := upstream.Settings{Home: dir}
+	if q.op == "connect" {
+		return connectMCP(ctx, store, q, in, out)
+	}
 	if q.op != "list" && q.op != "get" {
 		if q.op == "login" || q.op == "logout" {
 			err = (loginFlow{in: in, out: out, listen: net.Listen, open: openAuthorization}).run(ctx, store, q)
@@ -184,6 +189,31 @@ func manageMCP(ctx context.Context, args []string, in io.Reader, out io.Writer) 
 	}
 	return nil
 }
+
+// connectMCP lets another local program use a registered server, including its
+// sign-in, without ever seeing the credentials.
+func connectMCP(ctx context.Context, store upstream.Settings, q mcpOptions, in io.Reader, out io.Writer) error {
+	if _, _, _, err := managedinfra.Load(store.Home); err != nil {
+		return err
+	}
+	set := (upstream.Gateway{Settings: store, Env: os.Environ()}).Snapshot()(q.scope, q.scope)
+	serve := set.Servers[q.name]
+	if serve == nil {
+		return errors.New("MCP server unavailable; check with hive mcp list")
+	}
+	// A blocked read of stdin cannot be interrupted. The pipe can, so the relay
+	// ends as soon as the server does.
+	r, w := io.Pipe()
+	go func() {
+		_, err := io.Copy(w, in)
+		w.CloseWithError(err)
+	}()
+	return serve(ctx, r, keepOpen{out})
+}
+
+type keepOpen struct{ io.Writer }
+
+func (keepOpen) Close() error { return nil }
 
 // listMCP describes the servers of a project for the /mcp menu.
 func listMCP(dir, project string) ([]terminal.MCPServer, error) {
