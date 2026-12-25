@@ -3,10 +3,10 @@ package ipc
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"testing"
@@ -134,17 +134,22 @@ func TestTokenAndEndpointSafety(t *testing.T) {
 	if b, err := os.ReadFile(file); err != nil || string(b) != tok {
 		t.Fatal(err)
 	}
-	name := filepath.Join(dir, socketFile)
-	if err := os.Symlink(file, name); err != nil {
-		t.Fatal(err)
-	}
-	if r, err := Connect(dir); r != nil || err == nil {
-		t.Fatal("unsafe endpoint accepted")
-	}
-	if err := Serve(t.Context(), dir, db, api); err == nil || errors.Is(err, syscall.EPERM) {
-		t.Fatal("should reject before bind", err)
-	}
-	if dest, err := os.Readlink(name); err != nil || dest != file {
-		t.Fatal("existing file damaged", dest, err)
+	for _, base := range []string{bindFile, socketFile} {
+		name := filepath.Join(dir, base)
+		if err := os.Symlink(file, name); err != nil {
+			t.Fatal(err)
+		}
+		if r, err := Connect(dir); base == socketFile && (r != nil || err == nil) {
+			t.Fatal("unsafe endpoint accepted")
+		}
+		if err := Serve(t.Context(), dir, db, api); err == nil || !strings.Contains(err.Error(), "refusing to replace "+name) {
+			t.Fatal("should reject before bind", err)
+		}
+		if dest, err := os.Readlink(name); err != nil || dest != file {
+			t.Fatal("existing file damaged", dest, err)
+		}
+		if err := os.Remove(name); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

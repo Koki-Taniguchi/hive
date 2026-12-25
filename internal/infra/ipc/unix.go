@@ -19,6 +19,8 @@ import (
 const (
 	socketFile = "hive.sock"
 	tokenFile  = "server.token"
+	// As long as socketFile, so that the path limit is the same for both.
+	bindFile = "bind.sock"
 )
 
 type Settings struct {
@@ -115,16 +117,19 @@ func (u sockets) serveOwned(ctx context.Context, dir string, api host.Executor) 
 		defer closer.Close()
 	}
 
-	path := filepath.Join(dir, socketFile)
-	if fi, err := u.stat(path); err == nil {
-		if fi.Mode()&os.ModeSocket == 0 || fi.Sys().(*syscall.Stat_t).Uid != uint32(os.Geteuid()) {
-			return fmt.Errorf("refusing to replace %s", path)
-		}
-		if err := os.Remove(path); err != nil {
+	// A server that died before the rename in publish leaves bindFile behind.
+	for _, name := range []string{socketFile, bindFile} {
+		path := filepath.Join(dir, name)
+		if fi, err := u.stat(path); err == nil {
+			if fi.Mode()&os.ModeSocket == 0 || fi.Sys().(*syscall.Stat_t).Uid != uint32(os.Geteuid()) {
+				return fmt.Errorf("refusing to replace %s", path)
+			}
+			if err := os.Remove(path); err != nil {
+				return err
+			}
+		} else if !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return err
 	}
 
 	server := Server{api: api, token: secret(), settings: u.settings}
@@ -134,15 +139,46 @@ func (u sockets) serveOwned(ctx context.Context, dir string, api host.Executor) 
 		return err
 	}
 	defer os.Remove(filepath.Join(dir, tokenFile))
-	ln, err := u.listen("unix", path)
+	ln, err := u.publish(dir)
 	if err != nil {
 		return err
 	}
 	defer ln.Close()
-	if err := os.Chmod(path, 0600); err != nil {
-		return err
-	}
 	return server.serve(ctx, ln)
+}
+
+// publish binds under another name first. Clients must only ever find a
+// socket that has its final mode and accepts connections. A umask would also
+// apply to files that other goroutines create meanwhile.
+func (u sockets) publish(dir string) (net.Listener, error) {
+	path, bound := filepath.Join(dir, socketFile), filepath.Join(dir, bindFile)
+	ln, err := u.listen("unix", bound)
+	if err != nil {
+		return nil, err
+	}
+	if err := os.Chmod(bound, 0600); err != nil {
+		ln.Close()
+		return nil, err
+	}
+	if err := os.Rename(bound, path); err != nil {
+		ln.Close()
+		return nil, err
+	}
+	return &published{Listener: ln, path: path}, nil
+}
+
+// published removes the socket on Close. The listener itself only knows the
+// name it was bound to.
+type published struct {
+	net.Listener
+	path string
+	once sync.Once
+}
+
+func (p *published) Close() error {
+	// A repeated Close must not remove the socket of the next server.
+	p.once.Do(func() { os.Remove(p.path) })
+	return p.Listener.Close()
 }
 
 func (s *Server) serve(ctx context.Context, ln net.Listener) error {

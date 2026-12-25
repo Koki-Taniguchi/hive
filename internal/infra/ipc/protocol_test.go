@@ -240,18 +240,13 @@ func TestUnixLifecycle(t *testing.T) {
 			}
 			t.Fatal(err)
 		case <-time.After(2 * time.Millisecond):
-			// Serve publishes the token before binding. Wait for the socket
-			// permissions to be set before testing a ready endpoint.
-			fi, err := os.Lstat(filepath.Join(dir, socketFile))
-			if os.IsNotExist(err) || err == nil && fi.Mode().Perm() != 0600 {
-				continue
-			}
+			// The endpoint is either absent or ready, never in between.
+			r, err := Connect(dir)
 			if err != nil {
 				t.Fatal(err)
 			}
-			r, err := Connect(dir)
-			if err != nil || r == nil {
-				t.Fatal(r, err)
+			if r == nil {
+				continue
 			}
 			call(t, ctx, r, host.Request{Op: host.List})
 			if err := Serve(ctx, dir, db, api); err == nil {

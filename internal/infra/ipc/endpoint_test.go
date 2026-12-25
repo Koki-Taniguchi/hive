@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"os"
@@ -47,22 +48,35 @@ func listener() *readyListener {
 func TestEndpointLifecycle(t *testing.T) {
 	api, db, dir := newHost(t, nil)
 	path := filepath.Join(dir, socketFile)
-	if err := os.WriteFile(path, nil, 0600); err != nil {
-		t.Fatal(err)
+	for _, stale := range []string{path, filepath.Join(dir, bindFile)} {
+		if err := os.WriteFile(stale, nil, 0600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	l := listener()
-	u := sockets{
+	var u sockets
+	u = sockets{
 		stat: endpointInfo,
 		listen: func(network, p string) (net.Listener, error) {
-			if network != "unix" || p != path {
+			// Both names must fit sockaddr_un, or neither.
+			if network != "unix" || len(p) != len(path) {
 				return nil, errors.New("bad bind address")
 			}
-			if _, err := os.Lstat(p); !os.IsNotExist(err) {
-				return nil, errors.New("stale endpoint was not removed")
+			for _, name := range []string{p, path} {
+				if _, err := os.Lstat(name); !os.IsNotExist(err) {
+					return nil, errors.New("stale endpoint was not removed")
+				}
 			}
-			return l, os.WriteFile(p, nil, 0600)
+			// Bind applies the umask, which usually lets others read.
+			if err := errors.Join(os.WriteFile(p, nil, 0600), os.Chmod(p, 0644)); err != nil {
+				return nil, err
+			}
+			if c, err := u.connect(dir); c != nil || err != nil {
+				return nil, fmt.Errorf("endpoint visible before it is ready: %v", err)
+			}
+			return l, nil
 		},
 		dial: func(ctx context.Context, network, p string) (net.Conn, error) {
 			if network != "unix" || p != path {
@@ -88,6 +102,9 @@ func TestEndpointLifecycle(t *testing.T) {
 		if _, err := os.Lstat(filepath.Join(dir, tokenFile)); !os.IsNotExist(err) {
 			t.Error("token leaked")
 		}
+		if _, err := os.Lstat(path); !os.IsNotExist(err) {
+			t.Error("endpoint left behind")
+		}
 	}()
 	if err := u.serve(ctx, dir, db, api); err == nil || !strings.Contains(err.Error(), "already running") {
 		t.Fatal(err)
@@ -106,6 +123,44 @@ func TestEndpointLifecycle(t *testing.T) {
 	}
 	if _, err := c.Call(ctx, start("no-retry"), host.Events{}); !errors.Is(err, io.ErrClosedPipe) {
 		t.Fatal(err)
+	}
+}
+func TestRepeatedCloseKeepsNextSocket(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, socketFile)
+	u := sockets{listen: func(_, p string) (net.Listener, error) { return listener(), os.WriteFile(p, nil, 0600) }}
+	first, err := u.publish(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first.Close()
+	if _, err := os.Lstat(path); !os.IsNotExist(err) {
+		t.Fatal("endpoint left behind", err)
+	}
+	next, err := u.publish(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer next.Close()
+	first.Close()
+	if _, err := os.Lstat(path); err != nil {
+		t.Fatal("removed the socket of the next server", err)
+	}
+}
+func TestSocketIsPrivateBeforeRename(t *testing.T) {
+	dir := t.TempDir()
+	u := sockets{listen: func(_, p string) (net.Listener, error) {
+		// A directory in the way stops the rename.
+		if err := os.Mkdir(filepath.Join(dir, socketFile), 0700); err != nil {
+			return nil, err
+		}
+		return listener(), errors.Join(os.WriteFile(p, nil, 0600), os.Chmod(p, 0644))
+	}}
+	if _, err := u.publish(dir); err == nil {
+		t.Fatal("replaced a directory")
+	}
+	if fi, err := os.Lstat(filepath.Join(dir, bindFile)); err != nil || fi.Mode().Perm() != 0600 {
+		t.Fatal(fi, err)
 	}
 }
 func TestEndpointDiscoveryErrors(t *testing.T) {
@@ -158,12 +213,12 @@ func TestEndpointDiscoveryErrors(t *testing.T) {
 	if err := os.Mkdir(token, 0700); err != nil {
 		t.Fatal(err)
 	}
-	u.listen = func(network, path string) (net.Listener, error) { return listener(), os.WriteFile(path, nil, 0600) }
+	u.listen = func(network, path string) (net.Listener, error) {
+		t.Error("listener bound before token publication")
+		return listener(), os.WriteFile(path, nil, 0600)
+	}
 	if err := u.serve(t.Context(), dir, db, api); err == nil {
 		t.Fatal("token rename should fail")
-	}
-	if _, err := os.Lstat(path); !os.IsNotExist(err) {
-		t.Fatal("listener bound before token publication", err)
 	}
 	if err := os.Mkdir(path, 0700); err != nil {
 		t.Fatal(err)
