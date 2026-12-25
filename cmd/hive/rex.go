@@ -66,8 +66,10 @@ local hive_flags = {
 }
 
 -- Program Resume Protocol (OSC 7577) trust rules for hive sessions.
+-- rex.match.id has no hyphens, so it misses IDs such as "child-..." and
+-- hive_idle would start a new conversation in their place.
 rex.set("resume.trust.hive", {
-  command = { "hive", "--resume", rex.match.id },
+  command = { "hive", "--resume", rex.match.name },
   flags = hive_flags,
   except = hive_except,
   env = { HIVE_HOME = "keep" },

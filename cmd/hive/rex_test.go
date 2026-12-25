@@ -24,6 +24,7 @@ func TestRexCLI(t *testing.T) {
 	lua := out.String()
 	for _, want := range []string{
 		`rex.set("resume.trust.hive"`,
+		`command = { "hive", "--resume", rex.match.name }`,
 		`rex.set("resume.trust.hive_idle"`,
 		`HIVE_HOME = "keep"`,
 		`name = "hive_resume"`,
