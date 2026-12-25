@@ -234,8 +234,10 @@ func TestCopyKeepsSubmodulesAndConflicts(t *testing.T) {
 	write(t, project, "file", "ours\n")
 	must(t, project, "add", "file")
 	commit(t, project, "ours")
-	if _, err := git(t.Context(), project, "", "merge", "other"); err == nil {
-		t.Fatal("no conflict")
+	// Without an identity, Git stops before it merges anything.
+	_, err := git(t.Context(), project, "", "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "merge", "other")
+	if got := must(t, project, "status", "--porcelain"); err == nil || got != "UU file" {
+		t.Fatal("no conflict", got, err)
 	}
 	write(t, sub, "code", "2\n")
 
