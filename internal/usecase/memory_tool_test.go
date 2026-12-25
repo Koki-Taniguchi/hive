@@ -85,9 +85,9 @@ func TestInvalidMemoryWritesCannotAdvanceRevision(t *testing.T) {
 			case "global", "other":
 				a.Scope = kind
 			case "sensitive_body":
-				a.Text = "private key"
+				a.Text = "private key: 8f3a9c2d1e5b"
 			case "sensitive_name":
-				a.Name = "password"
+				a.Name = "password=hunter2"
 			}
 			if v, err := s.CallTool(ctx, g, "memory_write", a); v != nil || !errors.Is(err, usecase.ErrToolDenied) {
 				t.Fatal(v, err)
@@ -220,7 +220,7 @@ func TestMemoryWriteConsolidateRejectsProtectedAndInvalidCases(t *testing.T) {
 		t.Fatalf("stale replace: got (%v, %v)", v, err)
 	}
 	// Sensitive replaced name, self-replacement, and duplicate replaces return ErrToolDenied.
-	for _, replaces := range [][]string{{"password"}, {"topic"}, {"agent-note", "agent-note"}} {
+	for _, replaces := range [][]string{{"password=hunter2"}, {"topic"}, {"agent-note", "agent-note"}} {
 		if v, err := s.CallTool(ctx, g, "memory_write", agent.ToolInput{
 			Name: "topic", Text: "merged", Revision: &rev, Replaces: replaces,
 		}); v != nil || !errors.Is(err, usecase.ErrToolDenied) {

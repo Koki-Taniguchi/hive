@@ -170,8 +170,9 @@ func TestMemoryWriteReturnsTypedValidationSensitiveAndFullErrors(t *testing.T) {
 		input agent.ToolInput
 	}{
 		{"sensitive_text", agent.ToolInput{Name: "api", Text: "token=" + secret, Revision: &rev}},
-		{"sensitive_name", agent.ToolInput{Name: "password", Text: "remember", Revision: &rev}},
-		{"sensitive_replace", agent.ToolInput{Name: "topic", Text: "clean", Revision: &rev, Replaces: []string{"password"}}},
+		{"split_between_name_and_text", agent.ToolInput{Name: "DB_PASSWORD", Text: "hunter2", Revision: &rev}},
+		{"sensitive_name", agent.ToolInput{Name: secret, Text: "remember", Revision: &rev}},
+		{"sensitive_replace", agent.ToolInput{Name: "topic", Text: "clean", Revision: &rev, Replaces: []string{secret}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if _, err := s.CallTool(ctx, g, "memory_write", tc.input); !errors.Is(err, usecase.ErrToolDenied) || !errors.Is(err, domain.ErrSensitiveNote) {

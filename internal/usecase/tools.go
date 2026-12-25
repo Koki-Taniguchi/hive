@@ -189,14 +189,14 @@ func (s *Service) CallTool(ctx context.Context, g agent.Grant, tool string, a ag
 		return result, nil
 	}
 	if tool == "memory_write" {
-		if memory.Sensitive(a.Name) || memory.Sensitive(a.Text) {
+		if memory.SecretNote(a.Name, a.Text) {
 			return nil, fmt.Errorf("%w: %w", ErrToolDenied, domain.ErrSensitiveNote)
 		}
 		if len(a.Replaces) > 0 {
 			if !a.ValidReplaces() {
 				return nil, ErrToolDenied
 			}
-			if slices.ContainsFunc(a.Replaces, memory.Sensitive) {
+			if slices.ContainsFunc(a.Replaces, memory.Secret) {
 				return nil, fmt.Errorf("%w: %w", ErrToolDenied, domain.ErrSensitiveNote)
 			}
 		}
