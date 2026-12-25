@@ -41,36 +41,68 @@ func childWorkspace(ctx context.Context, r tx.ReadOnlyTx, src threadReader, t *d
 	return p, nil
 }
 
-// MCP requests may arrive while the native CLI is streaming its answer.
-// The text and reasoning streams and the IPC request/response pair share one
-// lock.
-func serializeHooks(h agent.Hooks, ioGate sync.Locker) agent.Hooks {
-	confirm, write, input := h.Confirm, h.Text, h.Input
-	if input != nil {
-		h.Input = func(q agent.Question) []string {
-			ioGate.Lock()
-			defer ioGate.Unlock()
-			return input(q)
+// hookGate calls the hooks of one turn one at a time. While the user has yet to
+// answer, it holds the output back instead of blocking the agents that wrote it.
+type hookGate struct {
+	prompt sync.Mutex // held for one question at a time
+	mu     sync.Mutex
+	asking bool
+	held   []func()
+}
+
+func (g *hookGate) emit(output func()) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.asking {
+		g.held = append(g.held, output)
+		return
+	}
+	output()
+}
+
+func (g *hookGate) ask(question func()) {
+	g.prompt.Lock()
+	defer g.prompt.Unlock()
+	g.mu.Lock()
+	g.asking = true
+	g.mu.Unlock()
+	question()
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for _, output := range g.held {
+		output()
+	}
+	g.held, g.asking = nil, false
+}
+
+// MCP requests may arrive while the native CLI is streaming its answer, and
+// subagents and the goal planner report at any time.
+func serializeHooks(h agent.Hooks) agent.Hooks {
+	gate := new(hookGate)
+	if input := h.Input; input != nil {
+		h.Input = func(q agent.Question) (values []string) {
+			gate.ask(func() { values = input(q) })
+			return values
 		}
 	}
-	if confirm != nil {
-		h.Confirm = func(a agent.Approval) agent.Decision {
-			ioGate.Lock()
-			defer ioGate.Unlock()
-			return confirm(a)
+	if confirm := h.Confirm; confirm != nil {
+		h.Confirm = func(a agent.Approval) (d agent.Decision) {
+			gate.ask(func() { d = confirm(a) })
+			return d
 		}
 	}
-	if write != nil {
-		h.Text = func(msg string) { ioGate.Lock(); defer ioGate.Unlock(); write(msg) }
-	}
-	if think := h.Thinking; think != nil {
-		h.Thinking = func(msg string) { ioGate.Lock(); defer ioGate.Unlock(); think(msg) }
-	}
-	if narrate := h.Narration; narrate != nil {
-		h.Narration = func(msg string) { ioGate.Lock(); defer ioGate.Unlock(); narrate(msg) }
+	for _, f := range []*func(string){&h.Text, &h.Thinking, &h.Narration} {
+		if write := *f; write != nil {
+			*f = func(msg string) { gate.emit(func() { write(msg) }) }
+		}
 	}
 	if emit := h.Activity; emit != nil {
-		h.Activity = func(e activity.Event) { ioGate.Lock(); defer ioGate.Unlock(); emit(e) }
+		h.Activity = func(e activity.Event) { gate.emit(func() { emit(e) }) }
+	}
+	if goal := h.Goal; goal != nil {
+		h.Goal = func(notice, reason string, revision uint64) {
+			gate.emit(func() { goal(notice, reason, revision) })
+		}
 	}
 	return h
 }
@@ -131,13 +163,13 @@ func (p *subagentPool) nextActivityNumber() int {
 	return 10000 + int(p.seq.Add(1))
 }
 
-func (s *Service) bindDelegation(ctx context.Context, d *dispatch, h agent.Hooks, ioGate sync.Locker) agent.Hooks {
-	hooks, _ := s.bindDelegationWithCleanup(ctx, d, h, ioGate)
+func (s *Service) bindDelegation(ctx context.Context, d *dispatch, h agent.Hooks) agent.Hooks {
+	hooks, _ := s.bindDelegationWithCleanup(ctx, d, h)
 	return hooks
 }
 
-func (s *Service) bindDelegationWithCleanup(ctx context.Context, d *dispatch, h agent.Hooks, ioGate sync.Locker) (agent.Hooks, func()) {
-	hooks := serializeHooks(h, ioGate)
+func (s *Service) bindDelegationWithCleanup(ctx context.Context, d *dispatch, h agent.Hooks) (agent.Hooks, func()) {
+	hooks := h
 	turn, thread := d.outcome.Turn, d.before
 	pool := newSubagentPool()
 	var sinceSteps atomic.Int32

@@ -1,6 +1,7 @@
 package usecase_test
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"reflect"
@@ -427,6 +428,54 @@ func TestInterruptedChildRelaysUnterminatedReasoning(t *testing.T) {
 		if want := []string{"first line", "last words", "end"}; !slices.Equal(got, want) {
 			t.Fatalf("spawn=%v got %q, want %q", spawn, got, want)
 		}
+	}
+}
+
+// A parent that waits for an approval must not stop its subagents.
+func TestChildFinishesWhileAnApprovalIsOpen(t *testing.T) {
+	asked, answer := make(chan struct{}), make(chan struct{})
+	var shown []string
+	s := open(t, newStore(t), func(run context.Context, r agent.Request, h agent.Hooks) (agent.Result, error) {
+		if r.Key != "root" {
+			<-asked
+			h.Activity(activity.Event{Item: activity.Item{Number: 1, Kind: activity.Command, State: activity.Running}, Tool: "Bash"})
+			h.Think("child thought\n")
+			return agent.Result{Text: "child done"}, nil
+		}
+		child, err := (*r.Delegate)(run, agent.ToolInput{Op: "spawn", Target: "codex", Task: "review"})
+		if err != nil {
+			return agent.Result{}, err
+		}
+		decided := make(chan bool)
+		go func() { decided <- h.Ask(r.Key, "claude Bash", "rm") }()
+		got, err := (*r.Delegate)(run, agent.ToolInput{Op: "wait", Threads: []string{child.Thread}})
+		if err != nil || got.Status != "completed" || got.Children[0].Text != "child done" {
+			t.Errorf("%+v %v", got, err)
+		}
+		close(answer)
+		if !<-decided {
+			t.Error("lost the decision")
+		}
+		return agent.Result{Text: "done"}, nil
+	})
+	in := first("root")
+	in.Text, in.Delegate = "please @codex", true
+	if _, err := s.Send(t.Context(), in, agent.Hooks{
+		Details: true,
+		Confirm: func(a agent.Approval) agent.Decision {
+			if a.Action == "claude Bash" {
+				close(asked)
+				<-answer
+				shown = append(shown, "answered")
+			}
+			return agent.Decision{Allow: true}
+		},
+		Activity: func(e activity.Event) { shown = append(shown, cmp.Or(e.Output, e.Tool)) },
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if i := slices.Index(shown, "answered"); i < 0 || !slices.Contains(shown[i:], "Bash") || !slices.Contains(shown[i:], "child thought") {
+		t.Fatal(shown)
 	}
 }
 

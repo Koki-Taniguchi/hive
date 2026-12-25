@@ -138,15 +138,14 @@ func TestChildThoughtsKeepSignsRepeatsAndInterruptedTail(t *testing.T) {
 
 func TestChildProgressNotesStayApartFromReasoning(t *testing.T) {
 	var got []string
-	gate := new(hookGate)
 	parent := serializeHooks(agent.Hooks{Details: true,
 		Narration: func(string) { t.Error("child note printed as the parent's") },
 		Activity: func(e activity.Event) {
-			if gate.depth != 1 || e.Tool != "thinking" {
-				t.Errorf("%d %+v", gate.depth, e)
+			if e.Tool != "thinking" {
+				t.Errorf("%+v", e)
 			}
 			got = append(got, fmt.Sprint(e.Narration, " ", e.Output))
-		}}, gate)
+		}})
 	h := childHooksFor(parent, agent.Approval{}, 10001, "claude/opus")
 	h.Think("half a line")
 	h.Narrate("Reading\n\nthe **tests**.\n")

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
-	"sync"
 	"time"
 
 	"github.com/Koki-Taniguchi/hive/internal/agent"
@@ -104,11 +103,10 @@ func (s *Service) runInWorkspace(ctx context.Context, d *dispatch, c Submit, h a
 	if err := ctx.Err(); err != nil {
 		return agent.Result{}, err
 	}
+	// ForTurn checks each answer again after the gate has shown the held output.
+	h = serializeHooks(h)
 	// A manual goal skips only the opening prompt. Steering can still prompt a proposal.
 	if c.InitialGoal == "" {
-		if d.planner != nil {
-			h = serializeTurnHooks(h, new(sync.Mutex))
-		}
 		goals.startOpening(ctx, h)
 	} else {
 		goals.markOpeningDone()

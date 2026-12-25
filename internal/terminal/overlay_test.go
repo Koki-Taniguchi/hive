@@ -356,3 +356,64 @@ func TestCancelledDialogDoesNotLoseTheNextKey(t *testing.T) {
 		})
 	}
 }
+
+func TestUnansweredApprovalIsDenied(t *testing.T) {
+	a := agent.Approval{Run: "r", Action: "claude Bash", Details: `{"command":"rm -rf /Volumes/x"}`, Reason: "Dangerous rm\x1b[2J", Timeout: 10 * time.Minute, Feedback: true}
+	for name, tc := range map[string]struct {
+		raw, ansi, feedback bool
+	}{"overlay": {true, true, true}, "plain": {false, false, true}, "no feedback": {true, true, false}} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var out bytes.Buffer
+				c := Client{ANSI: tc.ansi, Err: &out}
+				if tc.raw {
+					c.Raw = func() (func(), error) { return func() {}, nil }
+				}
+				r, keys := io.Pipe()
+				defer keys.Close()
+				a := a
+				a.Feedback = tc.feedback
+				start := time.Now()
+				dec := c.review(t.Context(), lineinput.New(r, io.Discard), a)
+				if dec.Allow || strings.Contains(dec.Message, "did not answer in 10 minutes") != tc.feedback || time.Since(start) != a.Timeout {
+					t.Fatalf("%+v after %v", dec, time.Since(start))
+				}
+				for _, want := range []string{"reason: Dangerous rm", "denied automatically if not answered in 10 minutes", "✗ Denied: no answer in 10 minutes"} {
+					if !strings.Contains(out.String(), want) {
+						t.Errorf("missing %q in %q", want, out.String())
+					}
+				}
+				if strings.Contains(out.String(), "\x1b[2J") {
+					t.Error("the reason controls the terminal")
+				}
+			})
+		})
+	}
+}
+
+func TestApprovalWaitsForFeedbackAndCancellation(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var out bytes.Buffer
+		c := Client{ANSI: true, Err: &out, Raw: func() (func(), error) { return func() {}, nil }}
+		a := agent.Approval{Run: "r", Action: "claude Bash", Timeout: 10 * time.Minute, Feedback: true}
+		r, keys := io.Pipe()
+		go func() {
+			time.Sleep(9 * time.Minute)
+			_, _ = io.WriteString(keys, "r")
+			time.Sleep(5 * time.Minute) // still typing
+			_, _ = io.WriteString(keys, "use trash\r")
+		}()
+		in := lineinput.New(r, io.Discard)
+		if dec := c.review(t.Context(), in, a); dec.Message != "use trash" {
+			t.Fatalf("%+v\n%q", dec, out.String())
+		}
+		// A stopped turn is not an unanswered question.
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+		defer cancel()
+		out.Reset()
+		if dec := c.review(ctx, in, a); dec != (agent.Decision{}) || strings.Contains(out.String(), "no answer") {
+			t.Fatalf("%+v\n%q", dec, out.String())
+		}
+		keys.Close()
+	})
+}

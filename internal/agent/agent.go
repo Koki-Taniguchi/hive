@@ -75,6 +75,11 @@ type Approval struct {
 	Run      string `json:"run"`
 	Action   string `json:"action"`
 	Details  string `json:"details"`
+	// Reason is why the CLI asks, in its own words.
+	Reason string `json:"reason,omitempty"`
+	// Timeout is how long to wait for an answer before denying. Zero waits
+	// until the user answers.
+	Timeout time.Duration `json:"timeout,omitempty"`
 }
 
 // A refusal may carry user feedback, never a new command or grant.

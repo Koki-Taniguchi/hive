@@ -4,68 +4,93 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/Koki-Taniguchi/hive/internal/activity"
 	"github.com/Koki-Taniguchi/hive/internal/agent"
 )
 
-type hookGate struct {
-	depth int
-	calls []string
-}
-
-func (g *hookGate) Lock()   { g.depth++ }
-func (g *hookGate) Unlock() { g.depth-- }
-
-func TestDelegatedIOUsesOneGatePerInteraction(t *testing.T) {
-	gate := new(hookGate)
-	record := func(msg string) {
-		t.Helper()
-		if gate.depth != 1 {
-			t.Fatalf("gate depth %d in %q", gate.depth, msg)
-		}
-		gate.calls = append(gate.calls, msg)
+func TestOutputWaitsForAnAnswerWithoutBlocking(t *testing.T) {
+	var calls []string
+	record := func(msg string) { calls = append(calls, msg) }
+	var h agent.Hooks
+	// Agents that do not wait for the answer write while the question is open.
+	during := func(question string) {
+		record(question)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			h.Write(question + " text")
+			h.Think(question + " thought")
+			h.Narrate(question + " note")
+			h.Activity(activity.Event{Input: question + " tool"})
+			h.Goal(question+" goal", "", 1)
+		}()
+		<-done
+		record(question + " answered")
 	}
-	h := serializeHooks(agent.Hooks{
-		Input:   func(q agent.Question) []string { record(q.Text); return []string{"answer"} },
-		Confirm: func(q agent.Approval) agent.Decision { record(q.Action); return agent.Decision{Allow: true} },
-		Text:    record, Activity: func(e activity.Event) { record(e.Input) }, Thinking: record,
-	}, gate)
-	h.Think("thought")
-	h.Write("text")
-	h.Activity(activity.Event{Input: "tool"})
+	h = serializeHooks(agent.Hooks{
+		Input:   func(q agent.Question) []string { during(q.Text); return []string{"answer"} },
+		Confirm: func(q agent.Approval) agent.Decision { during(q.Action); return agent.Decision{Allow: true} },
+		Text:    record, Thinking: record, Narration: record,
+		Activity: func(e activity.Event) { record(e.Input) },
+		Goal:     func(notice, _ string, _ uint64) { record(notice) },
+	})
+	h.Write("before")
 	if !h.Ask("run", "edit", "details") {
 		t.Fatal("lost decision")
 	}
 	if got := h.Input(agent.Question{Text: "query"}); !slices.Equal(got, []string{"answer"}) {
 		t.Fatal(got)
 	}
-	if gate.depth != 0 || !slices.Equal(gate.calls, []string{"thought", "text", "tool", "edit", "query"}) {
-		t.Fatal(gate)
+	h.Write("after")
+	want := []string{"before"}
+	for _, q := range []string{"edit", "query"} {
+		want = append(want, q, q+" answered", q+" text", q+" thought", q+" note", q+" tool", q+" goal")
+	}
+	if want = append(want, "after"); !slices.Equal(calls, want) {
+		t.Fatalf("got  %q\nwant %q", calls, want)
+	}
+}
+
+func TestOneQuestionAtATime(t *testing.T) {
+	var open, most atomic.Int32
+	h := serializeHooks(agent.Hooks{Confirm: func(agent.Approval) agent.Decision {
+		most.Store(max(most.Load(), open.Add(1)))
+		time.Sleep(time.Millisecond)
+		open.Add(-1)
+		return agent.Decision{Allow: true}
+	}})
+	var wg sync.WaitGroup
+	for range 3 {
+		wg.Go(func() {
+			if !h.Ask("run", "edit", "") {
+				t.Error("lost decision")
+			}
+		})
+	}
+	wg.Wait()
+	if most.Load() != 1 {
+		t.Fatalf("%d questions at once", most.Load())
 	}
 }
 
 func TestBindingSharesTheGateBetweenParentAndChild(t *testing.T) {
-	gate := new(hookGate)
 	p, th, arg := delegation()
 	d := dispatch{before: th, outcome: Outcome{Turn: p}}
-	h := agent.Hooks{
-		Text: func(msg string) {
-			if gate.depth != 1 {
-				t.Errorf("unlocked output %s", msg)
-			}
-			gate.calls = append(gate.calls, msg)
-		},
+	var calls []string
+	var parent agent.Hooks
+	parent = new(Service).bindDelegation(t.Context(), &d, serializeHooks(agent.Hooks{
+		Text: func(msg string) { calls = append(calls, msg) },
 		Confirm: func(a agent.Approval) agent.Decision {
-			if gate.depth != 1 || a.Run != p.Key {
-				t.Errorf("unlocked or unrelated approval %+v", a)
-			}
-			gate.calls = append(gate.calls, a.Run)
+			parent.Write("parent while asking")
+			calls = append(calls, a.Run)
 			return agent.Decision{}
 		},
-	}
-	parent := new(Service).bindDelegation(t.Context(), &d, h, gate)
+	}))
 	parent.Write("parent")
 	if d.request.Delegate == nil {
 		t.Fatal("missing delegate")
@@ -73,15 +98,15 @@ func TestBindingSharesTheGateBetweenParentAndChild(t *testing.T) {
 	if _, err := (*d.request.Delegate)(t.Context(), arg); !errors.Is(err, ErrToolDenied) {
 		t.Fatal(err)
 	}
-	if gate.depth != 0 || !slices.Equal(gate.calls, []string{"parent", p.Key}) {
-		t.Fatal(gate)
+	if !slices.Equal(calls, []string{"parent", p.Key, "parent while asking"}) {
+		t.Fatal(calls)
 	}
 }
 
 func TestToolResultsPointOutAStaleStepList(t *testing.T) {
 	p, th, _ := delegation()
 	d := dispatch{before: th, outcome: Outcome{Turn: p}}
-	h := new(Service).bindDelegation(t.Context(), &d, agent.Hooks{Activity: func(activity.Event) {}}, new(hookGate))
+	h := new(Service).bindDelegation(t.Context(), &d, agent.Hooks{Activity: func(activity.Event) {}})
 	call := func(a agent.ToolInput) string {
 		t.Helper()
 		c, err := (*d.request.Delegate)(t.Context(), a)
@@ -116,8 +141,8 @@ func TestToolResultsPointOutAStaleStepList(t *testing.T) {
 }
 
 func TestSerializeHooksPreservesMissingCallbacks(t *testing.T) {
-	h := serializeHooks(agent.Hooks{}, new(hookGate))
-	if h.Input != nil || h.Confirm != nil || h.Text != nil || h.Activity != nil {
+	h := serializeHooks(agent.Hooks{})
+	if h.Input != nil || h.Confirm != nil || h.Text != nil || h.Activity != nil || h.Goal != nil {
 		t.Fatal("callback installed without a recipient")
 	}
 }

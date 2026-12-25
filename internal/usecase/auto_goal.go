@@ -67,18 +67,6 @@ func applyDraft(thread *domain.Thread, turn *domain.Turn, draft goalDraft) bool 
 	return true
 }
 
-func serializeTurnHooks(h agent.Hooks, ioGate sync.Locker) agent.Hooks {
-	h = serializeHooks(h, ioGate)
-	if goal := h.Goal; goal != nil {
-		h.Goal = func(notice, reason string, revision uint64) {
-			ioGate.Lock()
-			defer ioGate.Unlock()
-			goal(notice, reason, revision)
-		}
-	}
-	return h
-}
-
 // goalRun coordinates the asynchronous opening and early-steering planners for
 // one turn. mu guards the mutable turn snapshot, live goal state, and early
 // steer launch state; planner model calls never hold mu.

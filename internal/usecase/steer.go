@@ -11,6 +11,7 @@ import (
 	"github.com/Koki-Taniguchi/hive/internal/agent"
 	"github.com/Koki-Taniguchi/hive/internal/domain"
 	"github.com/Koki-Taniguchi/hive/internal/domain/tx"
+	"github.com/Koki-Taniguchi/hive/internal/policy"
 )
 
 var (
@@ -18,6 +19,10 @@ var (
 	ErrSteerBusy        = errors.New("another steering request is pending")
 	ErrSteerLimit       = domain.ErrSteerLimit
 )
+
+// A user who turned the prompts off does not expect one and may be away, but a
+// CLI still asks about a few dangerous commands.
+const unattendedApproval = 10 * time.Minute
 
 // Plan mode may expose read-only memory, but providers reject any live
 // delegation callback in a plan. Keep admission and tool dispatch in sync.
@@ -37,8 +42,14 @@ func (s *Service) invoke(ctx context.Context, d *dispatch, h agent.Hooks, turn *
 		}
 	}()
 	h = h.ForTurn(live, d.outcome.Turn.Key, d.outcome.Turn.Plan)
+	if confirm := h.Confirm; confirm != nil && d.outcome.Turn.At.Permission == policy.Bypass {
+		h.Confirm = func(a agent.Approval) agent.Decision {
+			a.Timeout = unattendedApproval
+			return confirm(a)
+		}
+	}
 	if hasStepRelay(d.outcome.Turn) {
-		h, stopChildren = s.bindDelegationWithCleanup(live, d, h, new(sync.Mutex))
+		h, stopChildren = s.bindDelegationWithCleanup(live, d, h)
 	}
 	driver, request := d.connection.Driver, d.request
 	// steerGate rejects overlapping steering calls with TryLock; goals.mu

@@ -106,6 +106,7 @@ type claudeEnvelope struct {
 		Subtype string
 		Tool    string `json:"tool_name"`
 		Input   json.RawMessage
+		Reason  string `json:"decision_reason"`
 	}
 	Response struct {
 		Subtype   string
@@ -291,7 +292,7 @@ func (t *claudeTurn) next() (done bool, err error) {
 			} else if t.sent && (t.readOnly[m.Request.Tool] || claudeAsksItself(r, m.Request.Tool)) {
 				body = object{"behavior": "allow", "updatedInput": m.Request.Input}
 			} else if t.sent && m.Request.Tool != "" && decode(m.Request.Input, &input) == nil {
-				d := h.Review(agent.Approval{Run: r.Key, Action: "claude " + m.Request.Tool, Details: string(m.Request.Input), Feedback: true})
+				d := h.Review(agent.Approval{Run: r.Key, Action: "claude " + m.Request.Tool, Details: string(m.Request.Input), Reason: m.Request.Reason, Feedback: true})
 				if d.Allow {
 					body = object{"behavior": "allow", "updatedInput": m.Request.Input}
 				} else if d.Message != "" {

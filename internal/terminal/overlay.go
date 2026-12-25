@@ -130,7 +130,9 @@ func (c Client) reviewOverlay(ctx context.Context, in lineReader, a agent.Approv
 	if a.Feedback {
 		choices = append(choices, overlayChoice{key: 'r', label: "[r] Deny with feedback", desc: "Send guidance to the agent"})
 	}
-	idx, handled := c.chooseOverlay(ctx, c.Err, in, "Approve action", choices)
+	wait, cancel := approvalWait(ctx, a)
+	defer cancel()
+	idx, handled := c.chooseOverlay(wait, c.Err, in, "Approve action", choices)
 	if !handled {
 		return agent.Decision{}, false, false
 	}
@@ -139,6 +141,9 @@ func (c Client) reviewOverlay(ctx context.Context, in lineReader, a agent.Approv
 	hang := ""
 	if st.on {
 		hang = "  " + st.dim("⎿") + " "
+	}
+	if idx < 0 && ctx.Err() == nil && wait.Err() != nil {
+		return c.denyUnanswered(hang, a), false, true
 	}
 	switch idx {
 	case 0:

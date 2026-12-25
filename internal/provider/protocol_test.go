@@ -114,7 +114,7 @@ func TestClaudePermissionAndUsage(t *testing.T) {
 	f := script(`
  {"type":"control_response","response":{"request_id":"init","subtype":"success"}}
  {"type":"user","message":{"content":"tool result"}}
- {"type":"control_request","request_id":"r1","request":{"subtype":"can_use_tool","tool_name":"Read","input":{"path":"a"}}}
+ {"type":"control_request","request_id":"r1","request":{"subtype":"can_use_tool","tool_name":"Read","input":{"path":"a"},"decision_reason":"outside the workspace"}}
  {"type":"control_request","request_id":"r2","request":{"subtype":"can_use_tool","tool_name":"Write","input":{"path":"b"}}}
  {"type":"rate_limit_event","rate_limit_info":{"unifiedWindows":{"five_hour":{"utilization":0.37,"resetsAt":1780000000},"week":{"utilization":0.6}}}}
  {"type":"assistant","message":{"content":[{"type":"thinking","thinking":"hidden"},{"type":"text","text":"OK"}]}}
@@ -125,7 +125,7 @@ func TestClaudePermissionAndUsage(t *testing.T) {
 	r.Model = "m"
 	r.ResumeID = "session"
 	out, err := f.run(t, "claude", r, agent.Hooks{Confirm: func(a agent.Approval) agent.Decision {
-		return agent.Decision{Allow: a.Action == "claude Read" && a.Run == r.Key && a.Details == `{"path":"a"}`}
+		return agent.Decision{Allow: a.Action == "claude Read" && a.Run == r.Key && a.Details == `{"path":"a"}` && a.Reason == "outside the workspace"}
 	}})
 	if err != nil || out.Text != "OK" || *out.Usage.Tokens != 10 || out.Session != "session" {
 		t.Fatal(out, err)

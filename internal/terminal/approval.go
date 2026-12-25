@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/Koki-Taniguchi/hive/internal/activity"
@@ -37,6 +38,9 @@ func (c Client) reviewWithSession(ctx context.Context, in lineReader, a agent.Ap
 		} else {
 			fmt.Fprintf(c.Err, "%q\n", a.Details)
 		}
+		for _, row := range approvalNotes(a) {
+			fmt.Fprintln(c.Err, row)
+		}
 	}
 	if dec, always, ok := c.reviewOverlay(ctx, in, a); ok {
 		return dec, always
@@ -44,7 +48,13 @@ func (c Client) reviewWithSession(ctx context.Context, in lineReader, a agent.Ap
 	if a.Feedback {
 		fmt.Fprintln(c.Err, st.dim(`Enter "no" or blank to deny; any other text is sent as feedback.`))
 	}
-	line, err := c.readAnswer(ctx, in, st.boldYellow(`Type "yes" to allow once > `))
+	wait, cancel := approvalWait(ctx, a)
+	defer cancel()
+	line, err := c.readAnswer(wait, in, st.boldYellow(`Type "yes" to allow once > `))
+	if ctx.Err() == nil && wait.Err() != nil {
+		fmt.Fprintln(c.Err)
+		return c.denyUnanswered("", a), false
+	}
 	if err != nil || ctx.Err() != nil {
 		return agent.Decision{}, false
 	}
@@ -58,6 +68,36 @@ func (c Client) reviewWithSession(ctx context.Context, in lineReader, a agent.Ap
 		return agent.Decision{}, false
 	}
 	return a.Check(agent.Decision{Message: line}), false
+}
+
+func approvalWait(ctx context.Context, a agent.Approval) (context.Context, context.CancelFunc) {
+	if a.Timeout <= 0 {
+		return ctx, func() {}
+	}
+	return context.WithTimeout(ctx, a.Timeout)
+}
+
+// denyUnanswered lets the agent go on when nobody is there to answer.
+func (c Client) denyUnanswered(hang string, a agent.Approval) agent.Decision {
+	wait := formatWait(a.Timeout)
+	fmt.Fprintln(c.Err, hang+c.style().red("✗ Denied: no answer in "+wait))
+	return a.Check(agent.Decision{Message: "Denied automatically because the user did not answer in " + wait + ". Leave this action undone, continue with the rest of the task, and tell the user about it at the end."})
+}
+
+func formatWait(d time.Duration) string {
+	return fmt.Sprintf("%.0f minutes", d.Minutes())
+}
+
+// approvalNotes says why the CLI asks and what happens without an answer.
+func approvalNotes(a agent.Approval) []string {
+	var rows []string
+	if a.Reason != "" {
+		rows = append(rows, "reason: "+field(a.Reason))
+	}
+	if a.Timeout > 0 {
+		rows = append(rows, "denied automatically if not answered in "+formatWait(a.Timeout))
+	}
+	return rows
 }
 
 // approvalCard names the tool and its main argument on one line and lists
@@ -113,6 +153,9 @@ func (c Client) approvalCard(a agent.Approval) {
 	fmt.Fprintf(c.Err, "\n%s %s  %s\n", st.yellow("●"), head, st.dim(note))
 	for _, row := range rows {
 		fmt.Fprintf(c.Err, "  %s %s\n", st.dim("│"), row)
+	}
+	for _, row := range approvalNotes(a) {
+		fmt.Fprintf(c.Err, "  %s %s\n", st.dim("│"), st.yellow(row))
 	}
 }
 
