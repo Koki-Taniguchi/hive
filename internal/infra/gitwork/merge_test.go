@@ -1,6 +1,7 @@
 package gitwork
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -119,5 +120,92 @@ func TestSummarizeAndMergeChildWorktrees(t *testing.T) {
 	}
 	if _, err := r.Merge(ctx, "", chA); err == nil {
 		t.Fatal("expected error for empty target dir")
+	}
+}
+
+func TestMergeNamesOnlyTheFilesInConflict(t *testing.T) {
+	r, th := fixture(t, "sha1")
+	for _, name := range []string{"shared in a.txt", "日本語.txt", "gone.txt"} {
+		write(t, th.Project, name, "one\n")
+	}
+	must(t, th.Project, "add", ".")
+	commit(t, th.Project, "shared")
+	child := domain.Thread{ID: "child-1", Project: th.Project, Workspace: domain.Workspace{
+		Base: "HEAD", Branch: "hive/child-1", Directory: filepath.Join(r.Home, "worktrees", "child-1"),
+	}}
+	do(t, r.Prepare(t.Context(), child, true))
+	for dir, text := range map[string]string{th.Project: "parent\n", child.Dir(): "child\n"} {
+		write(t, dir, "shared in a.txt", text)
+		write(t, dir, "日本語.txt", text)
+	}
+	do(t, os.Remove(filepath.Join(th.Project, "gone.txt")))
+	write(t, child.Dir(), "gone.txt", "edited\n")
+	write(t, child.Dir(), "file", "only the child changed this\n")
+	write(t, child.Dir(), "new", "new\n")
+	before := tree(t, th.Project)
+	got, err := r.Merge(t.Context(), th.Project, child)
+	if err == nil || !slices.Equal(got.Conflicts, []string{"gone.txt", "shared in a.txt", "日本語.txt"}) {
+		t.Fatalf("conflicts = %q, err = %v", got.Conflicts, err)
+	}
+	if tree(t, th.Project) != before {
+		t.Fatal("the parent changed")
+	}
+}
+
+// A snapshot shows none of these.
+func TestUntouchedOverlooksNothing(t *testing.T) {
+	r, th := fixture(t, "sha1")
+	write(t, th.Project, ".gitignore", "*.log\n")
+	must(t, th.Project, "add", ".")
+	commit(t, th.Project, "ignore")
+	for i, tc := range []struct {
+		name      string
+		change    func(dir string)
+		untouched bool
+	}{
+		{"nothing", func(string) {}, true},
+		{"new file", func(dir string) { write(t, dir, "new", "x") }, false},
+		{"ignored file", func(dir string) { write(t, dir, "notes.log", "x") }, false},
+		{"staged only", func(dir string) {
+			write(t, dir, "file", "staged\n")
+			must(t, dir, "add", "file")
+			must(t, dir, "restore", "--source=HEAD", "--worktree", "file")
+		}, false},
+	} {
+		id := fmt.Sprintf("child-%d", i)
+		child := domain.Thread{ID: id, Project: th.Project, Workspace: domain.Workspace{
+			Base: "HEAD", Branch: "hive/" + id, Directory: filepath.Join(r.Home, "worktrees", id),
+		}}
+		do(t, r.Prepare(t.Context(), child, true))
+		tc.change(child.Dir())
+		if got, err := r.Untouched(t.Context(), child); err != nil || got != tc.untouched {
+			t.Errorf("%s: untouched = (%t, %v)", tc.name, got, err)
+		}
+	}
+	if _, err := r.Untouched(t.Context(), domain.Thread{Project: t.TempDir()}); err == nil {
+		t.Error("no error outside of a repository")
+	}
+}
+
+// The usecase layer passes the commit that the child started from.
+func TestMergeKeepsNewerCommitsOfTheParent(t *testing.T) {
+	r, th := fixture(t, "sha1")
+	start := must(t, th.Project, "rev-parse", "HEAD")
+	child := domain.Thread{ID: "child-1", Project: th.Project, Workspace: domain.Workspace{
+		Base: strings.TrimSpace(start), Branch: "hive/child-1", Directory: filepath.Join(r.Home, "worktrees", "child-1"),
+	}}
+	do(t, r.Prepare(t.Context(), child, true))
+	write(t, child.Dir(), "from child", "x")
+	must(t, child.Dir(), "add", ".")
+	commit(t, child.Dir(), "child")
+	write(t, th.Project, "from parent", "x")
+	must(t, th.Project, "add", ".")
+	commit(t, th.Project, "parent")
+	got, err := r.Merge(t.Context(), th.Project, child)
+	if err != nil || !slices.Equal(got.MergedFiles, []string{"from child"}) {
+		t.Fatalf("merge = (%+v, %v)", got, err)
+	}
+	if _, err := os.Stat(filepath.Join(th.Project, "from parent")); err != nil {
+		t.Fatal(err)
 	}
 }

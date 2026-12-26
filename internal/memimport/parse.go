@@ -18,14 +18,20 @@ const (
 	minNoteRunes     = 8
 )
 
-// secretPattern catches real credentials and tokens without false-positiving on
-// normal source file paths or repository URLs.
+// secretPattern preserves the pre-batch credential patterns alongside
+// memory.SecretNote so imports never pass or save credentials the old filter caught.
 var secretPattern = regexp.MustCompile(`(?i)(password\s*[:=]|passwd\s*[:=]|api[_ -]?key\s*[:=]|access[_ -]?key\s*[:=]|secret[_ -]?key\s*[:=]|client[_ -]?secret\s*[:=]|auth(orization)?\s*[:=]\s*\S|bearer\s+[a-z0-9._-]{12,}|-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----|sk-[a-zA-Z0-9]{16,}|gh[pousr]_[a-zA-Z0-9]{20,}|AKIA[0-9A-Z]{16}|xox[baprs]-[a-zA-Z0-9-]{10,}|AIza[0-9A-Za-z_-]{20,}|パスワード|トークン|暗証番号|秘密鍵|認証情報|機密情報|シークレット)`)
 
-// IsSecret reports whether s looks like it contains credentials or secret material.
-func IsSecret(s string) bool {
-	return secretPattern.MatchString(s)
+func isSecret(name, text string) bool {
+	return memory.SecretNote(name, text) || secretPattern.MatchString(name) || secretPattern.MatchString(text)
 }
+
+// These replace a note that seems to contain a secret. A name is made from the
+// text of a heading, so it can hold the secret too.
+const (
+	hiddenName = "sensitive-note"
+	hiddenText = "[hidden: possible secret]"
+)
 
 // SanitizeNoteName converts an arbitrary label into a safe, concise hive note key.
 func SanitizeNoteName(raw string) string {
@@ -78,7 +84,7 @@ func ParseMarkdownMemory(src Source, kind OriginKind, originPath, content string
 	}
 	body, fmName, fmDesc := stripFrontmatter(content)
 	baseStem := strings.TrimSuffix(path.Base(strings.ReplaceAll(originPath, "\\", "/")), path.Ext(originPath))
-	if fmName != "" {
+	if fmName != "" && !isSecret("", fmName) {
 		baseStem = fmName
 	}
 	prefix := SanitizeNoteName(string(src) + "-" + baseStem)
@@ -131,7 +137,7 @@ func ParseMarkdownMemory(src Source, kind OriginKind, originPath, content string
 		}
 		seen[norm] = true
 		name := prefix
-		if title != "" {
+		if title != "" && !isSecret("", title) {
 			name = SanitizeNoteName(prefix + "-" + title)
 		} else {
 			sum := sha256.Sum256([]byte(norm))

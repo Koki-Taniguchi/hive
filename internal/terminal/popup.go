@@ -676,10 +676,22 @@ func (c Client) slashOptionPopup(d dialogue, prefix string, cachedFiles func(str
 	return lineinput.Popup{Title: title, Start: start, Items: items}
 }
 
+func hasControlRune(s string) bool {
+	for _, r := range s {
+		if unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r) {
+			return true
+		}
+	}
+	return false
+}
+
 func filterWorkspaceFiles(paths []string, query string, limit int) []string {
 	tokens := strings.Fields(strings.ToLower(query))
 	var exact, rest []string
 	for _, p := range paths {
+		if hasControlRune(p) {
+			continue
+		}
 		lower := strings.ToLower(p)
 		ok := true
 		for _, tok := range tokens {

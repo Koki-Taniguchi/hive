@@ -387,3 +387,14 @@ func TestResumableRuns(t *testing.T) {
 		t.Fatal("no runs")
 	}
 }
+
+func TestFailRunEndsOnlyARunningRun(t *testing.T) {
+	now := time.Date(2026, 12, 25, 9, 0, 0, 0, time.UTC)
+	run, err := FailRun(Run{ID: "r", Status: RunRunning}, "not saved", now)
+	if err != nil || run.Status != RunFailed || run.LastError != "not saved" || !run.UpdatedAt.Equal(now) || len(ResumableRuns([]Run{run})) != 0 {
+		t.Fatal(run, err)
+	}
+	if run, err = FailRun(Run{ID: "r", Status: RunCancelled}, "not saved", now); !errors.Is(err, ErrInvalidTransition) || run.Status != RunCancelled || run.LastError != "" {
+		t.Fatal(run, err)
+	}
+}

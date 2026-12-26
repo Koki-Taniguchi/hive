@@ -234,7 +234,7 @@ func (s *codexTurn) approval(p packet) (any, bool) {
 		NetworkApprovalContext, AdditionalPermissions               *json.RawMessage
 		AvailableDecisions                                          []json.RawMessage
 	}
-	ok := decode(p.Params, &a) == nil && s.status == "" && s.thread != "" && s.thread == a.ThreadID && s.turn != "" && s.turn == a.TurnID
+	ok := decode(p.Params, &a) == nil && !s.out.stopped() && s.status == "" && s.thread != "" && s.thread == a.ThreadID && s.turn != "" && s.turn == a.TurnID
 	switch p.Method {
 	case "item/commandExecution/requestApproval", "item/fileChange/requestApproval":
 		decision := "decline"
@@ -285,12 +285,15 @@ func (s *codexTurn) allowTool(raw json.RawMessage) bool {
 		return false
 	}
 	server := s.servers[q.ServerName]
+	if asksItself(s.req, server, q.Meta.Tool) {
+		return true
+	}
 	if server == "" || server != codexAppServer && (s.req.Plan || s.req.ReadOnly) {
 		return false
 	}
 	// As for commands, the user skipped these prompts except for the apps.
 	skip := s.req.Permission == policy.Bypass && server != codexAppServer
-	return skip || agent.AsksItself(server, q.Meta.Tool) || s.hooks.Ask(s.req.Key, "codex mcp__"+server+"__"+q.Meta.Tool, string(q.Meta.Params))
+	return skip || s.hooks.Ask(s.req.Key, "codex mcp__"+server+"__"+q.Meta.Tool, string(q.Meta.Params))
 }
 
 func (s *codexTurn) notice(p packet) error {

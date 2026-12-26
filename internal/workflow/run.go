@@ -210,6 +210,16 @@ func CancelRun(run Run, now time.Time) (Run, error) {
 	return transition(run, now, RunCancelled, RunPending, RunRunning, RunWaitingApproval, RunPaused)
 }
 
+// FailRun ends a running run whose step result could not be recorded. The step
+// may have changed something, so it must not run again on its own.
+func FailRun(run Run, reason string, now time.Time) (Run, error) {
+	next, err := transition(run, now, RunFailed, RunRunning)
+	if err == nil {
+		next.LastError = reason
+	}
+	return next, err
+}
+
 // ResumableRuns returns the runs a restarted server should continue, oldest
 // first, then by ID.
 func ResumableRuns(runs []Run) []Run {

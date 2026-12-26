@@ -97,7 +97,7 @@ func (c Client) handleShellBang(ctx context.Context, d *dialogue, in lineReader,
 			"command": cmd,
 			"cwd":     dir,
 		})
-		dec := c.review(ctx, in, agent.Approval{
+		dec := c.review(withDialogGrace(ctx), in, agent.Approval{
 			Run:     "local",
 			Action:  "local shell",
 			Details: string(details),

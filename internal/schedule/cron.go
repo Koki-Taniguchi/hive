@@ -10,6 +10,8 @@ import (
 	"time"
 )
 
+const allHours uint64 = 1<<24 - 1
+
 var (
 	ErrInvalidCron = errors.New("invalid cron expression")
 )
@@ -193,28 +195,34 @@ func (c CronExpr) matchesDay(t time.Time) bool {
 
 // Next returns the earliest time strictly after `after` (at minute granularity)
 // that matches this cron expression. Returns (zero, false) if no match exists
-// within 5 years (for example, February 31).
+// within 5 years (for example, February 31). When the clocks go back, only a
+// schedule for every hour also runs in the repeated hour.
 func (c CronExpr) Next(after time.Time) (time.Time, bool) {
 	t := after.Truncate(time.Minute).Add(time.Minute)
 	limitYear := t.Year() + 5
 	for t.Year() <= limitYear {
-		if !c.month.has(int(t.Month())) {
-			t = time.Date(t.Year(), t.Month()+1, 1, 0, 0, 0, 0, t.Location())
+		if !c.month.has(int(t.Month())) || !c.matchesDay(t) || !c.hour.has(t.Hour()) {
+			// Add real time. A wall clock time may not exist or exist twice on
+			// the day that the clocks change.
+			t = t.Add(time.Duration(60-t.Minute()) * time.Minute)
 			continue
 		}
-		if !c.matchesDay(t) {
-			t = time.Date(t.Year(), t.Month(), t.Day()+1, 0, 0, 0, 0, t.Location())
-			continue
-		}
-		if !c.hour.has(t.Hour()) {
-			t = time.Date(t.Year(), t.Month(), t.Day(), t.Hour()+1, 0, 0, 0, t.Location())
-			continue
-		}
-		if !c.minute.has(t.Minute()) {
+		if !c.minute.has(t.Minute()) || c.hour.bits != allHours && repeated(t) {
 			t = t.Add(time.Minute)
 			continue
 		}
 		return t, true
 	}
 	return time.Time{}, false
+}
+
+// repeated reports whether the clocks went back and already showed t before.
+func repeated(t time.Time) bool {
+	start, _ := t.ZoneBounds()
+	if start.IsZero() {
+		return false
+	}
+	_, offset := t.Zone()
+	_, before := start.Add(-time.Second).Zone()
+	return t.Sub(start) < time.Duration(before-offset)*time.Second
 }

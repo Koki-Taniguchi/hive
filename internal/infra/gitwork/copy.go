@@ -94,9 +94,11 @@ func copyChanges(ctx context.Context, dir string, t domain.Thread) error {
 		return err
 	}
 	defer dst.Close()
-	// Remove all old paths first: a file may have become a directory.
+	// Remove all old paths first: a file may have become a directory. Go
+	// backwards through the sorted paths: a directory that became a file must
+	// lose its own files first.
 	tracked := make(map[string]bool)
-	for _, name := range splitPaths(changed) {
+	for _, name := range slices.Backward(splitPaths(changed)) {
 		if err := removeOld(src, dst, name); err != nil {
 			return err
 		}
@@ -210,7 +212,7 @@ func makeRoom(dst *os.Root, name string) error {
 	return nil
 }
 
-// makeDeletable opens up read-only directories that a test left behind. Git
+// makeDeletable opens up read-only directories, such as a Go module cache. Git
 // would stop at them and forget the worktree without deleting it.
 func makeDeletable(dir string) {
 	if fi, err := os.Lstat(dir); err != nil || !fi.IsDir() {

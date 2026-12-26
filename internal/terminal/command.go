@@ -11,6 +11,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"strings"
 	"time"
 
@@ -73,6 +74,7 @@ hive import --help                         Import past sessions from a CLI
 hive skills list|show|enable|disable|check|agents
                                            Manage Agent Skills and AGENTS.md
 hive mcp --help                            Manage external MCP servers
+hive version                               Show the hive version
 hive upgrade [--dry-run] [--json] [name...] Upgrade installed CLIs
 hive thread start [options] [path] <prompt>
 hive thread send  [options] <id> <prompt>
@@ -132,6 +134,49 @@ Turn options (start / send):
 Use "-" as prompt to read from stdin. thread/queue/usage/memory support --json.
 List states: active, running, pinned, settled, snoozed, archived, all.
 `
+
+// CommandHelp returns the part of Help about one command. Commands that start
+// or resume a conversation share the first part.
+func CommandHelp(args []string) string {
+	lines, options, _ := strings.Cut(Help, "\n\n")
+	group := ""
+	if len(args) > 0 {
+		group = args[0]
+	}
+	switch group {
+	case "thread", "queue", "git", "memory", "usage", "providers", "serve", "worktree":
+	default:
+		launch, _, _ := strings.Cut(lines, "hive serve ")
+		return launch
+	}
+	var b strings.Builder
+	shown := false
+	for line := range strings.Lines(lines + "\n") {
+		if strings.HasPrefix(line, "hive ") {
+			shown = strings.HasPrefix(line, "hive "+group+" ")
+		}
+		if shown {
+			b.WriteString(line)
+		}
+	}
+	if len(args) > 1 {
+		switch group + " " + args[1] {
+		case "thread start", "thread send", "thread fork", "queue add":
+			b.WriteString("\n" + options)
+		}
+	}
+	return b.String()
+}
+
+// ErrorText drops the system call from a file error, which means nothing to
+// the user: "statat a.txt: no such file" becomes "a.txt: no such file".
+func ErrorText(err error) string {
+	text := err.Error()
+	if file, ok := errors.AsType[*fs.PathError](err); ok {
+		text = strings.Replace(text, file.Error(), file.Path+": "+file.Err.Error(), 1)
+	}
+	return text
+}
 
 // ReloadState carries the live interactive session state needed to seamlessly
 // exec an updated hive binary at a safe idle boundary.
@@ -249,6 +294,10 @@ func parseCommand(projects Projects, in io.Reader, args []string, opts *clientOp
 		return host.Request{}, false, errLaunch
 	}
 	group, op, tail := args[0], args[1], args[2:]
+	switch op {
+	case "help", "-h", "-help", "--help":
+		return host.Request{}, false, flag.ErrHelp
+	}
 	switch group {
 	case "providers":
 		if op == "--models" {
@@ -314,10 +363,14 @@ func (c Client) Run(ctx context.Context, args []string) int {
 	if err == nil {
 		return 0
 	}
+	if errors.Is(err, flag.ErrHelp) {
+		fmt.Fprint(c.Out, CommandHelp(args))
+		return 0
+	}
 	if machine {
-		_ = json.NewEncoder(c.Err).Encode(map[string]string{"error": err.Error()})
+		_ = json.NewEncoder(c.Err).Encode(map[string]string{"error": ErrorText(err)})
 	} else {
-		fmt.Fprintln(c.Err, "hive:", Safe(err.Error()))
+		fmt.Fprintln(c.Err, "hive:", Safe(ErrorText(err)))
 	}
 	if errors.Is(err, context.Canceled) {
 		return 130

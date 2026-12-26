@@ -29,6 +29,7 @@ const (
 func runConnected(ctx context.Context, driver agent.Driver, r agent.Request, h agent.Hooks, steers func() []domain.Steer) (agent.Result, error) {
 	var total agent.Result
 	var since time.Time
+	var lastWork string
 	prompt, delay, retry := r.Prompt, reconnectDelay, 0
 	for {
 		started := time.Now()
@@ -44,10 +45,17 @@ func runConnected(ctx context.Context, driver agent.Driver, r agent.Request, h a
 		if worked && r.ResumeID != "" {
 			return total, err // the native session may already hold this message
 		}
-		// A run that fails again at once keeps the current backoff, even if it
-		// repeated some output.
-		if since.IsZero() || worked && time.Since(started) >= reconnectStable {
+		var sig string
+		if worked {
+			sig = attemptSignature(result)
+		}
+		// A run that fails again at once, or only repeats the previous attempt's
+		// output, keeps the current backoff and retry window.
+		if since.IsZero() || worked && sig != lastWork && time.Since(started) >= reconnectStable {
 			since, delay, retry = time.Now(), reconnectDelay, 0
+		}
+		if worked {
+			lastWork = sig
 		}
 		if time.Since(since)+delay > reconnectWindow {
 			return total, fmt.Errorf("%w; stopped retrying after %s", err, reconnectWindow)
@@ -80,6 +88,18 @@ func delivered(steers []domain.Steer) (texts []string) {
 		}
 	}
 	return texts
+}
+
+// attemptSignature summarizes an attempt's visible output so repeated banners
+// or identical tool calls do not restart the retry window.
+func attemptSignature(r agent.Result) string {
+	var b strings.Builder
+	b.WriteString(r.Text)
+	for _, v := range r.Activity.Items {
+		name := r.Activity.Headings[v.Number]
+		fmt.Fprintf(&b, "\x00%s:%s:%s:%s", v.Kind, name.Tool, name.Subject, v.State)
+	}
+	return b.String()
 }
 
 func reportReconnect(h agent.Hooks, message string) {

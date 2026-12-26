@@ -249,6 +249,7 @@ func (a adapter) serveIdle(ctx context.Context, run *idleRun, r agent.Request) e
 		if activate(turn.request) != nil {
 			return errNotAdopted
 		}
+		turn.request.Servers = r.Servers // bound before the turn existed
 		return ready.run(turn.request, turn.hooks, turn.out)
 	})
 	if turn.result != nil {

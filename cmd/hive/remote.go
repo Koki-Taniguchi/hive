@@ -40,7 +40,7 @@ func managePair(ctx context.Context, home string, args []string, out io.Writer) 
 	level := fs.String("level", string(remote.LevelStandard), "read_only | standard | full_access")
 	scopesRaw := fs.String("scopes", "", "comma-separated scopes for standard level (read,write,scm,files,terminal)")
 	ttl := fs.Duration("ttl", remote.DefaultPairingTTL, "code expiration duration")
-	if err := parseFlags(fs, args, out); err != nil {
+	if err := parseOptions(fs, args, out); err != nil {
 		return err
 	}
 	lvl, err := parseAccessLevel(*level)
@@ -73,7 +73,7 @@ func managePair(ctx context.Context, home string, args []string, out io.Writer) 
 }
 
 func manageAuth(ctx context.Context, home string, args []string, out io.Writer) error {
-	if len(args) == 0 || args[0] == "help" || args[0] == "--help" || args[0] == "-h" {
+	if len(args) == 0 || args[0] == "help" || args[0] == "--help" || args[0] == "-h" || len(args) > 1 && helpFlag(args[1]) {
 		fmt.Fprint(out, authUsage)
 		return nil
 	}
@@ -83,6 +83,9 @@ func manageAuth(ctx context.Context, home string, args []string, out io.Writer) 
 	switch args[0] {
 	case "pairing":
 		if len(args) < 2 || args[1] == "list" || args[1] == "ls" {
+			if _, err := parseArgs("auth pairing list", 0, 0, args[min(2, len(args)):], out); err != nil {
+				return err
+			}
 			items, err := store.ListPairings()
 			if err != nil {
 				return err
@@ -106,21 +109,28 @@ func manageAuth(ctx context.Context, home string, args []string, out io.Writer) 
 			}
 			return nil
 		}
-		if args[1] == "revoke" && len(args) >= 3 {
-			ok, err := store.RevokePairing(ctx, args[2], now)
+		if args[1] == "revoke" {
+			id, err := parseID("auth pairing revoke <id>", args[2:], out)
+			if err != nil {
+				return err
+			}
+			ok, err := store.RevokePairing(ctx, id, now)
 			if err != nil {
 				return err
 			}
 			if !ok {
-				return fmt.Errorf("pairing %q not found", args[2])
+				return fmt.Errorf("pairing %q not found", id)
 			}
-			fmt.Fprintf(out, "Revoked pairing %s\n", args[2])
+			fmt.Fprintf(out, "Revoked pairing %s\n", id)
 			return nil
 		}
 		return errors.New("usage: hive auth pairing list | revoke <id>")
 
 	case "session":
 		if len(args) < 2 || args[1] == "list" || args[1] == "ls" {
+			if _, err := parseArgs("auth session list", 0, 0, args[min(2, len(args)):], out); err != nil {
+				return err
+			}
 			items, err := store.ListSessions()
 			if err != nil {
 				return err
@@ -142,15 +152,19 @@ func manageAuth(ctx context.Context, home string, args []string, out io.Writer) 
 			}
 			return nil
 		}
-		if args[1] == "revoke" && len(args) >= 3 {
-			ok, err := store.RevokeSession(ctx, args[2], now)
+		if args[1] == "revoke" {
+			id, err := parseID("auth session revoke <id>", args[2:], out)
+			if err != nil {
+				return err
+			}
+			ok, err := store.RevokeSession(ctx, id, now)
 			if err != nil {
 				return err
 			}
 			if !ok {
-				return fmt.Errorf("session %q not found", args[2])
+				return fmt.Errorf("session %q not found", id)
 			}
-			fmt.Fprintf(out, "Revoked session %s\n", args[2])
+			fmt.Fprintf(out, "Revoked session %s\n", id)
 			return nil
 		}
 		return errors.New("usage: hive auth session list | revoke <id>")
@@ -163,7 +177,7 @@ func manageAuth(ctx context.Context, home string, args []string, out io.Writer) 
 		label := fs.String("label", "", "token label")
 		level := fs.String("level", string(remote.LevelStandard), "read_only | standard | full_access")
 		scopesRaw := fs.String("scopes", "read,write", "comma-separated scopes")
-		if err := parseFlags(fs, args[2:], out); err != nil {
+		if err := parseOptions(fs, args[2:], out); err != nil {
 			return err
 		}
 		lvl, err := parseAccessLevel(*level)
@@ -189,7 +203,7 @@ func manageAuth(ctx context.Context, home string, args []string, out io.Writer) 
 }
 
 func manageEnvironment(ctx context.Context, home string, args []string, out io.Writer) error {
-	if len(args) == 0 || args[0] == "help" || args[0] == "--help" || args[0] == "-h" {
+	if len(args) == 0 || args[0] == "help" || args[0] == "--help" || args[0] == "-h" || len(args) > 1 && helpFlag(args[1]) {
 		fmt.Fprint(out, envUsage)
 		return nil
 	}
@@ -198,7 +212,11 @@ func manageEnvironment(ctx context.Context, home string, args []string, out io.W
 
 	switch args[0] {
 	case "name":
-		if len(args) == 1 {
+		words, err := parseArgs("environment name [NEW_NAME]", 0, len(args), args[1:], out)
+		if err != nil {
+			return err
+		}
+		if len(words) == 0 {
 			name, err := store.EnvironmentName()
 			if err != nil {
 				return err
@@ -206,14 +224,17 @@ func manageEnvironment(ctx context.Context, home string, args []string, out io.W
 			fmt.Fprintln(out, name)
 			return nil
 		}
-		if err := store.SetEnvironmentName(ctx, strings.Join(args[1:], " ")); err != nil {
+		if err := store.SetEnvironmentName(ctx, strings.Join(words, " ")); err != nil {
 			return err
 		}
-		fmt.Fprintf(out, "Environment name set to %q\n", strings.Join(args[1:], " "))
+		fmt.Fprintf(out, "Environment name set to %q\n", strings.Join(words, " "))
 		return nil
 
 	case "link":
 		if len(args) < 2 || args[1] == "list" || args[1] == "ls" {
+			if _, err := parseArgs("environment link list", 0, 0, args[min(2, len(args)):], out); err != nil {
+				return err
+			}
 			links, err := store.ListLinks()
 			if err != nil {
 				return err
@@ -241,7 +262,7 @@ func manageEnvironment(ctx context.Context, home string, args []string, out io.W
 			targetURL := fs.String("url", "", "target hive HTTP/HTTPS URL")
 			token := fs.String("token", "", "bearer token issued by the target environment")
 			level := fs.String("level", string(remote.LevelReadOnly), "read_only | standard | full_access")
-			if err := parseFlags(fs, args[2:], out); err != nil {
+			if err := parseOptions(fs, args[2:], out); err != nil {
 				return err
 			}
 			lvl, err := parseAccessLevel(*level)
@@ -256,29 +277,31 @@ func manageEnvironment(ctx context.Context, home string, args []string, out io.W
 			return nil
 
 		case "revoke":
-			if len(args) < 3 {
-				return errors.New("usage: hive environment link revoke <id|name>")
+			id, err := parseID("environment link revoke <id|name>", args[2:], out)
+			if err != nil {
+				return err
 			}
-			ok, err := store.RevokeLink(ctx, args[2], now)
+			ok, err := store.RevokeLink(ctx, id, now)
 			if err != nil {
 				return err
 			}
 			if !ok {
-				return fmt.Errorf("environment link %q not found", args[2])
+				return fmt.Errorf("environment link %q not found", id)
 			}
-			fmt.Fprintf(out, "Revoked environment link %s\n", args[2])
+			fmt.Fprintf(out, "Revoked environment link %s\n", id)
 			return nil
 
 		case "test":
-			if len(args) < 3 {
-				return errors.New("usage: hive environment link test <id|name>")
+			id, err := parseID("environment link test <id|name>", args[2:], out)
+			if err != nil {
+				return err
 			}
-			link, token, ok, err := store.GetLink(args[2])
+			link, token, ok, err := store.GetLink(id)
 			if err != nil {
 				return err
 			}
 			if !ok {
-				return fmt.Errorf("environment link %q not found", args[2])
+				return fmt.Errorf("environment link %q not found", id)
 			}
 			if !link.Active(now) {
 				return errors.New("environment link is revoked or expired")

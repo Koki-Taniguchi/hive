@@ -33,6 +33,9 @@ func usageRequest(args []string, id string, interactive bool, current string) (h
 	f.StringVar(&q.Model, "model", "", "")
 	f.StringVar(&q.GroupBy, "group-by", "", "")
 	err := f.Parse(args)
+	if errors.Is(err, flag.ErrHelp) && !interactive {
+		return q, machine, err
+	}
 	if q.GroupBy != "" && q.Period == "" {
 		q.Period = "all"
 	}

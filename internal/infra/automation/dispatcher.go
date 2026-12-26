@@ -87,9 +87,21 @@ func (d HostDispatcher) Dispatch(ctx context.Context, req DispatchRequest) (Disp
 	}
 	perm, plan := parseMode(req.Mode)
 
-	// TargetFreshSession resets the provider session while keeping the same thread.
+	if req.ThreadID != "" {
+		// The first try may have started a conversation of its own, named after
+		// the key, before another run was bound to the task.
+		res, err := d.Host.Call(ctx, host.Request{Op: host.Follow, Thread: key, Key: key}, host.Events{})
+		if err != nil && !errors.Is(err, domain.ErrStale) { // no such run
+			return DispatchResult{}, err
+		}
+		if res.Outcome != nil {
+			return DispatchResult{ThreadID: key, Reply: res.Outcome.Turn.Reply.Text}, nil
+		}
+	}
+	// TargetFreshSession resets the provider session while keeping the same
+	// thread. The key keeps the finished turn if this is a retry.
 	if req.FreshSession && req.ThreadID != "" {
-		if _, err := d.Host.Call(ctx, host.Request{Op: host.Clear, Thread: req.ThreadID}, host.Events{}); err != nil {
+		if _, err := d.Host.Call(ctx, host.Request{Op: host.Clear, Thread: req.ThreadID, Key: key}, host.Events{}); err != nil {
 			return DispatchResult{}, err
 		}
 	}

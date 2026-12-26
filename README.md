@@ -117,7 +117,7 @@ Inspect or customize the specialist roster with `/team`:
 | `review` | `codex/gpt-6.3-astra` | `xhigh` | Diff review, bug hunting, security & architecture audit |
 | `writer` | `agy/gemini-4-hydrogen` | `medium` | Docs, READMEs, reports, structured prose |
 | `search` | `agy/gemini-4-hydrogen` | `low` | Web search, doc lookup, lightweight research |
-| `fast` | `claude/haiku` | `low` | Quick questions and low-latency tasks |
+| `fast` | `claude/claude-haiku-5-5` | `low` | Quick questions and low-latency tasks |
 
 ```text
 /team                                      # View active roster & fallbacks

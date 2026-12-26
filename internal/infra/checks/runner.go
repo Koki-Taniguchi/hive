@@ -21,6 +21,7 @@ import (
 
 	"github.com/Koki-Taniguchi/hive/internal/check"
 	"github.com/Koki-Taniguchi/hive/internal/infra/private"
+	"github.com/Koki-Taniguchi/hive/internal/shell"
 )
 
 const (
@@ -349,9 +350,24 @@ func (r Runner) Changed(ctx context.Context, dir string, before, after check.Sna
 // descendants without hanging on inherited pipes.
 func (r Runner) Run(ctx context.Context, dir string, rule check.Rule, cfg check.Config, files []string) check.Result {
 	if rule.Command != "" {
-		return runCommand(ctx, dir, rule.Command)
+		return redacted(runCommand(ctx, dir, rule.Command))
 	}
-	return runHK(ctx, dir, cfg, files)
+	return redacted(runHK(ctx, dir, cfg, files))
+}
+
+// redacted removes credentials, because a result goes to an agent.
+func redacted(res check.Result) check.Result {
+	res.Reason = redact(res.Reason)
+	for i, step := range res.Steps {
+		res.Steps[i] = check.Step{Name: redact(step.Name), Output: redact(step.Output)}
+	}
+	return res
+}
+
+// redact cleans first, since a color code can separate a label from its value.
+func redact(s string) string {
+	s, _ = shell.RedactSecrets(shell.CleanText(s))
+	return s
 }
 
 func runCommand(ctx context.Context, dir, command string) check.Result {
@@ -375,7 +391,7 @@ func runCommand(ctx context.Context, dir, command string) check.Result {
 	}
 	// The shell could not find (127) or execute (126) the command.
 	if code := exit.ExitCode(); code == 126 || code == 127 {
-		return check.Result{Status: check.Unavailable, Reason: lastNonEmptyLine(string(out.buf))}
+		return check.Result{Status: check.Unavailable, Reason: lastNonEmptyLine(redact(string(out.buf)))}
 	}
 	return check.Result{
 		Status: check.Failed,
@@ -411,7 +427,7 @@ func runHK(ctx context.Context, dir string, cfg check.Config, files []string) ch
 	}
 	res, parseErr := check.ParseHK(stdout.buf.Bytes())
 	if parseErr != nil {
-		reason := lastNonEmptyLine(string(stderr.buf))
+		reason := lastNonEmptyLine(redact(string(stderr.buf)))
 		if reason == "" {
 			reason = parseErr.Error()
 		}

@@ -161,24 +161,23 @@ func (s *Service) runRoleCandidates(
 func planLimited(rows []domain.QuotaSnapshot, target policy.Target, now time.Time) bool {
 	latest := observations{}
 	var pauses []domain.QuotaSnapshot
-	model, _ := domain.ModelEffort(target.Provider, target.Model, "")
 	for _, x := range rows {
 		if x.Provider != target.Provider || x.Profile != target.Profile {
 			continue
 		}
-		paused, _ := domain.ModelEffort(x.Provider, x.Pause.Model, "")
-		switch {
-		case x.Pause.Kind == "":
+		if x.Pause.Kind == "" {
 			latest.recordQuota(x, false)
-		case !x.Pause.Inferred || paused == model:
+		} else {
 			pauses = append(pauses, x)
 		}
 	}
 	v := latest[profile{target.Provider, target.Profile}]
+	v.Target = policy.Target{Provider: target.Provider, Profile: target.Profile}
 	for _, x := range pauses {
 		v.includePause(x, now)
 	}
-	return len(v.Pauses) > 0 || v.Saturated(now)
+	_, _, blocked := v.BlockedFor(target.Model, now)
+	return blocked
 }
 
 // boundPlanPrompt keeps both ends: a request often follows a long paste.

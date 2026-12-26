@@ -94,19 +94,37 @@ func (s *Service) reportQuota(ctx context.Context, g agent.Grant, a agent.ToolIn
 // Only a newer positive measurement can reopen a paused target early.
 // Empty probes, old readings and reset-credit counts are inconclusive.
 func recovered(v Observation, at time.Time) bool {
+	return recoveredFor(v, "", at)
+}
+
+func recoveredFor(v Observation, model string, at time.Time) bool {
 	if v.AccountAt.After(at) && v.Allowed != nil && !v.AccountAt.Before(v.LimitsAt) {
 		return *v.Allowed
 	}
 	if !v.LimitsAt.After(at) || len(v.Usage.Limits) == 0 {
 		return false
 	}
-	return !slices.ContainsFunc(v.Usage.Limits, func(q agent.Quota) bool { return q.UsedPercent >= 95 })
+	matched := false
+	for _, q := range v.Usage.Limits {
+		if !windowAppliesToModel(v.Target.Provider, model, q.Name) {
+			continue
+		}
+		matched = true
+		if q.UsedPercent >= 95 {
+			return false
+		}
+	}
+	return matched
 }
 
 // Keep routing and /usage consistent regardless of the order in which
 // the account and the model records were read from the journal.
 func (v *Observation) includePause(q domain.QuotaSnapshot, now time.Time) {
-	if now.Before(q.Pause.Until) && !recovered(*v, q.At) {
+	model := ""
+	if q.Pause.Inferred {
+		model = q.Pause.Model
+	}
+	if now.Before(q.Pause.Until) && !recoveredFor(*v, model, q.At) {
 		v.Pauses = append(v.Pauses, q.Pause)
 	}
 }
@@ -115,6 +133,45 @@ func (v *Observation) orderPauses() {
 	slices.SortFunc(v.Pauses, func(a, b domain.QuotaPause) int {
 		return cmp.Or(strings.Compare(a.Model, b.Model), a.Until.Compare(b.Until), strings.Compare(string(a.Kind), string(b.Kind)))
 	})
+}
+
+func agyWindowFamily(name string) string {
+	low := strings.ToLower(strings.TrimSpace(name))
+	switch {
+	case strings.HasPrefix(low, "gemini-"):
+		return "gemini"
+	case strings.HasPrefix(low, "3p-"):
+		return "3p"
+	default:
+		return ""
+	}
+}
+
+func agyModelFamily(model string) string {
+	base, _ := domain.ModelEffort("agy", model, "")
+	low := strings.ToLower(strings.TrimSpace(base))
+	switch {
+	case strings.HasPrefix(low, "gemini"):
+		return "gemini"
+	case strings.HasPrefix(low, "claude"), strings.HasPrefix(low, "gpt"):
+		return "3p"
+	default:
+		return ""
+	}
+}
+
+// agy tracks Gemini and third-party quotas separately; an empty or unknown
+// model name is conservatively blocked by either family.
+func windowAppliesToModel(provider, model, windowName string) bool {
+	if policy.CanonicalProvider(provider) != "agy" {
+		return true
+	}
+	wf := agyWindowFamily(windowName)
+	if wf == "" {
+		return true
+	}
+	mf := agyModelFamily(model)
+	return mf == "" || mf == wf
 }
 
 // ActiveStop returns the current provider-wide stop and its next retry time.
@@ -135,72 +192,129 @@ func (v Observation) ActiveStop(now time.Time) (*agent.StopLimit, time.Time) {
 }
 
 func (v Observation) Saturated(now time.Time) bool {
+	return v.SaturatedFor("", now)
+}
+
+func (v Observation) SaturatedFor(model string, now time.Time) bool {
+	_, _, sat := v.saturatedFor(model, now)
+	return sat
+}
+
+func (v Observation) saturatedFor(model string, now time.Time) (agent.LimitKind, time.Time, bool) {
 	if v.Allowed != nil && !*v.Allowed && !v.AccountAt.Before(v.LimitsAt) && now.Before(v.AccountAt.Add(5*time.Minute)) {
-		return true
+		return agent.UsageLimit, time.Time{}, true
 	}
 	if stop, _ := v.ActiveStop(now); stop != nil {
-		return true
+		var resetAt time.Time
+		for _, w := range stop.Windows {
+			if w.ResetsAt != nil && now.Before(*w.ResetsAt) && w.ResetsAt.After(resetAt) {
+				resetAt = *w.ResetsAt
+			}
+		}
+		return stop.Kind, resetAt, true
 	}
 	if v.AccountAt.After(v.LimitsAt) && v.Allowed != nil {
-		return false
+		return "", time.Time{}, false
 	}
+	var resetAt time.Time
+	sat := false
 	for _, w := range v.Usage.Limits {
-		if w.UsedPercent < 95 {
+		if !windowAppliesToModel(v.Target.Provider, model, w.Name) || w.UsedPercent < 95 {
 			continue
 		}
 		if w.ResetsAt != nil {
 			if now.Before(*w.ResetsAt) {
-				return true
+				sat = true
+				if w.ResetsAt.After(resetAt) {
+					resetAt = *w.ResetsAt
+				}
 			}
 		} else if v.LimitsAt.IsZero() || now.Before(v.LimitsAt.Add(5*time.Minute)) {
-			return true
+			sat = true
 		}
 	}
-	return false
+	if sat {
+		return agent.UsageLimit, resetAt, true
+	}
+	return "", time.Time{}, false
+}
+
+// BlockedFor reports whether the observation blocks the given model at now,
+// along with the blocking limit kind and known reset time, if any.
+func (v Observation) BlockedFor(model string, now time.Time) (agent.LimitKind, time.Time, bool) {
+	p := policy.CanonicalProvider(v.Target.Provider)
+	normModel, _ := domain.ModelEffort(p, model, "")
+	var kind agent.LimitKind
+	var resetAt time.Time
+	blocked := false
+	for _, pause := range v.Pauses {
+		if !now.Before(pause.Until) {
+			continue
+		}
+		if pause.Inferred {
+			paused, _ := domain.ModelEffort(p, pause.Model, "")
+			if paused != normModel {
+				continue
+			}
+		}
+		blocked = true
+		if kind == "" {
+			kind = pause.Kind
+		}
+		if pause.Until.After(resetAt) {
+			resetAt = pause.Until
+		}
+	}
+	if satKind, satReset, sat := v.saturatedFor(model, now); sat {
+		blocked = true
+		if kind == "" {
+			kind = satKind
+		}
+		if satReset.After(resetAt) {
+			resetAt = satReset
+		}
+	}
+	return kind, resetAt, blocked
 }
 
 // Recheck during a long-lived parent even when its roster was assembled
 // before another child (or another Hive client) reported a limit.
 func (s *Service) checkChildQuota(ctx context.Context, r tx.ReadOnlyTx, origin domain.Effect, target policy.Target) error {
-	if origin.Key == "" || s.Quotas == nil {
-		return nil
-	}
-	rows, err := s.Quotas.Quotas(ctx, r)
-	if err != nil {
-		return err
-	}
-	var v Observation
-	var pauses []domain.QuotaSnapshot
-	for _, x := range rows {
-		if x.Provider != target.Provider || x.Profile != target.Profile {
-			continue
-		}
-		if x.Pause.Kind == "" {
-			v.AccountAt, v.LimitsAt = x.At, x.At
-			v.Allowed, v.Usage.Limits = x.Value.Allowed, x.Value.Windows
-		} else {
-			paused, _ := domain.ModelEffort(x.Provider, x.Pause.Model, "")
-			model, _ := domain.ModelEffort(target.Provider, target.Model, "")
-			if !x.Pause.Inferred || paused == model {
-				pauses = append(pauses, x)
-			}
-		}
-	}
-	now := s.Now()
-	for _, x := range pauses {
-		v.includePause(x, now)
-	}
-	if len(v.Pauses) == 0 && !v.Saturated(now) {
+	if origin.Key == "" {
 		return nil
 	}
 	parent, ok, err := s.Conversation.Turn(ctx, r, origin.Key)
 	if err != nil || !ok || !parent.At.Tools.AutoDelegate {
 		return err
 	}
-	kind := agent.UsageLimit
-	if len(v.Pauses) > 0 {
-		v.orderPauses()
-		kind = v.Pauses[0].Kind
+	latest := make(observations)
+	var pauses []domain.QuotaSnapshot
+	if err := s.visitUsageTx(ctx, r, "", func(_ domain.Thread, t domain.Turn) {
+		if t.At.Target.Provider == target.Provider && t.At.Target.Profile == target.Profile {
+			latest.recordTurn(t)
+		}
+	}, func(q domain.QuotaSnapshot) {
+		if q.Provider != target.Provider || q.Profile != target.Profile {
+			return
+		}
+		if q.Pause.Kind != "" {
+			pauses = append(pauses, q)
+			return
+		}
+		latest.recordQuota(q, false)
+	}); err != nil {
+		return err
+	}
+	v := latest[profile{target.Provider, target.Profile}]
+	v.Target = policy.Target{Provider: target.Provider, Profile: target.Profile}
+	now := s.Now()
+	for _, x := range pauses {
+		v.includePause(x, now)
+	}
+	v.orderPauses()
+	kind, _, blocked := v.BlockedFor(target.Model, now)
+	if !blocked {
+		return nil
 	}
 	return &agent.StopLimit{Kind: kind}
 }

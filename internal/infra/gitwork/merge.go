@@ -203,15 +203,23 @@ func (r Repository) Merge(ctx context.Context, targetDir string, child domain.Th
 	if err != nil {
 		return MergeResult{}, err
 	}
-	mergedTree, mergeErr := git(ctx, targetDir, "", "merge-tree", "--write-tree", "--merge-base="+baseTree, targetCommit, childCommit)
+	merged, mergeErr := git(ctx, targetDir, "", "merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", "--merge-base="+baseTree, targetCommit, childCommit)
+	// The output is the merged tree, followed by the paths in conflict.
+	paths := splitPaths(merged)
+	if mergeErr != nil && len(paths) == 0 {
+		return MergeResult{}, mergeErr
+	}
+	mergedTree := paths[0]
 	if mergeErr != nil {
-		conflicts := parseMergeTreeConflicts(mergeErr.Error(), summary.ChangedFiles)
+		conflicts := paths[1:]
+		if len(conflicts) == 0 {
+			conflicts = summary.ChangedFiles // Git cannot name every conflict
+		}
 		return MergeResult{
 			Conflicts: conflicts,
 			DiffStat:  summary.DiffStat,
 		}, errors.New("merge conflict; parent working tree left unchanged")
 	}
-	mergedTree = strings.TrimSpace(strings.Split(mergedTree, "\n")[0])
 	resolvedPatch, err := git(ctx, targetDir, "", "diff", "--binary", "--full-index", targetTree, mergedTree)
 	if err != nil {
 		return MergeResult{}, err
@@ -230,25 +238,6 @@ func (r Repository) Merge(ctx context.Context, targetDir string, child domain.Th
 		MergedFiles: summary.ChangedFiles,
 		DiffStat:    summary.DiffStat,
 	}, nil
-}
-
-func parseMergeTreeConflicts(msg string, fallback []string) []string {
-	var out []string
-	for line := range strings.SplitSeq(msg, "\n") {
-		if _, after, ok := strings.Cut(line, "CONFLICT"); ok {
-			if _, pathPart, ok2 := strings.Cut(after, " in "); ok2 {
-				p := strings.TrimSpace(pathPart)
-				if p != "" && !slices.Contains(out, p) {
-					out = append(out, p)
-				}
-			}
-		}
-	}
-	if len(out) == 0 {
-		return slices.Clone(fallback)
-	}
-	slices.Sort(out)
-	return out
 }
 
 // SummarizeWorktree adapts Summarize to the usecase.WorkspaceIntegrator port.

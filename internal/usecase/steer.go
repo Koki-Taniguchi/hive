@@ -144,7 +144,13 @@ func (s *Service) steer(ctx context.Context, turn *domain.Turn, key, text string
 			return s.Conversation.SaveTurn(ctx, w, record)
 		})
 	}
-	if err := save(ctx, attempt.Pending()); err != nil {
+	if err := s.Tx.RunWritable(ctx, func(w tx.WritableTx) error {
+		// A retried request may have become a run of its own.
+		if known, err := s.knownRun(ctx, w, key); err != nil || known {
+			return cmp.Or(err, domain.ErrConflict)
+		}
+		return s.Conversation.SaveTurn(ctx, w, attempt.Pending())
+	}); err != nil {
 		return "", err
 	}
 	reply, err := send(ctx, key, text)

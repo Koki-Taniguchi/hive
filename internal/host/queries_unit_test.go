@@ -35,8 +35,8 @@ func (p *routeRecorder) Show(_ context.Context, id string) (usecase.Timeline, er
 func (p *routeRecorder) Organize(_ context.Context, id string, c usecase.ThreadChange) error {
 	return p.record(Request{Op: Organize, Thread: id, Edit: c})
 }
-func (p *routeRecorder) Clear(_ context.Context, id string) error {
-	return p.record(Request{Op: Clear, Thread: id})
+func (p *routeRecorder) ClearFor(_ context.Context, id, run string) error {
+	return p.record(Request{Op: Clear, Thread: id, Key: run})
 }
 func (p *routeRecorder) SetGoal(_ context.Context, thread, text string, expected uint64) error {
 	return p.record(Request{Op: SetGoal, Thread: thread, Value: &text, Expected: &expected})
@@ -61,6 +61,7 @@ func TestThreadAndQueueRouting(t *testing.T) {
 		{Request{Op: Show, Thread: "two"}, Response{Timeline: &usecase.Timeline{Thread: domain.Thread{ID: "two"}}}},
 		{Request{Op: Organize, Thread: "three", Edit: usecase.ThreadChange{Action: "rename", Value: "other"}}, Response{}},
 		{Request{Op: Clear, Thread: "four"}, Response{}},
+		{Request{Op: Clear, Thread: "four", Key: "run"}, Response{}},
 		{Request{Op: SetGoal, Thread: "four", Value: new("check alignment"), Expected: new(uint64(5))}, Response{}},
 		{Request{Op: ResolveGoal, Thread: "four", Accept: new(true), Expected: new(uint64(6))}, Response{}},
 		{Request{Op: ResolveGoal, Thread: "four", Accept: new(false), Expected: new(uint64(7))}, Response{}},

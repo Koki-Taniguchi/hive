@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -31,19 +32,18 @@ func describe(p upgrade.Plan) string {
 
 func upgradeCLI(ctx context.Context, args []string, out, stderr io.Writer) int {
 	flags := flag.NewFlagSet("upgrade", flag.ContinueOnError)
-	flags.SetOutput(stderr)
-	flags.Usage = func() { fmt.Fprint(stderr, upgradeHelp) }
+	flags.SetOutput(io.Discard)
 	dry := flags.Bool("dry-run", false, "")
 	machine := flags.Bool("json", false, "")
-	if err := flags.Parse(args); err != nil {
-		if err == flag.ErrHelp {
-			return 0
-		}
-		return 2
-	}
 	fail := func(err error) int {
 		fmt.Fprintln(stderr, "hive upgrade:", terminal.Safe(err.Error()))
 		return 1
+	}
+	if err := flags.Parse(args); errors.Is(err, flag.ErrHelp) {
+		fmt.Fprint(out, upgradeHelp)
+		return 0
+	} else if err != nil {
+		return fail(err)
 	}
 	names, err := upgrade.Targets(flags.Args())
 	if err != nil {

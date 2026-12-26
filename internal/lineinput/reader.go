@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"time"
 )
 
 // MaxBytes bounds a UTF-8 submission, including four-byte characters.
@@ -33,8 +34,11 @@ func New(r io.Reader, warn io.Writer) *Reader {
 // until the wait ends.
 type input struct {
 	*bufio.Reader
-	waiting chan error
-	pasting bool
+	waiting   chan error
+	discarded bool // first buffered byte was already delivered as Escape
+	pasting   bool
+	escAt     time.Time // deadline for a lone ESC held across cancelled reads
+	arrived   time.Time // of the last awaited byte
 }
 
 // wait reports the arrival of a byte that is not buffered yet. The receiver
@@ -46,10 +50,35 @@ func (in *input) wait() <-chan error {
 		n := in.Reader.Buffered() + 1
 		go func() {
 			_, err := in.Peek(n)
+			in.arrived = time.Now()
 			done <- err
 		}()
 	}
 	return in.waiting
+}
+
+// loneEscape takes a held ESC once its time is over, unless the rest of a
+// sequence arrived before.
+func (in *input) loneEscape() bool {
+	if in.escAt.IsZero() || time.Now().Before(in.escAt) {
+		return false
+	}
+	joined := false
+	// More than the ESC is buffered only after a wait, which then set arrived.
+	if in.Buffered() > 1 && !in.arrived.After(in.escAt) {
+		b, _ := in.Peek(2)
+		joined = escapePrefix(b[1])
+	}
+	in.escAt = time.Time{}
+	if joined {
+		return false
+	}
+	if in.waiting != nil {
+		in.discarded = true // the wait still uses the buffer
+	} else {
+		_, _ = in.Reader.Discard(1)
+	}
+	return true
 }
 
 // Buffered is 0 during a wait and after one that failed, whose error stays
@@ -57,6 +86,10 @@ func (in *input) wait() <-chan error {
 func (in *input) Buffered() int {
 	select {
 	case err := <-in.waiting:
+		if in.discarded {
+			in.discarded = false
+			_, _ = in.Reader.Discard(1)
+		}
 		if err != nil {
 			in.waiting <- err
 			return 0
@@ -116,11 +149,17 @@ func (c *Reader) ReadLine(ctx context.Context) (string, error) {
 	}
 	done := make(chan result, 1)
 	waiting := c.in.waiting
+	discarded := c.in.discarded
 	c.in.waiting = nil
+	c.in.discarded = false
+	c.in.escAt = time.Time{}
 	go func() {
 		var v result
 		if waiting != nil {
 			v.err = <-waiting
+			if discarded {
+				_, _ = c.in.Reader.Discard(1)
+			}
 		}
 		if v.err == nil {
 			v.text, v.err = readBoundedLine(c.in.Reader)

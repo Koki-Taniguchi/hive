@@ -132,3 +132,47 @@ func TestImageLabels(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestPlaceholderTokenAtomicMovementAndEdit(t *testing.T) {
+	// Left from after [#Image1] jumps before it, so typing never splits the token.
+	ed, _, _ := newTestEditor(paste("/t/a.png") + "\x1b[DX\x1b[CY\r")
+	ed.IsFile = existing
+	shown := ""
+	ed.Echo = func(text string) string { shown = text; return "" }
+	if got, err := ed.Edit(t.Context(), "> "); err != nil || got != "X[#Image1:/t/a.png]Y" || shown != "X[#Image1]Y" {
+		t.Fatalf("image move/insert: shown %q, got %q (%v)", shown, got, err)
+	}
+
+	// Delete (and Ctrl+D) before [#Image1] removes the whole token.
+	for _, del := range []string{"\x1b[3~", "\x04"} {
+		ed2, _, _ := newTestEditor("a" + paste("/t/a.png") + "b\x1b[D\x1b[D" + del + "\r")
+		ed2.IsFile = existing
+		if got, err := ed2.Edit(t.Context(), "> "); err != nil || got != "ab" {
+			t.Fatalf("delete %q: got %q (%v)", del, got, err)
+		}
+	}
+
+	// Paste placeholder behaves as one unit for Left/Right, word motion, and Ctrl+W.
+	big := "l1\nl2\nl3\nl4"
+	ed3, _, _ := newTestEditor(paste(strings.ReplaceAll(big, "\n", "\r")) + "\x1b[DX\x1b[CY\r")
+	if got, err := ed3.Edit(t.Context(), "> "); err != nil || got != "X"+big+"Y" {
+		t.Fatalf("paste move/insert: got %q (%v)", got, err)
+	}
+	ed4, _, _ := newTestEditor("pre " + paste(strings.ReplaceAll(big, "\n", "\r")) + "\x17\r")
+	if got, err := ed4.Edit(t.Context(), "> "); err != nil || got != "pre " {
+		t.Fatalf("ctrl+w over paste: got %q (%v)", got, err)
+	}
+	ed5, _, _ := newTestEditor("pre " + paste(strings.ReplaceAll(big, "\n", "\r")) + "\x1bbX\x1bfY\r")
+	if got, err := ed5.Edit(t.Context(), "> "); err != nil || got != "pre X"+big+"Y" {
+		t.Fatalf("word motion over paste: got %q (%v)", got, err)
+	}
+
+	// Even if cursor is placed inside a token directly, insertRune does not split it.
+	st := editState{}
+	st.insertPaste(imageBlock("[#Image1]", "/t/a.png"))
+	st.cursor = 4
+	st.insertRune('X')
+	if got := st.expandPastes(); got != "[#Image1:/t/a.png]X" {
+		t.Fatalf("insert inside token: got %q", got)
+	}
+}

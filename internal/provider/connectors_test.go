@@ -74,9 +74,11 @@ func TestClaudeWaitsForConnectors(t *testing.T) {
 			claudeStatus(`{"name":"own","status":"pending","scope":"user","config":{"type":"stdio"}}`),
 			`{"type":"control_response","response":{"request_id":"mcp-status","subtype":"error"}}`,
 			`{"type":"control_response","response":{"request_id":"mcp-status","subtype":"success","response":{}}}`,
+			`{"type":"control_response","response":{"request_id":"mcp-status","subtype":"success","response":null}}`,
+			`{"type":"control_response","response":{"request_id":"mcp-status","subtype":"success"}}`,
 			"",
 		} {
-			if n, err := users(claudeInit + bad); n != 0 || err == nil {
+			if n, err := users(claudeInit + bad); n != 0 || err == nil || bad != "" && errors.Is(err, io.EOF) {
 				t.Fatal(bad, n, err)
 			}
 		}

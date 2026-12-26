@@ -7,7 +7,10 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -113,5 +116,69 @@ func TestBearerResolvedOnlyByOwner(t *testing.T) {
 	q := `{"jsonrpc":"2.0","id":"check","method":"server/discover","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28"}}}`
 	if err := a.Servers["remote"](ctx, io.NopCloser(strings.NewReader(q)), &out); err != nil || calls != 1 || !strings.Contains(out.String(), `"result":{}`) || strings.Contains(out.String(), "private-example") {
 		t.Fatal(err, calls, out.String())
+	}
+}
+
+// stuck is an output whose reader stopped reading and that cannot be closed.
+type stuck struct {
+	once    *sync.Once
+	entered chan struct{}
+}
+
+func (s stuck) Write([]byte) (int, error) {
+	s.once.Do(func() { close(s.entered) })
+	select {}
+}
+func (stuck) Close() error { return nil }
+
+func TestCancelWithBlockedOutputLeavesNoProcess(t *testing.T) {
+	for name, script := range map[string]string{
+		"writing": `echo $$ > pids; sleep 60 & echo $! >> pids; exec yes`,
+		"exited":  `sleep 60 & echo $! > pids; echo ready`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			dir := t.TempDir()
+			serve := command(dir, mcpconfig.Resolved{Environment: map[string]string{}, Spec: mcpconfig.Server{Command: "/bin/sh", Args: []string{"-c", script}}}, os.LookupEnv)
+			in, write := io.Pipe()
+			defer write.Close()
+			out, done := stuck{new(sync.Once), make(chan struct{})}, make(chan error, 1)
+			go func() { done <- serve(ctx, in, out) }()
+			<-out.entered
+			if name == "exited" {
+				time.Sleep(200 * time.Millisecond) // let the shell go first
+			}
+			raw, err := os.ReadFile(filepath.Join(dir, "pids"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			cancel()
+			select {
+			case err := <-done:
+				if !errors.Is(err, context.Canceled) {
+					t.Error(err)
+				}
+			case <-time.After(5 * time.Second):
+				t.Error("still waits for the blocked write")
+			}
+			for field := range strings.FieldsSeq(string(raw)) {
+				pid, err := strconv.Atoi(field)
+				if err != nil {
+					t.Fatal(err)
+				}
+				gone := false
+				for range 100 {
+					if gone = syscall.Kill(pid, 0) != nil; gone {
+						break
+					}
+					time.Sleep(20 * time.Millisecond)
+				}
+				if !gone {
+					_ = syscall.Kill(pid, syscall.SIGKILL)
+					t.Errorf("process %d survived", pid)
+				}
+			}
+		})
 	}
 }

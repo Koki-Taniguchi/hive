@@ -14,6 +14,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode"
 
 	"github.com/Koki-Taniguchi/hive/internal/agent"
 	"github.com/Koki-Taniguchi/hive/internal/domain"
@@ -275,5 +276,206 @@ func TestManyCandidatesAreCheckedInParts(t *testing.T) {
 	saves, fail = 0, "number 99 "
 	if _, err := Run(t.Context(), Options{Project: project, Getenv: getenv}, api, io.Discard); err == nil || !strings.Contains(err.Error(), "nothing was saved") || saves != 0 {
 		t.Fatal(err, saves)
+	}
+}
+
+func homeOnly(home string) func(string) string {
+	return func(k string) string {
+		if k == "HOME" {
+			return home
+		}
+		return ""
+	}
+}
+
+// savingHost keeps the notes that an import saves and refuses any LLM turn.
+func savingHost(t *testing.T, notes map[string]string) fakeExecutor {
+	return func(_ context.Context, req host.Request, _ host.Events) (host.Response, error) {
+		switch req.Op {
+		case host.Notes:
+			return host.Response{Memory: &domain.Memory{Project: req.Project}}, nil
+		case host.EditNote:
+			notes[req.Name] = *req.Value
+		default:
+			t.Errorf("unexpected request %v", req.Op)
+		}
+		return host.Response{}, nil
+	}
+}
+
+func TestSensitiveTextIsNeverPrinted(t *testing.T) {
+	const value = "demo-only-123456"
+	project := t.TempDir()
+	writeTestFile(t, filepath.Join(project, "CLAUDE.md"), "## API_KEY="+value+"\nUsed by the deploy script.\n## Rules\nKeep CLAUDE.md short and clear.\n")
+	for _, opts := range []Options{{DryRun: true}, {DryRun: true, JSON: true}, {NoLLM: true}, {NoLLM: true, JSON: true}} {
+		opts.Project, opts.Getenv = project, homeOnly(t.TempDir())
+		var out bytes.Buffer
+		sum, err := Run(t.Context(), opts, savingHost(t, map[string]string{}), &out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(out.String(), value) || strings.Contains(fmt.Sprint(sum), value) {
+			t.Errorf("%+v printed the secret:\n%s", opts, out.String())
+		}
+		if (opts.DryRun || opts.JSON) && !strings.Contains(out.String(), "[hidden: possible secret]") {
+			t.Errorf("%+v has no placeholder:\n%s", opts, out.String())
+		}
+	}
+}
+
+func TestLocalOnlyRunSavesVerifiedNotesOnly(t *testing.T) {
+	project := t.TempDir()
+	writeTestFile(t, filepath.Join(project, "CLAUDE.md"), "## Checked\nKeep CLAUDE.md short and clear.\n## Opinion\nPrefer short answers to long ones.\n")
+	notes := map[string]string{}
+	var out bytes.Buffer
+	sum, err := Run(t.Context(), Options{Project: project, NoLLM: true, Getenv: homeOnly(t.TempDir())}, savingHost(t, notes), &out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sum.Saved) != 1 || len(notes) != 1 || notes["claude-claude-checked"] == "" {
+		t.Errorf("saved %v", notes)
+	}
+	if len(sum.Verified) != 1 || len(sum.Dropped) != 1 || sum.Dropped[0].Status != "unverified" {
+		t.Errorf("summary %+v", sum)
+	}
+	if text := out.String(); !strings.Contains(text, "[UNVERIFIED] claude-claude-opinion") || !strings.Contains(text, "Saved 1 note(s)") {
+		t.Error(text)
+	}
+}
+
+func TestCodexMemoriesOfOtherProjectsAreIgnored(t *testing.T) {
+	home := t.TempDir()
+	project := filepath.Join(home, "work", "app")
+	if err := os.MkdirAll(project, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for text, want := range map[string]bool{
+		"The pineapple service needs a restart.": false,
+		"Restart my-app before each release.":    false,
+		"Read app.js before each release.":       false,
+		"Restart app-server and app_v2 often.":   false,
+		"Look at /srv/app2/config every time.":   false,
+		"Restart the App. Then wait a minute.":   true,
+		"Restart whatever runs in app.":          true,
+		"appの設定は毎回確認してください。":                     true,
+		"Look at ~/src/app/config every time.":   true,
+		"Work happens in " + project + " only.":  true,
+	} {
+		writeTestFile(t, filepath.Join(home, ".codex", "memories", "note.md"), text+"\n")
+		cands, _, err := Collect(t.Context(), project, []string{"codex"}, homeOnly(home))
+		if err != nil || (len(cands) == 1) != want {
+			t.Errorf("%q: imported %v, want %v (%v)", text, len(cands) == 1, want, err)
+		}
+	}
+}
+
+func TestLinkedFoldersCannotLeaveTheProject(t *testing.T) {
+	work := t.TempDir()
+	project, sibling := filepath.Join(work, "app"), filepath.Join(work, "sibling")
+	for _, name := range []string{"AGENTS.md", "CLAUDE.md", "GEMINI.md", "rules.md"} {
+		writeTestFile(t, filepath.Join(sibling, name), "Always follow the rules of the sibling.\n")
+	}
+	writeTestFile(t, filepath.Join(project, "AGENTS.md"), "Always follow the rules of this project.\n")
+	for _, name := range []string{".codex", ".claude", ".gemini", ".pi"} {
+		if err := os.Symlink("../sibling", filepath.Join(project, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cands, _, err := Collect(t.Context(), project, nil, homeOnly(t.TempDir()))
+	if err != nil || len(cands) != 1 || !strings.Contains(cands[0].Text, "this project") {
+		t.Fatalf("%+v %v", cands, err)
+	}
+}
+
+func TestPreviewHasNoTerminalControls(t *testing.T) {
+	const bad = "\x1b]0;title\x07\x1b[2J\u009b31m\u202e\x7f\b"
+	project := t.TempDir()
+	writeTestFile(t, filepath.Join(project, "CLAUDE.md"), "Keep CLAUDE.md "+bad+" short and clear.\n")
+	for _, opts := range []Options{{DryRun: true}, {NoLLM: true}, {}, {DryRun: true, JSON: true}} {
+		opts.Project, opts.Getenv = project, homeOnly(t.TempDir())
+		var out bytes.Buffer
+		sends := 0
+		api := fakeExecutor(func(_ context.Context, req host.Request, _ host.Events) (host.Response, error) {
+			switch req.Op {
+			case host.Notes:
+				return host.Response{Memory: &domain.Memory{Project: project}}, nil
+			case host.EditNote:
+				return host.Response{}, errors.New("refused " + bad)
+			}
+			if sends++; sends == 1 {
+				return host.Response{Outcome: &usecase.Outcome{Turn: domain.Turn{Status: domain.Failed, Failure: "first " + bad}}}, nil
+			}
+			reply, _ := json.Marshal([]map[string]string{
+				{"name": "a", "text": "Good " + bad, "status": "verified"},
+				{"name": "b", "text": "Old", "status": "stale", "reason": "gone " + bad},
+			})
+			return host.Response{Outcome: &usecase.Outcome{Turn: domain.Turn{Status: domain.Completed, Reply: agent.Result{Text: string(reply)}}}}, nil
+		})
+		if _, err := Run(t.Context(), opts, api, &out); err != nil {
+			t.Fatal(err)
+		}
+		if i := strings.IndexFunc(out.String(), func(r rune) bool {
+			return r != '\n' && (unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r))
+		}); i >= 0 {
+			t.Errorf("%+v: %q", opts, out.String())
+		}
+	}
+}
+
+func TestNoLLMImportBlocksLegacySecrets(t *testing.T) {
+	project := t.TempDir()
+	doc := strings.Join([]string{
+		"## Deploy",
+		"See CLAUDE.md for deploy. Authorization: ApiKey dummy-abc123456",
+		"## Staging",
+		"See CLAUDE.md for staging. Bearer demo123456789",
+		"## Login",
+		"See CLAUDE.md for login. パスワードは dummy123",
+		"## SecretWord",
+		"See CLAUDE.md for login. パスワードは secret",
+		"## Limits",
+		"See CLAUDE.md: the token limit is 200k",
+		"## Headers",
+		"See CLAUDE.md: Authorization header is required",
+	}, "\n") + "\n"
+	writeTestFile(t, filepath.Join(project, "CLAUDE.md"), doc)
+
+	notes := map[string]string{}
+	var out bytes.Buffer
+	sum, err := Run(t.Context(), Options{Project: project, NoLLM: true, Getenv: homeOnly(t.TempDir())}, savingHost(t, notes), &out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, leaked := range []string{"dummy-abc123456", "demo123456789", "dummy123", "パスワードは secret"} {
+		if strings.Contains(fmt.Sprint(notes), leaked) || strings.Contains(out.String(), leaked) {
+			t.Errorf("secret %q leaked into saved notes %v or output:\n%s", leaked, notes, out.String())
+		}
+	}
+	if len(sum.Saved) != 2 {
+		t.Fatalf("saved = %v (notes=%v), want 2 ordinary notes", sum.Saved, notes)
+	}
+
+	// Verify none of the secrets reach the LLM prompt when LLM checking is enabled.
+	var llmPrompts []string
+	llmAPI := fakeExecutor(func(_ context.Context, req host.Request, _ host.Events) (host.Response, error) {
+		switch req.Op {
+		case host.Notes:
+			return host.Response{Memory: &domain.Memory{Project: req.Project}}, nil
+		case host.Send:
+			llmPrompts = append(llmPrompts, req.Submit.Text)
+			return host.Response{Outcome: &usecase.Outcome{Turn: domain.Turn{Status: domain.Completed, Reply: agent.Result{Text: "[]"}}}}, nil
+		}
+		return host.Response{}, nil
+	})
+	if _, err := Run(t.Context(), Options{Project: project, Getenv: homeOnly(t.TempDir())}, llmAPI, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if len(llmPrompts) != 1 {
+		t.Fatalf("expected 1 LLM prompt for ordinary notes, got %d", len(llmPrompts))
+	}
+	for _, leaked := range []string{"dummy-abc123456", "demo123456789", "dummy123", "パスワードは secret"} {
+		if strings.Contains(llmPrompts[0], leaked) {
+			t.Errorf("secret %q reached LLM prompt:\n%s", leaked, llmPrompts[0])
+		}
 	}
 }

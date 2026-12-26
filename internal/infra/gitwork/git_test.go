@@ -444,3 +444,35 @@ func TestPruneNeverDeletesUnmergedCommits(t *testing.T) {
 		t.Fatal(text)
 	}
 }
+
+func TestDeleteWorktreeWithReadOnlyDirectories(t *testing.T) {
+	r, th := fixture(t, "sha1")
+	outside := t.TempDir()
+	do(t, os.Chmod(outside, 0750))
+	for id, remove := range map[string]func(domain.Thread) error{
+		"child-1": func(child domain.Thread) error { return r.Remove(t.Context(), child) },
+		"child-2": func(domain.Thread) error {
+			_, err := r.PruneChildWorktrees(t.Context(), true, nil)
+			return err
+		},
+	} {
+		child := domain.Thread{ID: id, Project: th.Project, Workspace: domain.Workspace{
+			Base: "HEAD", Branch: "hive/" + id, Directory: filepath.Join(r.Home, "worktrees", id),
+		}}
+		do(t, r.Prepare(t.Context(), child, true))
+		cache := filepath.Join(child.Dir(), "cache", "mod")
+		do(t, os.MkdirAll(cache, 0755))
+		write(t, cache, "file", "x")
+		do(t, os.Symlink(outside, filepath.Join(cache, "link")), os.Chmod(cache, 0555))
+		t.Cleanup(func() { os.Chmod(cache, 0755) })
+		if err := remove(child); err != nil {
+			t.Error(id, err)
+		}
+		if _, err := os.Lstat(child.Dir()); !os.IsNotExist(err) {
+			t.Error(id, "still exists", err)
+		}
+	}
+	if fi, err := os.Stat(outside); err != nil || fi.Mode().Perm() != 0750 {
+		t.Error("changed a directory outside the worktree", fi, err)
+	}
+}

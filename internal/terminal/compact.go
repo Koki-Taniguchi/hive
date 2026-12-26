@@ -3,6 +3,7 @@ package terminal
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -10,6 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/Koki-Taniguchi/hive/internal/agent"
 	"github.com/Koki-Taniguchi/hive/internal/domain"
 	"github.com/Koki-Taniguchi/hive/internal/host"
 	"github.com/Koki-Taniguchi/hive/internal/policy"
@@ -332,7 +334,7 @@ func (c Client) executeCompaction(ctx context.Context, spec compactionSpec) {
 		return
 	}
 
-	blocked := c.saturatedProviders(ctx)
+	blocked := c.loadQuota(ctx)
 	if ctx.Err() != nil {
 		return
 	}
@@ -383,13 +385,15 @@ func (c Client) executeCompaction(ctx context.Context, spec compactionSpec) {
 			}, host.Events{})
 			cancel()
 		}
-		if sendErr == nil && res.Outcome != nil && strings.TrimSpace(res.Outcome.Turn.Reply.Text) != "" {
+		if sendErr == nil && res.Outcome != nil && res.Outcome.Turn.Status == domain.Completed && strings.TrimSpace(res.Outcome.Turn.Reply.Text) != "" {
 			summary = truncateSummary(strings.TrimSpace(res.Outcome.Turn.Reply.Text), maxCompactionSummaryBytes)
 			used = m
 			lastErr = nil
 			break
 		}
-		lastErr = sendErr
+		if lastErr = sendErr; lastErr == nil {
+			lastErr = errors.New("the summary was not finished")
+		}
 		if !shouldFallback(res, sendErr) || ctx.Err() != nil {
 			break
 		}
@@ -474,7 +478,19 @@ func compactionHistory(previous string, turns []domain.Turn) string {
 		if budget < 128 {
 			break
 		}
-		user := escapeCompactionData(t.UserText())
+		var userParts []string
+		if u := escapeCompactionData(t.UserText()); u != "" {
+			userParts = append(userParts, u)
+		}
+		for _, s := range t.Steers {
+			if s.Delivery != agent.Accepted && s.Delivery != agent.Queued {
+				continue
+			}
+			if text := escapeCompactionData(s.Text); text != "" {
+				userParts = append(userParts, "Follow-up: "+text)
+			}
+		}
+		user := strings.Join(userParts, "\n")
 		answer := escapeCompactionData(t.Reply.Text)
 		if len(user)+len(answer) > budget {
 			// Keep both the request and the outcome of an oversized turn.

@@ -240,7 +240,7 @@ func (t *claudeTurn) nestedResults(message json.RawMessage) json.RawMessage {
 
 func claudeAsksItself(r agent.Request, tool string) bool {
 	parts := strings.Split(tool, "__")
-	return r.Servers != nil && len(parts) == 3 && parts[0] == "mcp" && agent.AsksItself(parts[1], parts[2])
+	return len(parts) == 3 && parts[0] == "mcp" && asksItself(r, parts[1], parts[2])
 }
 
 // next handles one message and reports whether the turn is complete.
@@ -266,7 +266,7 @@ func (t *claudeTurn) next() (done bool, err error) {
 		}
 	case "control_response":
 		if m.Response.RequestID == claudeStatusID {
-			if m.Response.Subtype != "success" {
+			if m.Response.Subtype != "success" || m.Response.Payload == nil {
 				return false, errors.New("claude did not report its MCP servers")
 			}
 			t.servers = m.Response.Payload
@@ -287,11 +287,12 @@ func (t *claudeTurn) next() (done bool, err error) {
 		if m.Request.Subtype == "can_use_tool" {
 			body := object{"behavior": "deny", "message": "not approved by user"}
 			var input object
-			if t.sent && m.Request.Tool == "AskUserQuestion" {
+			live := t.sent && !out.stopped()
+			if live && m.Request.Tool == "AskUserQuestion" {
 				body = claudeQuestion(m.Request.Input, h, r.Key)
-			} else if t.sent && (t.readOnly[m.Request.Tool] || claudeAsksItself(r, m.Request.Tool)) {
+			} else if live && (t.readOnly[m.Request.Tool] || claudeAsksItself(r, m.Request.Tool)) {
 				body = object{"behavior": "allow", "updatedInput": m.Request.Input}
-			} else if t.sent && m.Request.Tool != "" && decode(m.Request.Input, &input) == nil {
+			} else if live && m.Request.Tool != "" && decode(m.Request.Input, &input) == nil {
 				d := h.Review(agent.Approval{Run: r.Key, Action: "claude " + m.Request.Tool, Details: string(m.Request.Input), Reason: m.Request.Reason, Feedback: true})
 				if d.Allow {
 					body = object{"behavior": "allow", "updatedInput": m.Request.Input}

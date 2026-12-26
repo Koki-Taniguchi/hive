@@ -342,7 +342,7 @@ func (l *Local) Call(ctx context.Context, q Request, events Events) (r Response,
 		}
 		r.Compacted, err = l.s.Compact(ctx, q.Thread)
 	case Clear:
-		err = l.s.Clear(ctx, q.Thread)
+		err = l.s.ClearFor(ctx, q.Thread, q.Key)
 	case SetGoal:
 		if q.Value == nil || q.Expected == nil {
 			return Response{}, errors.New("goal and revision are required")

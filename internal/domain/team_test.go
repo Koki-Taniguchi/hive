@@ -612,3 +612,171 @@ func TestDelegationRosterByRole(t *testing.T) {
 		t.Fatalf("unexpected generic guide:\n%s", g)
 	}
 }
+
+func TestRequestedRoleCallFormsAndSingleQuotes(t *testing.T) {
+	roles := DefaultTeam()
+	for _, tc := range []struct {
+		prompt     string
+		wantRole   string
+		wantReason string
+	}{
+		{"reviewに任せて", "review", "requested review"},
+		{"Please use the review role.", "review", "requested review"},
+		{"searchにログの調査を頼んで", "search", "requested search"},
+		{"delegate this to review", "review", "requested review"},
+		{"use orchestrator", "orchestrator", "requested orchestrator"},
+		// The other role names are ordinary words.
+		{"表示をfastにして", "orchestrator", "supervisor"},
+		{"この値をwriterに渡して", "orchestrator", "supervisor"},
+		{"このアプリはreviewに変えて", "orchestrator", "supervisor"},
+		{"switch to fast now", "orchestrator", "supervisor"},
+		{"agyを呼んでください", "coding", "requested agy"},
+		{"agyを呼び出して", "coding", "requested agy"},
+		{"この文章を英訳して：'Haikuにしてください。'", "orchestrator", "supervisor"},
+		{"translate 'don't use opus' please", "orchestrator", "supervisor"},
+		{"translate ‘use haiku’ please", "orchestrator", "supervisor"},
+		{"あとagy全く呼ばれてないけどなぜ", "orchestrator", "supervisor"},
+		// English contractions must not swallow real requests.
+		{"let's use opus", "coding", "requested opus"},
+		{"I can't wait, please use haiku, it's urgent", "fast", "requested haiku"},
+		{"note 'unclosed\nplease use haiku", "fast", "requested haiku"},
+	} {
+		role, reason := ClassifyRoleInContext(roles, tc.prompt, false, "", false)
+		if role != tc.wantRole || reason != tc.wantReason {
+			t.Errorf("ClassifyRoleInContext(%q) = (%q, %q), want (%q, %q)", tc.prompt, role, reason, tc.wantRole, tc.wantReason)
+		}
+	}
+	// Continuing another role must not switch on quoted text or questions.
+	for _, prompt := range []string{
+		"この文章を英訳して：'Haikuにしてください。'",
+		"あとagy全く呼ばれてないけどなぜ",
+	} {
+		if role, reason := ClassifyRoleInContext(roles, prompt, false, "coding", true); role != "coding" || reason != "continuing coding" {
+			t.Errorf("continuing %q = (%q, %q), want (coding, continuing coding)", prompt, role, reason)
+		}
+	}
+}
+
+func TestRouteRoleWithModePromotesFallbackMember(t *testing.T) {
+	roles := DefaultTeam()
+	for _, tc := range []struct {
+		prompt       string
+		wantRole     string
+		wantProvider string
+		wantModel    string
+	}{
+		{"Use Opus for this task", "coding", "claude", "claude-opus-5-6"},
+		{"Claude Code にお願いします", "coding", "claude", "claude-opus-5-6"},
+		{"use pi", "search", "pi", ""},
+		{"use gpt-6-luna", "search", "codex", "gpt-6-luna"},
+	} {
+		got, _ := RouteRoleWithMode(roles, tc.prompt, false, "", false, OrchSupervisor)
+		if got.ID != tc.wantRole || got.Primary.Provider != tc.wantProvider || got.Primary.Model != tc.wantModel {
+			t.Errorf("RouteRoleWithMode(%q) = (%s, %s/%s), want (%s, %s/%s)",
+				tc.prompt, got.ID, got.Primary.Provider, got.Primary.Model, tc.wantRole, tc.wantProvider, tc.wantModel)
+		}
+	}
+
+	// Non-default role fallback search and fast-only provider fallback.
+	custom := []RoleSpec{
+		{ID: "review", Primary: MemberSpec{Provider: "codex", Model: "gpt-6.3-astra"}, Fallback: []MemberSpec{{Provider: "claude", Model: "claude-opus-5-6"}}},
+		{ID: "fast", Primary: MemberSpec{Provider: "pi"}, Fallback: []MemberSpec{{Provider: "agy", Model: "gemini-4-hydrogen"}}},
+	}
+	if r, _ := RouteRoleWithMode(custom, "use opus", false, "", false, OrchSupervisor); r.ID != "review" || r.Primary.Model != "claude-opus-5-6" {
+		t.Fatalf("custom model fallback = %+v", r)
+	}
+	if r, _ := RouteRoleWithMode(custom, "use claude", false, "", false, OrchSupervisor); r.ID != "review" || r.Primary.Provider != "claude" {
+		t.Fatalf("custom provider fallback = %+v", r)
+	}
+	if r, _ := RouteRoleWithMode(custom, "use pi", false, "", false, OrchSupervisor); r.ID != "fast" || r.Primary.Provider != "pi" {
+		t.Fatalf("fast primary provider = %+v", r)
+	}
+	if r, _ := RouteRoleWithMode(custom, "use agy", false, "", false, OrchSupervisor); r.ID != "fast" || r.Primary.Provider != "agy" {
+		t.Fatalf("fast fallback provider = %+v", r)
+	}
+	// Missing role fallback returns ID cleanly without panicking.
+	if r, _ := RouteRoleWithMode(custom, "オーケストレーターにお願い", false, "", false, OrchSupervisor); r.ID != "orchestrator" {
+		t.Fatalf("missing orchestrator = %+v", r)
+	}
+	// Fallback role present when no model/provider matches anywhere.
+	onlyCoding := []RoleSpec{{ID: "coding", Primary: MemberSpec{Provider: "codex", Model: "gpt-6.3-astra"}}}
+	if r, _ := RouteRoleWithMode(onlyCoding, "use opus", false, "", false, OrchSupervisor); r.ID != "coding" || r.Primary.Model != "gpt-6.3-astra" {
+		t.Fatalf("unmatched model fallback = %+v", r)
+	}
+	if r, _ := RouteRoleWithMode(onlyCoding, "use claude", false, "", false, OrchSupervisor); r.ID != "coding" || r.Primary.Provider != "codex" {
+		t.Fatalf("unmatched provider fallback = %+v", r)
+	}
+	// promoteMember with primary unchanged.
+	if got := promoteMember(onlyCoding[0], onlyCoding[0].Primary); got.Primary != onlyCoding[0].Primary {
+		t.Fatalf("promoteMember mutated primary: %+v", got)
+	}
+}
+
+func TestRouteRoleWithModeHonorsExplicitProvider(t *testing.T) {
+	roles := DefaultTeam()
+	for i := range roles {
+		if roles[i].ID == "coding" {
+			roles[i].Fallback = []MemberSpec{
+				{Provider: "claude", Model: "claude-opus-5-6", Effort: policy.EffortHigh},
+				{Provider: "agy", Model: "claude-opus-5-6", Effort: policy.EffortHigh},
+				{Provider: "codex", Model: "gpt-6.3-astra", Effort: policy.EffortHigh},
+			}
+		}
+		if roles[i].ID == "writer" {
+			roles[i].Fallback = append(slices.Clone(roles[i].Fallback),
+				MemberSpec{Provider: "pi", Model: "deepseek/deepseek-chat", Effort: policy.EffortMedium},
+			)
+		}
+	}
+	for _, tc := range []struct {
+		prompt       string
+		wantRole     string
+		wantProvider string
+		wantModel    string
+	}{
+		{"Use agy/claude-opus-5-6", "coding", "agy", "claude-opus-5-6"},
+		{"Use antigravity/claude-opus-5-6", "coding", "agy", "claude-opus-5-6"},
+		{"Use agy/opus", "coding", "agy", "claude-opus-5-6"},
+		{"Use claude/claude-opus-5-6", "coding", "claude", "claude-opus-5-6"},
+		{"Use opus", "coding", "claude", "claude-opus-5-6"},
+		{"Use pi/deepseek/deepseek-chat", "writer", "pi", "deepseek/deepseek-chat"},
+	} {
+		got, _ := RouteRoleWithMode(roles, tc.prompt, false, "", false, OrchSupervisor)
+		if got.ID != tc.wantRole || got.Primary.Provider != tc.wantProvider || got.Primary.Model != tc.wantModel {
+			t.Errorf("RouteRoleWithMode(%q) = (%s, %s/%s), want (%s, %s/%s)",
+				tc.prompt, got.ID, got.Primary.Provider, got.Primary.Model, tc.wantRole, tc.wantProvider, tc.wantModel)
+		}
+	}
+}
+
+func TestDelegationRosterMarksPromotedFallbackCurrent(t *testing.T) {
+	roles := DefaultTeam()
+	_, guide := DelegationRoster(roles, MemberSpec{Provider: "claude", Model: "claude-opus-5-6", Effort: policy.EffortHigh}, "coding")
+	want := `- coding (Coding / Implementation): target="claude/claude-opus-5-6" [current] effort="high"`
+	if !strings.Contains(guide, want) {
+		t.Fatalf("guide missing %q:\n%s", want, guide)
+	}
+	if !strings.Contains(guide, `If unavailable, try "agy/gemini-4-neon"`) {
+		t.Fatalf("guide missing original primary as fallback:\n%s", guide)
+	}
+	// Stored roles must not be mutated.
+	if r, _ := RoleByID(roles, "coding"); r.Primary.Target() != "agy/gemini-4-neon" {
+		t.Fatalf("DelegationRoster mutated input roles: %+v", r)
+	}
+}
+
+func TestLongerModelNameIsNotTakenForAShorterOne(t *testing.T) {
+	roles := []RoleSpec{{ID: "coding", Primary: MemberSpec{Provider: "agy", Model: "claude-opus-5"}, Fallback: []MemberSpec{{Provider: "agy", Model: "claude-opus-5-6"}}},
+		{ID: "search", Primary: MemberSpec{Provider: "pi", Model: "deepseek/model"}, Fallback: []MemberSpec{{Provider: "pi", Model: "deepseek/model-2"}}}}
+	for prompt, want := range map[string]string{
+		"Use agy/claude-opus-5-6": "claude-opus-5-6", "Use agy/claude-opus-5-6.": "claude-opus-5-6",
+		"Use agy/claude-opus-5": "claude-opus-5", "Use agy/claude-opus-5.": "claude-opus-5",
+		"Use agy/claude-opus-5-6-high.": "claude-opus-5-6", "Use agy/claude-opus-5-6. Compare it with agy/claude-opus-5.": "claude-opus-5-6",
+		"Use claude-opus-5-6.": "claude-opus-5-6", "claude-opus-5-6でレビューして": "claude-opus-5-6", "Use claude-opus-5.": "claude-opus-5", "Use opus.": "claude-opus-5",
+		"Use pi/deepseek/model-2.": "deepseek/model-2", "Use pi/deepseek/model.": "deepseek/model",
+	} {
+		if got, _ := RouteRoleWithMode(roles, prompt, false, "", false, OrchSupervisor); got.Primary.Model != want {
+			t.Errorf("%q selected %s", prompt, got.Primary.Model)
+		}
+	}
+}

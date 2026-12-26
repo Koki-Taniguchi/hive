@@ -33,41 +33,45 @@ type Observation struct {
 
 func (s *Service) visitUsage(ctx context.Context, id string, visit func(domain.Thread, domain.Turn), quota func(domain.QuotaSnapshot)) error {
 	return s.Tx.RunReadOnly(ctx, func(r tx.ReadOnlyTx) error {
-		threads, err := s.Threads.Threads(ctx, r)
+		return s.visitUsageTx(ctx, r, id, visit, quota)
+	})
+}
+
+func (s *Service) visitUsageTx(ctx context.Context, r tx.ReadOnlyTx, id string, visit func(domain.Thread, domain.Turn), quota func(domain.QuotaSnapshot)) error {
+	threads, err := s.Threads.Threads(ctx, r)
+	if err != nil {
+		return err
+	}
+	found := id == ""
+	for _, thread := range threads {
+		if id != "" && thread.ID != id {
+			continue
+		}
+		found = true
+		turns, err := s.Conversation.History(ctx, r, thread.ID)
 		if err != nil {
 			return err
 		}
-		found := id == ""
-		for _, thread := range threads {
-			if id != "" && thread.ID != id {
+		for _, x := range turns {
+			if x.Status == domain.Running || x.Route == policy.Imported {
 				continue
 			}
-			found = true
-			turns, err := s.Conversation.History(ctx, r, thread.ID)
-			if err != nil {
-				return err
-			}
-			for _, x := range turns {
-				if x.Status == domain.Running || x.Route == policy.Imported {
-					continue
-				}
-				visit(thread, x)
-			}
+			visit(thread, x)
 		}
-		if !found {
-			return domain.ErrMissing
+	}
+	if !found {
+		return domain.ErrMissing
+	}
+	if quota != nil && s.Quotas != nil {
+		data, err := s.Quotas.Quotas(ctx, r)
+		if err != nil {
+			return err
 		}
-		if quota != nil && s.Quotas != nil {
-			data, err := s.Quotas.Quotas(ctx, r)
-			if err != nil {
-				return err
-			}
-			for _, v := range data {
-				quota(v)
-			}
+		for _, v := range data {
+			quota(v)
 		}
-		return nil
-	})
+	}
+	return nil
 }
 
 // Report attributes each turn to the project recorded when it ran, so moving

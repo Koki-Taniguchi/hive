@@ -53,6 +53,7 @@ func (w *copyWork) Capture(_ context.Context, _ domain.Thread, _, phase string) 
 	w.note(phase)
 	return domain.Snapshot{}, nil
 }
+func (w *copyWork) Untouched(context.Context, domain.Thread) (bool, error) { return true, nil }
 func (w *copyWork) Remove(ctx context.Context, t domain.Thread) error {
 	w.note("remove")
 	if w.removing != nil {

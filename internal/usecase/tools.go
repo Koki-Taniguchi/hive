@@ -23,6 +23,11 @@ import (
 
 var ErrToolDenied = errors.New("tool unavailable for this execution or scope")
 
+// refuse is an ErrToolDenied with a reason that the agent gets to see.
+func refuse(format string, args ...any) error {
+	return fmt.Errorf("%w: %w", ErrToolDenied, agent.Refusal(fmt.Sprintf(format, args...)))
+}
+
 func grantHash(g agent.Grant) string {
 	h := sha256.Sum256([]byte(g.Run + "\x00" + g.Secret))
 	return hex.EncodeToString(h[:])
@@ -118,6 +123,19 @@ func (s *Service) callPR(ctx context.Context, at policy.Anchor, tool string, a a
 	}
 }
 
+func (s *Service) checkDelegation(a agent.ToolInput, targets string) error {
+	if s.Relay == nil {
+		return ErrToolDenied
+	}
+	if _, ok := agent.NormalizeOwnedPaths(a.Paths); !ok {
+		return refuse("paths must be relative and inside the project, at most %d", agent.MaxOwnedPaths)
+	}
+	if !a.CanDelegate(targets) {
+		return ErrToolDenied
+	}
+	return nil
+}
+
 func (s *Service) CallTool(ctx context.Context, g agent.Grant, tool string, a agent.ToolInput) (any, error) {
 	turn, err := s.toolTurn(ctx, g)
 	if err != nil {
@@ -143,14 +161,14 @@ func (s *Service) CallTool(ctx context.Context, g agent.Grant, tool string, a ag
 		}
 		return agent.PlainText(strings.TrimSpace(child.Text + "\n" + child.Notice)), nil
 	case "delegate_task":
-		if s.Relay == nil || !a.CanDelegate(access.Targets) {
-			return nil, ErrToolDenied
+		if err := s.checkDelegation(a, access.Targets); err != nil {
+			return nil, err
 		}
 		a.Op = ""
 		return s.Relay(ctx, a)
 	case "spawn_agent":
-		if s.Relay == nil || !a.CanDelegate(access.Targets) {
-			return nil, ErrToolDenied
+		if err := s.checkDelegation(a, access.Targets); err != nil {
+			return nil, err
 		}
 		a.Op = "spawn"
 		return s.Relay(ctx, a)

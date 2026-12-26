@@ -61,6 +61,20 @@ func (w *steerWrites) SaveTurn(ctx context.Context, handle tx.WritableTx, turn d
 	return ctx.Err()
 }
 
+// noRuns knows no run by its key.
+type noRuns struct {
+	repository.Receipts
+	repository.Queues
+}
+
+func (noRuns) Receipt(context.Context, tx.ReadOnlyTx, string) (domain.Receipt, bool, error) {
+	return domain.Receipt{}, false, nil
+}
+
+func (noRuns) Queued(context.Context, tx.ReadOnlyTx, string) (domain.Submission, bool, error) {
+	return domain.Submission{}, false, nil
+}
+
 func TestSteerWriteBoundaries(t *testing.T) {
 	for _, tc := range []struct {
 		name                  string
@@ -75,7 +89,7 @@ func TestSteerWriteBoundaries(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				cause := errors.New("commit failed")
 				db := &steerWrites{failAt: tc.failAt, failure: cause}
-				s := Service{Tx: db, Conversation: db, Now: time.Now}
+				s := Service{Tx: db, Conversation: db, Receipts: noRuns{}, Queues: noRuns{}, Now: time.Now}
 				ctx, cancel := context.WithCancel(t.Context())
 				defer cancel()
 				turn := domain.Turn{Key: "run", Status: domain.Running}

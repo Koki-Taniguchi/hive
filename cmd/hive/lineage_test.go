@@ -31,6 +31,9 @@ func TestForkAndRewindCommands(t *testing.T) {
 	if got := invoke(t, 0, "thread", "show", "root"); !strings.Contains(got, "later-text") {
 		t.Fatal(got)
 	}
+	if got := invoke(t, 1, "thread", "rewind", "root", "unknown"); got != "hive: turn not found\n" {
+		t.Fatal(got)
+	}
 	invoke(t, 0, "thread", "clear", "root")
 	if got := invoke(t, 0, "thread", "context", "fork"); !strings.Contains(got, "origin-text") || !strings.Contains(got, "branched-text") || strings.Contains(got, "later-text") {
 		t.Fatal(got)

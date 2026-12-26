@@ -46,8 +46,14 @@ func (d *Deduplicator) Seen(hookID, deliveryID string, body []byte, now time.Tim
 	return false
 }
 
+// Prune forgets old deliveries, and the oldest ones above MaxDedupEntries.
 func (d *Deduplicator) Prune(now time.Time) {
 	maps.DeleteFunc(d.seen, func(_ string, at time.Time) bool { return now.Sub(at) >= DedupWindow })
+	if extra := len(d.seen) - MaxDedupEntries; extra > 0 {
+		for _, key := range slices.SortedFunc(maps.Keys(d.seen), func(a, b string) int { return d.seen[a].Compare(d.seen[b]) })[:extra] {
+			delete(d.seen, key)
+		}
+	}
 }
 
 // Export lists the remembered deliveries sorted by key.

@@ -139,7 +139,8 @@ func VerifyLocal(candidates []Candidate, probe WorkspaceProbe, existing map[stri
 
 	results := make([]Result, 0, len(candidates))
 	for _, c := range candidates {
-		if IsSecret(c.Text) {
+		if isSecret(c.SuggestedName, c.Text) {
+			c.SuggestedName, c.Text = hiddenName, hiddenText
 			results = append(results, Result{
 				Candidate: c,
 				Verdict:   VerdictSensitive,
@@ -346,6 +347,10 @@ func ParseLLMVerification(reply string) (verified, dropped []VerifiedNote, err e
 	seenName := make(map[string]bool)
 	seenText := make(map[string]bool)
 	for _, item := range items {
+		if isSecret(item.Name, item.Text) || isSecret("", item.Reason) {
+			dropped = append(dropped, VerifiedNote{Name: hiddenName, Text: hiddenText, Status: "rejected", Reason: "filtered potential secret"})
+			continue
+		}
 		item.Name = SanitizeNoteName(item.Name)
 		item.Text = strings.TrimSpace(item.Text)
 		item.Status = strings.ToLower(strings.TrimSpace(item.Status))
@@ -367,12 +372,6 @@ func ParseLLMVerification(reply string) (verified, dropped []VerifiedNote, err e
 		if len(item.Text) > maxNoteTextBytes {
 			item.Status = "rejected"
 			item.Reason = "note exceeds 1024 bytes"
-			dropped = append(dropped, item)
-			continue
-		}
-		if IsSecret(item.Text) {
-			item.Status = "rejected"
-			item.Reason = "filtered potential secret"
 			dropped = append(dropped, item)
 			continue
 		}

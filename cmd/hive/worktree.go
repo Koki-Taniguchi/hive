@@ -16,6 +16,10 @@ import (
 const worktreeUsage = "usage: hive worktree prune [--force]"
 
 func manageWorktrees(ctx context.Context, homeDir string, args []string, out io.Writer) error {
+	if len(args) > 0 && (args[0] == "help" || helpFlag(args[0])) {
+		_, err := fmt.Fprintln(out, worktreeUsage)
+		return err
+	}
 	if len(args) == 0 || args[0] != "prune" {
 		return errors.New(worktreeUsage)
 	}

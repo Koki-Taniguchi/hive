@@ -235,6 +235,7 @@ type RunOutcome struct {
 	ThreadID string
 	Reply    string
 	Err      string
+	Slot     time.Time // the planned time, or zero for a run on request
 }
 
 // ApplyOutcome updates a Task after an execution completes and advances NextRun.
@@ -266,7 +267,12 @@ func ApplyOutcome(t Task, out RunOutcome, now time.Time) (Task, error) {
 		t.Paused = true
 		return t, nil
 	}
-	next, ok, err := ComputeNextRun(t, now)
+	// The clock may have stepped back since the slot ran. Do not plan it again.
+	from := now
+	if out.Slot.After(now) {
+		from = out.Slot.In(now.Location())
+	}
+	next, ok, err := ComputeNextRun(t, from)
 	if err != nil {
 		return t, err
 	}

@@ -394,6 +394,11 @@ func (s Store) ListLinks() ([]remote.EnvLink, error) {
 	return slices.Clone(doc.Links), nil
 }
 
+// matchesLink lets a new link take over the name of a revoked one.
+func matchesLink(l remote.EnvLink, idOrName string) bool {
+	return l.ID == idOrName || l.Name == idOrName && l.RevokedAt.IsZero()
+}
+
 func (s Store) GetLink(idOrName string) (remote.EnvLink, string, bool, error) {
 	doc, err := s.readDoc()
 	if err != nil {
@@ -404,7 +409,7 @@ func (s Store) GetLink(idOrName string) (remote.EnvLink, string, bool, error) {
 		return remote.EnvLink{}, "", false, err
 	}
 	for _, l := range doc.Links {
-		if l.ID == idOrName || l.Name == idOrName {
+		if matchesLink(l, idOrName) {
 			return l, secrets[l.SecretID], true, nil
 		}
 	}
@@ -423,7 +428,7 @@ func (s Store) RevokeLink(ctx context.Context, idOrName string, now time.Time) (
 			return err
 		}
 		for i, l := range doc.Links {
-			if l.ID == idOrName || l.Name == idOrName {
+			if matchesLink(l, idOrName) {
 				doc.Links[i].RevokedAt = now
 				secretID = l.SecretID
 				revoked = true

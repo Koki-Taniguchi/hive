@@ -107,13 +107,7 @@ func (s Store) Locked(ctx context.Context, name string, edit func(Document) erro
 		return err
 	}
 	defer d.root.Close()
-	lockName := "." + name + ".lock"
-	lock, err := d.file(lockName, os.O_CREATE|os.O_EXCL|os.O_RDWR)
-	// A concurrent first open may report ENOENT on macOS. Only retry
-	// opening the existing inode, never a transaction or its callback.
-	if errors.Is(err, fs.ErrExist) || errors.Is(err, fs.ErrNotExist) {
-		lock, err = d.file(lockName, os.O_RDWR)
-	}
+	lock, err := d.lockFile()
 	if err != nil {
 		return err
 	}
@@ -122,6 +116,54 @@ func (s Store) Locked(ctx context.Context, name string, edit func(Document) erro
 		return err
 	}
 	return edit(d)
+}
+
+func (d Document) lockName() string { return "." + d.name + ".lock" }
+
+func (d Document) lockFile() (*os.File, error) {
+	lock, err := d.file(d.lockName(), os.O_CREATE|os.O_EXCL|os.O_RDWR)
+	// A concurrent first open may report ENOENT on macOS. Only retry
+	// opening the existing inode, never a transaction or its callback.
+	if errors.Is(err, fs.ErrExist) || errors.Is(err, fs.ErrNotExist) {
+		lock, err = d.file(d.lockName(), os.O_RDWR)
+	}
+	return lock, err
+}
+
+var ErrLocked = errors.New("locked by another run")
+
+// TryLock takes the lock of a name that is used once, such as a job ID, without
+// waiting. The system frees it if the process dies. release removes the file.
+func (s Store) TryLock(name string) (release func(), err error) {
+	d, err := s.open(name)
+	if err != nil {
+		return nil, err
+	}
+	lock, err := d.lockFile()
+	if err != nil {
+		d.root.Close()
+		return nil, err
+	}
+	if err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); errors.Is(err, syscall.EWOULDBLOCK) {
+		err = ErrLocked
+	}
+	if err == nil {
+		// The last holder may have removed the file since it was opened here.
+		info, statErr := d.root.Lstat(d.lockName())
+		if st, lockErr := lock.Stat(); statErr != nil || lockErr != nil || !os.SameFile(info, st) {
+			err = ErrLocked
+		}
+	}
+	if err != nil {
+		lock.Close()
+		d.root.Close()
+		return nil, err
+	}
+	return func() {
+		_ = d.root.Remove(d.lockName())
+		lock.Close()
+		d.root.Close()
+	}, nil
 }
 
 func acquire(ctx context.Context, lock *os.File) error {
@@ -154,10 +196,24 @@ func (d Document) sync() error {
 	return dir.Sync()
 }
 
-func (d Document) Write(v any) error {
+func encode(v any, room int) ([]byte, error) {
 	raw, err := json.MarshalIndent(v, "", "  ")
-	if err != nil || len(raw) >= limit || bytes.Equal(raw, []byte("null")) {
-		return ErrInvalid
+	if err != nil || len(raw)+room >= limit || bytes.Equal(raw, []byte("null")) {
+		return nil, ErrInvalid
+	}
+	return raw, nil
+}
+
+// Fits reports ErrInvalid unless v can be written and may still grow by room.
+func Fits(v any, room int) error {
+	_, err := encode(v, room)
+	return err
+}
+
+func (d Document) Write(v any) error {
+	raw, err := encode(v, 0)
+	if err != nil {
+		return err
 	}
 	name := "." + d.name + ".new"
 	// A process may have died between fsync and rename. This path is reserved

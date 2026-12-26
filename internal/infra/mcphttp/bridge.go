@@ -106,9 +106,9 @@ func (e Endpoint) Serve(parent context.Context, in io.ReadCloser, out io.WriteCl
 	if !mcpconfig.ValidURL(e.URL) {
 		return ErrProtocol
 	}
-	b := bridge{endpoint: e, dst: out, active: map[string]context.CancelFunc{}}
 	ctx, stop := context.WithCancelCause(parent)
 	defer stop(nil)
+	b := bridge{endpoint: e, dst: CancelWriter(ctx, out), active: map[string]context.CancelFunc{}}
 	closeOnStop := context.AfterFunc(ctx, func() { in.Close(); out.Close() })
 	defer closeOnStop()
 	var jobs sync.WaitGroup

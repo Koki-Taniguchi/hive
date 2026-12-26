@@ -7,8 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"syscall"
@@ -122,13 +124,12 @@ func collectClaude(ctx context.Context, projectDir string, aliases []string, get
 	if base != "" {
 		for _, alias := range aliases {
 			memDir := filepath.Join(base, "projects", encodeClaudeProject(alias), "memory")
-			out = append(out, collectMarkdownDir(memimport.SourceClaude, memimport.OriginMemoryFile, memDir, seenFiles, stats)...)
+			out = append(out, collectMarkdownDir(memimport.SourceClaude, memimport.OriginMemoryFile, memDir, ".", seenFiles, stats)...)
 		}
 	}
 	// Repo instruction docs for Claude.
 	for _, rel := range []string{"CLAUDE.md", filepath.Join(".claude", "CLAUDE.md")} {
-		p := filepath.Join(projectDir, rel)
-		out = append(out, collectMarkdownFile(memimport.SourceClaude, memimport.OriginRepoDoc, p, seenFiles, stats)...)
+		out = append(out, collectMarkdownFile(memimport.SourceClaude, memimport.OriginRepoDoc, projectDir, rel, seenFiles, stats)...)
 	}
 	// Claude native sessions for this project.
 	out = append(out, collectNativeSessions(ctx, "claude", memimport.SourceClaude, aliases, getenv, now, stats)...)
@@ -152,7 +153,8 @@ func collectCodex(ctx context.Context, projectDir string, aliases []string, gete
 	if base != "" {
 		// Codex memories filtered strictly to notes referencing this project folder/name.
 		memDir := filepath.Join(base, "memories")
-		projBase := strings.ToLower(filepath.Base(projectDir))
+		projBase := filepath.Base(projectDir)
+		named := projectName(projBase)
 		if entries, err := os.ReadDir(memDir); err == nil {
 			for _, ent := range entries {
 				if ent.IsDir() || strings.ToLower(filepath.Ext(ent.Name())) != ".md" {
@@ -162,12 +164,12 @@ func collectCodex(ctx context.Context, projectDir string, aliases []string, gete
 				if seenFiles[p] {
 					continue
 				}
-				data, err := readBoundedRegularFile(p, maxMarkdownBytes)
+				data, err := readBoundedRegularFile(memDir, ent.Name(), maxMarkdownBytes)
 				if err != nil {
 					continue
 				}
 				text := string(data)
-				if !containsProjectPath(text, aliases) && (len(projBase) < 3 || !strings.Contains(strings.ToLower(text), projBase)) {
+				if !containsProjectPath(text, aliases) && (len(projBase) < 3 || !named.MatchString(text)) {
 					continue
 				}
 				seenFiles[p] = true
@@ -201,11 +203,19 @@ func collectCodex(ctx context.Context, projectDir string, aliases []string, gete
 		}
 	}
 	for _, rel := range []string{"AGENTS.md", filepath.Join(".codex", "AGENTS.md")} {
-		p := filepath.Join(projectDir, rel)
-		out = append(out, collectMarkdownFile(memimport.SourceCodex, memimport.OriginRepoDoc, p, seenFiles, stats)...)
+		out = append(out, collectMarkdownFile(memimport.SourceCodex, memimport.OriginRepoDoc, projectDir, rel, seenFiles, stats)...)
 	}
 	out = append(out, collectNativeSessions(ctx, "codex", memimport.SourceCodex, aliases, getenv, now, stats)...)
 	return out
+}
+
+// projectName matches name as a whole word or path element. A word goes on after
+// a hyphen, and after a dot unless the dot ends the sentence. Japanese does not
+// separate words, so its characters may touch the name.
+func projectName(name string) *regexp.Regexp {
+	const japanese = `\p{Han}\p{Hiragana}\p{Katakana}`
+	return regexp.MustCompile(`(?i)(?:^|[^\pL\pN_.-]|[` + japanese + `])` + regexp.QuoteMeta(name) +
+		`(?:$|[^\pL\pN_.-]|[` + japanese + `]|\.(?:$|[^\pL\pN_-]))`)
 }
 
 func collectAgy(ctx context.Context, projectDir string, aliases []string, getenv func(string) string, stats *CollectStats) []memimport.Candidate {
@@ -254,13 +264,12 @@ func collectAgy(ctx context.Context, projectDir string, aliases []string, getenv
 				out = append(out, memimport.ExtractFromSessionPrompts(memimport.SourceAgy, txPath, prompts)...)
 			}
 			// Also collect top-level markdown artifacts inside the matched brain folder.
-			out = append(out, collectMarkdownDir(memimport.SourceAgy, memimport.OriginMemoryFile, convDir, seenFiles, stats)...)
+			out = append(out, collectMarkdownDir(memimport.SourceAgy, memimport.OriginMemoryFile, convDir, ".", seenFiles, stats)...)
 		}
 	}
 
 	for _, rel := range []string{"GEMINI.md", filepath.Join(".gemini", "GEMINI.md")} {
-		p := filepath.Join(projectDir, rel)
-		out = append(out, collectMarkdownFile(memimport.SourceAgy, memimport.OriginRepoDoc, p, seenFiles, stats)...)
+		out = append(out, collectMarkdownFile(memimport.SourceAgy, memimport.OriginRepoDoc, projectDir, rel, seenFiles, stats)...)
 	}
 	return out
 }
@@ -327,8 +336,8 @@ func stripUserRequestTags(s string) string {
 func collectPi(ctx context.Context, projectDir string, aliases []string, getenv func(string) string, now time.Time, stats *CollectStats) []memimport.Candidate {
 	var out []memimport.Candidate
 	seenFiles := make(map[string]bool)
-	out = append(out, collectMarkdownDir(memimport.SourcePi, memimport.OriginRepoDoc, filepath.Join(projectDir, ".pi"), seenFiles, stats)...)
-	out = append(out, collectMarkdownFile(memimport.SourcePi, memimport.OriginRepoDoc, filepath.Join(projectDir, "PI.md"), seenFiles, stats)...)
+	out = append(out, collectMarkdownDir(memimport.SourcePi, memimport.OriginRepoDoc, projectDir, ".pi", seenFiles, stats)...)
+	out = append(out, collectMarkdownFile(memimport.SourcePi, memimport.OriginRepoDoc, projectDir, "PI.md", seenFiles, stats)...)
 	out = append(out, collectNativeSessions(ctx, "pi", memimport.SourcePi, aliases, getenv, now, stats)...)
 	return out
 }
@@ -380,8 +389,14 @@ func extractSessionDoc(src memimport.Source, origin string, doc transcript.Sessi
 	return memimport.ExtractFromSessionPrompts(src, origin, prompts)
 }
 
-func collectMarkdownDir(src memimport.Source, kind memimport.OriginKind, dir string, seen map[string]bool, stats *CollectStats) []memimport.Candidate {
-	entries, err := os.ReadDir(dir)
+// collectMarkdownDir reads the folder rel of base. Links cannot lead out of base.
+func collectMarkdownDir(src memimport.Source, kind memimport.OriginKind, base, rel string, seen map[string]bool, stats *CollectStats) []memimport.Candidate {
+	root, err := os.OpenRoot(base)
+	if err != nil {
+		return nil
+	}
+	defer root.Close()
+	entries, err := fs.ReadDir(root.FS(), rel)
 	if err != nil {
 		return nil
 	}
@@ -396,17 +411,17 @@ func collectMarkdownDir(src memimport.Source, kind memimport.OriginKind, dir str
 		if strings.ToLower(filepath.Ext(ent.Name())) != ".md" {
 			continue
 		}
-		out = append(out, collectMarkdownFile(src, kind, filepath.Join(dir, ent.Name()), seen, stats)...)
+		out = append(out, collectMarkdownFile(src, kind, base, filepath.Join(rel, ent.Name()), seen, stats)...)
 	}
 	return out
 }
 
-func collectMarkdownFile(src memimport.Source, kind memimport.OriginKind, path string, seen map[string]bool, stats *CollectStats) []memimport.Candidate {
-	clean := filepath.Clean(path)
+func collectMarkdownFile(src memimport.Source, kind memimport.OriginKind, base, rel string, seen map[string]bool, stats *CollectStats) []memimport.Candidate {
+	clean := filepath.Join(base, rel)
 	if seen[clean] {
 		return nil
 	}
-	data, err := readBoundedRegularFile(clean, maxMarkdownBytes)
+	data, err := readBoundedRegularFile(base, rel, maxMarkdownBytes)
 	if err != nil {
 		return nil
 	}
@@ -415,8 +430,15 @@ func collectMarkdownFile(src memimport.Source, kind memimport.OriginKind, path s
 	return memimport.ParseMarkdownMemory(src, kind, clean, string(data))
 }
 
-func readBoundedRegularFile(path string, maxBytes int64) ([]byte, error) {
-	info, err := os.Lstat(path)
+// readBoundedRegularFile reads the file rel of base. A linked folder must not
+// lead to the instructions of another project, so os.Root keeps it inside base.
+func readBoundedRegularFile(base, rel string, maxBytes int64) ([]byte, error) {
+	root, err := os.OpenRoot(base)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	info, err := root.Lstat(rel)
 	if err != nil {
 		return nil, err
 	}
@@ -426,7 +448,7 @@ func readBoundedRegularFile(path string, maxBytes int64) ([]byte, error) {
 	if !ownedByCurrentUser(info) {
 		return nil, errors.New("file not owned by current user")
 	}
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	f, err := root.OpenFile(rel, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
 	if err != nil {
 		return nil, err
 	}

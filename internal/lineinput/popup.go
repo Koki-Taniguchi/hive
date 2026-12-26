@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode"
 )
 
 const maxPopupRows = 6
@@ -120,6 +121,15 @@ func (s *editState) acceptPopup(submit bool) bool {
 	return submit && item.Submit
 }
 
+func sanitizePopupText(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r) {
+			return -1
+		}
+		return r
+	}, s)
+}
+
 func (s *editState) renderPopup(b *strings.Builder) int {
 	if !s.histSearch && len(s.popup.Items) == 0 {
 		return 0
@@ -127,7 +137,7 @@ func (s *editState) renderPopup(b *strings.Builder) int {
 	rows := 0
 	if s.popup.Title != "" {
 		b.WriteString("\r\n")
-		header := fmt.Sprintf("  %s (%d)  ↑/↓ select · Tab/Enter confirm · Esc close", s.popup.Title, len(s.popup.Items))
+		header := fmt.Sprintf("  %s (%d)  ↑/↓ select · Tab/Enter confirm · Esc close", sanitizePopupText(s.popup.Title), len(s.popup.Items))
 		header = truncateWidth(header, s.width)
 		if s.ansi {
 			b.WriteString("\033[2m")
@@ -154,7 +164,7 @@ func (s *editState) renderPopup(b *strings.Builder) int {
 	colW := 0
 	hasDesc := false
 	for _, item := range s.popup.Items {
-		colW = max(colW, VisibleWidth(item.Label))
+		colW = max(colW, VisibleWidth(sanitizePopupText(item.Label)))
 		if item.Description != "" {
 			hasDesc = true
 		}
@@ -176,12 +186,13 @@ func (s *editState) renderPopup(b *strings.Builder) int {
 		if i == s.popupIdx {
 			prefix = "▸ "
 		}
+		cleanLabel := sanitizePopupText(item.Label)
 		var line string
 		if hasDesc {
-			label := truncateWidth(item.Label, colW)
+			label := truncateWidth(cleanLabel, colW)
 			pad := max(1, colW-VisibleWidth(label)+2)
 			rem := max(0, s.width-2-VisibleWidth(label)-pad)
-			desc := truncateWidth(item.Description, rem)
+			desc := truncateWidth(sanitizePopupText(item.Description), rem)
 			if i == s.popupIdx && s.ansi {
 				line = "\033[1;36m" + prefix + label + "\033[0m" + strings.Repeat(" ", pad) + "\033[36m" + desc + "\033[0m"
 			} else if s.ansi {
@@ -191,7 +202,7 @@ func (s *editState) renderPopup(b *strings.Builder) int {
 			}
 		} else {
 			prefix = truncateWidth(prefix, s.width)
-			label := truncateWidth(item.Label, s.width-VisibleWidth(prefix))
+			label := truncateWidth(cleanLabel, s.width-VisibleWidth(prefix))
 			if i == s.popupIdx && s.ansi {
 				line = "\033[1;36m" + prefix + label + "\033[0m"
 			} else {

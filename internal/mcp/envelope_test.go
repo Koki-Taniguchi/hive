@@ -154,6 +154,14 @@ func TestAccessErrorInvalidatesAnyPartialGrant(t *testing.T) {
 	checkEnvelope(t, strings.Split(out.String(), "\n")[1], `"list"`, -32001)
 }
 
+func TestRefusedToolTellsTheReasonAndNothingElse(t *testing.T) {
+	err := fmt.Errorf("private: %w", agent.Refusal("8 children are already running"))
+	result := toolResult(nil, err)
+	if text := result["content"].([]object)[0]["text"]; text != "Refused: 8 children are already running." || result["isError"] != true {
+		t.Fatal(result)
+	}
+}
+
 func TestSuccessAndErrorToolContent(t *testing.T) {
 	for _, tc := range []struct {
 		name   string

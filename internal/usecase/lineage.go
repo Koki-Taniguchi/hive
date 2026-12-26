@@ -38,7 +38,9 @@ func (a ancestry) applyFork(dst *domain.Thread, parent domain.Thread, c Submit) 
 	}
 	last := len(a.turns) - 1
 	if c.AtTurn != "" {
-		last = indexOf(a.turns, c.AtTurn)
+		if last = indexOf(a.turns, c.AtTurn); last < 0 {
+			return errTurnMissing
+		}
 	}
 	prefix, err := a.prefixAt(last)
 	if err != nil {
@@ -88,12 +90,20 @@ type Rewind struct {
 	Files  bool `json:"files,omitempty"`
 }
 
+// errTurnMissing is a domain.ErrMissing that does not blame the thread.
+var errTurnMissing error = missingTurn{}
+
+type missingTurn struct{}
+
+func (missingTurn) Error() string        { return "turn not found" }
+func (missingTurn) Is(target error) bool { return target == domain.ErrMissing }
+
 // planRewind resolves a position in the visible history without acquiring
 // locks, mutating the stored thread or touching the checkout.
 func (a ancestry) planRewind(t domain.Thread, key string, opts Rewind, home string) (domain.Thread, domain.Snapshot, error) {
 	i := indexOf(a.turns, key)
 	if i < 0 {
-		return domain.Thread{}, domain.Snapshot{}, domain.ErrMissing
+		return domain.Thread{}, domain.Snapshot{}, errTurnMissing
 	}
 	snap := a.turns[i].After
 	if opts.Before {
@@ -150,8 +160,11 @@ func (s *Service) exclusiveCheckout(ctx context.Context, r tx.ReadOnlyTx, t doma
 // Rewind creates a new epoch. Restoring files materializes a NEW worktree
 // first, without discarding any user file, index, branch, or native session.
 func (s *Service) Rewind(ctx context.Context, id, key string, opts Rewind) error {
-	if !domain.ValidKey(id) || !domain.ValidKey(key) {
+	if !domain.ValidKey(id) {
 		return domain.ErrMissing
+	}
+	if !domain.ValidKey(key) {
+		return errTurnMissing
 	}
 	unlock, held, err := s.Locks.TryThreadLock(ctx, id)
 	if err != nil {

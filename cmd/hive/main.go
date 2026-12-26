@@ -93,17 +93,24 @@ func execute(args []string, in *os.File, out, stderr io.Writer) int {
 	return endpoints{interrupts: interrupts, onREPL: replMode.Store}.run(ctx, args, in, out, stderr)
 }
 func home() (string, error) {
-	if path := os.Getenv("HIVE_HOME"); path != "" {
-		if !filepath.IsAbs(path) {
-			return "", errors.New("HIVE_HOME must be absolute")
+	path := os.Getenv("HIVE_HOME")
+	if path == "" {
+		user, err := os.UserHomeDir()
+		if err != nil {
+			return "", err
 		}
-		return filepath.Clean(path), nil
+		path = filepath.Join(user, ".hive")
 	}
-	path, err := os.UserHomeDir()
-	if err != nil {
-		return "", err
+	if !filepath.IsAbs(path) {
+		return "", errors.New("HIVE_HOME must be absolute")
 	}
-	return filepath.Join(path, ".hive"), nil
+	path = filepath.Clean(path)
+	// Git reports resolved paths, so they must match. The last part stays as it
+	// is, because the journal refuses a home that is itself a symlink.
+	if parent, err := filepath.EvalSymlinks(filepath.Dir(path)); err == nil {
+		path = filepath.Join(parent, filepath.Base(path))
+	}
+	return path, nil
 }
 
 func terminalFile(f *os.File) bool {
@@ -174,7 +181,7 @@ func (e endpoints) run(ctx context.Context, args []string, in *os.File, out, std
 		if errors.Is(err, flag.ErrHelp) {
 			return 0 // parseFlags has shown the usage
 		}
-		fmt.Fprintln(stderr, "hive:", terminal.Safe(err.Error()))
+		fmt.Fprintln(stderr, "hive:", terminal.Safe(terminal.ErrorText(err)))
 		return 1
 	}
 	// Capture OSC 7577 resume token for this interactive process and immediately
@@ -207,6 +214,9 @@ func (e endpoints) run(ctx context.Context, args []string, in *os.File, out, std
 		case "mcp":
 			var err error
 			if len(args) > 1 && args[1] == "url" {
+				if _, err := parseArgs("mcp url", 0, 0, args[2:], out); err != nil {
+					return fail(err)
+				}
 				dir, homeErr := home()
 				if homeErr != nil {
 					return fail(homeErr)
@@ -225,6 +235,9 @@ func (e endpoints) run(ctx context.Context, args []string, in *os.File, out, std
 			fmt.Fprint(out, terminal.Help)
 			return 0
 		case "version", "--version":
+			if _, err := parseArgs("version", 0, 0, args[1:], out); err != nil {
+				return fail(err)
+			}
 			fmt.Fprintln(out, "hive "+hiveVersion)
 			return 0
 		case "upgrade":
@@ -245,11 +258,19 @@ func (e endpoints) run(ctx context.Context, args []string, in *os.File, out, std
 				}
 				return 0
 			}
+			if len(args) == 2 && (args[1] == "help" || helpFlag(args[1])) {
+				fmt.Fprint(out, terminal.CommandHelp(args))
+				return 0
+			}
 			if err := providers(args[1:], out); err != nil {
 				return fail(err)
 			}
 			return 0
 		case "serve":
+			if len(args) == 2 && args[1] == "help" || slices.ContainsFunc(args, helpFlag) {
+				fmt.Fprint(out, terminal.CommandHelp(args))
+				return 0
+			}
 			var err error
 			sf, err = parseServeFlags(args[1:])
 			if err != nil {
@@ -261,7 +282,7 @@ func (e endpoints) run(ctx context.Context, args []string, in *os.File, out, std
 			listen := fs.String("listen", service.DefaultListenAddr, "remote/MCP HTTP listen address")
 			publicURL := fs.String("public-url", "", "optional public URL (e.g. Tailscale Funnel)")
 			webhookAddr := fs.String("webhook-listen", "", "optional webhook HTTP listen address")
-			if err := parseFlags(fs, args[1:], out); err != nil {
+			if err := parseOptions(fs, args[1:], out); err != nil {
 				return fail(err)
 			}
 			upPublicURL = *publicURL
@@ -298,13 +319,8 @@ func (e endpoints) run(ctx context.Context, args []string, in *os.File, out, std
 	if polErr != nil {
 		return fail(polErr)
 	}
-	if hasPolicy {
-		if len(args) > 0 && args[0] == "webhook" && !activePolicy.WebhooksAllowed() {
-			return fail(errors.New("webhooks are disabled by managed policy"))
-		}
-		if webhookListen != "" && !activePolicy.WebhooksAllowed() {
-			return fail(errors.New("webhook listener is disabled by managed policy"))
-		}
+	if hasPolicy && webhookListen != "" && !activePolicy.WebhooksAllowed() {
+		return fail(errors.New("webhook listener is disabled by managed policy"))
 	}
 	if len(args) > 0 && args[0] == "worktree" {
 		if err := manageWorktrees(ctx, dir, args[1:], out); err != nil {
@@ -322,6 +338,9 @@ func (e endpoints) run(ctx context.Context, args []string, in *os.File, out, std
 		case "environment":
 			cmdErr = manageEnvironment(ctx, dir, args[1:], out)
 		case "status":
+			if _, err := parseArgs("status", 0, 0, args[1:], out); err != nil {
+				return fail(err)
+			}
 			connect := e.connect
 			if connect == nil {
 				connect = ipc.Connect
@@ -387,7 +406,7 @@ func (e endpoints) run(ctx context.Context, args []string, in *os.File, out, std
 	}
 	if len(args) > 0 && (args[0] == "schedule" || args[0] == "pr" || args[0] == "webhook" || args[0] == "workflow") {
 		var execHost host.Executor
-		needsHost := len(args) > 1 && (args[1] == "run" || args[1] == "check" || args[1] == "test" || args[1] == "serve" || args[1] == "watch" || args[1] == "approve" || args[1] == "resume")
+		needsHost := len(args) > 1 && !(len(args) > 2 && helpFlag(args[2])) && (args[1] == "run" || args[1] == "check" || args[1] == "test" || args[1] == "serve" || args[1] == "watch" || args[1] == "approve" || args[1] == "resume")
 		if needsHost {
 			connect := e.connect
 			if connect == nil {
@@ -518,33 +537,35 @@ func (e endpoints) run(ctx context.Context, args []string, in *os.File, out, std
 			Checkout:  scm.GitHub{}.CheckoutHead,
 		}
 		workers.Go(func() { prMon.Start(serveCtx) })
-		whRecv := &automation.WebhookReceiver{
-			Store:    automation.NewWebhookStore(dir),
-			Dispatch: disp,
-		}
-		workers.Go(func() { whRecv.StartLoop(serveCtx) })
 		wfRunner := workflows.Runner{
 			Store:    workflows.NewStore(dir),
 			Dispatch: disp,
 		}
 		workers.Go(func() { _, _ = wfRunner.RecoverInterrupted(serveCtx) })
-		if webhookListen != "" {
-			whSrv := &http.Server{
-				Addr:              webhookListen,
-				Handler:           whRecv.Handler(),
-				ReadHeaderTimeout: 10 * time.Second,
+		if !hasPolicy || activePolicy.WebhooksAllowed() {
+			whRecv := &automation.WebhookReceiver{
+				Store:    automation.NewWebhookStore(dir),
+				Dispatch: disp,
 			}
-			workers.Go(func() {
-				<-serveCtx.Done()
-				shutCtx, shutCancel := context.WithTimeout(context.Background(), 3*time.Second)
-				defer shutCancel()
-				_ = whSrv.Shutdown(shutCtx)
-			})
-			workers.Go(func() {
-				if err := whSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-					fmt.Fprintf(stderr, "hive webhook server: %s\n", terminal.Safe(err.Error()))
+			workers.Go(func() { whRecv.StartLoop(serveCtx) })
+			if webhookListen != "" {
+				whSrv := &http.Server{
+					Addr:              webhookListen,
+					Handler:           whRecv.Handler(),
+					ReadHeaderTimeout: 10 * time.Second,
 				}
-			})
+				workers.Go(func() {
+					<-serveCtx.Done()
+					shutCtx, shutCancel := context.WithTimeout(context.Background(), 3*time.Second)
+					defer shutCancel()
+					_ = whSrv.Shutdown(shutCtx)
+				})
+				workers.Go(func() {
+					if err := whSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+						fmt.Fprintf(stderr, "hive webhook server: %s\n", terminal.Safe(err.Error()))
+					}
+				})
+			}
 		}
 		if remoteListen != "" {
 			rmStore := remoteinfra.NewStore(dir)

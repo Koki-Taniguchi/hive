@@ -22,6 +22,9 @@ type Workspaces interface {
 // that support cleaning up disposable managed child worktrees.
 type WorkspaceRemover interface {
 	Remove(context.Context, domain.Thread) error
+	// Untouched reports whether a removal loses no change that is not committed,
+	// not even a staged one or an ignored file.
+	Untouched(context.Context, domain.Thread) (bool, error)
 }
 
 // WorkspaceCopier is an optional extension implemented by Workspaces adapters
@@ -165,12 +168,26 @@ func (s *Service) runInWorkspace(ctx context.Context, d *dispatch, c Submit, h a
 		// file or commit changes (e.g. quota-denied, failed, or read-only runs).
 		if d.origin.Key != "" && create && t.Workspace.Branch != "" && captureErr == nil &&
 			turn.Before.Head != "" && turn.Before == after {
+			// The snapshots leave out new and staged files, so equal ones do not
+			// prove that nothing is lost.
 			if remover, ok := s.Workspaces.(WorkspaceRemover); ok {
-				_ = remover.Remove(save, t)
+				if untouched, err := remover.Untouched(save, t); err == nil && untouched {
+					_ = remover.Remove(save, t)
+				}
 			}
 		}
 	}
 	return result, err
+}
+
+// fromStart sets the base of a child to the commit that its worktree started
+// from. The base can be the branch of the parent, which may have moved on. A
+// merge would then undo the newer commits of the parent.
+func fromStart(t domain.Thread, turns []domain.Turn) domain.Thread {
+	if len(turns) > 0 && turns[0].Before.Head != "" {
+		t.Workspace.Base = turns[0].Before.Head
+	}
+	return t
 }
 
 func (s *Service) Inspect(ctx context.Context, id, key string, q domain.Inspection) (string, error) {

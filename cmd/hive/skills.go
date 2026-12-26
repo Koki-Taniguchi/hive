@@ -13,6 +13,7 @@ import (
 
 	"github.com/Koki-Taniguchi/hive/internal/infra/skillsfs"
 	"github.com/Koki-Taniguchi/hive/internal/skills"
+	"github.com/Koki-Taniguchi/hive/internal/terminal"
 )
 
 const skillsHelp = `Usage: hive skills <list|show|enable|disable|check|agents> [options]
@@ -50,16 +51,17 @@ func manageSkills(ctx context.Context, args []string, out io.Writer) error {
 	}
 
 	fs := flag.NewFlagSet("skills "+op, flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
 	var project, scope string
 	var asJSON bool
 	fs.StringVar(&project, "project", "", "project directory")
 	fs.BoolVar(&asJSON, "json", false, "JSON output")
 	fs.StringVar(&scope, "scope", "project", "project or user")
-	if err := fs.Parse(tail); errors.Is(err, flag.ErrHelp) {
+	names, err := parseMixed(fs, tail, io.Discard)
+	if errors.Is(err, flag.ErrHelp) {
 		_, err := io.WriteString(out, skillsHelp)
 		return err
-	} else if err != nil {
+	}
+	if err != nil {
 		return fmt.Errorf("%w (run hive skills --help)", err)
 	}
 	resolved, err := (localProjects{}).Resolve(project)
@@ -71,21 +73,19 @@ func manageSkills(ctx context.Context, args []string, out io.Writer) error {
 		return err
 	}
 
+	name := ""
+	if len(names) == 1 {
+		name = strings.TrimPrefix(strings.TrimSpace(names[0]), "$")
+	}
+
+	switch op {
+	case "list", "check", "agents":
+		if len(names) > 0 {
+			return fmt.Errorf("unexpected argument %q (run hive skills --help)", names[0])
+		}
+	}
 	switch op {
 	case "enable", "disable":
-		// The flag package stops at the name, so options may also follow it.
-		name := strings.TrimPrefix(fs.Arg(0), "$")
-		if fs.NArg() > 1 {
-			if err := fs.Parse(fs.Args()[1:]); err != nil {
-				return fmt.Errorf("%w (run hive skills --help)", err)
-			}
-			if fs.NArg() > 0 {
-				name = ""
-			}
-			if resolved, err = (localProjects{}).Resolve(project); err != nil {
-				return err
-			}
-		}
 		if name == "" || scope != "project" && scope != "user" {
 			return fmt.Errorf("usage: hive skills %s <name> [--scope project|user] [--project DIR]", op)
 		}
@@ -121,10 +121,10 @@ func manageSkills(ctx context.Context, args []string, out io.Writer) error {
 			return enc.Encode(map[string]any{"project": resolved, "skills": found, "disabled": disabled, "issues": issues})
 		}
 		if len(found) == 0 {
-			fmt.Fprintf(out, "No Agent Skills found for %s\n", resolved)
+			fmt.Fprintf(out, "No Agent Skills found for %s\n", terminal.Safe(resolved))
 			fmt.Fprintln(out, "Add skills under .agents/skills/<name>/SKILL.md or ~/.agents/skills/<name>/SKILL.md")
 		} else {
-			fmt.Fprintf(out, "Agent Skills for %s (%d found)\n", resolved, len(found))
+			fmt.Fprintf(out, "Agent Skills for %s (%d found)\n", terminal.Safe(resolved), len(found))
 			for _, sk := range found {
 				desc := sk.Description
 				if runes := []rune(desc); len(runes) > 90 {
@@ -133,7 +133,7 @@ func manageSkills(ctx context.Context, args []string, out io.Writer) error {
 				if slices.Contains(disabled, sk.Name) {
 					desc = "(disabled) " + desc
 				}
-				fmt.Fprintf(out, "  $%-20s [%-7s %-17s]  %s\n", sk.Name, sk.Scope, sk.Source, desc)
+				fmt.Fprintf(out, "  $%-20s [%-7s %-17s]  %s\n", terminal.Safe(sk.Name), sk.Scope, sk.Source, terminal.Safe(desc))
 			}
 		}
 		if len(issues) > 0 {
@@ -142,10 +142,9 @@ func manageSkills(ctx context.Context, args []string, out io.Writer) error {
 		return nil
 
 	case "show":
-		if fs.NArg() != 1 {
+		if name == "" {
 			return errors.New("usage: hive skills show <name> [--project DIR]")
 		}
-		name := strings.TrimPrefix(strings.TrimSpace(fs.Arg(0)), "$")
 		found, _ := skillsfs.DiscoverSkills(resolved, os.Getenv)
 		for _, sk := range found {
 			if sk.Name == name {
@@ -154,15 +153,15 @@ func manageSkills(ctx context.Context, args []string, out io.Writer) error {
 					enc.SetIndent("", "  ")
 					return enc.Encode(sk)
 				}
-				fmt.Fprintf(out, "Name:        %s\nScope:       %s (%s)\nPath:        %s\nDescription: %s\n", sk.Name, sk.Scope, sk.Source, sk.Path, sk.Description)
+				fmt.Fprintf(out, "Name:        %s\nScope:       %s (%s)\nPath:        %s\nDescription: %s\n", terminal.Safe(sk.Name), sk.Scope, sk.Source, terminal.Safe(sk.Path), terminal.Safe(sk.Description))
 				if sk.License != "" {
-					fmt.Fprintf(out, "License:     %s\n", sk.License)
+					fmt.Fprintf(out, "License:     %s\n", terminal.Safe(sk.License))
 				}
 				if sk.Compatibility != "" {
-					fmt.Fprintf(out, "Compat:      %s\n", sk.Compatibility)
+					fmt.Fprintf(out, "Compat:      %s\n", terminal.Safe(sk.Compatibility))
 				}
 				if sk.Body != "" {
-					fmt.Fprintf(out, "\n%s\n", sk.Body)
+					fmt.Fprintf(out, "\n%s\n", terminal.Safe(sk.Body))
 				}
 				return nil
 			}
@@ -179,9 +178,9 @@ func manageSkills(ctx context.Context, args []string, out io.Writer) error {
 				return err
 			}
 		} else {
-			fmt.Fprintf(out, "Checked %s: %d valid skill(s), %d AGENTS.md file(s), %d issue(s)\n", resolved, len(found), len(docs), len(issues))
+			fmt.Fprintf(out, "Checked %s: %d valid skill(s), %d AGENTS.md file(s), %d issue(s)\n", terminal.Safe(resolved), len(found), len(docs), len(issues))
 			for _, iss := range issues {
-				fmt.Fprintf(out, "  [ERROR] %s: %s\n", iss.Path, iss.Message)
+				fmt.Fprintf(out, "  [ERROR] %s: %s\n", terminal.Safe(iss.Path), terminal.Safe(iss.Message))
 			}
 		}
 		if len(issues) > 0 {
@@ -197,12 +196,12 @@ func manageSkills(ctx context.Context, args []string, out io.Writer) error {
 			return enc.Encode(map[string]any{"project": resolved, "docs": docs})
 		}
 		if len(docs) == 0 {
-			fmt.Fprintf(out, "No AGENTS.md files found for %s\n", resolved)
+			fmt.Fprintf(out, "No AGENTS.md files found for %s\n", terminal.Safe(resolved))
 			return nil
 		}
-		fmt.Fprintf(out, "Active AGENTS.md instructions for %s (%d file(s))\n", resolved, len(docs))
+		fmt.Fprintf(out, "Active AGENTS.md instructions for %s (%d file(s))\n", terminal.Safe(resolved), len(docs))
 		for _, d := range docs {
-			fmt.Fprintf(out, "  [%-7s %-18s] %s (%d bytes)\n", d.Scope, d.Kind, d.Path, len(d.Content))
+			fmt.Fprintf(out, "  [%-7s %-18s] %s (%d bytes)\n", d.Scope, d.Kind, terminal.Safe(d.Path), len(d.Content))
 		}
 		merged := skills.MergeInstructions(docs, skills.DefaultAgentsBudget)
 		fmt.Fprintf(out, "Combined prompt budget used: %d / %d bytes\n", len(merged), skills.DefaultAgentsBudget)

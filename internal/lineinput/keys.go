@@ -78,20 +78,52 @@ type KeyDecoder struct {
 	OnAbove  func()
 }
 
-func (d *KeyDecoder) readRune(ctx context.Context) (rune, error) {
+// EscapeTimeout is how long Next holds back a lone ESC to join a split CSI or
+// SS3 sequence (such as bracketed paste start) before emitting KeyEscape.
+const EscapeTimeout = 25 * time.Millisecond
+
+func (d *KeyDecoder) readRune(ctx context.Context) (rune, bool, error) {
+	var escTimer *time.Timer
+	var escCh <-chan time.Time
+	defer func() {
+		if escTimer != nil {
+			escTimer.Stop()
+		}
+	}()
 	for {
 		if err := ctx.Err(); err != nil {
-			return 0, err // leaves the key to the next reader
+			return 0, false, err // leaves the key to the next reader
+		}
+		if d.r.loneEscape() {
+			return 0x1b, true, nil
 		}
 		if n := d.r.Buffered(); n > 0 {
-			if b, _ := d.r.Peek(n); d.r.wholeKey(b) {
+			b, _ := d.r.Peek(n)
+			if completeKey(b) {
+				// A terminal sends Alt and its key together. An ESC that came
+				// alone starts a longer sequence, or the rest is another key.
+				lone := !d.r.escAt.IsZero() && !escapePrefix(b[1])
+				d.r.escAt = time.Time{}
 				r, _, err := d.r.ReadRune()
-				return r, err
+				return r, lone, err
 			}
+			if len(b) == 1 && b[0] == 0x1b && !d.r.pasting {
+				if d.r.escAt.IsZero() {
+					d.r.escAt = time.Now().Add(EscapeTimeout)
+				}
+			} else {
+				d.r.escAt = time.Time{}
+			}
+		}
+		if !d.r.escAt.IsZero() && escTimer == nil {
+			escTimer = time.NewTimer(max(0, time.Until(d.r.escAt)))
+			escCh = escTimer.C
 		}
 		select {
 		case <-ctx.Done():
-			return 0, ctx.Err()
+			return 0, false, ctx.Err()
+		case <-escCh:
+			escTimer, escCh = nil, nil
 		case _, ok := <-d.Resize:
 			if !ok {
 				d.Resize = nil
@@ -116,14 +148,23 @@ func (d *KeyDecoder) readRune(ctx context.Context) (rune, error) {
 			d.OnAbove()
 		case err := <-d.r.wait():
 			d.r.waiting = nil
+			if d.r.discarded {
+				d.r.discarded = false
+				_, _ = d.r.Discard(1)
+			}
 			if err != nil {
+				d.r.escAt = time.Time{}
 				b, _ := d.r.Peek(d.r.Reader.Buffered())
 				if err == io.EOF && len(b) > 0 && b[0] == 0x1b {
 					// Nothing completes this sequence any more.
 					_, err = d.r.Discard(len(b))
-					return 0x1b, err
+					return 0x1b, true, err
 				}
-				return 0, err
+				return 0, false, err
+			}
+			if escTimer != nil {
+				escTimer.Stop()
+				escTimer, escCh = nil, nil
 			}
 		}
 	}
@@ -131,7 +172,7 @@ func (d *KeyDecoder) readRune(ctx context.Context) (rune, error) {
 
 // Next reads the next decoded key event.
 func (d *KeyDecoder) Next(ctx context.Context) (Key, error) {
-	r, err := d.readRune(ctx)
+	r, lone, err := d.readRune(ctx)
 	if err != nil {
 		return Key{}, err
 	}
@@ -171,6 +212,9 @@ func (d *KeyDecoder) Next(ctx context.Context) (Key, error) {
 	case 0x17:
 		return Key{Kind: KeyCtrlW}, nil
 	case 0x1b:
+		if lone {
+			return Key{Kind: KeyEscape}, nil
+		}
 		return d.decodeEscape()
 	}
 	if r < 0x20 {

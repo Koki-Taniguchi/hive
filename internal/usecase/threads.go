@@ -1,6 +1,7 @@
 package usecase
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"strings"
@@ -120,8 +121,24 @@ func (s *Service) Configure(ctx context.Context, id, provider, model string) err
 	})
 }
 
-func (s *Service) Clear(ctx context.Context, id string) error {
-	return s.editIdle(ctx, id, func(t *domain.Thread) error {
+func (s *Service) Clear(ctx context.Context, id string) error { return s.ClearFor(ctx, id, "") }
+
+// ClearFor starts a new context for the run with this key. It keeps the context
+// if the run is known, because the caller then only repeats a request.
+func (s *Service) ClearFor(ctx context.Context, id, run string) error {
+	known := false
+	check := func(r tx.ReadOnlyTx) (err error) {
+		known, err = s.knownRun(ctx, r, run)
+		return err
+	}
+	// The thread of a known run can be busy, which is no error then.
+	if err := s.Tx.RunReadOnly(ctx, check); err != nil || known {
+		return err
+	}
+	err := s.editIdleAt(ctx, id, func(r tx.ReadOnlyTx, t *domain.Thread) error {
+		if err := check(r); err != nil || known {
+			return cmp.Or(err, domain.ErrConflict) // rolls back
+		}
 		t.Permission = ""
 		t.LimitedBy = ""
 		t.Plan = false
@@ -133,6 +150,22 @@ func (s *Service) Clear(ctx context.Context, id string) error {
 		t.Epoch++
 		return nil
 	})
+	if known {
+		return nil
+	}
+	return err
+}
+
+// knownRun reports whether a run with this key has started or waits in a queue.
+func (s *Service) knownRun(ctx context.Context, r tx.ReadOnlyTx, key string) (bool, error) {
+	if key == "" {
+		return false, nil
+	}
+	_, known, err := s.Receipts.Receipt(ctx, r, key)
+	if err == nil && !known {
+		_, known, err = s.Queues.Queued(ctx, r, key)
+	}
+	return known, err
 }
 
 // ErrCompactStale reports that a summary no longer covers the conversation.
@@ -147,10 +180,7 @@ func (s *Service) Compact(ctx context.Context, id string) (int, error) {
 // continuation summary produced by the configured compactor role. A non-empty
 // through is the last turn the summary covers, which must still be the last.
 func (s *Service) CompactWithSummary(ctx context.Context, id, through, summary string) (int, error) {
-	summary = strings.TrimSpace(summary)
-	if len(summary) > 4000 {
-		summary = summary[:4000]
-	}
+	summary = textPrefix(strings.TrimSpace(summary), 4000)
 	var n int
 	err := s.editIdleAt(ctx, id, func(r tx.ReadOnlyTx, t *domain.Thread) error {
 		items, err := s.contextTurns(ctx, r, *t)

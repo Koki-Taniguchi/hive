@@ -35,32 +35,6 @@ func TestSanitizeNoteName(t *testing.T) {
 	}
 }
 
-func TestIsSecret(t *testing.T) {
-	secrets := []string{
-		"password: my-secret-value",
-		"api_key=sk-1234567890abcdef123456",
-		"Authorization: Bearer abcdefghijkl12345",
-		"ghp_abcdefghijklmnopqrstuvwxyz123456",
-		"-----BEGIN RSA PRIVATE KEY-----",
-		"パスワードは絶対に保存しない",
-	}
-	for _, s := range secrets {
-		if !IsSecret(s) {
-			t.Errorf("expected secret match for %q", s)
-		}
-	}
-	safe := []string{
-		"Use internal/infra/sysservice/manager.go for launchd management",
-		"Repository remote is https://github.com/Koki-Taniguchi/hive.git",
-		"Run make coverage-unit before every commit",
-	}
-	for _, s := range safe {
-		if IsSecret(s) {
-			t.Errorf("unexpected secret false positive for %q", s)
-		}
-	}
-}
-
 func TestParseMarkdownMemoryFrontmatterAndSections(t *testing.T) {
 	doc := `---
 name: Hive Design Direction
@@ -182,7 +156,7 @@ func TestExtractReferencesAndVerifyLocal(t *testing.T) {
 		{Source: SourceCodex, SuggestedName: "stale-make", Text: "Run make nonexistent-target before commit"},
 		{Source: SourceAgy, SuggestedName: "stale-sym", Text: "Inspect `MissingSymbol` in the codebase"},
 		{Source: SourcePi, SuggestedName: "dup", Text: "Always use English for CLI output."},
-		{Source: SourceClaude, SuggestedName: "sec", Text: "Use password: super-secret-password"},
+		{Source: SourceClaude, SuggestedName: "sec", Text: "Use password: super-secret-password-1"},
 		{Source: SourceClaude, SuggestedName: "pref", Text: "Prefer concise Japanese responses to the user"},
 	}
 	res := VerifyLocal(cands, probe, existing)
@@ -348,5 +322,73 @@ func TestManyNotesAreSplitWithoutLosingAny(t *testing.T) {
 	got := Distinct([]VerifiedNote{{Name: "a", Text: "Run make test."}, {Name: "b", Text: "run  make test"}, {Name: "c", Text: "Other"}})
 	if len(got) != 2 || got[0].Name != "a" || got[1].Name != "c" {
 		t.Fatal(got)
+	}
+}
+
+func TestSecretsReachNeitherPromptNorNotes(t *testing.T) {
+	const value = "demo-only-123456"
+	results := VerifyLocal([]Candidate{
+		{Source: SourceClaude, SuggestedName: "claude-access-token" + value, Text: "access_token=" + value},
+		{Source: SourceClaude, SuggestedName: "db-password", Text: value},
+		{Source: SourceClaude, SuggestedName: "login", Text: "client_secret: words-only " + value},
+	}, nil, nil)
+	for _, r := range results {
+		if r.Verdict != VerdictSensitive || strings.Contains(fmt.Sprint(r), value) {
+			t.Errorf("%+v", r)
+		}
+	}
+	if prompts := BuildVerifyPrompts("/p", results); prompts != nil {
+		t.Error(prompts)
+	}
+	verified, dropped, err := ParseLLMVerification(`[
+		{"name":"a","text":"access_token=` + value + `","status":"verified"},
+		{"name":"db-password","text":"` + value + `","status":"verified"},
+		{"name":"c","text":"access_token=` + value + `","status":"stale"},
+		{"name":"d","text":"Keep go.mod clean","status":"verified","reason":"access_token=` + value + `"}]`)
+	if err != nil || len(verified) != 0 || len(dropped) != 4 || strings.Contains(fmt.Sprint(dropped), value) {
+		t.Errorf("%+v %+v %v", verified, dropped, err)
+	}
+}
+
+func TestLegacyAndNewSecretDetection(t *testing.T) {
+	secrets := []string{
+		"See CLAUDE.md for deploy. Authorization: ApiKey dummy-abc123456",
+		"Use Bearer demo123456789 for staging API",
+		"パスワードは dummy123",
+		"パスワードは secret",
+		"認証情報は別管理にする",
+		"auth=staging-secret",
+	}
+	for _, s := range secrets {
+		res := VerifyLocal([]Candidate{{Source: SourceRepo, SuggestedName: "note", Text: s}}, nil, nil)
+		if len(res) != 1 || res[0].Verdict != VerdictSensitive {
+			t.Errorf("VerifyLocal(%q) = %+v, want VerdictSensitive", s, res)
+		}
+		if prompts := BuildVerifyPrompts("/p", res); prompts != nil {
+			t.Errorf("secret %q reached LLM prompt: %v", s, prompts)
+		}
+	}
+	ordinary := []string{
+		"the token limit is 200k",
+		"Authorization header is required",
+	}
+	for _, s := range ordinary {
+		res := VerifyLocal([]Candidate{{Source: SourceRepo, SuggestedName: "note", Text: s}}, nil, nil)
+		if len(res) != 1 || res[0].Verdict == VerdictSensitive {
+			t.Errorf("VerifyLocal(%q) = %+v, want non-sensitive", s, res)
+		}
+	}
+}
+
+func TestSecretsDoNotBecomeNoteNames(t *testing.T) {
+	const value = "dummy-abc123456"
+	for _, doc := range []string{
+		"---\nname: 'Authorization: ApiKey " + value + "'\ndescription: How to deploy\n---\nDeploy from the main branch only.\n",
+		"# Authorization: ApiKey " + value + "\n\nDeploy from the main branch only.\n",
+	} {
+		notes := ParseMarkdownMemory(SourceClaude, OriginRepoDoc, "/p/CLAUDE.md", doc)
+		if len(notes) != 1 || strings.Contains(notes[0].SuggestedName, value) {
+			t.Errorf("%+v", notes)
+		}
 	}
 }

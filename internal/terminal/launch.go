@@ -3,6 +3,7 @@ package terminal
 import (
 	"context"
 	"errors"
+	"flag"
 	"strconv"
 	"strings"
 
@@ -131,6 +132,8 @@ func parseLaunch(projects Projects, args []string) (launch, error) {
 				return l, errLaunch
 			}
 			switch opt {
+			case "-h", "-help", "--help":
+				return l, flag.ErrHelp
 			case "-c", "--continue":
 				if l.resume {
 					return l, errLaunch

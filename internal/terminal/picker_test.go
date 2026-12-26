@@ -143,3 +143,12 @@ func TestContinueBreaksTiesByIDAndSkipsDelegatedConversations(t *testing.T) {
 		}
 	}
 }
+
+func TestResumeNamesTheSelectorThatMatchedNothing(t *testing.T) {
+	api := fakeAPI(func(context.Context, host.Request, host.Events) (host.Response, error) {
+		return host.Response{Threads: pickerRows()}, nil
+	})
+	if code, _, log := client(t, api, "", true, "-r", "nonexistent", "-p", "hi"); code != 1 || !strings.Contains(log, `no conversations to resume match "nonexistent"`) {
+		t.Error(code, log)
+	}
+}

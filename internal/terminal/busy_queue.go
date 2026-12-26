@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -90,9 +89,9 @@ type busyQueue struct {
 	wake       chan struct{}
 	asides     *asides
 	ask        func(thread, question string) string
-	// recalledCommand marks a recalled text that held a command. Only the
-	// input loop uses it.
-	recalledCommand bool
+	// recalled holds the original messages moved into the input box so
+	// requeue preserves their borders. Only the input loop uses it.
+	recalled []string
 }
 
 // interruptedInput is the context key of the input box, if any, that a dialog
@@ -185,30 +184,160 @@ func (b *busyQueue) recall() bool {
 	if len(texts) == 0 || !b.panel.form.Recall(strings.Join(texts, "\n")) {
 		return false
 	}
-	b.recalledCommand = slices.ContainsFunc(texts, isCommand)
+	b.recalled = texts
 	b.items = nil
 	return true
 }
 
-// requeue puts an edited text back. Commands that were queued on their own
-// must run on their own again instead of becoming part of a message.
+// requeue puts an edited text back, keeping original message borders when
+// unchanged and splitting edited text only on commands that were originally
+// queued as commands.
 func (b *busyQueue) requeue(text string) {
-	parts := []string{text}
-	if b.recalledCommand {
-		parts = nil
-		for line := range strings.SplitSeq(text, "\n") {
-			if n := len(parts); n > 0 && !isCommand(line) && !isCommand(parts[n-1]) {
-				parts[n-1] += "\n" + line
-			} else {
-				parts = append(parts, line)
-			}
-		}
-	}
-	for _, part := range parts {
+	recalled := b.recalled
+	b.recalled = nil
+	for _, part := range splitRecalledCommands(text, recalled) {
 		if part = strings.TrimSpace(part); part != "" && !b.intercept(part) {
 			b.push(part)
 		}
 	}
+}
+
+func splitRecalledCommands(text string, recalled []string) []string {
+	if text == strings.TrimSpace(strings.Join(recalled, "\n")) {
+		return recalled
+	}
+	lines := strings.Split(text, "\n")
+	if sameBorders(lines, recalled) {
+		return splitLines(lines, recalled)
+	}
+	var parts []string
+	rest := text
+	consumedLines := 0
+	origLine := 0
+	for _, orig := range recalled {
+		origLines := strings.Count(orig, "\n") + 1
+		if isCommand(orig) {
+			if start, end, ok := findRecalledCommand(rest, orig, max(0, origLine-consumedLines)); ok {
+				if before := strings.TrimSpace(rest[:start]); before != "" {
+					parts = append(parts, before)
+				}
+				parts = append(parts, rest[start:end])
+				if end < len(rest) && rest[end] == '\n' {
+					end++
+				}
+				consumedLines += strings.Count(rest[:end], "\n")
+				rest = rest[end:]
+			}
+		}
+		origLine += origLines
+	}
+	if tail := strings.TrimSpace(rest); tail != "" {
+		parts = append(parts, tail)
+	}
+	return parts
+}
+
+// sameBorders reports an edit within the lines that did not move a command,
+// except to the place of another one.
+func sameBorders(lines, recalled []string) bool {
+	was := strings.Split(strings.Join(recalled, "\n"), "\n")
+	if len(lines) != len(was) {
+		return false
+	}
+	commands := map[int]bool{} // by their first line
+	pos := 0
+	for _, orig := range recalled {
+		commands[pos] = isCommand(orig)
+		pos += strings.Count(orig, "\n") + 1
+	}
+	for from, isCmd := range commands {
+		for to, line := range lines {
+			if isCmd && lines[from] != was[from] && line == was[from] && line != was[to] && !commands[to] {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// splitLines gives each recalled item its former lines. Messages next to each
+// other become one, like after any other edit.
+func splitLines(lines, recalled []string) []string {
+	var parts []string
+	for i, orig := range recalled {
+		n := strings.Count(orig, "\n") + 1
+		part := strings.Join(lines[:n], "\n")
+		lines = lines[n:]
+		if i > 0 && !isCommand(orig) && !isCommand(recalled[i-1]) {
+			parts[len(parts)-1] += "\n" + part
+		} else {
+			parts = append(parts, part)
+		}
+	}
+	return parts
+}
+
+func commandName(line string) string {
+	if !isCommand(line) {
+		return ""
+	}
+	if i := strings.IndexAny(line, " \t\r\n"); i >= 0 {
+		return line[:i]
+	}
+	return line
+}
+
+// findRecalledCommand matches an unchanged recalled command block or one whose
+// arguments were edited in place, preferring the line nearest targetLine so an
+// identical slash-prefixed line inside another message is not split.
+func findRecalledCommand(s, orig string, targetLine int) (start, end int, ok bool) {
+	cmd := commandName(orig)
+	origLines := strings.Count(orig, "\n") + 1
+	bestStart, bestEnd, bestDist, bestExact := -1, -1, -1, false
+	line := 0
+	for pos := 0; pos <= len(s); {
+		lineEnd := len(s)
+		if nl := strings.IndexByte(s[pos:], '\n'); nl >= 0 {
+			lineEnd = pos + nl
+		}
+		exact := strings.HasPrefix(s[pos:], orig) && (pos+len(orig) == len(s) || s[pos+len(orig)] == '\n')
+		matched := exact
+		candEnd := pos + len(orig)
+		if !exact && cmd != "" && commandName(s[pos:lineEnd]) == cmd {
+			matched = true
+			candEnd = advanceLines(s, pos, origLines)
+		}
+		if matched {
+			dist := line - targetLine
+			if dist < 0 {
+				dist = -dist
+			}
+			if bestStart < 0 || dist < bestDist || (dist == bestDist && exact && !bestExact) {
+				bestStart, bestEnd, bestDist, bestExact = pos, candEnd, dist, exact
+			}
+		}
+		if lineEnd == len(s) {
+			break
+		}
+		pos = lineEnd + 1
+		line++
+	}
+	return bestStart, bestEnd, bestStart >= 0
+}
+
+func advanceLines(s string, pos, lines int) int {
+	end := pos
+	for i := range lines {
+		nl := strings.IndexByte(s[end:], '\n')
+		if nl < 0 {
+			return len(s)
+		}
+		end += nl
+		if i+1 < lines {
+			end++
+		}
+	}
+	return end
 }
 
 func latestPreview(items []busyItem) string {

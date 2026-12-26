@@ -26,6 +26,8 @@ const (
 	webhookDeliveriesFile = "webhook_deliveries.json"
 	maxDeliveryRecords    = 200
 	maxWebhookBodyBytes   = 512 << 10
+	maxDispatchTries      = 5
+	spareBytes            = 64 << 10 // of webhooks.json, for changed hooks and retries
 )
 
 type webhookSecretsDocument struct {
@@ -33,13 +35,15 @@ type webhookSecretsDocument struct {
 	Secrets map[string]string `json:"secrets"`
 }
 
-// OfflineBatch is a verified webhook batch held on disk while the dispatcher
-// is unavailable and replayed once the server comes back online (CFG-10).
+// OfflineBatch is a verified webhook batch held on disk until it is dispatched,
+// also while the dispatcher is unavailable (CFG-10). The sender cannot deliver
+// it again, because its delivery ID is already known.
 type OfflineBatch struct {
 	ID       string               `json:"id"`
 	HookID   string               `json:"hook_id"`
 	Batch    webhook.PendingBatch `json:"batch"`
 	QueuedAt time.Time            `json:"queued_at"`
+	Tries    int                  `json:"tries,omitempty"`
 }
 
 type webhookDocument struct {
@@ -305,18 +309,67 @@ func (s WebhookStore) BindThread(ctx context.Context, id, threadID string, now t
 	})
 }
 
-func (s WebhookStore) saveRuntimeState(ctx context.Context, dedup []webhook.DedupEntry, pending []webhook.PendingBatch, offline []OfflineBatch) error {
+// hookState is what deliveries change in the document.
+type hookState struct {
+	dedup     webhook.Deduplicator
+	coalescer webhook.Coalescer
+	offline   []OfflineBatch
+	accepting bool // a new delivery, which must leave room for the earlier ones
+}
+
+func (st *hookState) find(id string) int {
+	return slices.IndexFunc(st.offline, func(b OfflineBatch) bool { return b.ID == id })
+}
+
+// hold queues a batch until it is dispatched.
+func (st *hookState) hold(batch webhook.PendingBatch, now time.Time) OfflineBatch {
+	held := OfflineBatch{ID: newID("off"), HookID: batch.HookID, Batch: batch, QueuedAt: now}
+	st.offline = append(st.offline, held)
+	return held
+}
+
+// updateState edits the state on disk, because `hive serve` and `hive webhook
+// serve` can share it. Nothing has changed if it returns an error. edit reports
+// whether there is something to save.
+func (s WebhookStore) updateState(ctx context.Context, now time.Time, edit func(*hookState) (bool, error)) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), saveTimeout)
+	defer cancel()
 	return s.store.Locked(ctx, webhooksFile, func(d private.Document) error {
 		var doc webhookDocument
 		if err := d.Read(&doc); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
+		st := hookState{offline: doc.OfflineQueue}
+		st.dedup.Import(doc.Dedup)
+		st.coalescer.Restore(doc.PendingBatches)
+		if changed, err := edit(&st); err != nil || !changed {
+			return err
+		}
+		st.dedup.Prune(now)
 		doc.Version = 1
-		doc.Dedup = dedup
-		doc.PendingBatches = pending
-		doc.OfflineQueue = offline
+		doc.Dedup = st.dedup.Export()
+		doc.PendingBatches = st.coalescer.Pending()
+		doc.OfflineQueue = st.offline
+		if st.accepting {
+			// The open batches need more space once they move to the queue.
+			later := hookState{offline: slices.Clone(st.offline)}
+			for _, b := range doc.PendingBatches {
+				later.hold(b, now)
+			}
+			moved := doc
+			moved.PendingBatches, moved.OfflineQueue = nil, later.offline
+			if err := private.Fits(moved, spareBytes); err != nil {
+				return err
+			}
+		}
 		return d.Write(doc)
 	})
+}
+
+// claim keeps every other receiver, also in another process, from dispatching
+// the batch until release.
+func (s WebhookStore) claim(id string) (release func(), err error) {
+	return s.store.TryLock("webhook_" + id)
 }
 
 func (s WebhookStore) AppendDelivery(ctx context.Context, rec webhook.DeliveryRecord) error {
@@ -368,12 +421,8 @@ type WebhookReceiver struct {
 	Now      func() time.Time
 	Interval time.Duration
 
-	mu        sync.Mutex
-	loaded    bool
-	dedup     webhook.Deduplicator
-	limiter   webhook.RateLimiter
-	coalescer webhook.Coalescer
-	offline   []OfflineBatch
+	mu      sync.Mutex
+	limiter webhook.RateLimiter
 }
 
 func (r *WebhookReceiver) now() time.Time {
@@ -381,26 +430,6 @@ func (r *WebhookReceiver) now() time.Time {
 		return r.Now()
 	}
 	return time.Now().UTC()
-}
-
-func (r *WebhookReceiver) ensureLoadedLocked() {
-	if r.loaded {
-		return
-	}
-	r.loaded = true
-	doc, err := r.Store.readDoc()
-	if err != nil {
-		return
-	}
-	r.dedup.Import(doc.Dedup)
-	r.coalescer.Restore(doc.PendingBatches)
-	r.offline = slices.Clone(doc.OfflineQueue)
-}
-
-func (r *WebhookReceiver) persistLocked(ctx context.Context, now time.Time) {
-	r.dedup.Prune(now)
-	r.limiter.Prune(now)
-	_ = r.Store.saveRuntimeState(ctx, r.dedup.Export(), r.coalescer.Pending(), r.offline)
 }
 
 // Receive processes one incoming webhook delivery and returns the recorded
@@ -432,15 +461,15 @@ func (r *WebhookReceiver) Receive(ctx context.Context, hookID string, ev webhook
 	}
 
 	r.mu.Lock()
-	r.ensureLoadedLocked()
-	if !r.limiter.Allow(hook.ID, hook.RateLimitPerMin, now) {
-		r.mu.Unlock()
+	allowed := r.limiter.Allow(hook.ID, hook.RateLimitPerMin, now)
+	r.limiter.Prune(now)
+	r.mu.Unlock()
+	if !allowed {
 		rec.Status = webhook.StatusRateLimited
 		rec.Reason = "rate limit exceeded"
 		_ = r.Store.AppendDelivery(ctx, rec)
 		return rec, http.StatusTooManyRequests, nil
 	}
-	r.mu.Unlock()
 
 	if !webhook.VerifySignature(hook.Secret, ev.Body, ev.Signature) {
 		rec.Status = webhook.StatusInvalidSignature
@@ -448,16 +477,6 @@ func (r *WebhookReceiver) Receive(ctx context.Context, hookID string, ev webhook
 		_ = r.Store.AppendDelivery(ctx, rec)
 		return rec, http.StatusUnauthorized, nil
 	}
-
-	r.mu.Lock()
-	if r.dedup.Seen(hook.ID, ev.DeliveryID, ev.Body, now) {
-		r.mu.Unlock()
-		rec.Status = webhook.StatusDuplicate
-		rec.Reason = "duplicate delivery within 7d window"
-		_ = r.Store.AppendDelivery(ctx, rec)
-		return rec, http.StatusOK, nil
-	}
-	r.mu.Unlock()
 
 	var payload map[string]any
 	if len(strings.TrimSpace(string(ev.Body))) > 0 {
@@ -473,30 +492,57 @@ func (r *WebhookReceiver) Receive(ctx context.Context, hookID string, ev webhook
 	}
 	rec.PayloadSummary = summarizePayload(ev.EventType, payload)
 
-	if !webhook.MatchFilters(hook.Filters, ev.EventType, payload) {
-		r.mu.Lock()
-		r.persistLocked(ctx, now)
-		r.mu.Unlock()
+	wanted := webhook.MatchFilters(hook.Filters, ev.EventType, payload)
+
+	var repeat, queued bool
+	var held OfflineBatch
+	release := func() {}
+	err = r.Store.updateState(ctx, now, func(st *hookState) (bool, error) {
+		st.accepting = true
+		if repeat = st.dedup.Seen(hook.ID, ev.DeliveryID, ev.Body, now); repeat || !wanted {
+			return !repeat, nil
+		}
+		var ready *webhook.PendingBatch
+		ready, queued = st.coalescer.Add(hook, webhook.BatchItem{
+			DeliveryID: ev.DeliveryID,
+			EventType:  ev.EventType,
+			Payload:    payload,
+			ReceivedAt: now,
+		}, now)
+		if ready == nil {
+			return true, nil
+		}
+		held = st.hold(*ready, now)
+		unlock, err := r.Store.claim(held.ID) // before others can see the batch
+		if err != nil {
+			return false, err
+		}
+		release = unlock
+		return true, nil
+	})
+	defer func() { release() }()
+	switch {
+	case repeat:
+		rec.Status = webhook.StatusDuplicate
+		rec.Reason = "duplicate delivery within 7d window"
+		_ = r.Store.AppendDelivery(ctx, rec)
+		return rec, http.StatusOK, nil
+	case !wanted:
 		rec.Status = webhook.StatusFiltered
 		rec.Reason = "did not match filter rules"
 		_ = r.Store.AppendDelivery(ctx, rec)
 		return rec, http.StatusOK, nil
+	case err != nil:
+		// The sender has to deliver it again.
+		err = fmt.Errorf("could not save the delivery: %w", err)
+		rec.Status = webhook.StatusFailed
+		rec.Reason = err.Error()
+		_ = r.Store.AppendDelivery(ctx, rec)
+		return rec, http.StatusServiceUnavailable, err
 	}
 
-	item := webhook.BatchItem{
-		DeliveryID: ev.DeliveryID,
-		EventType:  ev.EventType,
-		Payload:    payload,
-		ReceivedAt: now,
-	}
-
-	r.mu.Lock()
-	ready, queued := r.coalescer.Add(hook, item, now)
-	r.persistLocked(ctx, now)
-	r.mu.Unlock()
-
-	if ready != nil {
-		dispatchedRec := r.dispatchBatch(ctx, hook, *ready, rec, now)
+	if held.ID != "" {
+		dispatchedRec := r.dispatchBatch(ctx, hook, held, rec, now)
 		if !queued {
 			return dispatchedRec, http.StatusAccepted, nil
 		}
@@ -508,113 +554,142 @@ func (r *WebhookReceiver) Receive(ctx context.Context, hookID string, ev webhook
 	return rec, http.StatusAccepted, nil
 }
 
-func (r *WebhookReceiver) dispatchBatch(ctx context.Context, hook webhook.Hook, batch webhook.PendingBatch, rec webhook.DeliveryRecord, now time.Time) webhook.DeliveryRecord {
-	if r.Dispatch == nil {
-		r.holdOffline(ctx, hook.ID, batch, now)
+// dispatchBatch sends a claimed batch and saves what became of it.
+func (r *WebhookReceiver) dispatchBatch(ctx context.Context, hook webhook.Hook, held OfflineBatch, rec webhook.DeliveryRecord, now time.Time) webhook.DeliveryRecord {
+	var res DispatchResult
+	var err error
+	if r.Dispatch != nil {
+		threadID := ""
+		if hook.TargetKind == webhook.TargetReuseThread || hook.TargetKind == webhook.TargetFreshSession {
+			threadID = hook.ThreadID
+		}
+		res, err = r.Dispatch.Dispatch(ctx, DispatchRequest{
+			ThreadID:     threadID,
+			FreshSession: hook.TargetKind == webhook.TargetFreshSession,
+			Project:      hook.Project,
+			Prompt:       webhook.RenderBatchPrompt(hook.PromptTemplate, held.Batch.Events),
+			Provider:     hook.Provider,
+			Model:        hook.Model,
+			Effort:       hook.Effort,
+			Mode:         hook.Mode,
+			// Every try has the same key, so the journal starts one turn at most.
+			Key: "whrun_" + held.ID,
+		})
+	}
+	stopped := err != nil && ctx.Err() != nil
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), saveTimeout)
+	defer cancel()
+
+	switch {
+	case r.Dispatch == nil:
 		rec.Status = webhook.StatusQueued
 		rec.Reason = "held offline until server is available"
-		_ = r.Store.AppendDelivery(ctx, rec)
-		return rec
-	}
-	prompt := webhook.RenderBatchPrompt(hook.PromptTemplate, batch.Events)
-	threadID := ""
-	if hook.TargetKind == webhook.TargetReuseThread || hook.TargetKind == webhook.TargetFreshSession {
-		threadID = hook.ThreadID
-	}
-	res, err := r.Dispatch.Dispatch(ctx, DispatchRequest{
-		ThreadID:     threadID,
-		FreshSession: hook.TargetKind == webhook.TargetFreshSession,
-		Project:      hook.Project,
-		Prompt:       prompt,
-		Provider:     hook.Provider,
-		Model:        hook.Model,
-		Effort:       hook.Effort,
-		Mode:         hook.Mode,
-		Key:          newID("whrun"),
-	})
-	if err != nil {
+	case stopped:
+		rec.Status = webhook.StatusQueued
+		rec.Reason = "interrupted, will be tried again"
+	case err != nil && held.Tries+1 < maxDispatchTries:
+		held.Tries++
+		rec.Status = webhook.StatusQueued
+		rec.Reason = fmt.Sprintf("try %d of %d failed: %v", held.Tries, maxDispatchTries, err)
+	case err != nil:
 		rec.Status = webhook.StatusFailed
-		rec.Reason = err.Error()
-		_ = r.Store.AppendDelivery(ctx, rec)
-		return rec
+		rec.Reason = fmt.Sprintf("gave up after %d tries: %v", maxDispatchTries, err)
+	default:
+		rec.Status = webhook.StatusDispatched
+		rec.ThreadID = res.ThreadID
+		rec.DispatchedAt = now
 	}
-	if res.ThreadID != "" {
-		_ = r.Store.BindThread(ctx, hook.ID, res.ThreadID, now)
+	// If this fails, the batch is sent again with the same key.
+	_ = r.Store.updateState(ctx, now, func(st *hookState) (bool, error) {
+		i := st.find(held.ID)
+		if i < 0 {
+			return false, nil
+		}
+		if rec.Status == webhook.StatusQueued {
+			st.offline[i].Tries = held.Tries
+		} else {
+			st.offline = slices.Delete(st.offline, i, i+1)
+		}
+		return true, nil
+	})
+	if rec.ThreadID != "" {
+		_ = r.Store.BindThread(ctx, hook.ID, rec.ThreadID, now)
 	}
-	rec.Status = webhook.StatusDispatched
-	rec.ThreadID = res.ThreadID
-	rec.DispatchedAt = now
 	_ = r.Store.AppendDelivery(ctx, rec)
 	return rec
 }
 
-func (r *WebhookReceiver) holdOffline(ctx context.Context, hookID string, batch webhook.PendingBatch, now time.Time) {
-	r.mu.Lock()
-	r.ensureLoadedLocked()
-	r.offline = append(r.offline, OfflineBatch{
-		ID:       newID("off"),
-		HookID:   hookID,
-		Batch:    batch,
-		QueuedAt: now,
-	})
-	r.persistLocked(ctx, now)
-	r.mu.Unlock()
-}
-
-// FlushDue drains offline-held batches and any coalesced batches whose window
-// has closed, dispatching each to its configured thread.
+// FlushDue dispatches the held batches and any coalesced batches whose window
+// has closed, each to its configured thread. A batch stays on disk until then.
 func (r *WebhookReceiver) FlushDue(ctx context.Context) (int, error) {
 	now := r.now()
-	r.mu.Lock()
-	r.ensureLoadedLocked()
-	offline := slices.Clone(r.offline)
-	r.offline = nil
-	due := r.coalescer.FlushDue(now)
-	r.persistLocked(ctx, now)
-	r.mu.Unlock()
+	var waiting, due []OfflineBatch
+	err := r.Store.updateState(ctx, now, func(st *hookState) (bool, error) {
+		waiting = slices.Clone(st.offline)
+		for _, b := range st.coalescer.FlushDue(now) {
+			due = append(due, st.hold(b, now))
+		}
+		return len(due) > 0, nil
+	})
+	if r.Dispatch == nil {
+		return 0, err
+	}
+	if err == nil { // or they are still open on disk
+		waiting = append(waiting, due...)
+	}
 
 	dispatched := 0
-	var remaining []OfflineBatch
-	for _, ob := range offline {
-		hook, ok, err := r.Store.GetHook(ob.HookID)
-		if err != nil || !ok || !hook.Enabled {
-			continue
+	for _, held := range waiting {
+		if ctx.Err() != nil {
+			return dispatched, ctx.Err()
 		}
-		if r.Dispatch == nil {
-			remaining = append(remaining, ob)
-			continue
+		if r.replay(ctx, held.ID, now) {
+			dispatched++
 		}
-		rec := webhook.DeliveryRecord{
-			ID:         newID("dlv"),
-			HookID:     hook.ID,
-			EventType:  "offline_replay",
-			ReceivedAt: ob.QueuedAt,
-		}
-		r.dispatchBatch(ctx, hook, ob.Batch, rec, now)
-		dispatched++
 	}
-	if len(remaining) > 0 {
-		r.mu.Lock()
-		r.offline = append(remaining, r.offline...)
-		r.persistLocked(ctx, now)
-		r.mu.Unlock()
-	}
+	return dispatched, err
+}
 
-	for _, b := range due {
-		hook, ok, err := r.Store.GetHook(b.HookID)
-		if err != nil || !ok || !hook.Enabled {
-			continue
-		}
-		rec := webhook.DeliveryRecord{
-			ID:         newID("dlv"),
-			HookID:     hook.ID,
-			EventType:  "coalesced_batch",
-			ReceivedAt: b.FirstAt,
-		}
-		r.dispatchBatch(ctx, hook, b, rec, now)
-		dispatched++
+// replay dispatches a held batch unless another receiver has it.
+func (r *WebhookReceiver) replay(ctx context.Context, id string, now time.Time) bool {
+	release, err := r.Store.claim(id)
+	if err != nil {
+		return false
 	}
-	return dispatched, nil
+	defer release()
+	// It may have been sent, or tried once more, before the claim.
+	doc, err := r.Store.readDoc()
+	if err != nil {
+		return false
+	}
+	st := hookState{offline: doc.OfflineQueue}
+	i := st.find(id)
+	if i < 0 {
+		return false
+	}
+	held := st.offline[i]
+	hook, ok, err := r.Store.GetHook(held.HookID)
+	if err != nil {
+		return false
+	}
+	if !ok || !hook.Enabled { // nobody can receive it
+		_ = r.Store.updateState(ctx, now, func(st *hookState) (bool, error) {
+			st.offline = slices.DeleteFunc(st.offline, func(b OfflineBatch) bool { return b.ID == id })
+			return true, nil
+		})
+		return false
+	}
+	rec := webhook.DeliveryRecord{
+		ID:         newID("dlv"),
+		HookID:     hook.ID,
+		EventType:  "offline_replay",
+		ReceivedAt: held.Batch.FirstAt,
+	}
+	if held.Batch.FlushAt.After(held.Batch.FirstAt) {
+		rec.EventType = "coalesced_batch"
+	}
+	r.dispatchBatch(ctx, hook, held, rec, now)
+	return true
 }
 
 // Handler returns an HTTP handler serving POST /webhooks/{id} and GET /healthz.
@@ -648,7 +723,9 @@ func (r *WebhookReceiver) Handler() http.Handler {
 				headers[k] = vals[0]
 			}
 		}
-		rec, status, recErr := r.Receive(req.Context(), hookID, webhook.IncomingEvent{
+		// Senders hang up long before a turn ends, GitHub after 10 seconds.
+		ctx := context.WithoutCancel(req.Context())
+		rec, status, recErr := r.Receive(ctx, hookID, webhook.IncomingEvent{
 			DeliveryID: delivID,
 			EventType:  evType,
 			Signature:  sig,

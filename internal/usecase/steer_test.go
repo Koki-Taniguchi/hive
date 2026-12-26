@@ -155,6 +155,33 @@ func TestSteerFailureAndRecovery(t *testing.T) {
 	}
 }
 
+func TestSteerRejectsTheKeyOfARun(t *testing.T) {
+	var s *usecase.Service
+	s = open(t, newStore(t), func(_ context.Context, q agent.Request, h agent.Hooks) (agent.Result, error) {
+		if h.Steering != nil {
+			h.Steering(func(context.Context, string, string) (agent.Delivery, error) { return agent.Accepted, nil })
+		}
+		return agent.Result{Text: "done"}, nil
+	})
+	send(t, s, first("root"))
+	_, err := s.Send(t.Context(), follow("next"), agent.Hooks{Steering: func(steer agent.SteerFunc) {
+		if steer == nil {
+			return
+		}
+		if _, err := s.Enqueue(t.Context(), follow("waiting"), "S"); err != nil {
+			t.Fatal(err)
+		}
+		for key, want := range map[string]error{"root": domain.ErrConflict, "waiting": domain.ErrConflict, "new": nil} {
+			if _, err := steer(t.Context(), key, "again"); err != want {
+				t.Errorf("%s: %v", key, err)
+			}
+		}
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestSteerLimitsArePerTurn(t *testing.T) {
 	s := open(t, newStore(t), func(run context.Context, q agent.Request, h agent.Hooks) (agent.Result, error) {
 		h.Steering(func(context.Context, string, string) (agent.Delivery, error) { return agent.Accepted, nil })

@@ -17,6 +17,7 @@ import (
 	"github.com/Koki-Taniguchi/hive/internal/domain"
 	"github.com/Koki-Taniguchi/hive/internal/host"
 	"github.com/Koki-Taniguchi/hive/internal/memimport"
+	"github.com/Koki-Taniguchi/hive/internal/shell"
 	"github.com/Koki-Taniguchi/hive/internal/usecase"
 )
 
@@ -108,7 +109,7 @@ func Run(ctx context.Context, opts Options, api host.Executor, out io.Writer) (S
 		if !opts.JSON && out != nil {
 			progress = out
 		}
-		fmt.Fprintf(progress, "Fact-checking %d candidate(s) against %s with LLM...\n", verifiable, absProject)
+		fmt.Fprintf(progress, "Fact-checking %d candidate(s) against %s with LLM...\n", verifiable, printable(absProject))
 		verified, dropped, err := factCheckAll(ctx, api, opts, absProject, prompts, progress)
 		if err != nil {
 			return summary, fmt.Errorf("%w; nothing was saved, so run it again or pass --verifier or --no-llm", err)
@@ -119,14 +120,14 @@ func Run(ctx context.Context, opts Options, api host.Executor, out io.Writer) (S
 	} else {
 		for _, r := range localResults {
 			switch r.Verdict {
-			case memimport.VerdictVerified, memimport.VerdictUnverified:
+			case memimport.VerdictVerified:
 				summary.Verified = append(summary.Verified, memimport.VerifiedNote{
 					Name:   memimport.SanitizeNoteName(r.Candidate.SuggestedName),
 					Text:   r.Candidate.Text,
 					Status: string(r.Verdict),
 					Reason: r.Reason,
 				})
-			case memimport.VerdictStale, memimport.VerdictSensitive:
+			case memimport.VerdictUnverified, memimport.VerdictStale, memimport.VerdictSensitive:
 				summary.Dropped = append(summary.Dropped, memimport.VerifiedNote{
 					Name:   memimport.SanitizeNoteName(r.Candidate.SuggestedName),
 					Text:   r.Candidate.Text,
@@ -189,7 +190,7 @@ func factCheckAll(ctx context.Context, api host.Executor, opts Options, project 
 			if failure != nil && again && ctx.Err() == nil {
 				// The check changes nothing, so a second run is safe.
 				mu.Lock()
-				fmt.Fprintf(progress, "%v\nTrying once more...\n", failure)
+				fmt.Fprintf(progress, "%s\nTrying once more...\n", printable(failure.Error()))
 				mu.Unlock()
 				v, d, _, failure = factCheck(ctx, api, opts, project, prompt)
 			}
@@ -280,9 +281,15 @@ func renderSummary(w io.Writer, s Summary, asJSON bool) error {
 		return nil
 	}
 	if asJSON {
-		enc := json.NewEncoder(w)
+		var doc strings.Builder
+		enc := json.NewEncoder(&doc)
 		enc.SetIndent("", "  ")
-		return enc.Encode(s)
+		if err := enc.Encode(s); err != nil {
+			return err
+		}
+		// JSON escapes ESC, but neither C1 nor bidirectional controls.
+		_, err := io.WriteString(w, shell.CleanText(doc.String()))
+		return err
 	}
 	mode := "local+llm"
 	if s.DryRun {
@@ -290,7 +297,7 @@ func renderSummary(w io.Writer, s Summary, asJSON bool) error {
 	} else if !s.UsedLLM {
 		mode = "local-only"
 	}
-	fmt.Fprintf(w, "Memory import for %s [%s]\n", s.Project, mode)
+	fmt.Fprintf(w, "Memory import for %s [%s]\n", printable(s.Project), mode)
 
 	sources := make([]string, 0, len(s.Stats.PerSource))
 	for src, count := range s.Stats.PerSource {
@@ -333,7 +340,7 @@ func renderSummary(w io.Writer, s Summary, asJSON bool) error {
 			}
 			fmt.Fprintf(w, "  [%-10s] (%s) %s: %s\n", strings.ToUpper(string(r.Verdict)), r.Candidate.Source, r.Candidate.SuggestedName, singleLine(r.Candidate.Text, 100))
 			if r.Verdict == memimport.VerdictStale && r.Reason != "" {
-				fmt.Fprintf(w, "               reason: %s\n", r.Reason)
+				fmt.Fprintf(w, "               reason: %s\n", printable(r.Reason))
 			}
 		}
 		fmt.Fprintln(w, "Dry run complete (no notes saved). Re-run without --dry-run to fact-check & save.")
@@ -343,10 +350,14 @@ func renderSummary(w io.Writer, s Summary, asJSON bool) error {
 		fmt.Fprintf(w, "  [VERIFIED  ] %s: %s\n", note.Name, singleLine(note.Text, 100))
 	}
 	for _, note := range s.Dropped {
-		fmt.Fprintf(w, "  [DROPPED   ] %s (%s)\n", note.Name, note.Reason)
+		label := "DROPPED"
+		if note.Status == string(memimport.VerdictUnverified) {
+			label = "UNVERIFIED"
+		}
+		fmt.Fprintf(w, "  [%-10s] %s (%s)\n", label, note.Name, printable(note.Reason))
 	}
 	for _, skipped := range s.Skipped {
-		fmt.Fprintf(w, "  [SKIPPED   ] %s\n", skipped)
+		fmt.Fprintf(w, "  [SKIPPED   ] %s\n", printable(skipped))
 	}
 	fmt.Fprintf(w, "Saved %d note(s) to project memory", len(s.Saved))
 	if len(s.Skipped) > 0 {
@@ -356,8 +367,14 @@ func renderSummary(w io.Writer, s Summary, asJSON bool) error {
 	return nil
 }
 
+// printable keeps text from files, models and errors on one line without
+// anything that controls the terminal.
+func printable(s string) string {
+	return strings.Join(strings.Fields(shell.CleanText(s)), " ")
+}
+
 func singleLine(s string, max int) string {
-	s = strings.Join(strings.Fields(s), " ")
+	s = printable(s)
 	runes := []rune(s)
 	if len(runes) <= max {
 		return s

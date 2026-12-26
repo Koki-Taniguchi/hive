@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	managedinfra "github.com/Koki-Taniguchi/hive/internal/infra/managed"
 	"github.com/Koki-Taniguchi/hive/internal/infra/sysservice"
 	"github.com/Koki-Taniguchi/hive/internal/service"
 )
@@ -74,5 +76,37 @@ func TestManageServiceAndDoctorCLI(t *testing.T) {
 	out.Reset()
 	if err := manageService(ctx, home, []string{"uninstall"}, mgr, &out); err != nil {
 		t.Fatalf("uninstall: %v", err)
+	}
+}
+
+func TestInstalledServiceKeepsTheManagedPolicy(t *testing.T) {
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(dir)
+	for _, system := range []string{"darwin", "linux"} {
+		for _, op := range []string{"install", "protect"} {
+			for value, want := range map[string]string{"policy.json": filepath.Join(dir, "policy.json"), "": ""} {
+				t.Setenv(managedinfra.EnvPolicyPath, value)
+				home := t.TempDir()
+				mgr := sysservice.Manager{OS: system, UserHomeDir: home, HomeDir: home, UID: 501,
+					Run: func(context.Context, string, ...string) ([]byte, error) { return nil, nil }}
+				if err := manageService(t.Context(), home, []string{op}, mgr, io.Discard); err != nil {
+					t.Fatal(err)
+				}
+				path, _ := mgr.UnitPath("")
+				unit, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if strings.Contains(string(unit), managedinfra.EnvPolicyPath) != (want != "") || !strings.Contains(string(unit), want) {
+					t.Errorf("%s %s with %q:\n%s", system, op, value, unit)
+				}
+				if op == "protect" && !strings.Contains(string(unit), "GOMEMLIMIT") {
+					t.Errorf("lost the memory limit:\n%s", unit)
+				}
+			}
+		}
 	}
 }

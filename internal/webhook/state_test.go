@@ -2,11 +2,29 @@ package webhook
 
 import (
 	"slices"
+	"strconv"
 	"testing"
 	"time"
 )
 
 var t0 = time.Date(2026, 12, 18, 9, 0, 0, 0, time.UTC)
+
+func TestPruneKeepsTheLatestDeliveries(t *testing.T) {
+	var d Deduplicator
+	t0 := time.Unix(1000, 0)
+	for i := range MaxDedupEntries + 2 {
+		d.Seen("h", strconv.Itoa(i), nil, t0.Add(time.Duration(i)))
+	}
+	d.Prune(t0.Add(time.Hour))
+	if n := len(d.Export()); n != MaxDedupEntries {
+		t.Fatal(n)
+	}
+	for id, want := range map[string]bool{"1": false, "2": true, strconv.Itoa(MaxDedupEntries + 1): true} {
+		if got := d.Seen("h", id, nil, t0.Add(time.Hour)); got != want {
+			t.Errorf("delivery %s: %t", id, got)
+		}
+	}
+}
 
 func TestDeduplicator(t *testing.T) {
 	var d Deduplicator

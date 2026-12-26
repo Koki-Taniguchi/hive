@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -93,5 +94,22 @@ func TestDoNotClearRedirectedOutput(t *testing.T) {
 	}
 	if canClearScreen(f) || sameFile(f, f) {
 		t.Fatal("closed file")
+	}
+}
+
+func TestFileErrorsOmitTheSystemCall(t *testing.T) {
+	w := setup(t)
+	isolate(t, w)
+	t.Chdir(w.dir)
+	for line, want := range map[string]string{
+		"-p --file nope.txt hi":              "hive: nope.txt: no such file or directory\n",
+		"thread move id /nonexistent/dir":    "hive: /nonexistent: no such file or directory\n",
+		"thread move --json id /nonexistent": `{"error":"/nonexistent: no such file or directory"}` + "\n",
+		"workflow add --file nope.json":      "hive: nope.json: no such file or directory\n",
+		"policy check nope.json":             "hive: cannot read managed policy nope.json: nope.json: no such file or directory\n",
+	} {
+		if got := invoke(t, 1, strings.Fields(line)...); got != want {
+			t.Errorf("%s: %q", line, got)
+		}
 	}
 }

@@ -15,7 +15,10 @@ import (
 	"github.com/Koki-Taniguchi/hive/internal/schedule"
 )
 
-const schedulesFile = "schedules.json"
+const (
+	schedulesFile = "schedules.json"
+	saveTimeout   = 5 * time.Second
+)
 
 var ErrNotFound = errors.New("not found")
 
@@ -205,7 +208,7 @@ func (s *Scheduler) now() time.Time {
 	if s.Now != nil {
 		return s.Now()
 	}
-	return time.Now().UTC()
+	return time.Now() // cron fields mean local time
 }
 
 func (s *Scheduler) claim(id string) bool {
@@ -246,7 +249,7 @@ func (s *Scheduler) Tick(ctx context.Context) (int, error) {
 		ran++
 		func(t schedule.Task) {
 			defer s.release(t.ID)
-			_, _, _ = s.execute(ctx, t, now)
+			_, _, _ = s.execute(ctx, t, t.NextRun)
 		}(task)
 	}
 	return ran, nil
@@ -265,11 +268,17 @@ func (s *Scheduler) RunNow(ctx context.Context, id string) (schedule.Task, Dispa
 		return schedule.Task{}, DispatchResult{}, fmt.Errorf("schedule %q is already running", id)
 	}
 	defer s.release(task.ID)
-	return s.execute(ctx, task, s.now())
+	return s.execute(ctx, task, time.Time{})
 }
 
-func (s *Scheduler) execute(ctx context.Context, task schedule.Task, started time.Time) (schedule.Task, DispatchResult, error) {
-	runKey := fmt.Sprintf("sch_%s_%d", task.ID, started.UnixNano())
+// execute runs the planned slot of a task, or an extra run if slot is zero.
+func (s *Scheduler) execute(ctx context.Context, task schedule.Task, slot time.Time) (schedule.Task, DispatchResult, error) {
+	runKey := newID("sch_" + task.ID)
+	if !slot.IsZero() {
+		// The journal has one receipt for each key. If hive stops before it
+		// saves the outcome, the next try finds the first run and starts none.
+		runKey = fmt.Sprintf("sch_%s_%d", task.ID, slot.UnixNano())
+	}
 	plan := schedule.PlanRun(task, runKey)
 	res, dispatchErr := s.Dispatch.Dispatch(ctx, DispatchRequest{
 		ThreadID:     plan.ThreadID,
@@ -283,14 +292,22 @@ func (s *Scheduler) execute(ctx context.Context, task schedule.Task, started tim
 		Mode:         plan.Mode,
 		Key:          plan.RunKey,
 	})
+	if dispatchErr != nil && ctx.Err() != nil {
+		// The task may not have started. Keep the slot for the next start.
+		return task, res, dispatchErr
+	}
 	outcome := schedule.RunOutcome{
 		ThreadID: res.ThreadID,
 		Reply:    res.Reply,
+		Slot:     slot,
 	}
 	if dispatchErr != nil {
 		outcome.Err = dispatchErr.Error()
 	}
-	updated, recErr := s.Store.RecordOutcome(ctx, task.ID, outcome, s.now())
+	// A run that was dispatched counts even if the server stops now.
+	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), saveTimeout)
+	defer cancel()
+	updated, recErr := s.Store.RecordOutcome(saveCtx, task.ID, outcome, s.now())
 	if recErr != nil {
 		return task, res, errors.Join(dispatchErr, recErr)
 	}

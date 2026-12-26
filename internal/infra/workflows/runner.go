@@ -11,8 +11,17 @@ import (
 	"time"
 
 	"github.com/Koki-Taniguchi/hive/internal/infra/automation"
+	"github.com/Koki-Taniguchi/hive/internal/shell"
 	"github.com/Koki-Taniguchi/hive/internal/workflow"
 )
+
+const (
+	maxStepOutput = 256 << 10 // each of stdout and stderr
+	saveTimeout   = 10 * time.Second
+)
+
+// errChanged means that somebody else changed the run in the meantime.
+var errChanged = errors.New("workflow run changed")
 
 // CodeRunner executes one external code step exchanging JSON over stdin/stdout (J-02 (b)).
 type CodeRunner func(ctx context.Context, project string, command string, args []string, stdinJSON []byte) ([]byte, error)
@@ -33,6 +42,21 @@ func (r Runner) now() time.Time {
 	return time.Now().UTC()
 }
 
+// limitedBuffer stops the copy, and with it the command, at the limit. It does
+// not embed the buffer, whose ReadFrom would bypass Write.
+type limitedBuffer struct {
+	buf      bytes.Buffer
+	exceeded bool
+}
+
+func (b *limitedBuffer) Write(p []byte) (int, error) {
+	if len(p) > maxStepOutput-b.buf.Len() {
+		b.exceeded = true
+		return 0, errors.New("output limit exceeded")
+	}
+	return b.buf.Write(p)
+}
+
 func (r Runner) runCode(ctx context.Context, project, command string, args []string, stdinJSON []byte) ([]byte, error) {
 	if r.ExecCode != nil {
 		return r.ExecCode(ctx, project, command, args, stdinJSON)
@@ -42,17 +66,21 @@ func (r Runner) runCode(ctx context.Context, project, command string, args []str
 		cmd.Dir = project
 	}
 	cmd.Stdin = bytes.NewReader(stdinJSON)
-	var stdout, stderr bytes.Buffer
+	var stdout, stderr limitedBuffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		msg := strings.TrimSpace(stderr.String())
+	err := cmd.Run()
+	if stdout.exceeded || stderr.exceeded {
+		return nil, fmt.Errorf("%s: output exceeds %d KiB", command, maxStepOutput>>10)
+	}
+	if err != nil {
+		msg := strings.TrimSpace(stderr.buf.String())
 		if msg == "" {
 			msg = err.Error()
 		}
 		return nil, fmt.Errorf("%s: %s", command, msg)
 	}
-	return stdout.Bytes(), nil
+	return stdout.buf.Bytes(), nil
 }
 
 // Start creates a new run for workflowID and advances it until completion,
@@ -105,22 +133,63 @@ func (r Runner) Advance(ctx context.Context, runID string) (workflow.Run, error)
 			return run, nil
 		}
 		if run.Status == workflow.RunPending {
-			run.Status = workflow.RunRunning
-			run.UpdatedAt = r.now()
-			if err := r.Store.SaveRun(ctx, run); err != nil {
+			run, err = r.Store.UpdateRun(ctx, runID, func(stored workflow.Run) (workflow.Run, error) {
+				if stored.Status != workflow.RunPending {
+					return stored, errChanged
+				}
+				stored.Status, stored.UpdatedAt = workflow.RunRunning, r.now()
+				return stored, nil
+			})
+			if errors.Is(err, errChanged) {
+				return run, nil
+			}
+			if err != nil {
 				return run, err
 			}
 		}
 		res := r.executeStep(ctx, run, step)
-		next, applyErr := workflow.ApplyStepResult(def, run, idx, res, r.now())
-		if applyErr != nil {
-			return run, applyErr
+		if ctx.Err() != nil && res.Err != "" {
+			// The step was interrupted, so a restarted server repeats it.
+			return run, ctx.Err()
 		}
-		run = next
-		if err := r.Store.SaveRun(ctx, run); err != nil {
+		run, err = r.finishStep(ctx, def, run, idx, res)
+		if errors.Is(err, errChanged) {
+			return run, nil
+		}
+		if err != nil {
 			return run, err
 		}
 	}
+}
+
+// finishStep records the result of a step, unless the run was cancelled, paused
+// or taken over by another runner while the step was running.
+func (r Runner) finishStep(ctx context.Context, def workflow.Definition, run workflow.Run, idx int, res workflow.StepResult) (workflow.Run, error) {
+	save := func(edit func(workflow.Run) (workflow.Run, error)) (workflow.Run, error) {
+		// The step is done. Record that even when the server is stopping.
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), saveTimeout)
+		defer cancel()
+		return r.Store.UpdateRun(ctx, run.ID, func(stored workflow.Run) (workflow.Run, error) {
+			if stored.Status != run.Status || !stored.UpdatedAt.Equal(run.UpdatedAt) {
+				return stored, errChanged
+			}
+			return edit(stored)
+		})
+	}
+	next, err := save(func(stored workflow.Run) (workflow.Run, error) {
+		return workflow.ApplyStepResult(def, stored, idx, res, r.now())
+	})
+	if err == nil || errors.Is(err, errChanged) {
+		return next, err
+	}
+	reason := fmt.Sprintf("step %q ran, but its result could not be saved: %v", def.Steps[idx].ID, err)
+	failed, failErr := save(func(stored workflow.Run) (workflow.Run, error) {
+		return workflow.FailRun(stored, reason, r.now())
+	})
+	if failErr != nil && !errors.Is(failErr, errChanged) {
+		return run, errors.Join(err, failErr)
+	}
+	return failed, failErr
 }
 
 func (r Runner) executeStep(ctx context.Context, run workflow.Run, step workflow.Step) workflow.StepResult {
@@ -140,7 +209,7 @@ func (r Runner) executeStep(ctx context.Context, run workflow.Run, step workflow
 			Key:      fmt.Sprintf("%s_%s_%d", run.ID, step.ID, r.now().UnixNano()),
 		})
 		if err != nil {
-			return workflow.StepResult{Err: err.Error()}
+			return failedStep(err)
 		}
 		return workflow.StepResult{
 			Output: map[string]any{
@@ -163,7 +232,7 @@ func (r Runner) executeStep(ctx context.Context, run workflow.Run, step workflow
 		})
 		stdout, err := r.runCode(ctx, run.Project, step.Command, renderedArgs, inputJSON)
 		if err != nil {
-			return workflow.StepResult{Err: err.Error()}
+			return failedStep(err)
 		}
 		trimmed := bytes.TrimSpace(stdout)
 		if len(trimmed) == 0 {
@@ -178,6 +247,13 @@ func (r Runner) executeStep(ctx context.Context, run workflow.Run, step workflow
 	default:
 		return workflow.StepResult{Err: fmt.Sprintf("unsupported executable step kind %q", step.Kind)}
 	}
+}
+
+// failedStep removes credentials from an error, which is stored and shown. It
+// cleans first, since a color code can separate a label from its value.
+func failedStep(err error) workflow.StepResult {
+	msg, _ := shell.RedactSecrets(shell.CleanText(err.Error()))
+	return workflow.StepResult{Err: msg}
 }
 
 // Approve resolves a RunWaitingApproval run and continues executing remaining steps if approved.
@@ -196,65 +272,35 @@ func (r Runner) Approve(ctx context.Context, runID string, approved bool, answer
 	if !ok {
 		return run, ErrNotFound
 	}
-	next, err := workflow.ResolveApproval(def, run, approved, answer, r.now())
-	if err != nil {
+	run, err = r.Store.UpdateRun(ctx, runID, func(stored workflow.Run) (workflow.Run, error) {
+		return workflow.ResolveApproval(def, stored, approved, answer, r.now())
+	})
+	if err != nil || !approved {
 		return run, err
 	}
-	if err := r.Store.SaveRun(ctx, next); err != nil {
-		return next, err
-	}
-	if !approved {
-		return next, nil
-	}
-	return r.Advance(ctx, next.ID)
+	return r.Advance(ctx, runID)
 }
 
 func (r Runner) Pause(ctx context.Context, runID string) (workflow.Run, error) {
-	run, ok, err := r.Store.GetRun(runID)
-	if err != nil {
-		return workflow.Run{}, err
-	}
-	if !ok {
-		return workflow.Run{}, ErrNotFound
-	}
-	next, err := workflow.PauseRun(run, r.now())
-	if err != nil {
-		return run, err
-	}
-	return next, r.Store.SaveRun(ctx, next)
+	return r.Store.UpdateRun(ctx, runID, func(stored workflow.Run) (workflow.Run, error) {
+		return workflow.PauseRun(stored, r.now())
+	})
 }
 
 func (r Runner) Resume(ctx context.Context, runID string) (workflow.Run, error) {
-	run, ok, err := r.Store.GetRun(runID)
-	if err != nil {
-		return workflow.Run{}, err
-	}
-	if !ok {
-		return workflow.Run{}, ErrNotFound
-	}
-	next, err := workflow.ResumeRun(run, r.now())
+	run, err := r.Store.UpdateRun(ctx, runID, func(stored workflow.Run) (workflow.Run, error) {
+		return workflow.ResumeRun(stored, r.now())
+	})
 	if err != nil {
 		return run, err
 	}
-	if err := r.Store.SaveRun(ctx, next); err != nil {
-		return next, err
-	}
-	return r.Advance(ctx, next.ID)
+	return r.Advance(ctx, runID)
 }
 
 func (r Runner) Cancel(ctx context.Context, runID string) (workflow.Run, error) {
-	run, ok, err := r.Store.GetRun(runID)
-	if err != nil {
-		return workflow.Run{}, err
-	}
-	if !ok {
-		return workflow.Run{}, ErrNotFound
-	}
-	next, err := workflow.CancelRun(run, r.now())
-	if err != nil {
-		return run, err
-	}
-	return next, r.Store.SaveRun(ctx, next)
+	return r.Store.UpdateRun(ctx, runID, func(stored workflow.Run) (workflow.Run, error) {
+		return workflow.CancelRun(stored, r.now())
+	})
 }
 
 // RecoverInterrupted resumes runs left in pending/running state after a server restart (CFG-15).

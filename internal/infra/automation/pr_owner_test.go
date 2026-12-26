@@ -27,6 +27,8 @@ func (f *repairHost) Call(_ context.Context, q host.Request, _ host.Events) (hos
 	switch q.Op {
 	case host.Status:
 		return host.Response{Status: f.status[q.Thread]}, nil
+	case host.Follow:
+		return host.Response{}, domain.ErrStale
 	case host.Send, host.Enqueue:
 		if err := domain.Submission(q.Submit).Validate(); err != nil {
 			return host.Response{}, err

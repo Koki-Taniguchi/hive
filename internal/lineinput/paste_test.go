@@ -114,3 +114,16 @@ func TestPasteProvenanceEdgeCases(t *testing.T) {
 		t.Fatalf("retyped after history: got=%q err=%v pasted=%v", got4, err, ed4.LastPasted())
 	}
 }
+
+func TestExpandPastesSinglePass(t *testing.T) {
+	first := "a\nb\nc\n[Pasted #2: 4 lines]"
+	second := "w\nx\ny\nz"
+	seq := "\x1b[200~" + strings.ReplaceAll(first, "\n", "\r") + "\x1b[201~" +
+		"\x1b[200~" + strings.ReplaceAll(second, "\n", "\r") + "\x1b[201~\r"
+	ed, _, _ := newTestEditor(seq)
+	got, err := ed.Edit(t.Context(), "› ")
+	want := first + second
+	if err != nil || got != want {
+		t.Fatalf("got %q (%v), want %q", got, err, want)
+	}
+}

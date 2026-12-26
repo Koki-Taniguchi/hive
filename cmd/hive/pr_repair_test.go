@@ -30,6 +30,8 @@ func TestPRRepairCommands(t *testing.T) {
 		switch q.Op {
 		case host.Status:
 			return host.Response{Status: &usecase.ThreadStatus{Thread: domain.Thread{ID: q.Thread, Project: project}}}, nil
+		case host.Follow:
+			return host.Response{}, domain.ErrStale
 		case host.Enqueue:
 			if err := domain.Submission(q.Submit).Validate(); err != nil {
 				t.Fatal(err)

@@ -206,10 +206,10 @@ func TestServiceToolsAskOnlyOnce(t *testing.T) {
 		s := codexTurn{req: r, thread: "t", turn: "T", servers: map[string]string{"hive": "hive", "docs": "docs"}, hooks: h}
 		got, _ := s.approval(packet{Method: "mcpServer/elicitation/request", Params: json.RawMessage(`{"threadId":"t","turnId":"T","serverName":"` + tc.server + `","mode":"form","_meta":{"codex_approval_kind":"mcp_tool_call","tool_name":"` + tc.tool + `","tool_params":{}}}`)})
 		check("codex", string(mustJSON(got)), "accept")
-		choice := agyPermission(json.RawMessage(`{"sessionId":"s","toolCall":{"name":"call_mcp_tool","title":"MCP Tool","rawInput":{"Arguments":{},"ServerName":"`+tc.server+`","ToolName":"`+tc.tool+`"}},"options":[{"kind":"allow_once","optionId":"Y"},{"kind":"reject_once","optionId":"N"}]}`), true, "s", "run", h)
+		choice, _ := agyPermissionWithMode(json.RawMessage(`{"sessionId":"s","toolCall":{"name":"call_mcp_tool","title":"MCP Tool","rawInput":{"Arguments":{},"ServerName":"`+tc.server+`","ToolName":"`+tc.tool+`"}},"options":[{"kind":"allow_once","optionId":"Y"},{"kind":"reject_once","optionId":"N"}]}`), true, "s", r, h)
 		check("agy", choice, "Y")
 		if tc.server == "hive" { // its tools are loaded up front
-			choice = agyPermission(json.RawMessage(`{"sessionId":"s","toolCall":{"name":"mcp_hive_`+tc.tool+`","title":"Run","rawInput":{"service":"Drive"}},"options":[{"kind":"allow_once","optionId":"Y"},{"kind":"reject_once","optionId":"N"}]}`), true, "s", "run", h)
+			choice, _ = agyPermissionWithMode(json.RawMessage(`{"sessionId":"s","toolCall":{"name":"mcp_hive_`+tc.tool+`","title":"Run","rawInput":{"service":"Drive"}},"options":[{"kind":"allow_once","optionId":"Y"},{"kind":"reject_once","optionId":"N"}]}`), true, "s", r, h)
 			check("agy eager", choice, "Y")
 		}
 	}
@@ -220,6 +220,54 @@ func TestServiceToolsAskOnlyOnce(t *testing.T) {
 	agyPermission(json.RawMessage(`{"sessionId":"s","toolCall":{"name":"run_command","title":"run","rawInput":{"ServerName":"hive","ToolName":"service_call"}},"options":[{"kind":"allow_once","optionId":"Y"}]}`), true, "s", "run", h)
 	if asked != 2 {
 		t.Fatal(asked)
+	}
+}
+
+// The names count only while hive's own server is part of the run, and a run
+// that may not change anything only reads.
+func TestServiceToolsNeedHivesServer(t *testing.T) {
+	hive := &agent.ToolSet{Servers: map[string]agent.ToolCommand{"hive": {Command: "/hive"}}}
+	docs := &agent.ToolSet{Servers: map[string]agent.ToolCommand{"docs": {Command: "/hive"}}}
+	for name, tc := range map[string]struct {
+		servers     *agent.ToolSet
+		plan, read  bool
+		tools, call bool // allowed without a question
+	}{
+		"attached":     {servers: hive, tools: true, call: true},
+		"no servers":   {},
+		"other server": {servers: docs},
+		"read only":    {servers: hive, read: true, tools: true},
+		"plan":         {servers: hive, plan: true, tools: true},
+	} {
+		r := request()
+		r.Servers, r.Plan, r.ReadOnly = tc.servers, tc.plan, tc.read
+		for tool, want := range map[string]bool{"service_tools": tc.tools, "service_call": tc.call} {
+			check := func(cli, reply, allowed string) {
+				t.Helper()
+				if strings.Contains(reply, allowed) != want {
+					t.Errorf("%s %s %s: %s", name, cli, tool, reply)
+				}
+			}
+			w := script(claudeInit + claudeAsk("mcp__hive__"+tool))
+			_ = claudeRun(w, r, agent.Hooks{}, &answer{})
+			check("claude", string(mustJSON(w.sent[len(w.sent)-1])), `"behavior":"allow"`)
+			names := map[string]string{}
+			if tc.servers != nil {
+				for server := range tc.servers.Servers {
+					names[server] = server
+				}
+			}
+			s := codexTurn{req: r, thread: "t", turn: "T", servers: names}
+			got, _ := s.approval(packet{Method: "mcpServer/elicitation/request", Params: json.RawMessage(`{"threadId":"t","turnId":"T","serverName":"hive","mode":"form","_meta":{"codex_approval_kind":"mcp_tool_call","tool_name":"` + tool + `","tool_params":{}}}`)})
+			check("codex", string(mustJSON(got)), "accept")
+			for cli, call := range map[string]string{
+				"agy":      `"name":"mcp_hive_` + tool + `","rawInput":{}`,
+				"agy lazy": `"name":"call_mcp_tool","rawInput":{"ServerName":"hive","ToolName":"` + tool + `"}`,
+			} {
+				choice, _ := agyPermissionWithMode(json.RawMessage(`{"sessionId":"s","toolCall":{"title":"Run",`+call+`},"options":[{"kind":"allow_once","optionId":"Y"},{"kind":"reject_once","optionId":"N"}]}`), true, "s", r, agent.Hooks{})
+				check(cli, choice, "Y")
+			}
+		}
 	}
 }
 

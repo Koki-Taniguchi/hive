@@ -113,7 +113,7 @@ func command(dir string, v mcpconfig.Resolved, lookup mcpconfig.Lookup) agent.Up
 		cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 		cmd.WaitDelay = time.Second
 		// Never forward stderr or the subprocess's error. Both may include secrets.
-		cmd.Stdout = out
+		cmd.Stdout = mcphttp.CancelWriter(ctx, out)
 		writer, err := cmd.StdinPipe()
 		if err != nil || cmd.Start() != nil {
 			return errCommand
@@ -125,6 +125,9 @@ func command(dir string, v mcpconfig.Resolved, lookup mcpconfig.Lookup) agent.Up
 		_ = in.Close()
 		<-done
 		if ctx.Err() != nil {
+			// Cancel does nothing after the command itself has exited, but its
+			// children can outlive it.
+			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 			return ctx.Err()
 		}
 		if err != nil {

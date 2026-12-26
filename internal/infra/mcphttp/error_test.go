@@ -159,3 +159,32 @@ func TestCancelInFlightAndDuplicate(t *testing.T) {
 		}
 	}
 }
+
+// stuck is an output whose reader stopped reading and that cannot be closed.
+type stuck struct{ entered chan struct{} }
+
+func (s stuck) Write([]byte) (int, error) { close(s.entered); select {} }
+func (stuck) Close() error                { return nil }
+
+func TestCancelWithBlockedOutput(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	e := Endpoint{URL: addr, Transport: transport(func(*http.Request) (*http.Response, error) { return reply(200, jsonType, success), nil })}
+	r, w := io.Pipe()
+	defer w.Close()
+	out, done := stuck{make(chan struct{})}, make(chan error, 1)
+	go func() { done <- e.Serve(ctx, r, out) }()
+	if _, err := io.WriteString(w, modern+"\n"); err != nil {
+		t.Fatal(err)
+	}
+	<-out.entered
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("still waits for the blocked write")
+	}
+}

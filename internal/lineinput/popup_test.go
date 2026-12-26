@@ -161,3 +161,28 @@ func TestEditorCtrlRHistorySearchPopup(t *testing.T) {
 		t.Fatalf("missing plain empty notice: %q", out3.String())
 	}
 }
+
+func TestRenderPopupSanitizesControlCharacters(t *testing.T) {
+	ed, out, _ := newTestEditor("/\x03")
+	ed.Popup = func(prefix string) Popup {
+		if prefix != "/" {
+			return Popup{}
+		}
+		return Popup{
+			Title: "Files\x1b[2J",
+			Start: 0,
+			Items: []PopupItem{
+				{Label: "audit\x1b[2J\u202e.txt", Description: "dir\x1b]0;pwn\x07\u009b", Insert: "audit.txt"},
+			},
+		}
+	}
+	if _, err := ed.Edit(t.Context(), "› "); err != nil {
+		t.Fatal(err)
+	}
+	got := out.String()
+	for _, bad := range []string{"\x1b[2J", "\x1b]0;", "\x07", "\u009b", "\u202e"} {
+		if strings.Contains(got, bad) {
+			t.Fatalf("popup render leaked control sequence %q in %q", bad, got)
+		}
+	}
+}

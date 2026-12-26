@@ -53,6 +53,9 @@ func (c Client) selectThread(ctx context.Context, l launch, in lineReader) (doma
 		return domain.Thread{}, err
 	}
 	rows := choices(v.Threads, l)
+	if len(rows) == 0 && l.selector != "" {
+		return domain.Thread{}, fmt.Errorf("no conversations to resume match %q (use resume --all to include other projects)", l.selector)
+	}
 	if len(rows) == 0 {
 		return domain.Thread{}, errors.New("no conversations to resume (use resume --all to include other projects)")
 	}

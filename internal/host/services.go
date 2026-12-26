@@ -38,7 +38,7 @@ type Threads interface {
 	Status(ctx context.Context, thread, server string) (usecase.ThreadStatus, error)
 	Organize(context.Context, string, usecase.ThreadChange) error
 	Compact(context.Context, string) (int, error)
-	Clear(context.Context, string) error
+	ClearFor(ctx context.Context, thread, run string) error
 	SetGoal(ctx context.Context, thread, text string, expected uint64) error
 	ResolveGoal(ctx context.Context, thread string, accept bool, expected uint64) error
 	Configure(ctx context.Context, thread, provider, model string) error

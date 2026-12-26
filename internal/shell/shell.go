@@ -380,15 +380,18 @@ func SanitizeDisplay(raw string, maxBytes int) (string, bool) {
 }
 
 var (
-	pemFullRe       = regexp.MustCompile(`-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----`)
-	pemTruncRe      = regexp.MustCompile(`-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*`)
-	urlCredRe       = regexp.MustCompile(`(?i)\b((?:https?|postgres(?:ql)?|mysql|redis|rediss|mongodb(?:\+srv)?|amqps?|ftps?|ssh|ldaps?)://[^/\s:@]*:)([^/\s@]+)(@)`)
-	authHeaderRe    = regexp.MustCompile(`(?i)(\bauthorization\s*[:=]\s*(?:bearer|basic|token|digest)\s+)([^\s"',;}\]]+)`)
-	bearerRe        = regexp.MustCompile(`(?i)(\bbearer\s+)([A-Za-z0-9._~+/=-]{12,})`)
-	tokenPrefixRe   = regexp.MustCompile(`\b(?:sk-[A-Za-z0-9_-]{16,}|[sr]k_(?:live|test)_[A-Za-z0-9]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|glpat-[A-Za-z0-9_-]{16,}|github_pat_[A-Za-z0-9_]{20,}|(?:AKIA|ASIA)[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9-]{10,}|AIza[A-Za-z0-9_-]{20,}|npm_[A-Za-z0-9]{20,}|eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})\b`)
-	kvDoubleQuoteRe = regexp.MustCompile(`(?i)((?:^|[\s"'{\[,;])(?:--?)?[A-Z0-9_.-]*(?:PASSWORD|PASSWD|SECRET|TOKEN|API[_-]?KEY|ACCESS[_-]?KEY|PRIVATE[_-]?KEY|CLIENT[_-]?SECRET|AUTH[_-]?TOKEN|WEBHOOK[_-]?SECRET|CREDENTIAL|COOKIE)[A-Z0-9_.-]*["']?\s*[:=]\s*")([^"\n]+)(")`)
-	kvSingleQuoteRe = regexp.MustCompile(`(?i)((?:^|[\s"'{\[,;])(?:--?)?[A-Z0-9_.-]*(?:PASSWORD|PASSWD|SECRET|TOKEN|API[_-]?KEY|ACCESS[_-]?KEY|PRIVATE[_-]?KEY|CLIENT[_-]?SECRET|AUTH[_-]?TOKEN|WEBHOOK[_-]?SECRET|CREDENTIAL|COOKIE)[A-Z0-9_.-]*["']?\s*[:=]\s*')([^'\n]+)(')`)
-	kvSecretRe      = regexp.MustCompile(`(?i)((?:^|[\s"'{\[,;])(?:--?)?[A-Z0-9_.-]*(?:PASSWORD|PASSWD|SECRET|TOKEN|API[_-]?KEY|ACCESS[_-]?KEY|PRIVATE[_-]?KEY|CLIENT[_-]?SECRET|AUTH[_-]?TOKEN|WEBHOOK[_-]?SECRET|CREDENTIAL|COOKIE)[A-Z0-9_.-]*["']?\s*[:=]\s*["']?)([^\s"',;}\]]+)`)
+	pemFullRe           = regexp.MustCompile(`-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----`)
+	pemTruncRe          = regexp.MustCompile(`-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*`)
+	urlCredRe           = regexp.MustCompile(`(?i)\b((?:https?|postgres(?:ql)?|mysql|redis|rediss|mongodb(?:\+srv)?|amqps?|ftps?|ssh|ldaps?)://[^/\s:@]*:)([^/\s@]+)(@)`)
+	authHeaderRe        = regexp.MustCompile(`(?i)(\bauthorization\s*[:=]\s*(?:bearer|basic|token|digest)\s+)([^\s"',;}\]]+)`)
+	bearerRe            = regexp.MustCompile(`(?i)(\bbearer\s+)([A-Za-z0-9._~+/=-]{12,})`)
+	cookieHeaderRe      = regexp.MustCompile(`(?im)((?:^|[\s<>])(?:set-)?cookie[ \t]*:[ \t]*)([^\r\n]+)`)
+	cookieDoubleQuoteRe = regexp.MustCompile(`(?i)("(?:set-)?cookie[ \t]*:[ \t]*)([^"\r\n]+)(")`)
+	cookieSingleQuoteRe = regexp.MustCompile(`(?i)('(?:set-)?cookie[ \t]*:[ \t]*)([^'\r\n]+)(')`)
+	tokenPrefixRe       = regexp.MustCompile(`\b(?:sk-[A-Za-z0-9_-]{16,}|[sr]k_(?:live|test)_[A-Za-z0-9]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|glpat-[A-Za-z0-9_-]{16,}|github_pat_[A-Za-z0-9_]{20,}|(?:AKIA|ASIA)[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9-]{10,}|AIza[A-Za-z0-9_-]{20,}|npm_[A-Za-z0-9]{20,}|eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})\b`)
+	kvDoubleQuoteRe     = regexp.MustCompile(`(?i)((?:^|[\s"'{\[(,;:?&])(?:--?)?[A-Z0-9_.-]*(?:PASSWORD|PASSWD|SECRET|TOKEN|API[_-]?KEY|ACCESS[_-]?KEY|PRIVATE[_-]?KEY|CLIENT[_-]?SECRET|AUTH[_-]?TOKEN|WEBHOOK[_-]?SECRET|CREDENTIAL|COOKIE)[A-Z0-9_.-]*["']?\s*[:=]\s*")([^"\n]+)(")`)
+	kvSingleQuoteRe     = regexp.MustCompile(`(?i)((?:^|[\s"'{\[(,;:?&])(?:--?)?[A-Z0-9_.-]*(?:PASSWORD|PASSWD|SECRET|TOKEN|API[_-]?KEY|ACCESS[_-]?KEY|PRIVATE[_-]?KEY|CLIENT[_-]?SECRET|AUTH[_-]?TOKEN|WEBHOOK[_-]?SECRET|CREDENTIAL|COOKIE)[A-Z0-9_.-]*["']?\s*[:=]\s*')([^'\n]+)(')`)
+	kvSecretRe          = regexp.MustCompile(`(?i)((?:^|[\s"'{\[(,;:?&])(?:--?)?[A-Z0-9_.-]*(?:PASSWORD|PASSWD|SECRET|TOKEN|API[_-]?KEY|ACCESS[_-]?KEY|PRIVATE[_-]?KEY|CLIENT[_-]?SECRET|AUTH[_-]?TOKEN|WEBHOOK[_-]?SECRET|CREDENTIAL|COOKIE)[A-Z0-9_.-]*["']?\s*[:=]\s*["']?)([^\s"',;}\]]+)`)
 	// Only for commands: in their output, "--token string" is a help text.
 	// Variables and numeric user:group pairs are no secrets.
 	argCredRe   = regexp.MustCompile(`(?i)((?:^|\s)(?:-u|--user|--proxy-user)[\s=]*)("[^\s"':=$()]*[^\s"':=$()\d][^\s"':=$()]*:[^"$\n][^"\n]*"|'[^\s"':=$()]*[^\s"':=$()\d][^\s"':=$()]*:[^'\n]+'|[^\s"':=$()]*[^\s"':=$()\d][^\s"':=$()]*:[^\s"'$][^\s"']*|\d+:\d*[^\s"'$\d][^\s"']*)`)
@@ -432,6 +435,9 @@ func RedactSecrets(raw string) (string, bool) {
 	s = replaceSubmatchGroup(s, urlCredRe, 2, &changed)
 	s = replaceSubmatchGroup(s, authHeaderRe, 2, &changed)
 	s = replaceSubmatchGroup(s, bearerRe, 2, &changed)
+	s = replaceSubmatchGroup(s, cookieHeaderRe, 2, &changed)
+	s = replaceSubmatchGroup(s, cookieDoubleQuoteRe, 2, &changed)
+	s = replaceSubmatchGroup(s, cookieSingleQuoteRe, 2, &changed)
 	s = tokenPrefixRe.ReplaceAllStringFunc(s, func(string) string {
 		changed = true
 		return redactedPlaceholder

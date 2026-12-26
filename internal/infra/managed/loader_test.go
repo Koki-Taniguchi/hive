@@ -42,3 +42,27 @@ func TestLoadManagedPolicyFailClosed(t *testing.T) {
 		t.Fatal("expected fail-closed error when HIVE_MANAGED_POLICY is missing")
 	}
 }
+
+// A link that leads nowhere means that the administrator's policy is lost, not
+// that there is none.
+func TestBrokenPolicyLinkFailsClosed(t *testing.T) {
+	t.Setenv(EnvPolicyPath, "")
+	home, gone := t.TempDir(), filepath.Join(t.TempDir(), "gone")
+	path := filepath.Join(home, "managed-policy.json")
+	if err := os.Symlink(gone, path); err != nil {
+		t.Fatal(err)
+	}
+	if _, source, active, err := Load(home); err == nil || active || source != path {
+		t.Fatalf("broken file link: source=%q active=%v err=%v", source, active, err)
+	}
+	linked := filepath.Join(t.TempDir(), "home")
+	if err := os.Symlink(gone, linked); err != nil {
+		t.Fatal(err)
+	}
+	if _, source, active, err := Load(linked); err == nil || active || source != filepath.Join(linked, "managed-policy.json") {
+		t.Fatalf("broken folder link: source=%q active=%v err=%v", source, active, err)
+	}
+	if _, _, active, err := Load(filepath.Join(home, "missing")); err != nil || active {
+		t.Fatalf("missing folder: active=%v err=%v", active, err)
+	}
+}

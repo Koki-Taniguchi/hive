@@ -11,6 +11,17 @@ import (
 	"github.com/Koki-Taniguchi/hive/internal/usecase"
 )
 
+// noArguments finds a command that would otherwise ignore arg.
+func noArguments(cmd, arg string) bool {
+	switch cmd {
+	case "/clear", "/status", "/steps":
+		return true
+	case "/help":
+		return arg != "all"
+	}
+	return false
+}
+
 // Slash commands validate one line. Only the caller can assign a request ID,
 // select a provider or carry a permission choice across lines.
 func noteCommand(scope, arg string) (host.Request, error) {
@@ -32,6 +43,9 @@ func noteCommand(scope, arg string) (host.Request, error) {
 	case action == "undo" && rest == "":
 		q.Op, q.Undo = host.EditNote, true
 	default:
+		if scope == domain.GlobalMemory {
+			return host.Request{}, errors.New("/global-memory on|off|list|show|search|set|remove|undo")
+		}
 		return host.Request{}, errors.New("/memory on|off|auto|list|show|search|set|remove|undo")
 	}
 	return q, nil

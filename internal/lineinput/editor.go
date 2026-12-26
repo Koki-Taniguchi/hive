@@ -383,14 +383,14 @@ func (e *Editor) applyKey(st *editState, k Key) editAction {
 		return editRedraw
 	case KeyBackspace:
 		if st.cursor > 0 {
-			st.deleteRange(st.backspaceStart(), st.cursor)
+			st.deleteRange(st.stepLeft(), st.cursor)
 			st.popupDismissed = false
 			e.refreshPopup(st)
 			return editRedraw
 		}
 	case KeyDelete:
 		if st.cursor < len(st.buf) {
-			st.deleteRange(st.cursor, st.cursor+1)
+			st.deleteRange(st.cursor, st.stepRight())
 			st.popupDismissed = false
 			e.refreshPopup(st)
 			return editRedraw
@@ -400,7 +400,7 @@ func (e *Editor) applyKey(st *editState, k Key) editAction {
 			return editEOF
 		}
 		if st.cursor < len(st.buf) {
-			st.deleteRange(st.cursor, st.cursor+1)
+			st.deleteRange(st.cursor, st.stepRight())
 			st.popupDismissed = false
 			e.refreshPopup(st)
 			return editRedraw
@@ -409,13 +409,13 @@ func (e *Editor) applyKey(st *editState, k Key) editAction {
 		return editInterrupt
 	case KeyLeft, KeyCtrlB:
 		if st.cursor > 0 {
-			st.cursor--
+			st.cursor = st.stepLeft()
 			e.refreshPopup(st)
 			return editRedraw
 		}
 	case KeyRight, KeyCtrlF:
 		if st.cursor < len(st.buf) {
-			st.cursor++
+			st.cursor = st.stepRight()
 			e.refreshPopup(st)
 			return editRedraw
 		}
@@ -640,6 +640,7 @@ func (s *editState) insertRune(r rune) {
 	if s.byteLen()+utf8.RuneLen(r) > MaxBytes {
 		return
 	}
+	s.cursor = s.snapOutOfPaste(s.cursor, 1)
 	if s.pasted && s.cursor <= s.pasteMin {
 		s.pasteMin++
 	}
@@ -747,7 +748,7 @@ func (s *editState) prevWord() int {
 	for i > s.start() && !unicode.IsSpace(s.buf[i-1]) {
 		i--
 	}
-	return i
+	return s.snapOutOfPaste(i, -1)
 }
 
 func (s *editState) nextWord() int {
@@ -758,7 +759,7 @@ func (s *editState) nextWord() int {
 	for i < len(s.buf) && unicode.IsSpace(s.buf[i]) {
 		i++
 	}
-	return i
+	return s.snapOutOfPaste(i, 1)
 }
 
 func (s *editState) clear(w io.Writer) {
@@ -889,7 +890,7 @@ func (s *editState) moveRow(delta int) bool {
 	if target < 0 {
 		return false
 	}
-	s.cursor = target
+	s.cursor = s.snapOutOfPaste(target, delta)
 	return true
 }
 

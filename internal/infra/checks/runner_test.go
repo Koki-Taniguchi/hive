@@ -2,6 +2,7 @@ package checks
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -527,4 +528,31 @@ func TestCancellationKillsGrandchildren(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	t.Fatalf("grandchild pid %d survived cancellation", pid)
+}
+
+func TestFailedOutputIsRedacted(t *testing.T) {
+	const value = "demo-only-123456"
+	work, bin := t.TempDir(), t.TempDir()
+	run := func(rule check.Rule) check.Result {
+		return Runner{}.Run(t.Context(), work, rule, check.Config{Path: "hk.pkl"}, nil)
+	}
+	fake := func(body string) {
+		if err := os.WriteFile(filepath.Join(bin, "hk"), []byte("#!/bin/sh\n"+body), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	got := map[string]check.Result{
+		"command": run(check.Rule{Command: "printf 'lint\\naccess_\\033[0mtoken=" + value + "\\n' >&2; exit 1"}),
+		"missing": run(check.Rule{Command: "echo access_token=" + value + " >&2; exit 127"}),
+	}
+	fake(`echo '{"schema_version":1,"kind":"run_result","status":"failed","failure":"access_token=` + value + `","steps":[{"name":"lint","status":"failed","output":"access_token=` + value + `"}]}'; exit 1`)
+	got["hk"] = run(check.Rule{Digest: "d"})
+	fake("echo access_token=" + value + " >&2; exit 1")
+	got["hk error"] = run(check.Rule{Digest: "d"})
+	for name, res := range got {
+		if text := fmt.Sprint(res) + res.Prompt("check", 1); strings.Contains(text, value) || !strings.Contains(text, "[REDACTED]") {
+			t.Errorf("%s: %q", name, text)
+		}
+	}
 }

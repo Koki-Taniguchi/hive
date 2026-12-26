@@ -66,11 +66,11 @@ func TestDependencyDirection(t *testing.T) {
 		"infra/sysservice":  {"domain", "domain/tx", "host", "infra/journal", "infra/private", "service"},
 		"infra/remote":      {"catalog", "extmcp", "host", "infra/private", "policy", "remote", "usecase"},
 		"infra/managed":     {"managed"},
-		"infra/workflows":   {"infra/automation", "infra/private", "workflow"},
+		"infra/workflows":   {"infra/automation", "infra/private", "shell", "workflow"},
 		"infra/acpstore":    {"acpclient", "infra/private"},
-		"infra/memimport":   {"domain", "host", "infra/native", "memimport", "transcript", "usecase"},
+		"infra/memimport":   {"domain", "host", "infra/native", "memimport", "shell", "transcript", "usecase"},
 		"infra/skillsfs":    {"skills", "infra/private"},
-		"infra/checks":      {"check", "infra/private"},
+		"infra/checks":      {"check", "infra/private", "shell"},
 		"infra/shell":       {"shell"},
 	}
 	// Fixtures may construct inputs for a port without the production package

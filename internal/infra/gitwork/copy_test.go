@@ -398,3 +398,27 @@ func TestLeftoverCopiesArePruned(t *testing.T) {
 		t.Fatal(fi, err)
 	}
 }
+
+func TestCopyOfAStagedReplacementOfADirectory(t *testing.T) {
+	r, dir := seed(t, "sha1")
+	do(t, os.MkdirAll(filepath.Join(dir, "dir", "deep"), 0755))
+	write(t, dir, "dir/deep/file", "old\n")
+	must(t, dir, "add", ".")
+	commit(t, dir, "deep")
+	do(t, os.RemoveAll(filepath.Join(dir, "dir")), os.Symlink("target", filepath.Join(dir, "dir")))
+	do(t, os.RemoveAll(filepath.Join(dir, "tofile")))
+	write(t, dir, "tofile", "now a file\n")
+	do(t, os.Remove(filepath.Join(dir, "same")), os.Mkdir(filepath.Join(dir, "same"), 0755))
+	write(t, dir, "same/file", "now a directory\n")
+	must(t, dir, "add", "-A")
+	th := copyThread(t, r, dir, dir, "child-1")
+	do(t, r.Copy(t.Context(), dir, th))
+	if got, err := os.Readlink(filepath.Join(th.Dir(), "dir")); err != nil || got != "target" {
+		t.Error(got, err)
+	}
+	for name, want := range map[string]string{"tofile": "now a file\n", "same/file": "now a directory\n", "target/kept": "target\n"} {
+		if got, err := os.ReadFile(filepath.Join(th.Dir(), name)); err != nil || string(got) != want {
+			t.Errorf("%s = %q, %v", name, got, err)
+		}
+	}
+}

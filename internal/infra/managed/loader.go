@@ -36,6 +36,20 @@ func LoadFile(path string) (managed.Policy, error) {
 	return managed.Parse(raw)
 }
 
+// absent reports that there is no policy. A link that leads nowhere, for the file
+// or its folder, still announces one, so LoadFile has to fail on it.
+func absent(path string) bool {
+	if _, err := os.Lstat(path); !errors.Is(err, fs.ErrNotExist) {
+		return false
+	}
+	dir := filepath.Dir(path)
+	if _, err := os.Lstat(dir); err != nil {
+		return errors.Is(err, fs.ErrNotExist)
+	}
+	_, err := os.Stat(dir)
+	return err == nil
+}
+
 // Load discovers and parses the active managed policy.
 // Priority: HIVE_MANAGED_POLICY -> <HIVE_HOME>/managed-policy.json -> /etc/hive/managed-policy.json.
 // If a policy file is configured or present on disk and cannot be read or validated,
@@ -54,7 +68,7 @@ func Load(home string) (pol managed.Policy, source string, active bool, err erro
 	}
 	candidates = append(candidates, SystemPolicyPath)
 	for _, path := range candidates {
-		if _, statErr := os.Stat(path); errors.Is(statErr, fs.ErrNotExist) {
+		if absent(path) {
 			continue
 		}
 		p, err := LoadFile(path)

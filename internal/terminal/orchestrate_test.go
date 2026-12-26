@@ -247,8 +247,9 @@ func TestOrchestratedRoutingQuotaFallbackAndREPLFlow(t *testing.T) {
 	orch := newOrchestratorState([]domain.RoleSpec{{ID: "only", Primary: domain.MemberSpec{Provider: "pi", Model: "deepseek/deepseek-chat", Effort: policy.EffortLow}}}, true)
 	d := dialogue{dir: "/repo", access: permissionChoice{plan: true}}
 	_, targets, guide := c.routeOrchestrated(context.Background(), &d, &orch, "review this")
-	// With every provider disabled there must be no delegation targets.
-	if d.access.plan || d.provider != "pi" || targets != "" || guide != "" {
+	// With every provider disabled there must be no delegation targets. A plan
+	// never turns into a normal run, even if no member supports it.
+	if !d.access.plan || d.provider != "pi" || targets != "" || guide != "" {
 		t.Fatalf("fallback/plan-dropped edge = (%q, %q, %+v)", targets, guide, d)
 	}
 	// Plan-capable provider preserves plan mode and omits delegation.
@@ -262,18 +263,18 @@ func TestOrchestratedRoutingQuotaFallbackAndREPLFlow(t *testing.T) {
 	if role, tg, gd := c.routeOrchestrated(context.Background(), &d, &orch, "hi"); role.ID != "" || tg != "" || gd != "" {
 		t.Fatalf("disabled orch returned (%+v, %q, %q)", role, tg, gd)
 	}
-	// Limit != nil marks provider saturated; nil API returns empty map.
-	cNil := Client{}
-	if len(cNil.saturatedProviders(context.Background())) != 0 {
-		t.Fatal("nil API should return empty map")
+	// Limit != nil blocks the provider; without an API nothing is blocked.
+	codex := domain.MemberSpec{Provider: "codex", Model: "gpt-6.3-astra"}
+	if (Client{}).loadQuota(context.Background()).skips(codex) {
+		t.Fatal("nil API should block nothing")
 	}
 	cLim := Client{API: fakeAPI(func(context.Context, host.Request, host.Events) (host.Response, error) {
 		return host.Response{Usage: []usecase.Observation{
 			{Target: policy.Target{Provider: "codex"}, Usage: agent.Usage{Limit: &agent.StopLimit{Kind: agent.RateLimit}}},
 		}}, nil
 	})}
-	if !cLim.saturatedProviders(context.Background())["codex"] {
-		t.Fatal("rate-limited codex should be saturated")
+	if !cLim.loadQuota(context.Background()).skips(codex) {
+		t.Fatal("rate-limited codex should be blocked")
 	}
 }
 
@@ -544,7 +545,7 @@ func TestPlannerTeamConfigSyncOverridesResetAndExclusions(t *testing.T) {
 		t.Fatalf("settings-configured planner pinned to default orchestrator primary was overwritten: %+v", planLoaded)
 	}
 
-	// quotaBlocks.roster excludes planner even when planner has a unique available provider/model.
+	// The roster excludes planner even when planner has a unique available provider/model.
 	off := false
 	cfgOnlyPi := domain.Settings{Defaults: domain.Preferences{Providers: map[string]domain.ProviderPreferences{
 		"codex": {Enabled: &off}, "claude": {Enabled: &off}, "agy": {Enabled: &off},
@@ -553,7 +554,7 @@ func TestPlannerTeamConfigSyncOverridesResetAndExclusions(t *testing.T) {
 		{ID: "orchestrator", Primary: defaultOrch.Primary},
 		{ID: "planner", ReadOnly: true, Primary: domain.MemberSpec{Provider: "pi", Model: "planner-unique"}},
 	}
-	if tg, gd := (quotaBlocks{}).roster(onlyPlannerAvail, &d, cfgOnlyPi, "orchestrator"); tg != "" || gd != "" {
+	if tg, gd, _, _ := (quotaState{}).rosterNotice(onlyPlannerAvail, &d, cfgOnlyPi, "orchestrator"); tg != "" || gd != "" {
 		t.Fatalf("planner should not produce a delegation roster: targets=%q guide=%q", tg, gd)
 	}
 }

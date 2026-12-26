@@ -147,6 +147,7 @@ func (r *Registry) Resolve(provider, model string) (agent.Connection, error) {
 const maxReply = 1 << 20
 
 type answer struct {
+	ctx   context.Context // of the turn
 	trace activity.Trace
 	agent.Result
 	body bytes.Buffer
@@ -186,7 +187,7 @@ func (a adapter) Run(ctx context.Context, r agent.Request, h agent.Hooks) (agent
 	if r.Plan || r.ReadOnly {
 		r.Connectors = nil
 	}
-	var out answer
+	out := answer{ctx: ctx}
 	h = out.observe(h)
 	err := errNotAdopted
 	if a.preparable(r) {
@@ -322,6 +323,23 @@ func (a adapter) launch(r agent.Request) Launch {
 	// agy also needs isolation for asides: it allows writes without asking.
 	cfg.EmptyDir = r.ReadOnly && (r.Dir == "" || a.binary == "agy")
 	return cfg
+}
+
+// stopped reports that the turn was cancelled. A request that was already on
+// its way must not be approved any more.
+func (out *answer) stopped() bool {
+	return out != nil && out.ctx != nil && out.ctx.Err() != nil
+}
+
+// asksItself reports whether the CLI may run a tool without a question, because
+// it belongs to the hive server of this run and hive asks where needed. A run
+// that may not change anything only gets the tool that reads.
+func asksItself(r agent.Request, server, tool string) bool {
+	if r.Servers == nil || !agent.AsksItself(server, tool) {
+		return false
+	}
+	_, attached := r.Servers.Servers[server]
+	return attached && (tool == "service_tools" || !r.Plan && !r.ReadOnly)
 }
 
 func (out *answer) final(text string) {

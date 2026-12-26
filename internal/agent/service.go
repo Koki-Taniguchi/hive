@@ -28,6 +28,12 @@ var (
 	ErrServiceUnclear = errors.New("the call may have run")
 )
 
+// Refusal is an error that tells the calling agent why hive refused a tool.
+// Others stay generic, since they can describe files or other conversations.
+type Refusal string
+
+func (r Refusal) Error() string { return string(r) }
+
 // PlainText is a tool result that is shown as it is, not as JSON.
 type PlainText string
 

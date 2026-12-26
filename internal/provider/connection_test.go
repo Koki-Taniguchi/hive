@@ -151,6 +151,26 @@ func TestPiConnectionLoss(t *testing.T) {
 	if out, err := script(start+partial+empty+message("stop", "whole", "")+end).run(t, "pi", request(), agent.Hooks{}); err != nil || out.Text != "whole" {
 		t.Fatal("kept text that a retry replaced", out.Text, err)
 	}
+	// Whatever ends the turn, the user keeps the text that was on the screen.
+	retried := `{"type":"message_start","message":{"role":"assistant"}}`
+	for name, tail := range map[string]string{
+		"aborted":            strings.Replace(empty, `"error"`, `"aborted"`, 1) + end,
+		"aborted turn":       empty + `{"type":"agent_settled","aborted":true}`,
+		"server error":       strings.Replace(empty, "Connection error.", "500 busy", 1) + end,
+		"rate limit":         strings.Replace(empty, "Connection error.", "429 busy", 1) + end,
+		"exited":             empty,
+		"retry without text": empty + retried + empty + end,
+	} {
+		if out, err := script(start+partial+tail).run(t, "pi", request(), agent.Hooks{}); err == nil || out.Text != "half" {
+			t.Errorf("%s: %q %v", name, out.Text, err)
+		}
+	}
+	other := strings.Replace(partial, "half", "other", 1)
+	for _, tail := range []string{"", empty + end} {
+		if out, err := script(start+partial+empty+other+tail).run(t, "pi", request(), agent.Hooks{}); err == nil || out.Text != "other" {
+			t.Errorf("mixed two attempts: %q %v", out.Text, err)
+		}
+	}
 	if piLost(json.RawMessage(`{"message":"Connection error."}`)) || piLost(nil) {
 		t.Fatal("unknown error shape")
 	}

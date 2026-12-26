@@ -109,6 +109,8 @@ func serializeHooks(h agent.Hooks) agent.Hooks {
 
 const maxParallelSubagents = 8
 
+const ownedByAnother = "a running child already owns one of these paths"
+
 // staleStepCalls is how many tool calls an unchanged step list may cover.
 const staleStepCalls = 25
 
@@ -123,20 +125,22 @@ type spawnedChild struct {
 }
 
 type subagentPool struct {
-	mu      sync.Mutex
-	mergeMu sync.Mutex
-	jobs    map[string]*spawnedChild
-	sem     chan struct{}
-	wg      sync.WaitGroup
-	seq     atomic.Int32
-	notify  chan struct{}
+	mu       sync.Mutex
+	mergeMu  sync.Mutex
+	jobs     map[string]*spawnedChild
+	reserved map[int][]string
+	sem      chan struct{}
+	wg       sync.WaitGroup
+	seq      atomic.Int32
+	notify   chan struct{}
 }
 
 func newSubagentPool() *subagentPool {
 	return &subagentPool{
-		jobs:   make(map[string]*spawnedChild),
-		sem:    make(chan struct{}, maxParallelSubagents),
-		notify: make(chan struct{}, 1),
+		jobs:     make(map[string]*spawnedChild),
+		reserved: make(map[int][]string),
+		sem:      make(chan struct{}, maxParallelSubagents),
+		notify:   make(chan struct{}, 1),
 	}
 }
 
@@ -153,6 +157,11 @@ func (p *subagentPool) hasOverlapLocked(paths []string) bool {
 	}
 	for _, job := range p.jobs {
 		if job.active && agent.PathSetsOverlap(job.ownedPaths, paths) {
+			return true
+		}
+	}
+	for _, owned := range p.reserved {
+		if agent.PathSetsOverlap(owned, paths) {
 			return true
 		}
 	}
@@ -286,7 +295,7 @@ func (s *Service) resolveChildRole(ctx context.Context, parent domain.Turn, t do
 	roles := settings.Team(t.Project)
 	role, ok := domain.RoleByID(roles, a.Role)
 	if !ok || domain.IsInternalRole(role.ID) {
-		return nil, domain.RoleSpec{}, ErrToolDenied
+		return nil, domain.RoleSpec{}, refuse("there is no role %q to delegate to", a.Role)
 	}
 	if a.Target != "" {
 		resolved := a
@@ -322,7 +331,7 @@ func (s *Service) resolveChildRole(ctx context.Context, parent domain.Turn, t do
 		candidates = append(candidates, cand)
 	}
 	if len(candidates) == 0 {
-		return nil, domain.RoleSpec{}, ErrToolDenied
+		return nil, domain.RoleSpec{}, refuse("no model of the role %s is available in this turn", role.ID)
 	}
 	return candidates, role, nil
 }
@@ -702,15 +711,19 @@ func (s *Service) attachWorktreeMeta(ctx context.Context, childThreadID string, 
 		return
 	}
 	var childThread domain.Thread
+	var turns []domain.Turn
 	var found bool
 	if err := s.Tx.RunReadOnly(ctx, func(r tx.ReadOnlyTx) error {
 		var err error
-		childThread, found, err = s.Threads.Thread(ctx, r, childThreadID)
+		if childThread, found, err = s.Threads.Thread(ctx, r, childThreadID); err != nil || !found {
+			return err
+		}
+		turns, err = s.Conversation.History(ctx, r, childThreadID)
 		return err
 	}); err != nil || !found || childThread.Workspace.Branch == "" || isCopy(childThread) {
 		return
 	}
-	sum, err := integrator.SummarizeWorktree(ctx, childThread)
+	sum, err := integrator.SummarizeWorktree(ctx, fromStart(childThread, turns))
 	if err != nil {
 		return
 	}
@@ -740,10 +753,15 @@ func (s *Service) mergeSubagent(ctx context.Context, pool *subagentPool, parent 
 	pool.mu.Unlock()
 	// Ensure the child thread belongs to this parent turn and is no longer running.
 	var childThread domain.Thread
+	var turns []domain.Turn
 	var found bool
 	if err := s.Tx.RunReadOnly(ctx, func(r tx.ReadOnlyTx) error {
 		var err error
 		childThread, found, err = s.Threads.Thread(ctx, r, targetThreadID)
+		if err != nil || !found {
+			return err
+		}
+		turns, err = s.Conversation.History(ctx, r, targetThreadID)
 		return err
 	}); err != nil {
 		return agent.Child{}, err
@@ -755,13 +773,20 @@ func (s *Service) mergeSubagent(ctx context.Context, pool *subagentPool, parent 
 		return agent.Child{}, ErrToolDenied
 	}
 	if isCopy(childThread) {
-		return agent.Child{}, fmt.Errorf("%w: a review only had a disposable copy, there is nothing to merge", ErrToolDenied)
+		return agent.Child{}, refuse("a review only had a disposable copy, there is nothing to merge")
+	}
+	if len(turns) == 0 || turns[len(turns)-1].Status != domain.Completed {
+		status := domain.Status("unknown")
+		if len(turns) > 0 {
+			status = turns[len(turns)-1].Status
+		}
+		return agent.Child{}, refuse("cannot merge child with status %s", status)
 	}
 	pool.mergeMu.Lock()
 	defer pool.mergeMu.Unlock()
 
 	mergeNum := pool.nextActivityNumber()
-	res, err := integrator.MergeWorktree(ctx, t.Dir(), childThread)
+	res, err := integrator.MergeWorktree(ctx, t.Dir(), fromStart(childThread, turns))
 	if err != nil {
 		if len(res.Conflicts) > 0 {
 			if h.Activity != nil {
@@ -818,9 +843,6 @@ func (s *Service) mergeSubagent(ctx context.Context, pool *subagentPool, parent 
 }
 
 func (s *Service) runChildWithFallback(ctx context.Context, num int, parent domain.Turn, t domain.Thread, h agent.Hooks, candidates []agent.ToolInput, role domain.RoleSpec) (agent.Child, error) {
-	var lastResult agent.Child
-	var hasLast bool
-	var lastErr error
 	for i, cand := range candidates {
 		child, approval, err := s.authorizeChild(ctx, parent, t, h, cand, role)
 		if err != nil {
@@ -836,33 +858,27 @@ func (s *Service) runChildWithFallback(ctx context.Context, num int, parent doma
 		}
 		result, runErr := s.send(ctx, child, hooks, "", domain.Effect{Thread: t.ID, Key: parent.Key})
 		flushChildThoughts(hooks)
-		if runErr == nil && !shouldFallbackChild(result, nil) {
-			out := childResult(result.Turn)
+		var out agent.Child
+		if runErr == nil {
+			out = childResult(result.Turn)
 			s.attachWorktreeMeta(ctx, out.Thread, owned, &out)
-			emitDelegateActivityWithOutput(h, num, turnActivityState(result.Turn.Status), summary, formatWorktreeMetaOutput(out))
-			return out, nil
 		}
-		if i+1 < len(candidates) && shouldFallbackChild(result, runErr) && ctx.Err() == nil {
+		// Another model would not see the files that this one already changed.
+		if i+1 < len(candidates) && len(out.ChangedFiles) == 0 && shouldFallbackChild(result, runErr) && ctx.Err() == nil {
 			emitDelegateFallback(h, num, cand.Target, candidates[i+1].Target)
 			continue
 		}
-		emitDelegateActivity(h, num, activity.Failed, summary)
 		if runErr == nil {
-			lastResult, hasLast = childResult(result.Turn), true
-		} else if stop, ok := errors.AsType[*agent.StopLimit](runErr); ok {
-			lastResult, hasLast = agent.Child{Thread: child.Key, Status: "failed", Limit: stop.Kind}, true
-		} else {
-			lastErr = runErr
+			emitDelegateActivityWithOutput(h, num, turnActivityState(result.Turn.Status), summary, formatWorktreeMetaOutput(out))
+			return out, nil
 		}
-		if hasLast {
-			return lastResult, nil
+		emitDelegateActivity(h, num, activity.Failed, summary)
+		if stop, ok := errors.AsType[*agent.StopLimit](runErr); ok {
+			return agent.Child{Thread: child.Key, Status: "failed", Limit: stop.Kind}, nil
 		}
 		return agent.Child{}, runErr
 	}
-	if hasLast {
-		return lastResult, nil
-	}
-	return agent.Child{}, lastErr
+	return agent.Child{}, ErrToolDenied
 }
 
 func (s *Service) delegateWithSeq(ctx context.Context, pool *subagentPool, num int, parent domain.Turn, t domain.Thread, h agent.Hooks, a agent.ToolInput) (agent.Child, error) {
@@ -876,11 +892,18 @@ func (s *Service) delegateWithSeq(ctx context.Context, pool *subagentPool, num i
 	}
 	if pool != nil && !role.ReadOnly && len(owned) > 0 {
 		pool.mu.Lock()
-		overlap := pool.hasOverlapLocked(owned)
-		pool.mu.Unlock()
-		if overlap {
-			return agent.Child{}, ErrToolDenied
+		if pool.hasOverlapLocked(owned) {
+			pool.mu.Unlock()
+			return agent.Child{}, refuse(ownedByAnother)
 		}
+		// Hold the path reservation until the synchronous child returns.
+		pool.reserved[num] = owned
+		pool.mu.Unlock()
+		defer func() {
+			pool.mu.Lock()
+			delete(pool.reserved, num)
+			pool.mu.Unlock()
+		}()
 	}
 	return s.runChildWithFallback(ctx, num, parent, t, h, candidates, role)
 }
@@ -913,13 +936,13 @@ func (s *Service) spawnSubagent(parentCtx, callCtx context.Context, pool *subage
 	}
 	if !role.ReadOnly && pool.hasOverlapLocked(owned) {
 		pool.mu.Unlock()
-		return agent.Child{}, ErrToolDenied
+		return agent.Child{}, refuse(ownedByAnother)
 	}
 	select {
 	case pool.sem <- struct{}{}:
 	default:
 		pool.mu.Unlock()
-		return agent.Child{}, ErrToolDenied
+		return agent.Child{}, refuse("%d children are already running", maxParallelSubagents)
 	}
 	num := pool.nextActivityNumber()
 	job := &spawnedChild{done: make(chan struct{}), ownedPaths: owned, active: !role.ReadOnly && len(owned) > 0, actualThread: child.Key, activityNum: num}
@@ -946,14 +969,12 @@ func (s *Service) spawnSubagent(parentCtx, callCtx context.Context, pool *subage
 		}
 		result, runErr := s.send(parentCtx, child, hooks, "", domain.Effect{Thread: t.ID, Key: parent.Key})
 		flushChildThoughts(hooks)
-		if runErr == nil && !shouldFallbackChild(result, nil) {
-			out := childResult(result.Turn)
+		var out agent.Child
+		if runErr == nil {
+			out = childResult(result.Turn)
 			s.attachWorktreeMeta(parentCtx, out.Thread, owned, &out)
-			job.result = out
-			emitDelegateActivityWithOutput(h, num, turnActivityState(result.Turn.Status), summary, formatWorktreeMetaOutput(out))
-			return
 		}
-		if len(candidates) > 1 && shouldFallbackChild(result, runErr) && parentCtx.Err() == nil {
+		if len(candidates) > 1 && len(out.ChangedFiles) == 0 && shouldFallbackChild(result, runErr) && parentCtx.Err() == nil {
 			emitDelegateFallback(h, num, candidates[0].Target, candidates[1].Target)
 			fbRes, fbErr := s.runChildWithFallback(parentCtx, num, parent, t, h, candidates[1:], role)
 			if fbErr != nil {
@@ -969,10 +990,13 @@ func (s *Service) spawnSubagent(parentCtx, callCtx context.Context, pool *subage
 			}
 			return
 		}
-		emitDelegateActivity(h, num, activity.Failed, summary)
 		if runErr == nil {
-			job.result = childResult(result.Turn)
-		} else if stop, ok := errors.AsType[*agent.StopLimit](runErr); ok {
+			job.result = out
+			emitDelegateActivityWithOutput(h, num, turnActivityState(result.Turn.Status), summary, formatWorktreeMetaOutput(out))
+			return
+		}
+		emitDelegateActivity(h, num, activity.Failed, summary)
+		if stop, ok := errors.AsType[*agent.StopLimit](runErr); ok {
 			job.result = agent.Child{Thread: child.Key, Status: "failed", Limit: stop.Kind}
 		} else {
 			job.err = runErr

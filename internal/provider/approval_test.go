@@ -1,11 +1,13 @@
 package provider
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
 
 	"github.com/Koki-Taniguchi/hive/internal/agent"
+	"github.com/Koki-Taniguchi/hive/internal/policy"
 )
 
 func TestExplicitRefusalIsBinding(t *testing.T) {
@@ -93,5 +95,48 @@ func TestPiDeclinesExtensionUI(t *testing.T) {
 			t.Fatal(out, err)
 		}
 		checkWire(t, f.sent[2:], `{"type":"extension_ui_response","id":"q","cancelled":true}`)
+	}
+}
+
+// The user stopped the turn, but a request was already on its way.
+func TestNothingIsApprovedAfterTheTurnWasStopped(t *testing.T) {
+	const codexTurnOpen = `{"id":1,"result":{}}{"id":2,"result":{"thread":{"id":"x"}}}{"id":3,"result":{"turn":{"id":"t"}}}`
+	const codexDone = `{"method":"turn/completed","params":{"threadId":"x","turn":{"id":"t","status":"completed"}}}`
+	for name, tc := range map[string]struct {
+		cli, wire, live, stopped string
+		mode                     policy.Permission
+	}{
+		"agy": {"agy", `{"id":1,"result":{"protocolVersion":1}}{"id":2,"result":{"sessionId":"s"}}{"id":"a","method":"session/request_permission","params":` + acpPermissionRequest + `}{"id":3,"result":{"stopReason":"end_turn"}}`,
+			`"optionId":"Y"`, `"outcome":"cancelled"`, policy.Auto},
+		"codex command": {"codex", codexTurnOpen + `{"id":"a","method":"item/commandExecution/requestApproval","params":{"threadId":"x","turnId":"t","command":"ls"}}` + codexDone,
+			`"decision":"accept"`, `"decision":"decline"`, policy.Bypass},
+		"codex tool": {"codex", codexTurnOpen + `{"id":"a","method":"mcpServer/elicitation/request","params":{"threadId":"x","turnId":"t","serverName":"hive","mode":"form","_meta":{"codex_approval_kind":"mcp_tool_call","tool_name":"memory_write","tool_params":{}}}}` + codexDone,
+			`"action":"accept"`, `"action":"decline"`, policy.Bypass},
+		"claude": {"claude", claudeInit + claudeAsk("mcp__hive__service_call") + claudeResult,
+			`"behavior":"allow"`, `"behavior":"deny"`, policy.Default},
+	} {
+		for _, stopped := range []bool{false, true} {
+			f := script(tc.wire)
+			reg := New(f, nil)
+			reg.Tools = &toolbox{}
+			recordedSessions(reg)
+			conn, err := reg.Resolve(tc.cli, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			want := tc.live
+			if stopped {
+				cancel()
+				want = tc.stopped
+			}
+			r := request()
+			r.Permission, r.Grant = tc.mode, agent.Grant{Run: r.Key, Secret: "s"}
+			_, err = conn.Driver.Run(ctx, r, agent.Hooks{})
+			cancel()
+			if sent := string(mustJSON(f.sent)); err != nil || !strings.Contains(sent, want) {
+				t.Error(name, stopped, err, sent)
+			}
+		}
 	}
 }

@@ -70,86 +70,88 @@ func TestApprovalOverlayAllowDenyAndFeedback(t *testing.T) {
 }
 
 func TestQuestionOverlaySelectionFreeformAndConfirm(t *testing.T) {
-	var errOut bytes.Buffer
-	c := Client{
-		ANSI: true,
-		Err:  &errOut,
-		Raw:  func() (func(), error) { return func() {}, nil },
-	}
-	q := agent.Question{
-		Run:         "r1",
-		Origin:      "codex",
-		Header:      "方式選択",
-		Text:        "どちらにしますか？",
-		Freeform:    true,
-		ConfirmSend: true,
-		Options: []agent.Option{
-			{Label: "A案", Description: "シンプル"},
-			{Label: "B案", Description: "高速"},
-		},
-	}
+	synctest.Test(t, func(t *testing.T) {
+		var errOut bytes.Buffer
+		c := Client{
+			ANSI: true,
+			Err:  &errOut,
+			Raw:  func() (func(), error) { return func() {}, nil },
+		}
+		q := agent.Question{
+			Run:         "r1",
+			Origin:      "codex",
+			Header:      "方式選択",
+			Text:        "どちらにしますか？",
+			Freeform:    true,
+			ConfirmSend: true,
+			Options: []agent.Option{
+				{Label: "A案", Description: "シンプル"},
+				{Label: "B案", Description: "高速"},
+			},
+		}
 
-	// 1) Hotkey '2' selects B案, then 'y' confirms Codex send.
-	ans := c.ask(context.Background(), lineinput.New(strings.NewReader("2y"), &errOut), q)
-	if !slices.Equal(ans, []string{"B案"}) {
-		t.Fatalf("got %v", ans)
-	}
+		// 1) Hotkey '2' selects B案, then 'y' confirms Codex send.
+		ans := c.ask(context.Background(), lineinput.New(pausedKeys("2", "y"), &errOut), q)
+		if !slices.Equal(ans, []string{"B案"}) {
+			t.Fatalf("got %v", ans)
+		}
 
-	// 2) Hotkey '1' then 'n' cancels confirmation.
-	ans = c.ask(context.Background(), lineinput.New(strings.NewReader("1n"), &errOut), q)
-	if len(ans) != 0 {
-		t.Fatalf("expected cancel, got %v", ans)
-	}
+		// 2) Hotkey '1' then 'n' cancels confirmation.
+		ans = c.ask(context.Background(), lineinput.New(pausedKeys("1", "n"), &errOut), q)
+		if len(ans) != 0 {
+			t.Fatalf("expected cancel, got %v", ans)
+		}
 
-	// 3) Freeform option (Down x2 + Enter + text + 'y').
-	qNoConfirm := q
-	qNoConfirm.ConfirmSend = false
-	ans = c.ask(context.Background(), lineinput.New(strings.NewReader("\x1b[B\x1b[B\rcustom idea\r"), &errOut), qNoConfirm)
-	if !slices.Equal(ans, []string{"custom idea"}) {
-		t.Fatalf("freeform got %v", ans)
-	}
+		// 3) Freeform option (Down x2 + Enter + text + 'y').
+		qNoConfirm := q
+		qNoConfirm.ConfirmSend = false
+		ans = c.ask(context.Background(), lineinput.New(strings.NewReader("\x1b[B\x1b[B\rcustom idea\r"), &errOut), qNoConfirm)
+		if !slices.Equal(ans, []string{"custom idea"}) {
+			t.Fatalf("freeform got %v", ans)
+		}
 
-	// 4) Freeform with empty input declines; explicit decline option declines.
-	ans = c.ask(context.Background(), lineinput.New(strings.NewReader("\x1b[B\x1b[B\r\r"), &errOut), qNoConfirm)
-	if len(ans) != 0 {
-		t.Fatalf("empty freeform got %v", ans)
-	}
-	ans = c.ask(context.Background(), lineinput.New(strings.NewReader("\x1b[A\r"), &errOut), qNoConfirm)
-	if len(ans) != 0 {
-		t.Fatalf("decline got %v", ans)
-	}
+		// 4) Freeform with empty input declines; explicit decline option declines.
+		ans = c.ask(context.Background(), lineinput.New(strings.NewReader("\x1b[B\x1b[B\r\r"), &errOut), qNoConfirm)
+		if len(ans) != 0 {
+			t.Fatalf("empty freeform got %v", ans)
+		}
+		ans = c.ask(context.Background(), lineinput.New(strings.NewReader("\x1b[A\r"), &errOut), qNoConfirm)
+		if len(ans) != 0 {
+			t.Fatalf("decline got %v", ans)
+		}
 
-	// 5) Multi-select is typed (1,2).
-	qMulti := qNoConfirm
-	qMulti.Multiple = true
-	ans = c.ask(context.Background(), lineinput.New(strings.NewReader("1,2\r"), &errOut), qMulti)
-	if !slices.Equal(ans, []string{"A案", "B案"}) {
-		t.Fatalf("multi got %v", ans)
-	}
+		// 5) Multi-select is typed (1,2).
+		qMulti := qNoConfirm
+		qMulti.Multiple = true
+		ans = c.ask(context.Background(), lineinput.New(strings.NewReader("1,2\r"), &errOut), qMulti)
+		if !slices.Equal(ans, []string{"A案", "B案"}) {
+			t.Fatalf("multi got %v", ans)
+		}
 
-	// 6) Narrow terminal truncates every overlay row strictly below terminal width so redraws never wrap.
-	errOut.Reset()
-	cNarrow := Client{
-		ANSI:  true,
-		Err:   &errOut,
-		Raw:   func() (func(), error) { return func() {}, nil },
-		Width: func() int { return 36 },
-	}
-	idx, ok := cNarrow.chooseOverlay(context.Background(), &errOut, lineinput.New(strings.NewReader("\x1b[B\r"), &errOut), "Very long approval title", []overlayChoice{
-		{label: "[a] Always allow (session)", desc: "Auto-allow this tool for the rest of this session"},
-		{label: "[n] Deny", desc: "Decline and return immediately"},
+		// 6) Narrow terminal truncates every overlay row strictly below terminal width so redraws never wrap.
+		errOut.Reset()
+		cNarrow := Client{
+			ANSI:  true,
+			Err:   &errOut,
+			Raw:   func() (func(), error) { return func() {}, nil },
+			Width: func() int { return 36 },
+		}
+		idx, ok := cNarrow.chooseOverlay(context.Background(), &errOut, lineinput.New(strings.NewReader("\x1b[B\r"), &errOut), "Very long approval title", []overlayChoice{
+			{label: "[a] Always allow (session)", desc: "Auto-allow this tool for the rest of this session"},
+			{label: "[n] Deny", desc: "Decline and return immediately"},
+		})
+		if !ok || idx != 1 {
+			t.Fatalf("narrow overlay got (%d, %v)", idx, ok)
+		}
+		for row := range strings.SplitSeq(errOut.String(), "\r\n") {
+			if i := strings.LastIndex(row, "\033[J"); i >= 0 {
+				row = row[i+3:]
+			}
+			if w := lineinput.VisibleWidth(row); w > 35 {
+				t.Fatalf("overlay row exceeded width-1 (35): %d (%q)", w, row)
+			}
+		}
 	})
-	if !ok || idx != 1 {
-		t.Fatalf("narrow overlay got (%d, %v)", idx, ok)
-	}
-	for row := range strings.SplitSeq(errOut.String(), "\r\n") {
-		if i := strings.LastIndex(row, "\033[J"); i >= 0 {
-			row = row[i+3:]
-		}
-		if w := lineinput.VisibleWidth(row); w > 35 {
-			t.Fatalf("overlay row exceeded width-1 (35): %d (%q)", w, row)
-		}
-	}
 }
 
 func TestTypedAnswersUseThePromptKeys(t *testing.T) {

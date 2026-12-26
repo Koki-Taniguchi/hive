@@ -387,8 +387,8 @@ func manageRex(args []string, out io.Writer) error {
 	}
 	switch args[0] {
 	case "config":
-		if len(args) > 1 {
-			return errors.New("hive rex config takes no arguments")
+		if _, err := parseArgs("rex config", 0, 0, args[1:], out); err != nil {
+			return err
 		}
 		_, err := io.WriteString(out, rexHiveLua)
 		return err

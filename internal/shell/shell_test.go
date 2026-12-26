@@ -668,3 +668,78 @@ func TestFromManagedLockedPermissionAndSecretRedactionEdgeCases(t *testing.T) {
 		}
 	}
 }
+
+func TestRedactSecretsInsideURLsAndMessages(t *testing.T) {
+	for in, want := range map[string]string{
+		"GET https://h.test/a?access_token=abc123&page=2 200": "GET https://h.test/a?access_token=[REDACTED] 200",
+		"https://h.test/?page=2&api_key=abc123":               "https://h.test/?page=2&api_key=[REDACTED]",
+		"error:access_token=abc123":                           "error:access_token=[REDACTED]",
+		"login(password=abc123, x)":                           "login(password=[REDACTED], x)",
+		"https://h.test/?page=2&sort=name":                    "https://h.test/?page=2&sort=name",
+	} {
+		if got, _ := RedactSecrets(in); got != want {
+			t.Errorf("RedactSecrets(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestRedactSecretsMasksCookieHeadersToEndOfLine(t *testing.T) {
+	cases := []struct {
+		name      string
+		in        string
+		want      string
+		forbidden []string
+	}{
+		{
+			name:      "Cookie header with multiple pairs",
+			in:        "Cookie: theme=blue; sid=demoCookie\nHost: example.com",
+			want:      "Cookie: [REDACTED]\nHost: example.com",
+			forbidden: []string{"theme=blue", "sid=demoCookie"},
+		},
+		{
+			name:      "Set-Cookie header with attributes",
+			in:        "Set-Cookie: theme=blue; sid=demoCookie; HttpOnly; Secure\nContent-Type: text/plain",
+			want:      "Set-Cookie: [REDACTED]\nContent-Type: text/plain",
+			forbidden: []string{"theme=blue", "sid=demoCookie", "HttpOnly"},
+		},
+		{
+			name:      "curl verbose Cookie and Set-Cookie lines",
+			in:        "> Cookie: a=1; sid=secret1\n< set-cookie: pref=dark; auth=secret2; Path=/\n< X-Ok: 1",
+			want:      "> Cookie: [REDACTED]\n< set-cookie: [REDACTED]\n< X-Ok: 1",
+			forbidden: []string{"secret1", "secret2", "a=1", "pref=dark"},
+		},
+		{
+			name:      "quoted Cookie header in curl command",
+			in:        `curl -H "Cookie: theme=blue; sid=demoCookie" https://example.com`,
+			want:      `curl -H "Cookie: [REDACTED]" https://example.com`,
+			forbidden: []string{"theme=blue", "sid=demoCookie"},
+		},
+		{
+			name:      "single-quoted Cookie header in curl command",
+			in:        `curl -H 'Set-Cookie: a=1; sid=demoCookie' https://example.com`,
+			want:      `curl -H 'Set-Cookie: [REDACTED]' https://example.com`,
+			forbidden: []string{"a=1", "sid=demoCookie"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, changed := RedactSecrets(tc.in)
+			if !changed {
+				t.Fatalf("expected changed=true for %q", tc.in)
+			}
+			for _, bad := range tc.forbidden {
+				if strings.Contains(got, bad) {
+					t.Fatalf("leaked %q in %q", bad, got)
+				}
+			}
+			if got != tc.want {
+				t.Fatalf("got %q, want %q", got, tc.want)
+			}
+			// Idempotent.
+			if again, changedAgain := RedactSecrets(got); again != got || changedAgain {
+				t.Fatalf("not idempotent: (%q, %v)", again, changedAgain)
+			}
+		})
+	}
+}

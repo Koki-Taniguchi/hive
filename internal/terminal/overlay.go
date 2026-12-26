@@ -14,6 +14,14 @@ import (
 // dialogGrace is shorter than the time to see a dialog and react to it.
 const dialogGrace = 300 * time.Millisecond
 
+type dialogGraceKey struct{}
+
+// withDialogGrace marks a dialog that opens on a key press, whose next key may
+// have been typed before the dialog was visible.
+func withDialogGrace(ctx context.Context) context.Context {
+	return context.WithValue(ctx, dialogGraceKey{}, true)
+}
+
 type overlayChoice struct {
 	key   rune // optional quick hotkey
 	label string
@@ -40,7 +48,7 @@ func (c Client) chooseOverlay(ctx context.Context, w io.Writer, in lineReader, t
 	interrupted, _ := ctx.Value(interruptedInput{}).(*busyComposer)
 	typing := interrupted.isTyping()
 	var early time.Time
-	if interrupted.firstDialog() {
+	if grace, _ := ctx.Value(dialogGraceKey{}).(bool); grace || interrupted.firstDialog() {
 		early = time.Now().Add(dialogGrace)
 	}
 
@@ -80,7 +88,11 @@ func (c Client) chooseOverlay(ctx context.Context, w io.Writer, in lineReader, t
 		}
 		// Escape may be meant for the interrupted box.
 		cancel := k.Kind == lineinput.KeyCtrlC || k.Kind == lineinput.KeyCtrlD || k.Kind == lineinput.KeyEscape && interrupted == nil
-		if !typing && !cancel && time.Now().Before(early) {
+		deadline := early
+		if k.Kind == lineinput.KeyEscape && !early.IsZero() {
+			deadline = early.Add(lineinput.EscapeTimeout)
+		}
+		if !typing && !cancel && time.Now().Before(deadline) {
 			typing = true
 			menu.render()
 			continue
@@ -222,7 +234,7 @@ func (c Client) askOverlay(ctx context.Context, in lineReader, q agent.Question)
 		return nil, true
 	}
 	if q.ConfirmSend {
-		confirmIdx, ok := c.chooseOverlay(ctx, c.Err, in, fmt.Sprintf("Send %q to Codex?", values[0]), []overlayChoice{
+		confirmIdx, ok := c.chooseOverlay(withDialogGrace(ctx), c.Err, in, fmt.Sprintf("Send %q to Codex?", values[0]), []overlayChoice{
 			{key: 'y', label: "[y] Send"},
 			{key: 'n', label: "[n] Cancel"},
 		})

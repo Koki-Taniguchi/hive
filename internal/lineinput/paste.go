@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode/utf8"
 )
 
 const (
@@ -40,6 +41,7 @@ func (s *editState) commitPaste(isFile func(path string) bool) {
 		if s.byteLen()+len(content) > MaxBytes {
 			return
 		}
+		s.cursor = s.snapOutOfPaste(s.cursor, 1)
 		if !s.pasted || s.cursor < s.pasteMin {
 			s.pasteMin = s.cursor
 		}
@@ -64,6 +66,7 @@ func (s *editState) insertPaste(p pasteBlock) {
 	if s.expandedByteLen()+len(p.content) > MaxBytes {
 		return
 	}
+	s.cursor = s.snapOutOfPaste(s.cursor, 1)
 	if !s.pasted || s.cursor < s.pasteMin {
 		s.pasteMin = s.cursor
 	}
@@ -84,22 +87,111 @@ func (s *editState) expandedByteLen() int {
 	return n
 }
 
+// expandPastes replaces placeholders in a single pass over the original buffer
+// so literal placeholder text inside one paste cannot trigger another.
 func (s *editState) expandPastes() string {
 	text := string(s.buf)
-	for _, p := range s.pastes {
-		text = strings.Replace(text, p.token, p.content, 1)
+	if len(s.pastes) == 0 {
+		return text
 	}
-	return text
+	used := make([]bool, len(s.pastes))
+	var b strings.Builder
+	for i := 0; i < len(text); {
+		matched := -1
+		for j, p := range s.pastes {
+			if !used[j] && p.token != "" && strings.HasPrefix(text[i:], p.token) {
+				matched = j
+				break
+			}
+		}
+		if matched >= 0 {
+			used[matched] = true
+			b.WriteString(s.pastes[matched].content)
+			i += len(s.pastes[matched].token)
+			continue
+		}
+		b.WriteByte(text[i])
+		i++
+	}
+	return b.String()
 }
 
-// backspaceStart also takes a whole placeholder. What is left of a partly
-// deleted one would be sent without its content.
-func (s *editState) backspaceStart() int {
-	before := string(s.buf[:s.cursor])
-	for _, p := range s.pastes {
-		if strings.HasSuffix(before, p.token) {
-			return s.cursor - len(p.token) // ASCII
+// pasteSpans returns rune ranges [start, end) of active placeholders in buf
+// in the same single-pass order as expandPastes.
+func (s *editState) pasteSpans() [][2]int {
+	if len(s.pastes) == 0 {
+		return nil
+	}
+	used := make([]bool, len(s.pastes))
+	var spans [][2]int
+	for i := 0; i < len(s.buf); {
+		matched := -1
+		for j, p := range s.pastes {
+			if !used[j] && p.token != "" && runesHasPrefix(s.buf[i:], p.token) {
+				matched = j
+				break
+			}
+		}
+		if matched >= 0 {
+			used[matched] = true
+			n := utf8.RuneCountInString(s.pastes[matched].token)
+			spans = append(spans, [2]int{i, i + n})
+			i += n
+			continue
+		}
+		i++
+	}
+	return spans
+}
+
+func runesHasPrefix(buf []rune, prefix string) bool {
+	i := 0
+	for _, r := range prefix {
+		if i >= len(buf) || buf[i] != r {
+			return false
+		}
+		i++
+	}
+	return true
+}
+
+// stepLeft moves one rune left, jumping across an entire placeholder token.
+func (s *editState) stepLeft() int {
+	if s.cursor <= 0 {
+		return 0
+	}
+	target := s.cursor - 1
+	for _, sp := range s.pasteSpans() {
+		if target >= sp[0] && target < sp[1] {
+			return sp[0]
 		}
 	}
-	return s.cursor - 1
+	return target
+}
+
+// stepRight moves one rune right, jumping across an entire placeholder token.
+func (s *editState) stepRight() int {
+	if s.cursor >= len(s.buf) {
+		return len(s.buf)
+	}
+	target := s.cursor + 1
+	for _, sp := range s.pasteSpans() {
+		if target > sp[0] && target <= sp[1] {
+			return sp[1]
+		}
+	}
+	return target
+}
+
+// snapOutOfPaste keeps pos outside the interior of any placeholder token.
+func (s *editState) snapOutOfPaste(pos, dir int) int {
+	for _, sp := range s.pasteSpans() {
+		if pos > sp[0] && pos < sp[1] {
+			if dir < 0 {
+				return sp[0]
+			}
+			return sp[1]
+		}
+	}
+	return pos
 }

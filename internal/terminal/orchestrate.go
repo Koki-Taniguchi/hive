@@ -17,13 +17,14 @@ import (
 )
 
 type orchestratorState struct {
-	enabled     bool
-	loaded      bool
-	mode        string
-	roles       []domain.RoleSpec
-	customRoles map[string]bool
-	lastRole    string
-	blocked     quotaBlocks
+	enabled         bool
+	loaded          bool
+	mode            string
+	roles           []domain.RoleSpec
+	customRoles     map[string]bool
+	lastRole        string
+	quota           quotaState
+	lastQuotaNotice string
 }
 
 func newOrchestratorState(roles []domain.RoleSpec, enabled bool) orchestratorState {
@@ -58,23 +59,55 @@ func (o *orchestratorState) setRole(roleID string, spec domain.MemberSpec) bool 
 	return false
 }
 
-type quotaBlocks map[string]bool
-
-func (b quotaBlocks) skips(m domain.MemberSpec) bool {
-	p := policy.CanonicalProvider(m.Provider)
-	return b[p] || b[p+"/"+m.Model]
+// quotaState knows which models the measured limits block. The extra entries,
+// "provider" or "provider/model", stopped during this turn.
+type quotaState struct {
+	obs   []usecase.Observation
+	now   time.Time
+	extra map[string]bool
 }
 
-func (b quotaBlocks) pickMember(role domain.RoleSpec, cfg domain.Settings, dir string) (domain.MemberSpec, string) {
+func (q quotaState) blockInfo(m domain.MemberSpec) (bool, time.Time) {
+	p := policy.CanonicalProvider(m.Provider)
+	model, _ := domain.ModelEffort(p, m.Model, "")
+	blocked := q.extra[p] || q.extra[p+"/"+model] || q.extra[p+"/"+m.Model]
+	var resetAt time.Time
+	for _, obs := range q.obs {
+		if policy.CanonicalProvider(obs.Target.Provider) != p {
+			continue
+		}
+		if _, until, b := obs.BlockedFor(m.Model, q.now); b {
+			blocked = true
+			if until.After(resetAt) {
+				resetAt = until
+			}
+		}
+	}
+	return blocked, resetAt
+}
+
+func (q quotaState) skips(m domain.MemberSpec) bool {
+	blocked, _ := q.blockInfo(m)
+	return blocked
+}
+
+func (q *quotaState) blockProvider(provider string) {
+	if q.extra == nil {
+		q.extra = map[string]bool{}
+	}
+	q.extra[policy.CanonicalProvider(provider)] = true
+}
+
+func (q quotaState) pickMember(role domain.RoleSpec, cfg domain.Settings, dir string) (domain.MemberSpec, string) {
 	candidates := append([]domain.MemberSpec{role.Primary}, role.Fallback...)
 	for i, m := range candidates {
-		if b.skips(m) || cfg.Choose(dir, policy.CanonicalProvider(m.Provider)).Disabled {
+		if q.skips(m) || cfg.Choose(dir, policy.CanonicalProvider(m.Provider)).Disabled {
 			continue
 		}
 		if i == 0 {
 			return m, ""
 		}
-		if b.skips(role.Primary) {
+		if q.skips(role.Primary) {
 			return m, fmt.Sprintf("fallback from %s (quota)", field(shortTarget(role.Primary.Target())))
 		}
 		return m, fmt.Sprintf("fallback from %s", field(role.Primary.Provider))
@@ -84,31 +117,102 @@ func (b quotaBlocks) pickMember(role domain.RoleSpec, cfg domain.Settings, dir s
 
 // Select the same available models for both the prompt and the tool schema.
 // Never mutate the configured team, including its shared fallback slices.
-func (b quotaBlocks) roster(roles []domain.RoleSpec, d *dialogue, cfg domain.Settings, roleID string) (string, string) {
+func (q quotaState) rosterNotice(roles []domain.RoleSpec, d *dialogue, cfg domain.Settings, roleID string) (targets, guide, notice, noticeKey string) {
+	type roleFallback struct {
+		roleID      string
+		replacement string
+	}
+	type replacedGroup struct {
+		target  string
+		resetAt time.Time
+		roles   []roleFallback
+	}
 	var available []domain.RoleSpec
+	var replaced []replacedGroup
+	groupIdx := map[string]int{}
 	for _, role := range roles {
 		if domain.IsInternalRole(role.ID) {
 			continue
 		}
 		var members []domain.MemberSpec
 		for _, m := range append([]domain.MemberSpec{role.Primary}, role.Fallback...) {
-			if !b.skips(m) && !cfg.Choose(d.dir, policy.CanonicalProvider(m.Provider)).Disabled {
+			if !q.skips(m) && !cfg.Choose(d.dir, policy.CanonicalProvider(m.Provider)).Disabled {
 				members = append(members, m)
 			}
+		}
+		primaryDisabled := cfg.Choose(d.dir, policy.CanonicalProvider(role.Primary.Provider)).Disabled
+		if primaryBlocked, resetAt := q.blockInfo(role.Primary); !primaryDisabled && primaryBlocked {
+			key := field(shortTarget(role.Primary.Target()))
+			idx, ok := groupIdx[key]
+			if !ok {
+				idx = len(replaced)
+				groupIdx[key] = idx
+				replaced = append(replaced, replacedGroup{target: key})
+			}
+			if resetAt.After(replaced[idx].resetAt) {
+				replaced[idx].resetAt = resetAt
+			}
+			replacement := ""
+			if len(members) > 0 {
+				replacement = field(shortTarget(members[0].Target()))
+			}
+			replaced[idx].roles = append(replaced[idx].roles, roleFallback{roleID: role.ID, replacement: replacement})
 		}
 		if len(members) > 0 {
 			role.Primary, role.Fallback = members[0], members[1:]
 			available = append(available, role)
 		}
 	}
-	if len(available) == 0 {
-		return "", ""
+	if len(replaced) > 0 {
+		var parts, keyParts []string
+		for _, g := range replaced {
+			reason := "quota"
+			if !g.resetAt.IsZero() && g.resetAt.After(q.now) {
+				reason = "quota, resets in " + formatLimitDuration(g.resetAt.Sub(q.now))
+			}
+			type repGroup struct {
+				replacement string
+				roleIDs     []string
+			}
+			var rgs []repGroup
+			rgIdx := map[string]int{}
+			for _, rf := range g.roles {
+				idx, ok := rgIdx[rf.replacement]
+				if !ok {
+					idx = len(rgs)
+					rgIdx[rf.replacement] = idx
+					rgs = append(rgs, repGroup{replacement: rf.replacement})
+				}
+				rgs[idx].roleIDs = append(rgs[idx].roleIDs, rf.roleID)
+			}
+			var clauses, keyClauses []string
+			for _, rg := range rgs {
+				names := strings.Join(rg.roleIDs, ", ")
+				switch {
+				case rg.replacement == "":
+					clauses = append(clauses, names+" dropped")
+				case len(rg.roleIDs) == 1:
+					clauses = append(clauses, names+" uses "+rg.replacement)
+				default:
+					clauses = append(clauses, names+" use "+rg.replacement)
+				}
+				keyClauses = append(keyClauses, names+"->"+rg.replacement)
+			}
+			parts = append(parts, fmt.Sprintf("%s unavailable (%s), %s", g.target, reason, strings.Join(clauses, ", ")))
+			keyParts = append(keyParts, g.target+"|"+strings.Join(keyClauses, ","))
+		}
+		notice = strings.Join(parts, " · ")
+		noticeKey = strings.Join(keyParts, " | ")
 	}
-	return domain.DelegationRoster(available, domain.MemberSpec{Provider: d.provider, Model: d.model, Effort: d.effort}, roleID)
+	if len(available) == 0 {
+		return "", "", notice, noticeKey
+	}
+	targets, guide = domain.DelegationRoster(available, domain.MemberSpec{Provider: d.provider, Model: d.model, Effort: d.effort}, roleID)
+	return targets, guide, notice, noticeKey
 }
 
-func (c Client) saturatedProviders(ctx context.Context) quotaBlocks {
-	out := quotaBlocks{}
+func (c Client) loadQuota(ctx context.Context) quotaState {
+	out := quotaState{now: c.currentTime()}
 	if c.API == nil {
 		return out
 	}
@@ -116,25 +220,23 @@ func (c Client) saturatedProviders(ctx context.Context) quotaBlocks {
 	if err != nil {
 		return out
 	}
-	now := time.Now()
-	for _, obs := range r.Usage {
-		p := policy.CanonicalProvider(obs.Target.Provider)
-		if obs.Saturated(now) {
-			out[p] = true
-		}
-		for _, pause := range obs.Pauses {
-			if !now.Before(pause.Until) {
-				continue
-			}
-			if pause.Inferred {
-				model, _ := domain.ModelEffort(p, pause.Model, "")
-				out[p+"/"+model] = true
-			} else {
-				out[p] = true
-			}
+	out.obs = r.Usage
+	return out
+}
+
+// forPlan keeps the members whose CLI has a plan mode. A plan must not change
+// anything, so it never runs as a normal turn on another CLI instead.
+func (c Client) forPlan(role domain.RoleSpec) domain.RoleSpec {
+	var members []domain.MemberSpec
+	for _, m := range append([]domain.MemberSpec{role.Primary}, role.Fallback...) {
+		if c.supportsPlan(policy.CanonicalProvider(m.Provider)) {
+			members = append(members, m)
 		}
 	}
-	return out
+	if len(members) > 0 {
+		role.Primary, role.Fallback = members[0], members[1:]
+	}
+	return role
 }
 
 // Keep explicit /effort and --effort separate from the last routed role.
@@ -156,22 +258,21 @@ func (c Client) routeOrchestrated(ctx context.Context, d *dialogue, orch *orches
 	if !orch.enabled || len(orch.roles) == 0 {
 		return domain.RoleSpec{}, "", ""
 	}
-	roleID, reason := domain.ClassifyRoleWithMode(orch.roles, prompt, d.access.plan, orch.lastRole, d.id != "", orch.mode)
-	role, ok := domain.RoleByID(orch.roles, roleID)
-	if !ok {
+	role, reason := domain.RouteRoleWithMode(orch.roles, prompt, d.access.plan, orch.lastRole, d.id != "", orch.mode)
+	if !role.Primary.Valid() {
 		role = orch.roles[0]
-		roleID = role.ID
 	}
-	orch.blocked = c.saturatedProviders(ctx)
+	if d.access.plan {
+		role = c.forPlan(role)
+	}
+	roleID := role.ID
+	orch.quota = c.loadQuota(ctx)
 	cfg := c.settings(false)
-	chosen, note := orch.blocked.pickMember(role, cfg, d.dir)
+	chosen, note := orch.quota.pickMember(role, cfg, d.dir)
 	chosen = c.routedMember(chosen, d.effortOverride)
 	d.provider = policy.CanonicalProvider(chosen.Provider)
 	d.model = chosen.Model
 	d.effort = chosen.Effort
-	if d.access.plan && !c.supportsPlan(d.provider) {
-		d.access.plan = false
-	}
 	orch.lastRole = roleID
 
 	st := c.style()
@@ -188,7 +289,12 @@ func (c Client) routeOrchestrated(ctx context.Context, d *dialogue, orch *orches
 	if d.access.plan {
 		return role, "", ""
 	}
-	targets, guide = orch.blocked.roster(orch.roles, d, cfg, role.ID)
+	var notice, noticeKey string
+	targets, guide, notice, noticeKey = orch.quota.rosterNotice(orch.roles, d, cfg, role.ID)
+	if notice != "" && noticeKey != orch.lastQuotaNotice {
+		fmt.Fprintln(c.Err, st.dim(notice))
+	}
+	orch.lastQuotaNotice = noticeKey
 	return role, targets, guide
 }
 
@@ -210,7 +316,7 @@ func shouldFallback(r host.Response, err error) bool {
 // unavailable or stops on a rate/usage limit, automatically retries with the
 // role's next configured fallback candidate.
 func (c Client) sendWithFallback(ctx context.Context, d *dialogue, orch *orchestratorState, role domain.RoleSpec, base host.Request, opts submissionOptions, events *host.Events) (host.Response, error) {
-	if orch.blocked.skips(domain.MemberSpec{Provider: d.provider, Model: d.model}) {
+	if orch.quota.skips(domain.MemberSpec{Provider: d.provider, Model: d.model}) {
 		return host.Response{}, errors.New("all available models for this role are limited. Check /usage --refresh --all")
 	}
 	tried := map[string]bool{}
@@ -228,24 +334,18 @@ func (c Client) sendWithFallback(ctx context.Context, d *dialogue, orch *orchest
 	}
 	cfg := c.settings(false)
 	st := c.style()
-	if orch.blocked == nil {
-		orch.blocked = quotaBlocks{}
-	}
 	candidates := append([]domain.MemberSpec{role.Primary}, role.Fallback...)
 	for _, m := range candidates {
-		orch.blocked[d.provider] = true
+		orch.quota.blockProvider(d.provider)
 		p := policy.CanonicalProvider(m.Provider)
-		if tried[p+"/"+m.Model] || orch.blocked.skips(m) || cfg.Choose(d.dir, p).Disabled {
+		if tried[p+"/"+m.Model] || orch.quota.skips(m) || cfg.Choose(d.dir, p).Disabled {
 			continue
 		}
 		prev := d.provider
 		m = c.routedMember(m, d.effortOverride)
 		d.provider, d.model, d.effort = p, m.Model, m.Effort
-		if d.access.plan && !c.supportsPlan(d.provider) {
-			d.access.plan = false
-		}
 		if base.Submit.Delegate && !d.access.plan {
-			base.Submit.DelegateTargets, base.Submit.TeamGuide = orch.blocked.roster(orch.roles, d, cfg, role.ID)
+			base.Submit.DelegateTargets, base.Submit.TeamGuide, _, _ = orch.quota.rosterNotice(orch.roles, d, cfg, role.ID)
 		}
 		fmt.Fprintln(c.Err, st.yellow(fmt.Sprintf("↻ %s unavailable/limited, falling back to %s", field(prev), m.String())))
 		opts.key = newID()

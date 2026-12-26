@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"time"
 
 	"github.com/Koki-Taniguchi/hive/internal/infra/journal"
@@ -19,7 +20,7 @@ import (
 // Keep filesystem selection at the local terminal. An RPC peer cannot
 // request that the server open an arbitrary path in a CLI's profile.
 func importCLI(ctx context.Context, args []string, out, stderr io.Writer) error {
-	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
+	if len(args) == 1 && args[0] == "help" || slices.ContainsFunc(args, helpFlag) {
 		fmt.Fprint(out, terminal.ImportHelp)
 		return nil
 	}

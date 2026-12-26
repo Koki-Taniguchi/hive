@@ -367,7 +367,7 @@ func TestSpawnAgentConcurrencyLimitAndParentCleanup(t *testing.T) {
 			<-started
 		}
 		// 9th concurrent spawn exceeds maxParallelSubagents (8).
-		if _, err := another.CallTool(ctx, r.Grant, "spawn_agent", agent.ToolInput{Target: "claude/opus", Task: "job-i"}); !errors.Is(err, usecase.ErrToolDenied) {
+		if _, err := another.CallTool(ctx, r.Grant, "spawn_agent", agent.ToolInput{Target: "claude/opus", Task: "job-i"}); !errors.Is(err, usecase.ErrToolDenied) || !refusedFor(err, "8 children are already running") {
 			t.Fatalf("expected ErrToolDenied on 9th concurrent spawn, got %v", err)
 		}
 		// Completing one child frees a slot for a new spawn, while 9th still fails.
@@ -521,7 +521,7 @@ func TestRoleDelegationReadOnlyCapAndQuotaFallback(t *testing.T) {
 			t.Fatalf("wait fallback child = (%+v, %v)", w, err)
 		}
 		// 4. Invalid / internal helper roles (compactor, planner) are rejected.
-		if _, err := (*r.Delegate)(run, agent.ToolInput{Role: "compactor", Task: "bad"}); !errors.Is(err, usecase.ErrToolDenied) {
+		if _, err := (*r.Delegate)(run, agent.ToolInput{Role: "compactor", Task: "bad"}); !errors.Is(err, usecase.ErrToolDenied) || !refusedFor(err, `no role "compactor"`) {
 			t.Fatalf("compactor role = %v, want ErrToolDenied", err)
 		}
 		if _, err := (*r.Delegate)(run, agent.ToolInput{Role: "planner", Task: "bad"}); !errors.Is(err, usecase.ErrToolDenied) {
@@ -561,7 +561,13 @@ func TestRoleDelegationReadOnlyCapAndQuotaFallback(t *testing.T) {
 
 type removingWorkspace struct {
 	*testWork
-	removed []string
+	removed   []string
+	untouched bool
+	err       error
+}
+
+func (w *removingWorkspace) Untouched(context.Context, domain.Thread) (bool, error) {
+	return w.untouched, w.err
 }
 
 func (w *removingWorkspace) Capture(ctx context.Context, t domain.Thread, run, phase string) (domain.Snapshot, error) {
@@ -573,27 +579,44 @@ func (w *removingWorkspace) Remove(_ context.Context, t domain.Thread) error {
 	return nil
 }
 
-func TestDisposableUnchangedChildWorktreeAutoRemoved(t *testing.T) {
-	ctx := t.Context()
-	db := newStore(t)
-	ws := &removingWorkspace{testWork: &testWork{}}
-	s := open(t, db, func(run context.Context, r agent.Request, _ agent.Hooks) (agent.Result, error) {
-		if r.Key != "root" {
-			return agent.Result{Text: "no changes"}, nil
-		}
-		res, err := (*r.Delegate)(run, agent.ToolInput{Target: "claude/opus", Task: "noop", Worktree: true})
-		if err != nil || res.Status != "completed" {
-			t.Fatalf("child = (%+v, %v)", res, err)
-		}
-		return agent.Result{Text: "ok"}, nil
-	})
-	s.Home, s.Workspaces = testHome, ws
-	in := first("root")
-	in.Delegate, in.AutoDelegate, in.DelegateTargets = true, true, "claude/opus"
-	if _, err := s.Send(ctx, in, agent.Hooks{}); err != nil {
-		t.Fatal(err)
+// Snapshots leave out new and staged files, so equal snapshots alone must not
+// delete the worktree.
+func TestUnchangedChildWorktreeAutoRemoved(t *testing.T) {
+	for name, c := range map[string]struct {
+		untouched bool
+		err       error
+		removed   int
+	}{
+		"unchanged":     {untouched: true, removed: 1},
+		"only new file": {},
+		"unknown":       {untouched: true, err: errors.New("git failed")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ws := &removingWorkspace{testWork: &testWork{}, untouched: c.untouched, err: c.err}
+			s := open(t, newStore(t), func(run context.Context, r agent.Request, _ agent.Hooks) (agent.Result, error) {
+				if r.Key != "root" {
+					return agent.Result{Text: "done"}, nil
+				}
+				res, err := (*r.Delegate)(run, agent.ToolInput{Target: "claude/opus", Task: "noop", Worktree: true})
+				if err != nil || res.Status != "completed" {
+					t.Fatalf("child = (%+v, %v)", res, err)
+				}
+				return agent.Result{Text: "ok"}, nil
+			})
+			s.Home, s.Workspaces = testHome, ws
+			in := first("root")
+			in.Delegate, in.AutoDelegate, in.DelegateTargets = true, true, "claude/opus"
+			if _, err := s.Send(t.Context(), in, agent.Hooks{}); err != nil {
+				t.Fatal(err)
+			}
+			if len(ws.removed) != c.removed {
+				t.Fatalf("removed worktrees = %v, want %d", ws.removed, c.removed)
+			}
+		})
 	}
-	if len(ws.removed) != 1 || !strings.HasPrefix(ws.removed[0], "child-") {
-		t.Fatalf("expected unchanged child worktree auto-removed, got %v", ws.removed)
-	}
+}
+
+func refusedFor(err error, reason string) bool {
+	refusal, ok := errors.AsType[agent.Refusal](err)
+	return ok && strings.Contains(string(refusal), reason)
 }

@@ -80,3 +80,32 @@ func TestManageSkillsCLI(t *testing.T) {
 		}
 	}
 }
+
+func TestSkillsFlagsAfterTheNameAndControlCharacters(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("HIVE_HOME", filepath.Join(home, "store"))
+	repo := filepath.Join(home, "repo\x1b[31m")
+	for name, body := range map[string]string{
+		"demo": "---\nname: demo\ndescription: Demo \x1b]52;c;x\a\nlicense: \x1b[1mMIT\n---\nBody \x1b[2J\nlast line",
+		"bad":  "---\nname: \x1b[2Jbad\n---\n",
+	} {
+		dir := filepath.Join(repo, ".agents", "skills", name)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(repo, "AGENTS.md"), []byte("Rules"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for line, want := range map[string]string{"show demo": "\nlast line", "list": "$demo", "check": "[ERROR]", "agents": "AGENTS.md", "disable demo": "Skill demo"} {
+		var out strings.Builder
+		err := manageSkills(t.Context(), append(strings.Fields(line), "--project", repo), &out)
+		if err != nil && line != "check" || !strings.Contains(out.String(), want) || strings.ContainsAny(out.String(), "\x1b\a") {
+			t.Errorf("%s: %v %q", line, err, out.String())
+		}
+	}
+}

@@ -42,7 +42,7 @@ func openAgy(w Wire, r agent.Request, h agent.Hooks, out *answer) (opened, error
 		if p.Method != "session/request_permission" {
 			return nil, false
 		}
-		choice, allowed := agyPermissionWithMode(p.Params, prompting, out.Session, r.Key, r.Permission, h)
+		choice, allowed := agyPermissionWithMode(p.Params, prompting && !out.stopped(), out.Session, r, h)
 		if choice == "" {
 			return object{"outcome": object{"outcome": "cancelled"}}, true
 		}

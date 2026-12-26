@@ -35,13 +35,13 @@ func manageSchedules(ctx context.Context, home string, args []string, exec host.
 		return nil
 	}
 	store := automation.NewScheduleStore(home)
-	now := time.Now().UTC()
+	now := time.Now() // cron fields mean local time
 
 	switch args[0] {
 	case "list", "ls":
 		fs := flag.NewFlagSet("schedule list", flag.ContinueOnError)
 		project := fs.String("project", "", "filter by project directory")
-		if err := parseFlags(fs, args[1:], out); err != nil {
+		if err := parseOptions(fs, args[1:], out); err != nil {
 			return err
 		}
 		tasks, err := store.List()
@@ -65,7 +65,7 @@ func manageSchedules(ctx context.Context, home string, args []string, exec host.
 			spec := scheduleSpec(t)
 			nextStr := "-"
 			if !t.NextRun.IsZero() && !t.Paused {
-				nextStr = t.NextRun.UTC().Format(time.RFC3339)
+				nextStr = t.NextRun.Local().Format(time.RFC3339)
 			}
 			fmt.Fprintf(out, "%-18s  %-7s  %-16s  %-14s  next=%-20s  %s\n", t.ID, state, spec, t.Target, nextStr, t.Name)
 		}
@@ -88,9 +88,12 @@ func manageSchedules(ctx context.Context, home string, args []string, exec host.
 		providerName := fs.String("provider", "", "provider override")
 		modelName := fs.String("model", "", "model override")
 		effort := fs.String("effort", "", "reasoning effort override")
-		mode := fs.String("mode", "", "permission mode (default|plan|accept-edits|auto|full-access)")
+		mode := fs.String("mode", "", "permission mode ("+modeNames+")")
 		silent := fs.Bool("silent", true, "settle silently when reply is empty")
-		if err := parseFlags(fs, args[1:], out); err != nil {
+		if err := parseOptions(fs, args[1:], out); err != nil {
+			return err
+		}
+		if err := checkMode(*mode); err != nil {
 			return err
 		}
 		proj := strings.TrimSpace(*project)
@@ -147,19 +150,20 @@ func manageSchedules(ctx context.Context, home string, args []string, exec host.
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(out, "Created schedule %s (%s)  next=%s\n", created.ID, created.Name, created.NextRun.UTC().Format(time.RFC3339))
+		fmt.Fprintf(out, "Created schedule %s (%s)  next=%s\n", created.ID, created.Name, created.NextRun.Local().Format(time.RFC3339))
 		return nil
 
 	case "show":
-		if len(args) < 2 {
-			return errors.New("usage: hive schedule show <id>")
+		id, err := parseID("schedule show <id>", args[1:], out)
+		if err != nil {
+			return err
 		}
-		t, ok, err := store.Get(args[1])
+		t, ok, err := store.Get(id)
 		if err != nil {
 			return err
 		}
 		if !ok {
-			return fmt.Errorf("schedule %q not found", args[1])
+			return fmt.Errorf("schedule %q not found", id)
 		}
 		fmt.Fprintf(out, "ID:       %s\n", t.ID)
 		fmt.Fprintf(out, "Name:     %s\n", t.Name)
@@ -175,10 +179,10 @@ func manageSchedules(ctx context.Context, home string, args []string, exec host.
 			fmt.Fprintf(out, "Agent:    provider=%s model=%s effort=%s mode=%s\n", t.Provider, t.Model, t.Effort, t.Mode)
 		}
 		if !t.NextRun.IsZero() {
-			fmt.Fprintf(out, "Next run: %s\n", t.NextRun.UTC().Format(time.RFC3339))
+			fmt.Fprintf(out, "Next run: %s\n", t.NextRun.Local().Format(time.RFC3339))
 		}
 		if !t.LastRun.IsZero() {
-			fmt.Fprintf(out, "Last run: %s  status=%s  runs=%d  thread=%s\n", t.LastRun.UTC().Format(time.RFC3339), t.LastStatus, t.RunCount, t.LastThread)
+			fmt.Fprintf(out, "Last run: %s  status=%s  runs=%d  thread=%s\n", t.LastRun.Local().Format(time.RFC3339), t.LastStatus, t.RunCount, t.LastThread)
 		}
 		if t.LastError != "" {
 			fmt.Fprintf(out, "Error:    %s\n", t.LastError)
@@ -203,9 +207,12 @@ func manageSchedules(ctx context.Context, home string, args []string, exec host.
 		providerName := fs.String("provider", "", "provider override")
 		modelName := fs.String("model", "", "model override")
 		effort := fs.String("effort", "", "reasoning effort override")
-		mode := fs.String("mode", "", "permission mode (default|plan|accept-edits|auto|full-access)")
+		mode := fs.String("mode", "", "permission mode ("+modeNames+")")
 		silent := fs.Bool("silent", true, "settle silently when reply is empty")
-		if err := parseFlags(fs, afterID(args[1:]), out); err != nil {
+		if err := parseOptions(fs, afterID(args[1:]), out); err != nil {
+			return err
+		}
+		if err := checkMode(*mode); err != nil {
 			return err
 		}
 		var patch schedule.Patch
@@ -276,11 +283,12 @@ func manageSchedules(ctx context.Context, home string, args []string, exec host.
 		return nil
 
 	case "pause":
-		if len(args) < 2 {
-			return errors.New("usage: hive schedule pause <id>")
+		id, err := parseID("schedule pause <id>", args[1:], out)
+		if err != nil {
+			return err
 		}
 		p := true
-		updated, err := store.Update(ctx, args[1], schedule.Patch{Paused: &p}, now)
+		updated, err := store.Update(ctx, id, schedule.Patch{Paused: &p}, now)
 		if err != nil {
 			return err
 		}
@@ -288,34 +296,37 @@ func manageSchedules(ctx context.Context, home string, args []string, exec host.
 		return nil
 
 	case "resume":
-		if len(args) < 2 {
-			return errors.New("usage: hive schedule resume <id>")
-		}
-		p := false
-		updated, err := store.Update(ctx, args[1], schedule.Patch{Paused: &p}, now)
+		id, err := parseID("schedule resume <id>", args[1:], out)
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(out, "Resumed schedule %s (%s)  next=%s\n", updated.ID, updated.Name, updated.NextRun.UTC().Format(time.RFC3339))
+		p := false
+		updated, err := store.Update(ctx, id, schedule.Patch{Paused: &p}, now)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(out, "Resumed schedule %s (%s)  next=%s\n", updated.ID, updated.Name, updated.NextRun.Local().Format(time.RFC3339))
 		return nil
 
 	case "delete", "rm":
-		if len(args) < 2 {
-			return errors.New("usage: hive schedule delete <id>")
+		id, err := parseID("schedule delete <id>", args[1:], out)
+		if err != nil {
+			return err
 		}
-		ok, err := store.Delete(ctx, args[1])
+		ok, err := store.Delete(ctx, id)
 		if err != nil {
 			return err
 		}
 		if !ok {
-			return fmt.Errorf("schedule %q not found", args[1])
+			return fmt.Errorf("schedule %q not found", id)
 		}
-		fmt.Fprintf(out, "Deleted schedule %s\n", args[1])
+		fmt.Fprintf(out, "Deleted schedule %s\n", id)
 		return nil
 
 	case "run":
-		if len(args) < 2 {
-			return errors.New("usage: hive schedule run <id>")
+		id, err := parseID("schedule run <id>", args[1:], out)
+		if err != nil {
+			return err
 		}
 		if exec == nil {
 			return errors.New("schedule run requires an active host")
@@ -324,7 +335,7 @@ func manageSchedules(ctx context.Context, home string, args []string, exec host.
 			Store:    store,
 			Dispatch: automation.HostDispatcher{Host: exec},
 		}
-		updated, res, err := runner.RunNow(ctx, args[1])
+		updated, res, err := runner.RunNow(ctx, id)
 		if err != nil {
 			return err
 		}
@@ -339,6 +350,21 @@ func manageSchedules(ctx context.Context, home string, args []string, exec host.
 	}
 }
 
+const modeNames = "default|plan|accept-edits|workspace-write|auto|full-access"
+
+// checkMode accepts the spellings that automation.HostDispatcher understands.
+// It starts a run with any other mode as if none had been chosen.
+func checkMode(raw string) error {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", "default", "plan", "auto",
+		"accept-edits", "accept_edits", "acceptedits", "edits",
+		"workspace-write", "workspace_write",
+		"full-access", "full_access", "bypass", "bypasspermissions", "dangerous":
+		return nil
+	}
+	return fmt.Errorf("unknown permission mode %q (valid: %s)", raw, modeNames)
+}
+
 func scheduleSpec(t schedule.Task) string {
 	switch t.Kind {
 	case schedule.KindCron:
@@ -346,7 +372,7 @@ func scheduleSpec(t schedule.Task) string {
 	case schedule.KindInterval:
 		return fmt.Sprintf("every %s", time.Duration(t.IntervalSeconds)*time.Second)
 	case schedule.KindOnce:
-		return t.RunAt.UTC().Format(time.RFC3339)
+		return t.RunAt.Local().Format(time.RFC3339)
 	default:
 		return string(t.Kind)
 	}

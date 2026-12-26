@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -31,6 +30,9 @@ func manageACPProviders(ctx context.Context, home string, args []string, out io.
 
 	switch args[0] {
 	case "registry":
+		if _, err := parseArgs("providers acp registry", 0, 0, args[1:], out); err != nil {
+			return err
+		}
 		for _, a := range acpclient.BuiltinRegistry() {
 			status := "not installed"
 			if p, err := exec.LookPath(a.Command); err == nil {
@@ -42,6 +44,9 @@ func manageACPProviders(ctx context.Context, home string, args []string, out io.
 		return nil
 
 	case "list", "ls":
+		if _, err := parseArgs("providers acp list", 0, 0, args[1:], out); err != nil {
+			return err
+		}
 		agents, err := store.List()
 		if err != nil {
 			return err
@@ -66,7 +71,7 @@ func manageACPProviders(ctx context.Context, home string, args []string, out io.
 		sha := fs.String("sha256", "", "optional expected SHA-256 hex digest")
 		var argFlags stringList
 		fs.Var(&argFlags, "arg", "argument passed directly without shell expansion (repeatable)")
-		if err := parseFlags(fs, args[1:], out); err != nil {
+		if err := parseOptions(fs, args[1:], out); err != nil {
 			return err
 		}
 		if strings.TrimSpace(*fromReg) != "" {
@@ -93,17 +98,18 @@ func manageACPProviders(ctx context.Context, home string, args []string, out io.
 		return nil
 
 	case "remove", "rm", "delete":
-		if len(args) < 2 {
-			return errors.New("usage: hive providers acp remove <id>")
+		id, err := parseID("providers acp remove <id>", args[1:], out)
+		if err != nil {
+			return err
 		}
-		ok, err := store.Remove(ctx, args[1])
+		ok, err := store.Remove(ctx, id)
 		if err != nil {
 			return err
 		}
 		if !ok {
-			return fmt.Errorf("ACP agent %q not found", args[1])
+			return fmt.Errorf("ACP agent %q not found", id)
 		}
-		fmt.Fprintf(out, "Removed ACP agent %s\n", args[1])
+		fmt.Fprintf(out, "Removed ACP agent %s\n", id)
 		return nil
 
 	default:

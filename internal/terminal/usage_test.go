@@ -22,7 +22,7 @@ func TestUsageArgs(t *testing.T) {
 		interactive bool
 	}{
 		{"--since 1h", false}, {"--model opus", false}, {"--since 7d abc", true},
-		{"--json", true}, {"--all", false}, {"--since", false}, {"a b", false},
+		{"--json", true}, {"--help", true}, {"--all", false}, {"--since", false}, {"a b", false},
 	} {
 		if _, _, err := usageRequest(strings.Fields(v.args), "old", v.interactive, ""); err == nil {
 			t.Fatal(v)

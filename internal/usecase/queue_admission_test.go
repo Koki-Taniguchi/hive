@@ -1,6 +1,7 @@
 package usecase_test
 
 import (
+	"context"
 	"errors"
 	"testing"
 	"time"
@@ -41,6 +42,63 @@ func TestQueueRequiresPersistedThreadAndCurrentPlan(t *testing.T) {
 	}
 	if v := assertQueue(t, s, "S", false); v.Once || v.Items == nil {
 		t.Fatal(v)
+	}
+}
+
+func TestClearForKeepsTheContextOfAKnownRun(t *testing.T) {
+	s := idleService(t)
+	ctx := t.Context()
+	epoch := func() uint64 {
+		v, err := s.Show(ctx, "root")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v.Thread.Epoch
+	}
+	if _, err := s.Enqueue(ctx, follow("waiting"), "S"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ClearFor(ctx, "root", "waiting"); err != nil || epoch() != 1 {
+		t.Fatal("queued run lost its context", err, epoch())
+	}
+	changeQueue(t, s, "S", "cancel", "waiting", "")
+	for i, run := range []string{"new", ""} {
+		if err := s.ClearFor(ctx, "root", run); err != nil || epoch() != uint64(i)+2 {
+			t.Fatal(run, err, epoch())
+		}
+	}
+	if err := inject(s, "receipt", 1).ClearFor(ctx, "root", "new"); !errors.Is(err, errStorage) || epoch() != 3 {
+		t.Fatal(err, epoch())
+	}
+}
+
+// interleavedTx lets something else happen after the first read.
+type interleavedTx struct {
+	tx.Runner
+	then func()
+}
+
+func (r *interleavedTx) RunReadOnly(ctx context.Context, fn func(tx.ReadOnlyTx) error) error {
+	err := r.Runner.RunReadOnly(ctx, fn)
+	if then := r.then; then != nil {
+		r.then = nil
+		then()
+	}
+	return err
+}
+
+func TestClearForSeesARunThatEndsMeanwhile(t *testing.T) {
+	s := open(t, newStore(t), func(context.Context, agent.Request, agent.Hooks) (agent.Result, error) {
+		return agent.Result{Text: "done"}, nil
+	})
+	send(t, s, first("root"))
+	between := *s
+	between.Tx = &interleavedTx{Runner: s.Tx, then: func() { send(t, s, follow("run")) }}
+	if err := between.ClearFor(t.Context(), "root", "run"); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := s.Show(t.Context(), "root"); err != nil || v.Thread.Epoch != 1 || v.Thread.Head != 2 {
+		t.Fatal(v.Thread, err)
 	}
 }
 

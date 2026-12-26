@@ -17,6 +17,7 @@ const (
 	MaxCoalesceSeconds     = 3600
 	DefaultRateLimitPerMin = 60
 	DedupWindow            = 7 * 24 * time.Hour
+	MaxDedupEntries        = 2000 // keeps the state file small
 )
 
 // TargetKind matches the three destinations of a scheduled task (CFG-09).

@@ -28,6 +28,7 @@ hive mcp login <name> [--no-browser] [--callback-port <port>]
 hive mcp logout <name>
 hive mcp connect <name>   Relay MCP messages between stdin/stdout and the server
 hive mcp enable|disable|remove <name>
+hive mcp url              Show the address of hive's own MCP server
 Settings apply to the current project by default. Use --project <dir> for another
 project, or --scope user for all projects.
 `
@@ -96,7 +97,11 @@ func parseMCP(args []string) (mcpOptions, error) {
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
 		q.name, args = args[0], args[1:]
 	}
-	if f.Parse(args) != nil || q.port < 0 || q.port > 65535 {
+	err := f.Parse(args)
+	if errors.Is(err, flag.ErrHelp) {
+		return q, err
+	}
+	if err != nil || q.port < 0 || q.port > 65535 {
 		return q, bad
 	}
 	if q.name == "" && f.NArg() == 1 {
@@ -136,11 +141,15 @@ func parseMCP(args []string) (mcpOptions, error) {
 }
 
 func manageMCP(ctx context.Context, args []string, in io.Reader, out io.Writer) error {
-	if len(args) == 1 && (args[0] == "--help" || args[0] == "help") {
+	if len(args) == 1 && (args[0] == "help" || helpFlag(args[0])) {
 		_, err := fmt.Fprint(out, mcpHelp)
 		return err
 	}
 	q, err := parseMCP(args)
+	if errors.Is(err, flag.ErrHelp) {
+		_, err := fmt.Fprint(out, mcpHelp)
+		return err
+	}
 	if err != nil {
 		return err
 	}

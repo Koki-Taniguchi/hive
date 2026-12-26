@@ -341,18 +341,34 @@ func ClassifyRoleInContext(roles []RoleSpec, prompt string, plan bool, prevRole 
 // ClassifyRoleWithMode selects the entry role using the requested orchestration
 // mode: OrchSupervisor (default) or OrchDirect (opt-in legacy keyword routing).
 func ClassifyRoleWithMode(roles []RoleSpec, prompt string, plan bool, prevRole string, continuing bool, mode string) (roleID, reason string) {
+	role, reason := RouteRoleWithMode(roles, prompt, plan, prevRole, continuing, mode)
+	return role.ID, reason
+}
+
+// RouteRoleWithMode selects the entry role and, when the prompt explicitly
+// names a model or provider listed as a fallback, promotes that member to
+// Primary on a copy of the matched role.
+func RouteRoleWithMode(roles []RoleSpec, prompt string, plan bool, prevRole string, continuing bool, mode string) (RoleSpec, string) {
+	resolve := func(id string) RoleSpec {
+		if r, ok := RoleByID(roles, id); ok {
+			return r
+		}
+		return RoleSpec{ID: id}
+	}
 	if plan {
-		return "orchestrator", "plan mode"
+		return resolve("orchestrator"), "plan mode"
 	}
 	trimmed := strings.TrimSpace(prompt)
 	lower := strings.ToLower(trimmed)
-	if id, reason, ok := matchRequestedRole(roles, lower); ok {
-		return id, reason
+	if role, reason, ok := matchRequestedRole(roles, lower); ok {
+		return role, reason
 	}
 	if strings.EqualFold(strings.TrimSpace(mode), OrchDirect) {
-		return classifyDirect(lower, prevRole, continuing)
+		id, reason := classifyDirect(lower, prevRole, continuing)
+		return resolve(id), reason
 	}
-	return classifySupervisor(trimmed, lower, prevRole, continuing)
+	id, reason := classifySupervisor(trimmed, lower, prevRole, continuing)
+	return resolve(id), reason
 }
 
 func classifySupervisor(trimmed, lower, prevRole string, continuing bool) (roleID, reason string) {
@@ -446,7 +462,7 @@ func isASCIIWord(b byte) bool {
 // "opusに任せて" or "ask opus to". A question, a report, or pasted output does
 // not. Missing a request is harmless, because the model still reads it.
 const (
-	nameTail    = `^(?:-[0-9]+(?:[-.][0-9]+)*)?(?:-(?:low|medium|x?high|max))?(?: code| cli)?`
+	nameTail    = `^(?:-[0-9]+(?:[-.][0-9]+)*)?(?:-(?:low|medium|x?high|max))?(?: code| cli| role|\s*ロール)?`
 	honorific   = `\s*(?:さん|くん|君|ちゃん)?\s*`
 	sentenceEnd = `\s*(?:$|[\n。.!！])`
 	polite      = `(?:ください|下さい|くれ|(?:ほし|欲し|もらいた|いただきた|頂きた)い(?:です)?|もらおう|みよう|` +
@@ -460,12 +476,12 @@ const (
 var (
 	quotedName   = regexp.MustCompile("[`\"“「『]([-./a-z0-9]+)[`\"”」』]")
 	quotedBlock  = regexp.MustCompile("(?s)(?:^|\\n)[ \\t]*```.*?(?:\\n[ \\t]*```|$)|(?:^|\\n)[ \\t]*>[^\\n]*")
-	quotedText   = regexp.MustCompile("`[^`\\n]*`|\"[^\"\\n]*\"|“[^”\\n]*”|「[^」\\n]*」|『[^』\\n]*』")
-	modelIDStart = regexp.MustCompile(`(?:\b(?:claude|codex|agy|pi)/)?(?:\b(?:claude|gpt|gemini)-(?:[0-9.]+-)?)?$`)
+	quotedText   = regexp.MustCompile("`[^`\\n]*`|\"[^\"\\n]*\"|“[^”\\n]*”|‘[^’\\n]*’|「[^」\\n]*」|『[^』\\n]*』")
+	modelIDStart = regexp.MustCompile(`(?:\b(claude|codex|agy|antigravity|pi)/)?(?:\b(?:claude|gpt|gemini)-(?:[0-9.]+-)?)?$`)
 	bareName     = regexp.MustCompile(nameTail + `[\s。.!！]*$`)
 
 	// "opusに任せて", then nothing, a polite ending, or more requests.
-	requestVerb = regexp.MustCompile(nameTail + honorific + `(?:[にへ]\s*(?:(?:[^。！？!?\n、るたて]{1,30}を\s*)?(?:任せて|まかせて|頼んで|依頼して|振って|投げて|渡して|やらせて|(?:やって|して)もらって|[^。！？!?\n、るたて]{0,12}(?:させて|してもらって))|切り?替えて|変えて|変更して|戻して|して)|を?\s*使って|` +
+	requestVerb = regexp.MustCompile(nameTail + honorific + `(?:[にへ]\s*(?:(?:[^。！？!?\n、るたて]{1,30}を\s*)?(?:任せて|まかせて|頼んで|依頼して|振って|投げて|渡して|やらせて|(?:やって|して)もらって|[^。！？!?\n、るたて]{0,12}(?:させて|してもらって))|切り?替えて|変えて|変更して|戻して|して)|を?\s*(?:使って|呼んで|呼び出して)|` +
 		`で\s*(?:[^。！？!?\n、るたて]{1,30}を\s*)?(?:やって|やり直して|進めて|すすめて|続けて|書いて|作って|立てて|直して|試して|調べて|見て|(?:実装|修正|レビュー|確認|検証|検索|翻訳)して|まとめて))` +
 		`(?:から、)?([^。！？!?\n]*(?:[^く]て|[んい]で))?(?:` + polite + `(?:` + sentenceEnd + `|、[^とっ])|(?:ね|よ|よね)?` + sentenceEnd + `)`)
 	// What follows the verb describes something instead of asking for it.
@@ -478,7 +494,7 @@ var (
 	setsObject = regexp.MustCompile(`(?:を|名前?は|色は)\s*$`)
 	setsModel  = regexp.MustCompile(`(?:^|[\s、。])(?:モデル|model|これ|それ|担当|実装|レビュー|調査|検索|翻訳|確認|検証|修正|設計|作業|続き|残り)を\s*$`)
 
-	requestTo     = regexp.MustCompile(requestLead + `(?:use|switch to|(?:delegate|hand|hand ?off)(?: this| it| that)?(?: off| over)? to)\s+$`)
+	requestTo     = regexp.MustCompile(requestLead + `(?:use|switch to|(?:delegate|hand|hand ?off)(?: this| it| that)?(?: off| over)? to)\s+(?:the\s+)?$`)
 	requestToTail = regexp.MustCompile(nameTail + `(?:\s*(?:[.,!?]+(?:\s|$)|\n|$)|\s+(?:instead|now|and|please|only|immediately|again|from|until|on\s+(?:this|that|it)|for\s+(?:the\s+(?:rest|next|review|remaining|following)|reviews?|coding|writing|planning)|to\s+(?:review|check|verify|fix|implement|write|plan|search|refactor|investigate|debug|test|finish|do|handle|translate|summari[sz]e))\b|\s+for\s+(?:this|that|these|it|now)(?:\s+(?:task|turn|change|step|part|one|review))?\s*(?:[.,!?\n]|$))`)
 	question      = regexp.MustCompile(nameTail + `[^.!?\n]*\?`)
 	politeLead    = regexp.MustCompile(`\b(?:(?:can|could|would|will) you|please)\s[^.!?\n]*$`)
@@ -486,13 +502,60 @@ var (
 	requestDo     = regexp.MustCompile(nameTail + `\s+[a-z]`)
 )
 
+// stripSingleQuoted removes single-quoted spans while leaving English
+// contractions like "let's" and "don't" intact.
+func stripSingleQuoted(s string) string {
+	if !strings.ContainsRune(s, '\'') {
+		return s
+	}
+	var b strings.Builder
+	pos := 0
+	for pos < len(s) {
+		i := strings.IndexByte(s[pos:], '\'')
+		if i < 0 {
+			b.WriteString(s[pos:])
+			break
+		}
+		open := pos + i
+		if open > 0 && isASCIIWord(s[open-1]) {
+			b.WriteString(s[pos : open+1])
+			pos = open + 1
+			continue
+		}
+		closeIdx := -1
+		for j := open + 1; j < len(s); j++ {
+			if s[j] == '\n' {
+				break
+			}
+			if s[j] == '\'' && (j+1 == len(s) || !isASCIIWord(s[j+1])) {
+				closeIdx = j
+				break
+			}
+		}
+		if closeIdx < 0 {
+			b.WriteString(s[pos : open+1])
+			pos = open + 1
+			continue
+		}
+		b.WriteString(s[pos:open])
+		b.WriteString("…")
+		pos = closeIdx + 1
+	}
+	return b.String()
+}
+
 // requests reports whether prose, in lower case and without quotations, asks
 // for the model or CLI called name.
 func requests(prose, name string) bool {
+	_, ok := requestsMatch(prose, name)
+	return ok
+}
+
+func requestsMatch(prose, name string) (string, bool) {
 	for start := 0; ; {
 		pos := indexWord(prose, name, start)
 		if pos < 0 {
-			return false
+			return "", false
 		}
 		start = pos + len(name)
 		before, after := prose[:pos], prose[start:]
@@ -505,62 +568,195 @@ func requests(prose, name string) bool {
 		}
 		// The name can be a part of a model ID, such as claude-haiku-5-5, or of
 		// something else, such as ~/.codex.
-		if strings.HasSuffix(before, "-") || strings.HasSuffix(before, "/") {
-			before = before[:modelIDStart.FindStringIndex(before)[0]]
+		provider := ""
+		if !strings.Contains(name, "/") && (strings.HasSuffix(before, "-") || strings.HasSuffix(before, "/")) {
+			sub := modelIDStart.FindStringSubmatchIndex(before)
+			if sub[2] >= 0 {
+				provider = policy.CanonicalProvider(before[sub[2]:sub[3]])
+			}
+			before = before[:sub[0]]
 		}
 		if before != "" && strings.ContainsRune("-./", rune(before[len(before)-1])) {
 			continue
 		}
 		if strings.TrimSpace(before) == "" && bareName.MatchString(after) || requestNoun.MatchString(after) {
-			return true
+			return provider, true
 		}
 		if verb := requestVerb.FindStringSubmatch(after); verb != nil && !described.MatchString(verb[1]) &&
 			(!setTo.MatchString(after) || !setsObject.MatchString(before) || setsModel.MatchString(before)) {
-			return true
+			return provider, true
 		}
 		if requestTo.MatchString(before) && requestToTail.MatchString(after) && (!question.MatchString(after) || politeLead.MatchString(before)) {
-			return true
+			return provider, true
 		}
 		if requestAsk.MatchString(before) && requestDo.MatchString(after) {
-			return true
+			return provider, true
 		}
 	}
 }
 
-func findRoleByModel(roles []RoleSpec, needle, fallbackRole string) string {
+func requestsTarget(prose string, m MemberSpec) bool {
+	if m.Model == "" {
+		return false
+	}
+	p := policy.CanonicalProvider(m.Provider)
+	model := strings.ToLower(m.Model)
+	return requests(prose, p+"/"+model) || (p == "agy" && requests(prose, "antigravity/"+model))
+}
+
+// namesRole tells the search role from an ordinary word, as in "検索をfastにして"
+// or "pass it to search": it needs the word "role" or a verb that delegates.
+func namesRole(prose, id string) bool {
+	id = regexp.QuoteMeta(id)
+	return regexp.MustCompile(`\b` + id + `(?: role\b|\s*ロール|` + honorific + `[にへ]\s*(?:[^。！？!?\n、]{1,30}を\s*)?(?:任せて|まかせて|頼んで|依頼して|振って|やらせて))|` +
+		`\b(?:delegate|hand ?off|hand)\b[^.!?\n]*\bto (?:the )?` + id + `\b`).MatchString(prose)
+}
+
+func promoteMember(r RoleSpec, member MemberSpec) RoleSpec {
+	if r.Primary == member {
+		return r
+	}
+	fb := make([]MemberSpec, 0, len(r.Fallback))
+	fb = append(fb, r.Primary)
+	for _, m := range r.Fallback {
+		if m != member {
+			fb = append(fb, m)
+		}
+	}
+	r.Primary = member
+	r.Fallback = fb
+	return r
+}
+
+func findRoleByMember(roles []RoleSpec, matches func(MemberSpec) bool, fallbackRole string) (RoleSpec, bool) {
 	for _, r := range roles {
 		if IsInternalRole(r.ID) {
 			continue
 		}
-		if strings.Contains(strings.ToLower(r.Primary.Model), needle) {
-			return r.ID
+		if matches(r.Primary) {
+			return r, true
 		}
 	}
-	return fallbackRole
+	if r, ok := RoleByID(roles, fallbackRole); ok && !IsInternalRole(r.ID) {
+		for _, m := range r.Fallback {
+			if matches(m) {
+				return promoteMember(r, m), true
+			}
+		}
+	}
+	for _, r := range roles {
+		if IsInternalRole(r.ID) {
+			continue
+		}
+		for _, m := range r.Fallback {
+			if matches(m) {
+				return promoteMember(r, m), true
+			}
+		}
+	}
+	return RoleSpec{}, false
 }
 
-func findRoleByProvider(roles []RoleSpec, provider, fallbackRole string) string {
+// findLongestModel looks for a member by its full model name. A name in the
+// prose also matches a member with only the start of it.
+func findLongestModel(roles []RoleSpec, matches func(MemberSpec) bool, fallbackRole string) (RoleSpec, bool) {
+	longest := 0
+	for _, r := range roles {
+		if IsInternalRole(r.ID) {
+			continue
+		}
+		for _, m := range append(r.Fallback[:len(r.Fallback):len(r.Fallback)], r.Primary) {
+			if matches(m) {
+				longest = max(longest, len(m.Model))
+			}
+		}
+	}
+	return findRoleByMember(roles, func(m MemberSpec) bool { return len(m.Model) == longest && matches(m) }, fallbackRole)
+}
+
+func findRoleByModel(roles []RoleSpec, prose, provider, needle, fallbackRole string) RoleSpec {
+	if provider != "" {
+		if r, ok := findLongestModel(roles, func(m MemberSpec) bool {
+			return policy.CanonicalProvider(m.Provider) == provider && requestsTarget(prose, m)
+		}, fallbackRole); ok {
+			return r
+		}
+		if r, ok := findRoleByMember(roles, func(m MemberSpec) bool {
+			return policy.CanonicalProvider(m.Provider) == provider && strings.Contains(strings.ToLower(m.Model), needle)
+		}, fallbackRole); ok {
+			return r
+		}
+	}
+	if r, ok := findLongestModel(roles, func(m MemberSpec) bool {
+		model := strings.ToLower(m.Model)
+		return strings.Contains(model, needle) && requests(prose, model)
+	}, fallbackRole); ok {
+		return r
+	}
+	if r, ok := findRoleByMember(roles, func(m MemberSpec) bool {
+		return strings.Contains(strings.ToLower(m.Model), needle)
+	}, fallbackRole); ok {
+		return r
+	}
+	if r, ok := RoleByID(roles, fallbackRole); ok {
+		return r
+	}
+	return RoleSpec{ID: fallbackRole}
+}
+
+func findRoleByProvider(roles []RoleSpec, provider, fallbackRole string) RoleSpec {
+	matches := func(m MemberSpec) bool {
+		return policy.CanonicalProvider(m.Provider) == provider
+	}
 	for _, r := range roles {
 		if IsInternalRole(r.ID) || r.ID == "fast" {
 			continue
 		}
-		if policy.CanonicalProvider(r.Primary.Provider) == provider {
-			return r.ID
+		if matches(r.Primary) {
+			return r
 		}
 	}
-	return fallbackRole
+	if r, ok := RoleByID(roles, fallbackRole); ok && !IsInternalRole(r.ID) {
+		for _, m := range r.Fallback {
+			if matches(m) {
+				return promoteMember(r, m)
+			}
+		}
+	}
+	for _, r := range roles {
+		if IsInternalRole(r.ID) || r.ID == "fast" {
+			continue
+		}
+		for _, m := range r.Fallback {
+			if matches(m) {
+				return promoteMember(r, m)
+			}
+		}
+	}
+	if r, ok := RoleByID(roles, "fast"); ok {
+		if matches(r.Primary) {
+			return r
+		}
+		for _, m := range r.Fallback {
+			if matches(m) {
+				return promoteMember(r, m)
+			}
+		}
+	}
+	if r, ok := RoleByID(roles, fallbackRole); ok {
+		return r
+	}
+	return RoleSpec{ID: fallbackRole}
 }
 
-func matchRequestedRole(roles []RoleSpec, lower string) (string, string, bool) {
+func matchRequestedRole(roles []RoleSpec, lower string) (RoleSpec, string, bool) {
 	prose := quotedBlock.ReplaceAllString(quotedName.ReplaceAllString(lower, "$1"), "\n")
-	prose = quotedText.ReplaceAllString(prose, "…") // not the end of a sentence
+	prose = stripSingleQuoted(quotedText.ReplaceAllString(prose, "…")) // not the end of a sentence
 	modelAliases := []struct {
 		token    string
 		needle   string
 		fallback string
 	}{
-		{"オーケストレーター", "astra", "orchestrator"},
-		{"orchestrator", "astra", "orchestrator"},
 		{"gpt-6.3-astra", "astra", "orchestrator"},
 		{"astra", "astra", "orchestrator"},
 		{"gemini-4-neon", "neon", "coding"},
@@ -574,9 +770,12 @@ func matchRequestedRole(roles []RoleSpec, lower string) (string, string, bool) {
 		{"luna", "luna", "search"},
 	}
 	for _, alias := range modelAliases {
-		if requests(prose, alias.token) {
-			return findRoleByModel(roles, alias.needle, alias.fallback), "requested " + alias.token, true
+		if provider, ok := requestsMatch(prose, alias.token); ok {
+			return findRoleByModel(roles, prose, provider, alias.needle, alias.fallback), "requested " + alias.token, true
 		}
+	}
+	if r, ok := findLongestModel(roles, func(m MemberSpec) bool { return requestsTarget(prose, m) }, ""); ok {
+		return r, "requested " + r.Primary.Target(), true
 	}
 	providerAliases := []struct {
 		token    string
@@ -594,7 +793,21 @@ func matchRequestedRole(roles []RoleSpec, lower string) (string, string, bool) {
 			return findRoleByProvider(roles, alias.provider, alias.fallback), "requested " + alias.token, true
 		}
 	}
-	return "", "", false
+	if requests(prose, "オーケストレーター") {
+		if r, ok := RoleByID(roles, "orchestrator"); ok {
+			return r, "requested オーケストレーター", true
+		}
+		return RoleSpec{ID: "orchestrator"}, "requested オーケストレーター", true
+	}
+	for _, r := range roles {
+		if IsInternalRole(r.ID) || r.ID == "" {
+			continue
+		}
+		if id := strings.ToLower(r.ID); requests(prose, id) && (id == "orchestrator" || namesRole(prose, id)) {
+			return r, "requested " + r.ID, true
+		}
+	}
+	return RoleSpec{}, "", false
 }
 
 func isTrivialFastPrompt(lower string) bool {
@@ -694,6 +907,16 @@ func DelegationRoster(roles []RoleSpec, member MemberSpec, selfRole string) (tar
 	for _, r := range roles {
 		if IsInternalRole(r.ID) {
 			continue
+		}
+		// Reflect a fallback member chosen for this turn without mutating roles.
+		if r.ID == selfRole && r.Primary.normalized().Target() != self {
+			for _, fb := range r.Fallback {
+				if fb.normalized().Target() == self {
+					r = promoteMember(r, fb)
+					r.Primary = r.Primary.normalized()
+					break
+				}
+			}
 		}
 		t := r.Primary.Target()
 		if !slices.Contains(list, t) {

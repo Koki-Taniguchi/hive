@@ -193,6 +193,34 @@ func (s Store) SaveRun(ctx context.Context, run workflow.Run) error {
 	})
 }
 
+// UpdateRun changes the stored run under the lock, so no other change is lost.
+// It writes nothing when edit fails, and returns the run that is stored.
+func (s Store) UpdateRun(ctx context.Context, runID string, edit func(workflow.Run) (workflow.Run, error)) (workflow.Run, error) {
+	var run workflow.Run
+	err := s.store.Locked(ctx, runsFile, func(d private.Document) error {
+		var doc runsDoc
+		if err := d.Read(&doc); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		i := slices.IndexFunc(doc.Runs, func(r workflow.Run) bool { return r.ID == runID })
+		if i < 0 {
+			return ErrNotFound
+		}
+		run = doc.Runs[i]
+		next, err := edit(run)
+		if err != nil {
+			return err
+		}
+		doc.Runs[i] = next
+		if err := d.Write(doc); err != nil {
+			return err
+		}
+		run = next
+		return nil
+	})
+	return run, err
+}
+
 func (s Store) ActiveRunCount(workflowID string) (int, error) {
 	runs, err := s.ListRuns(workflowID)
 	if err != nil {

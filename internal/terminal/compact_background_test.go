@@ -91,8 +91,9 @@ func (h *bgCompactHarness) api() host.Executor {
 					return host.Response{
 						Outcome: &usecase.Outcome{
 							Turn: domain.Turn{
-								At:    policy.Anchor{Thread: "tmp-compact"},
-								Reply: agent.Result{Text: "## Goal & Constraints\nKeep going"},
+								Status: domain.Completed,
+								At:     policy.Anchor{Thread: "tmp-compact"},
+								Reply:  agent.Result{Text: "## Goal & Constraints\nKeep going"},
 							},
 						},
 					}, nil
@@ -751,7 +752,7 @@ func TestAutoCompactJobEdgeCases(t *testing.T) {
 		t.Fatalf("pending=%v err=%q", job.pending(), errBuf.String())
 	}
 
-	// Canceled during saturatedProviders returns early without starting compactor LLM.
+	// Canceled while reading the quota returns early without starting compactor LLM.
 	synctest.Test(t, func(t *testing.T) {
 		usageStarted := make(chan struct{})
 		sendCalled := false

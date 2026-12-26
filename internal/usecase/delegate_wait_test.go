@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -372,6 +373,7 @@ type fakeIntegratorWork struct {
 	mergeErrs    map[string]error
 	removed      []string
 	merged       []string
+	bases        []string // of the compared and merged worktrees
 }
 
 func (f *fakeIntegratorWork) Prepare(context.Context, domain.Thread, bool) error { return nil }
@@ -384,6 +386,9 @@ func (f *fakeIntegratorWork) Inspect(context.Context, domain.Thread, domain.Insp
 func (f *fakeIntegratorWork) Restore(context.Context, domain.Thread, domain.Snapshot) error {
 	return nil
 }
+func (f *fakeIntegratorWork) Untouched(context.Context, domain.Thread) (bool, error) {
+	return true, nil
+}
 func (f *fakeIntegratorWork) Remove(_ context.Context, t domain.Thread) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -393,6 +398,7 @@ func (f *fakeIntegratorWork) Remove(_ context.Context, t domain.Thread) error {
 func (f *fakeIntegratorWork) SummarizeWorktree(_ context.Context, t domain.Thread) (WorktreeSummary, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.bases = append(f.bases, t.Workspace.Base)
 	if s, ok := f.summaries[t.ID]; ok {
 		return s, nil
 	}
@@ -406,6 +412,7 @@ func (f *fakeIntegratorWork) MergeWorktree(_ context.Context, _ string, t domain
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.merged = append(f.merged, t.ID)
+	f.bases = append(f.bases, t.Workspace.Base)
 	if err := f.mergeErrs[t.ID]; err != nil {
 		return f.mergeResults[t.ID], err
 	}
@@ -475,6 +482,7 @@ func TestParallelOwnershipExclusionWorktreeMetaAndMergeAgent(t *testing.T) {
 	}
 	workerAStarted := make(chan struct{})
 	releaseA := make(chan struct{})
+	finishA := sync.OnceFunc(func() { close(releaseA) })
 
 	var fallbackMergedID string
 	s := openWaitTestService(t, fixture, func(run context.Context, r agent.Request, _ agent.Hooks) (agent.Result, error) {
@@ -489,6 +497,9 @@ func TestParallelOwnershipExclusionWorktreeMetaAndMergeAgent(t *testing.T) {
 			}
 			if strings.Contains(r.Prompt, "task-fb") {
 				if r.Model == "gemini-4-neon" {
+					ws.mu.Lock()
+					ws.summaries[r.Key] = WorktreeSummary{} // it stopped before changing anything
+					ws.mu.Unlock()
 					return agent.Result{Usage: agent.Usage{Limit: &agent.StopLimit{Kind: agent.UsageLimit}}}, &agent.StopLimit{Kind: agent.UsageLimit}
 				}
 				fallbackMergedID = r.Key
@@ -497,11 +508,12 @@ func TestParallelOwnershipExclusionWorktreeMetaAndMergeAgent(t *testing.T) {
 			return agent.Result{Text: "done-other"}, nil
 		}
 		tools.Relay = *r.Delegate
+		defer finishA() // or a failed check waits for A forever
 
 		// Invalid path rejected.
 		if _, err := tools.CallTool(ctx, r.Grant, "spawn_agent", agent.ToolInput{
 			Target: "claude/claude-opus-5-6", Task: "bad-path", Paths: []string{"../escape"},
-		}); !errors.Is(err, ErrToolDenied) {
+		}); !errors.Is(err, ErrToolDenied) || !strings.Contains(err.Error(), "inside the project") {
 			t.Fatalf("expected ErrToolDenied for invalid paths, got %v", err)
 		}
 
@@ -518,7 +530,7 @@ func TestParallelOwnershipExclusionWorktreeMetaAndMergeAgent(t *testing.T) {
 		// Overlapping spawn_agent on internal/a/sub.go is rejected while A is active.
 		if _, err := tools.CallTool(ctx, r.Grant, "spawn_agent", agent.ToolInput{
 			Target: "claude/claude-opus-5-6", Task: "overlap-spawn", Worktree: true, Paths: []string{"internal/a/sub.go"},
-		}); !errors.Is(err, ErrToolDenied) {
+		}); !errors.Is(err, ErrToolDenied) || !strings.Contains(err.Error(), ownedByAnother) {
 			t.Fatalf("expected ErrToolDenied for overlapping spawn_agent, got %v", err)
 		}
 		// Overlapping sync delegate_task is also rejected while A is active.
@@ -563,7 +575,7 @@ func TestParallelOwnershipExclusionWorktreeMetaAndMergeAgent(t *testing.T) {
 		}
 
 		// Release A and verify worktree metadata + out_of_scope detection.
-		close(releaseA)
+		finishA()
 		waitA, err := tools.CallTool(ctx, r.Grant, "wait_agents", agent.ToolInput{Threads: []string{idA}})
 		if err != nil {
 			t.Fatalf("wait A: %v", err)
@@ -646,5 +658,37 @@ func TestParallelOwnershipExclusionWorktreeMetaAndMergeAgent(t *testing.T) {
 	}
 	if fallbackMergedID == "" || !reflect.DeepEqual(ws.removed, []string{ws.merged[0], fallbackMergedID}) {
 		t.Fatalf("removed = %v, merged = %v, fallback = %q", ws.removed, ws.merged, fallbackMergedID)
+	}
+}
+
+// The branch of the parent can move on while the child works.
+func TestChildIsComparedWithTheCommitItStartedFrom(t *testing.T) {
+	ctx, fixture := t.Context(), teststore.New(t)
+	tools := openWaitTestService(t, fixture, nil)
+	ws := &fakeIntegratorWork{}
+	s := openWaitTestService(t, fixture, func(run context.Context, r agent.Request, _ agent.Hooks) (agent.Result, error) {
+		if r.Key != "root" {
+			return agent.Result{Text: "done"}, nil
+		}
+		tools.Relay = *r.Delegate
+		child, err := tools.CallTool(ctx, r.Grant, "delegate_task", agent.ToolInput{Target: "claude/claude-opus-5-6", Task: "task"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tools.CallTool(ctx, r.Grant, "merge_agent", agent.ToolInput{Thread: child.(agent.Child).Thread}); err != nil {
+			t.Fatal(err)
+		}
+		return agent.Result{Text: "done"}, nil
+	})
+	s.Home = "/home/tester/.hive"
+	s.Workspaces = ws
+	if _, err := s.Send(ctx, Submit{
+		Key: "root", Project: "/project", Provider: "codex", Text: "test", Worktree: true,
+		Delegate: true, AutoDelegate: true, DelegateTargets: "claude/claude-opus-5-6",
+	}, agent.Hooks{}); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(ws.bases, []string{"h-before", "h-before"}) {
+		t.Errorf("compared and merged with %q", ws.bases)
 	}
 }

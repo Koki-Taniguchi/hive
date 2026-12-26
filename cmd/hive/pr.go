@@ -50,7 +50,7 @@ func managePRs(ctx context.Context, home string, args []string, exec host.Execut
 		fs := flag.NewFlagSet("pr list", flag.ContinueOnError)
 		all := fs.Bool("all", false, "include stopped watches")
 		threadFilter := fs.String("thread", "", "filter by thread ID")
-		if err := parseFlags(fs, args[1:], out); err != nil {
+		if err := parseOptions(fs, args[1:], out); err != nil {
 			return err
 		}
 		watches, err := store.ListWatches(!*all)
@@ -95,12 +95,9 @@ func managePRs(ctx context.Context, home string, args []string, exec host.Execut
 		fix := fs.Bool("fix", false, "route failing checks and requested changes to the branch owner")
 		owner := fs.String("owner", "", "repair thread ID (defaults to the watching thread)")
 		limit := fs.Int("max-attempts", prwatch.DefaultAttempts, "maximum repair attempts for this watch")
-		rest, rawURL := extractPositionalURL(args[1:])
-		if err := parseFlags(fs, rest, out); err != nil {
+		rawURL, err := parsePRURL(fs, args[1:], out)
+		if err != nil {
 			return err
-		}
-		if rawURL == "" && fs.NArg() > 0 {
-			rawURL = fs.Arg(0)
 		}
 		if strings.TrimSpace(*threadID) == "" {
 			return errors.New("usage: hive pr watch [pr-url] --thread <thread-id> [--fix [--owner <id>] [--max-attempts 3]]")
@@ -160,10 +157,11 @@ func managePRs(ctx context.Context, home string, args []string, exec host.Execut
 		return nil
 
 	case "unwatch":
-		if len(args) < 2 {
-			return errors.New("usage: hive pr unwatch <watch-id-or-pr-url>")
+		id, err := parseID("pr unwatch <watch-id-or-pr-url>", args[1:], out)
+		if err != nil {
+			return err
 		}
-		updated, err := store.StopWatch(ctx, args[1], "stopped", now)
+		updated, err := store.StopWatch(ctx, id, "stopped", now)
 		if err != nil {
 			return err
 		}
@@ -171,10 +169,11 @@ func managePRs(ctx context.Context, home string, args []string, exec host.Execut
 		return nil
 
 	case "status", "read":
-		if len(args) < 2 {
-			return errors.New("usage: hive pr status <watch-id-or-pr-url>")
+		id, err := parseID("pr status <watch-id-or-pr-url>", args[1:], out)
+		if err != nil {
+			return err
 		}
-		if w, ok, err := store.GetWatch(args[1]); err == nil && ok {
+		if w, ok, err := store.GetWatch(id); err == nil && ok {
 			fmt.Fprintf(out, "Watch:    %s  active=%v  stop_reason=%s\n", w.ID, w.Active, w.StopReason)
 			fmt.Fprintf(out, "PR:       %s\n", prDisplay(w.Ref))
 			fmt.Fprintf(out, "Thread:   %s\n", w.ThreadID)
@@ -188,7 +187,7 @@ func managePRs(ctx context.Context, home string, args []string, exec host.Execut
 			return nil
 		}
 		proj := resolveProjectDir("")
-		ref, err := resolvePRRef(ctx, client, proj, args[1])
+		ref, err := resolvePRRef(ctx, client, proj, id)
 		if err != nil {
 			return err
 		}
@@ -221,8 +220,9 @@ func managePRs(ctx context.Context, home string, args []string, exec host.Execut
 		return nil
 
 	case "check":
-		if len(args) < 2 {
-			return errors.New("usage: hive pr check <watch-id>")
+		id, err := parseID("pr check <watch-id>", args[1:], out)
+		if err != nil {
+			return err
 		}
 		var disp automation.Dispatcher
 		var insp automation.ThreadInspector
@@ -238,7 +238,7 @@ func managePRs(ctx context.Context, home string, args []string, exec host.Execut
 			Inspector: insp,
 			Checkout:  checkoutReader(client),
 		}
-		updated, events, err := mon.CheckWatch(ctx, args[1])
+		updated, events, err := mon.CheckWatch(ctx, id)
 		if err != nil {
 			return err
 		}
@@ -253,12 +253,9 @@ func managePRs(ctx context.Context, home string, args []string, exec host.Execut
 		fs := flag.NewFlagSet("pr link <pr-url>", flag.ContinueOnError)
 		threadID := fs.String("thread", "", "thread ID (required)")
 		project := fs.String("project", "", "project directory")
-		rest, rawURL := extractPositionalURL(args[1:])
-		if err := parseFlags(fs, rest, out); err != nil {
+		rawURL, err := parsePRURL(fs, args[1:], out)
+		if err != nil {
 			return err
-		}
-		if rawURL == "" && fs.NArg() > 0 {
-			rawURL = fs.Arg(0)
 		}
 		if strings.TrimSpace(*threadID) == "" {
 			return errors.New("usage: hive pr link <pr-url> --thread <thread-id>")
@@ -278,12 +275,9 @@ func managePRs(ctx context.Context, home string, args []string, exec host.Execut
 	case "unlink":
 		fs := flag.NewFlagSet("pr unlink <pr-url>", flag.ContinueOnError)
 		threadID := fs.String("thread", "", "thread ID (required)")
-		rest, rawURL := extractPositionalURL(args[1:])
-		if err := parseFlags(fs, rest, out); err != nil {
+		rawURL, err := parsePRURL(fs, args[1:], out)
+		if err != nil {
 			return err
-		}
-		if rawURL == "" && fs.NArg() > 0 {
-			rawURL = fs.Arg(0)
 		}
 		if strings.TrimSpace(*threadID) == "" || rawURL == "" {
 			return errors.New("usage: hive pr unlink <pr-url> --thread <thread-id>")
@@ -312,7 +306,7 @@ func managePRs(ctx context.Context, home string, args []string, exec host.Execut
 		project := fs.String("project", "", "project directory")
 		threadID := fs.String("thread", "", "thread ID to auto-link")
 		watch := fs.Bool("watch", false, "also start watching the created PR (requires --thread)")
-		if err := parseFlags(fs, args[1:], out); err != nil {
+		if err := parseOptions(fs, args[1:], out); err != nil {
 			return err
 		}
 		proj := resolveProjectDir(*project)
@@ -342,12 +336,9 @@ func managePRs(ctx context.Context, home string, args []string, exec host.Execut
 		fs := flag.NewFlagSet("pr comment [pr-url]", flag.ContinueOnError)
 		body := fs.String("body", "", "comment text (required)")
 		project := fs.String("project", "", "project directory")
-		rest, rawURL := extractPositionalURL(args[1:])
-		if err := parseFlags(fs, rest, out); err != nil {
+		rawURL, err := parsePRURL(fs, args[1:], out)
+		if err != nil {
 			return err
-		}
-		if rawURL == "" && fs.NArg() > 0 {
-			rawURL = fs.Arg(0)
 		}
 		proj := resolveProjectDir(*project)
 		ref, err := resolvePRRef(ctx, client, proj, rawURL)
@@ -366,12 +357,9 @@ func managePRs(ctx context.Context, home string, args []string, exec host.Execut
 		deleteBranch := fs.Bool("delete-branch", false, "delete remote branch after merge")
 		headSHA := fs.String("head-sha", "", "expected HEAD commit SHA (defaults to last read SHA)")
 		project := fs.String("project", "", "project directory")
-		rest, rawURL := extractPositionalURL(args[1:])
-		if err := parseFlags(fs, rest, out); err != nil {
+		rawURL, err := parsePRURL(fs, args[1:], out)
+		if err != nil {
 			return err
-		}
-		if rawURL == "" && fs.NArg() > 0 {
-			rawURL = fs.Arg(0)
 		}
 		proj := resolveProjectDir(*project)
 		ref, err := resolvePRRef(ctx, client, proj, rawURL)
@@ -438,11 +426,16 @@ func resolvePRRef(ctx context.Context, client scm.Client, projectDir, rawURL str
 	return client.DetectBranchPR(ctx, projectDir)
 }
 
-func extractPositionalURL(args []string) ([]string, string) {
-	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
-		return args[1:], args[0]
+// parsePRURL reads the options and the optional URL of a pull request.
+func parsePRURL(fs *flag.FlagSet, args []string, out io.Writer) (string, error) {
+	urls, err := parseMixed(fs, args, out)
+	if err != nil || len(urls) == 0 {
+		return "", err
 	}
-	return args, ""
+	if len(urls) > 1 {
+		return "", fmt.Errorf("unexpected argument %q", urls[1])
+	}
+	return urls[0], nil
 }
 
 func prDisplay(ref prwatch.PRRef) string {

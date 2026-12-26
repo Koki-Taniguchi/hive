@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -70,14 +71,20 @@ func TestRunCompactionUsesCompactorRoleAndFallback(t *testing.T) {
 				t.Errorf("%+v", q.Submit)
 			}
 			sentProviders = append(sentProviders, q.Submit.Provider+"/"+q.Submit.Model)
-			if len(sentProviders) == 1 {
+			switch len(sentProviders) {
+			case 1:
 				return host.Response{}, agent.ErrNotInstalled
+			case 2: // a summary that was cut off would replace the whole history
+				return host.Response{Outcome: &usecase.Outcome{Turn: domain.Turn{Status: domain.Failed, Reply: agent.Result{
+					Text: "- Goal: feat", Usage: agent.Usage{Limit: &agent.StopLimit{Kind: agent.UsageLimit}},
+				}}}}, nil
 			}
 			return host.Response{
 				Outcome: &usecase.Outcome{
 					Turn: domain.Turn{
-						At:    policy.Anchor{Thread: "tmp-compact"},
-						Reply: agent.Result{Text: "- Goal: feature X\n- Files: a.go"},
+						Status: domain.Completed,
+						At:     policy.Anchor{Thread: "tmp-compact"},
+						Reply:  agent.Result{Text: "- Goal: feature X\n- Files: a.go"},
 					},
 				},
 			}, nil
@@ -99,7 +106,7 @@ func TestRunCompactionUsesCompactorRoleAndFallback(t *testing.T) {
 	d := dialogue{id: "th-1", dir: testProject}
 
 	c.runCompaction(context.Background(), d, &orch, "")
-	if len(sentProviders) != 2 || sentProviders[0] != "codex/gpt-6.3-astra" || sentProviders[1] != "claude/claude-opus-5-6" {
+	if !slices.Equal(sentProviders, []string{"codex/gpt-6.3-astra", "claude/claude-opus-5-6", "agy/gemini-4-neon"}) {
 		t.Fatalf("unexpected compactor attempts: %v", sentProviders)
 	}
 	if !archivedTemp {
@@ -108,7 +115,7 @@ func TestRunCompactionUsesCompactorRoleAndFallback(t *testing.T) {
 	if !strings.Contains(savedSummary, "Goal: feature X") || savedThrough != "k2" {
 		t.Fatalf("unexpected saved summary: %q through %q", savedSummary, savedThrough)
 	}
-	if !strings.Contains(out.String(), "Compacted 2 turn(s) via claude/claude-opus-5-6") {
+	if !strings.Contains(out.String(), "Compacted 2 turn(s) via agy/gemini-4-neon") {
 		t.Fatalf("unexpected output: %q", out.String())
 	}
 
@@ -167,7 +174,7 @@ func TestAutoCompactionThresholdAndToggle(t *testing.T) {
 		case host.Send:
 			return host.Response{
 				Outcome: &usecase.Outcome{
-					Turn: domain.Turn{At: policy.Anchor{Thread: "tmp-c"}, Reply: agent.Result{Text: "compact summary"}},
+					Turn: domain.Turn{Status: domain.Completed, At: policy.Anchor{Thread: "tmp-c"}, Reply: agent.Result{Text: "compact summary"}},
 				},
 			}, nil
 		case host.Organize:

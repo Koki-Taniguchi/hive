@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -68,6 +69,53 @@ func TestLockedAcrossWriters(t *testing.T) {
 	}
 	if err := s.Read(name, &dst); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatal(err)
+	}
+}
+
+func TestTryLockHasOneHolder(t *testing.T) {
+	s := testStore(t)
+	release, err := s.TryLock("job")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.TryLock("job"); !errors.Is(err, ErrLocked) {
+		t.Fatal(err)
+	}
+	other, err := s.TryLock("other")
+	if err != nil {
+		t.Fatal(err)
+	}
+	other()
+	release()
+	if left, err := os.ReadDir(s.Dir); err != nil || len(left) != 0 {
+		t.Fatal(left, err)
+	}
+	if _, err := s.TryLock("../job"); !errors.Is(err, ErrUnsafe) {
+		t.Fatal(err)
+	}
+
+	// release removes the file while others have it open.
+	var holders, taken atomic.Int32
+	var workers sync.WaitGroup
+	for range 8 {
+		workers.Go(func() {
+			for range 200 {
+				release, err := s.TryLock("job")
+				if err != nil {
+					continue
+				}
+				if holders.Add(1) != 1 {
+					t.Error("two holders")
+				}
+				taken.Add(1)
+				holders.Add(-1)
+				release()
+			}
+		})
+	}
+	workers.Wait()
+	if taken.Load() == 0 {
+		t.Error("nobody got the lock")
 	}
 }
 

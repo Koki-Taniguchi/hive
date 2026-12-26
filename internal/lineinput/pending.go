@@ -3,6 +3,7 @@ package lineinput
 import (
 	"context"
 	"io"
+	"time"
 	"unicode/utf8"
 )
 
@@ -139,6 +140,9 @@ func (p *Pending) Clear(w io.Writer, width int) {
 // UTF-8 and VT sequences stay in the shared buffer for the next poll.
 func (d *KeyDecoder) Poll(ready func() bool) (Key, bool, error) {
 	for {
+		if d.r.loneEscape() {
+			return Key{Kind: KeyEscape}, true, nil
+		}
 		n := d.r.Buffered()
 		if n > 0 {
 			data, _ := d.r.Peek(n)
@@ -146,6 +150,7 @@ func (d *KeyDecoder) Poll(ready func() bool) (Key, bool, error) {
 			// sequence. Never swallow the next key when it stands alone.
 			if data[0] == 0x1b && (n == 1 && !d.r.pasting && d.escapePending && !ready() || n > 1 && !escapePrefix(data[1])) {
 				d.escapePending = false
+				d.r.escAt = time.Time{}
 				_, _ = d.r.Discard(1)
 				return Key{Kind: KeyEscape}, true, nil
 			}
@@ -171,12 +176,6 @@ func escapePrefix(b byte) bool {
 		return true
 	}
 	return false
-}
-
-// wholeKey also accepts a lone Escape, which Next does not hold back, except
-// in a paste, where it can be the start of the end.
-func (in *input) wholeKey(b []byte) bool {
-	return completeKey(b) || len(b) == 1 && b[0] == 0x1b && !in.pasting
 }
 
 func completeKey(b []byte) bool {

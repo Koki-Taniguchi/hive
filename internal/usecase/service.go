@@ -217,6 +217,10 @@ func (s *Service) execute(ctx context.Context, c Submit, h agent.Hooks, d dispat
 	if turn.GoalRevision > d.before.GoalRevision && h.Goal != nil {
 		h.Goal(turn.GoalNotice, turn.GoalReason, turn.GoalRevision)
 	}
+	// Preserve missing-CLI failures for delegated children so fallback can try the next candidate.
+	if d.origin.Key != "" && errors.Is(runErr, agent.ErrNotInstalled) {
+		return Outcome{Turn: turn}, runErr
+	}
 	return Outcome{Turn: turn}, nil
 }
 

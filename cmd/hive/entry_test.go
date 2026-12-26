@@ -74,6 +74,40 @@ func TestLocalEntry(t *testing.T) {
 	}
 	invoke(t, 1, "upgrade", "pi")
 }
+func TestHomeResolvesOnlyItsParent(t *testing.T) {
+	w := setup(t)
+	real, link := filepath.Join(w.dir, "real"), filepath.Join(w.dir, "link")
+	for _, err := range []error{os.Mkdir(real, 0700), os.Symlink(real, link), os.Symlink(w.dir, filepath.Join(real, "other"))} {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	for path, want := range map[string]string{
+		filepath.Join(link, "store"): filepath.Join(real, "store"),
+		// The journal refuses a home that is itself a symlink.
+		filepath.Join(link, "other"):          filepath.Join(real, "other"),
+		filepath.Join(link, "gone", ".", "x"): filepath.Join(link, "gone", "x"),
+		string(filepath.Separator):            string(filepath.Separator),
+	} {
+		t.Setenv("HIVE_HOME", path)
+		if got, err := home(); err != nil || got != want {
+			t.Errorf("%s: got %s %v, want %s", path, got, err, want)
+		}
+	}
+}
+
+func TestWorktreeInAHomeBelowASymlink(t *testing.T) {
+	w := setup(t)
+	project := gitProject(t, w)
+	link := filepath.Join(w.dir, "link")
+	if err := os.Symlink(w.dir, link); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HIVE_HOME", filepath.Join(link, "store"))
+	invoke(t, 0, "thread", "start", "--worktree", "--request-id", "root", project, "text")
+	invoke(t, 0, "git", "status", "root")
+}
+
 func TestInvalidEndpointAndCorruptHome(t *testing.T) {
 	w := setup(t)
 	isolate(t, w)
@@ -115,8 +149,7 @@ func (brokenOutput) Write([]byte) (int, error) { return 0, errors.New("broken pi
 func TestUpgradeEntry(t *testing.T) {
 	w := upgradeEnv(t)
 	isolate(t, w)
-	invoke(t, 0, "upgrade", "--help")
-	invoke(t, 2, "upgrade", "--invalid")
+	invoke(t, 1, "upgrade", "--invalid")
 	invoke(t, 1, "upgrade", "unknown")
 	plan := invoke(t, 0, "upgrade", "--dry-run")
 	for _, x := range []string{"claude update", "brew upgrade --cask codex", "agy update", "pi update --self --no-approve"} {

@@ -134,7 +134,10 @@ func toolResult(v any, err error) object {
 	failed := err != nil || marshalErr != nil
 	if failed {
 		var full domain.MemoryFullError
+		refusal, refused := errors.AsType[agent.Refusal](err)
 		switch {
+		case refused:
+			text = "Refused: " + string(refusal) + "."
 		case errors.Is(err, domain.ErrMemoryChanged):
 			text = "Revision changed. Read the current notes and reconcile before writing."
 		case errors.Is(err, domain.ErrNoteMissing):

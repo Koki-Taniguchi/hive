@@ -95,7 +95,7 @@ func TestACPNoGrantOptionNeverPrompts(t *testing.T) {
 	if got := agyPermission(json.RawMessage(body), true, "s", "run", neverApprove(t)); got != "N" {
 		t.Fatal(got)
 	}
-	if got, allowed := agyPermissionWithMode(json.RawMessage(acpPermissionRequest), true, "s", "run", policy.Auto, neverApprove(t)); got != "Y" || !allowed {
+	if got, allowed := agyPermissionWithMode(json.RawMessage(acpPermissionRequest), true, "s", agent.Request{Key: "run", Permission: policy.Auto}, neverApprove(t)); got != "Y" || !allowed {
 		t.Fatalf("Auto mode should auto-allow valid ACP tool call without prompting, got %q", got)
 	}
 }

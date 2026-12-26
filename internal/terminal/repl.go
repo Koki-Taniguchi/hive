@@ -671,6 +671,10 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 		typed := line
 		var q host.Request
 		cmd, arg := split(line)
+		if arg != "" && noArguments(cmd, arg) {
+			fmt.Fprintln(c.Err, cmd, "takes no arguments")
+			continue
+		}
 		switch cmd {
 		case "/quit", "/exit":
 			clearOnUserExit()
@@ -685,10 +689,6 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 			}
 			continue
 		case "/clear":
-			if arg != "" {
-				fmt.Fprintln(c.Err, "/clear takes no arguments")
-				continue
-			}
 			d.clear(initial.skip)
 			startedThread.Store("")
 			info.resetThread()
@@ -701,6 +701,10 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 			emitProgramStatus(c.Out, c.ANSI, statusIdle, "", "", "", "", -1)
 			continue
 		case "/new", "/worktree", "/scratch":
+			if cmd != "/worktree" && arg != "" && !knownProvider(arg) {
+				fmt.Fprintln(c.Err, cmd, "[codex|claude|agy|pi]")
+				continue
+			}
 			var cfg domain.Settings
 			if cmd != "/scratch" {
 				cfg = c.settings(true)
@@ -774,7 +778,7 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 			continue
 		case "/mention":
 			if err := c.mention(ctx, &d, arg); err != nil {
-				fmt.Fprintln(c.Err, st.errorLine(err.Error()))
+				fmt.Fprintln(c.Err, st.errorLine(ErrorText(err)))
 			}
 			continue
 		case "/shell":
@@ -865,8 +869,14 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 				break
 			}
 			if cmd == "/stop" && arg == "" && d.id != "" {
-				if stRes, e := c.checkedStatus(ctx, d.id); e == nil && stRes.Thread.Active != "" {
-					arg = stRes.Thread.Active
+				stRes, e := c.checkedStatus(ctx, d.id)
+				if e != nil {
+					fmt.Fprintln(c.Err, st.errorLine(e.Error()))
+					continue
+				}
+				if arg = stRes.Thread.Active; arg == "" {
+					fmt.Fprintln(c.Err, "No active run to stop")
+					continue
 				}
 			}
 			q, err = d.threadCommand(cmd, arg)
@@ -1039,6 +1049,10 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 					line = "$" + name + " " + rest
 				}
 			case cmd == "/bg":
+				if arg == "" {
+					fmt.Fprintln(c.Err, "/bg <text>")
+					continue
+				}
 				q.Detach = true
 				line = arg
 			case strings.HasPrefix(line, "//"):

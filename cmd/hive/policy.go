@@ -28,12 +28,16 @@ func managePolicy(home string, args []string, out io.Writer) error {
 	}
 	switch args[0] {
 	case "check":
-		if len(args) >= 2 {
-			p, err := managedinfra.LoadFile(args[1])
+		paths, err := parseArgs("policy check [path]", 0, 1, args[1:], out)
+		if err != nil {
+			return err
+		}
+		if len(paths) > 0 {
+			p, err := managedinfra.LoadFile(paths[0])
 			if err != nil {
 				return err
 			}
-			fmt.Fprintf(out, "Policy OK: %s (version=%d max_permission=%s)\n", args[1], p.Version, p.MaxPermission)
+			fmt.Fprintf(out, "Policy OK: %s (version=%d max_permission=%s)\n", paths[0], p.Version, p.MaxPermission)
 			return nil
 		}
 		p, src, active, err := managedinfra.Load(home)
@@ -48,6 +52,9 @@ func managePolicy(home string, args []string, out io.Writer) error {
 		return nil
 
 	case "show":
+		if _, err := parseArgs("policy show", 0, 0, args[1:], out); err != nil {
+			return err
+		}
 		p, src, active, err := managedinfra.Load(home)
 		if err != nil {
 			return err
@@ -62,6 +69,9 @@ func managePolicy(home string, args []string, out io.Writer) error {
 		return nil
 
 	case "settings":
+		if _, err := parseArgs("policy settings", 0, 0, args[1:], out); err != nil {
+			return err
+		}
 		p, src, active, err := managedinfra.Load(home)
 		if err != nil {
 			return err
@@ -99,9 +109,13 @@ func managePolicy(home string, args []string, out io.Writer) error {
 		return nil
 
 	case "templates", "template":
+		profiles, err := parseArgs("policy templates [profile]", 0, 1, args[1:], out)
+		if err != nil {
+			return err
+		}
 		profile := "standard"
-		if len(args) >= 2 && strings.TrimSpace(args[1]) != "" {
-			profile = args[1]
+		if len(profiles) > 0 && strings.TrimSpace(profiles[0]) != "" {
+			profile = profiles[0]
 		}
 		tmpl, err := managed.RenderTemplate(profile)
 		if err != nil {

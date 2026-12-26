@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/Koki-Taniguchi/hive/internal/agent"
@@ -697,22 +698,24 @@ func TestREPLShellClearWorktreeQueueAddAndOrchestration(t *testing.T) {
 }
 
 func TestBangTypedBeforePasteAlwaysConfirms(t *testing.T) {
-	var out, errOut bytes.Buffer
-	var sent []usecase.Submit
-	sh := &fakeShell{}
-	c := Client{
-		Projects: fixtureProjects{}, API: shellStubHost(&sent), Shell: sh,
-		DefaultDangerousPermission: true, Interactive: true,
-		Raw: func() (func(), error) { return func() {}, nil },
-		In:  strings.NewReader("! \x1b[200~echo denied\x1b[201~\rn! \x1b[200~echo ok\x1b[201~\ry/exit\r"),
-		Out: &out, Err: &errOut,
-	}
-	if err := c.repl(t.Context(), launch{dir: "/repo", provider: "codex"}, lineinput.New(c.In, c.Err)); err != nil {
-		t.Fatal(err)
-	}
-	if sh.count() != 1 || sh.calls[0].command != "echo ok" || len(sent) != 1 || sent[0].Text != "!echo ok" {
-		t.Fatalf("calls=%v sent=%v err=%s", sh.calls, sent, errOut.String())
-	}
+	synctest.Test(t, func(t *testing.T) {
+		var out, errOut bytes.Buffer
+		var sent []usecase.Submit
+		sh := &fakeShell{}
+		c := Client{
+			Projects: fixtureProjects{}, API: shellStubHost(&sent), Shell: sh,
+			DefaultDangerousPermission: true, Interactive: true,
+			Raw: func() (func(), error) { return func() {}, nil },
+			In:  pausedKeys("! \x1b[200~echo denied\x1b[201~\r", "n! \x1b[200~echo ok\x1b[201~\r", "y/exit\r"),
+			Out: &out, Err: &errOut,
+		}
+		if err := c.repl(t.Context(), launch{dir: "/repo", provider: "codex"}, lineinput.New(c.In, c.Err)); err != nil {
+			t.Fatal(err)
+		}
+		if sh.count() != 1 || sh.calls[0].command != "echo ok" || len(sent) != 1 || sent[0].Text != "!echo ok" {
+			t.Fatalf("calls=%v sent=%v err=%s", sh.calls, sent, errOut.String())
+		}
+	})
 }
 
 func TestUnsentShellOutputGoesWithTheNextPrompt(t *testing.T) {

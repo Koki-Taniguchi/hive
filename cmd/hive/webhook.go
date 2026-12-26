@@ -14,6 +14,7 @@ import (
 
 	"github.com/Koki-Taniguchi/hive/internal/host"
 	"github.com/Koki-Taniguchi/hive/internal/infra/automation"
+	managedinfra "github.com/Koki-Taniguchi/hive/internal/infra/managed"
 	"github.com/Koki-Taniguchi/hive/internal/webhook"
 )
 
@@ -44,6 +45,14 @@ func manageWebhooks(ctx context.Context, home string, args []string, exec host.E
 		fmt.Fprint(out, webhookUsage)
 		return nil
 	}
+	// The interactive session comes here too, long after hive has started.
+	pol, _, active, err := managedinfra.Load(home)
+	if err != nil {
+		return err
+	}
+	if active && !pol.WebhooksAllowed() {
+		return errors.New("webhooks are disabled by managed policy")
+	}
 	store := automation.NewWebhookStore(home)
 	now := time.Now().UTC()
 
@@ -51,7 +60,7 @@ func manageWebhooks(ctx context.Context, home string, args []string, exec host.E
 	case "list", "ls":
 		fs := flag.NewFlagSet("webhook list", flag.ContinueOnError)
 		project := fs.String("project", "", "only this project directory")
-		if err := parseFlags(fs, args[1:], out); err != nil {
+		if err := parseOptions(fs, args[1:], out); err != nil {
 			return err
 		}
 		hooks, err := store.ListHooks()
@@ -97,11 +106,14 @@ func manageWebhooks(ctx context.Context, home string, args []string, exec host.E
 		providerName := fs.String("provider", "", "provider override")
 		modelName := fs.String("model", "", "model override")
 		effort := fs.String("effort", "", "reasoning effort override")
-		mode := fs.String("mode", "", "permission mode (default|plan|accept-edits|auto|full-access)")
+		mode := fs.String("mode", "", "permission mode ("+modeNames+")")
 		disabled := fs.Bool("disabled", false, "create in disabled state")
 		var filterFlags stringList
 		fs.Var(&filterFlags, "filter", "filter rule path:op:value (repeatable)")
-		if err := parseFlags(fs, args[1:], out); err != nil {
+		if err := parseOptions(fs, args[1:], out); err != nil {
+			return err
+		}
+		if err := checkMode(*mode); err != nil {
 			return err
 		}
 		proj := strings.TrimSpace(*project)
@@ -149,7 +161,7 @@ func manageWebhooks(ctx context.Context, home string, args []string, exec host.E
 		id := args[1]
 		fs := flag.NewFlagSet("webhook show <id>", flag.ContinueOnError)
 		showSecret := fs.Bool("show-secret", false, "print the HMAC secret")
-		if err := parseFlags(fs, afterID(args[1:]), out); err != nil {
+		if err := parseOptions(fs, afterID(args[1:]), out); err != nil {
 			return err
 		}
 		h, ok, err := store.GetHook(id)
@@ -189,10 +201,11 @@ func manageWebhooks(ctx context.Context, home string, args []string, exec host.E
 		return nil
 
 	case "enable":
-		if len(args) < 2 {
-			return errors.New("usage: hive webhook enable <id>")
+		id, err := parseID("webhook enable <id>", args[1:], out)
+		if err != nil {
+			return err
 		}
-		h, err := store.SetEnabled(ctx, args[1], true, now)
+		h, err := store.SetEnabled(ctx, id, true, now)
 		if err != nil {
 			return err
 		}
@@ -200,10 +213,11 @@ func manageWebhooks(ctx context.Context, home string, args []string, exec host.E
 		return nil
 
 	case "disable":
-		if len(args) < 2 {
-			return errors.New("usage: hive webhook disable <id>")
+		id, err := parseID("webhook disable <id>", args[1:], out)
+		if err != nil {
+			return err
 		}
-		h, err := store.SetEnabled(ctx, args[1], false, now)
+		h, err := store.SetEnabled(ctx, id, false, now)
 		if err != nil {
 			return err
 		}
@@ -211,17 +225,18 @@ func manageWebhooks(ctx context.Context, home string, args []string, exec host.E
 		return nil
 
 	case "delete", "rm":
-		if len(args) < 2 {
-			return errors.New("usage: hive webhook delete <id>")
+		id, err := parseID("webhook delete <id>", args[1:], out)
+		if err != nil {
+			return err
 		}
-		ok, err := store.DeleteHook(ctx, args[1])
+		ok, err := store.DeleteHook(ctx, id)
 		if err != nil {
 			return err
 		}
 		if !ok {
-			return fmt.Errorf("webhook %q not found", args[1])
+			return fmt.Errorf("webhook %q not found", id)
 		}
-		fmt.Fprintf(out, "Deleted webhook %s\n", args[1])
+		fmt.Fprintf(out, "Deleted webhook %s\n", id)
 		return nil
 
 	case "deliveries":
@@ -233,7 +248,7 @@ func manageWebhooks(ctx context.Context, home string, args []string, exec host.E
 			hookID = rest[0]
 			rest = rest[1:]
 		}
-		if err := parseFlags(fs, rest, out); err != nil {
+		if err := parseOptions(fs, rest, out); err != nil {
 			return err
 		}
 		records, err := store.ListDeliveries(hookID, *limit)
@@ -258,7 +273,7 @@ func manageWebhooks(ctx context.Context, home string, args []string, exec host.E
 		fs := flag.NewFlagSet("webhook test <id>", flag.ContinueOnError)
 		evType := fs.String("event", "test", "event type header")
 		payload := fs.String("payload", `{"action":"test"}`, "JSON payload")
-		if err := parseFlags(fs, afterID(args[1:]), out); err != nil {
+		if err := parseOptions(fs, afterID(args[1:]), out); err != nil {
 			return err
 		}
 		h, ok, err := store.GetHook(id)
@@ -290,7 +305,7 @@ func manageWebhooks(ctx context.Context, home string, args []string, exec host.E
 	case "serve":
 		fs := flag.NewFlagSet("webhook serve", flag.ContinueOnError)
 		listen := fs.String("listen", "127.0.0.1:8787", "address to bind (default localhost-only)")
-		if err := parseFlags(fs, args[1:], out); err != nil {
+		if err := parseOptions(fs, args[1:], out); err != nil {
 			return err
 		}
 		var disp automation.Dispatcher

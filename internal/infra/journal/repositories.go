@@ -1,12 +1,15 @@
 package journal
 
 import (
+	"bytes"
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"maps"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/Koki-Taniguchi/hive/internal/domain"
 	"github.com/Koki-Taniguchi/hive/internal/domain/repository"
@@ -216,11 +219,41 @@ func (db *DB) SaveQuota(ctx context.Context, t tx.WritableTx, x domain.QuotaSnap
 	}
 	key := x.StorageKey()
 	// Two independent refreshes may complete out of order.
-	if prev, ok := lookup(db.data.Quotas, v.staged.Quotas, key); ok && prev.At.After(x.At) {
+	if prev, ok := lookup(db.data.Quotas, v.staged.Quotas, key); ok && (prev.At.After(x.At) || v.repeats(prev, x)) {
 		return nil
 	}
 	v.staged.Quotas[key] = copyQuota(x)
 	return nil
+}
+
+// repeats reports that x adds nothing to prev, so a poll of an idle account
+// does not grow the journal. A reading reopens a paused target only when it is
+// newer than the pause or the turn that caused it. After either of them, the
+// new time matters even if the values are the same.
+func (v *view) repeats(prev, x domain.QuotaSnapshot) bool {
+	if x.At.Sub(prev.At) >= time.Minute || !sameQuota(prev, x) {
+		return false
+	}
+	for key, q := range merged(v.db.data.Quotas, v.staged.Quotas) {
+		if key != x.StorageKey() && q.Provider == x.Provider && q.Profile == x.Profile && !q.At.Before(prev.At) {
+			return false
+		}
+	}
+	for _, t := range merged(v.db.data.Turns, v.staged.Turns) {
+		if t.At.Target.Provider == x.Provider && t.At.Target.Profile == x.Profile && !t.Ended.Before(prev.At) {
+			return false
+		}
+	}
+	return true
+}
+
+// sameQuota compares the stored form: times read from the journal differ in
+// memory from equal new ones.
+func sameQuota(a, b domain.QuotaSnapshot) bool {
+	a.At = b.At
+	x, _ := json.Marshal(a)
+	y, _ := json.Marshal(b)
+	return bytes.Equal(x, y)
 }
 
 func copyTurn(x domain.Turn) domain.Turn {

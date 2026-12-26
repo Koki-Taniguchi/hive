@@ -252,3 +252,39 @@ func TestRemoteRPCNeverReturnsScriptsOrReasoning(t *testing.T) {
 		t.Fatal("shared turn was changed")
 	}
 }
+
+func TestReusedLinkNameFindsTheNewLink(t *testing.T) {
+	store := NewStore(t.TempDir())
+	ctx := t.Context()
+	now := time.Date(2026, 12, 25, 9, 0, 0, 0, time.UTC)
+	add := func(token string) remote.EnvLink {
+		t.Helper()
+		link, err := store.AddLink(ctx, "prod", "https://hive.example", token, remote.LevelReadOnly, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return link
+	}
+	revoke := func() {
+		t.Helper()
+		if ok, err := store.RevokeLink(ctx, "prod", now); err != nil || !ok {
+			t.Fatal(ok, err)
+		}
+	}
+	old := add("first")
+	revoke()
+	if _, _, ok, err := store.GetLink("prod"); ok || err != nil {
+		t.Error("found a revoked link by name", err)
+	}
+	next := add("second")
+	if got, token, ok, err := store.GetLink("prod"); err != nil || !ok || got.ID != next.ID || token != "second" {
+		t.Errorf("got link %s with token %q, want %s", got.ID, token, next.ID)
+	}
+	if got, _, ok, err := store.GetLink(old.ID); err != nil || !ok || got.RevokedAt.IsZero() {
+		t.Error("an ID must still find its revoked link", got, ok, err)
+	}
+	revoke()
+	if got, token, _, err := store.GetLink(next.ID); err != nil || got.RevokedAt.IsZero() || token != "" {
+		t.Error("the new link was not revoked", got, err)
+	}
+}

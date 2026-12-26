@@ -329,7 +329,7 @@ func piCancel(w Wire, method, id string) error {
 	return nil
 }
 
-func piRun(w Wire, r agent.Request, h agent.Hooks, out *answer) error {
+func piRun(w Wire, r agent.Request, h agent.Hooks, out *answer) (err error) {
 	if err := w.Send(object{"id": "state", "type": "get_state"}); err != nil {
 		return err
 	}
@@ -341,7 +341,12 @@ func piRun(w Wire, r agent.Request, h agent.Hooks, out *answer) error {
 	defer control.close()
 	var failed, incomplete, limited, lost bool
 	var start int
-	var partial string // streamed before the connection was lost
+	var partial string // streamed by a failed message that ended without text
+	defer func() {
+		if err != nil {
+			out.body.WriteString(partial)
+		}
+	}()
 	editDiffs := map[string]string{}
 	for !accepted || !settled {
 		var m piPacket
@@ -434,6 +439,7 @@ func piRun(w Wire, r agent.Request, h agent.Hooks, out *answer) error {
 				h.Think(m.AssistantMessageEvent.Delta)
 			}
 			if sent && m.AssistantMessageEvent.Type == "text_delta" {
+				partial = "" // a retry replaces it
 				if err := appendText(out, h, m.AssistantMessageEvent.Delta); err != nil {
 					return err
 				}
@@ -466,8 +472,9 @@ func piRun(w Wire, r agent.Request, h agent.Hooks, out *answer) error {
 				if out.body.Len() == start {
 					h.Write(final.String())
 				}
-				partial = ""
-				if lost && final.Len() == 0 {
+				if !failed || final.Len() > 0 {
+					partial = ""
+				} else if out.body.Len() > start {
 					partial = string(out.body.Bytes()[start:])
 				}
 				out.body.Truncate(start)
@@ -501,7 +508,6 @@ func piRun(w Wire, r agent.Request, h agent.Hooks, out *answer) error {
 				return out.limited(agent.RateLimit, nil)
 			}
 			if lost && !m.Aborted {
-				out.body.WriteString(partial)
 				return fmt.Errorf("pi: %w", agent.ErrConnectionLost)
 			}
 			if m.Aborted || failed {

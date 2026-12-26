@@ -6,6 +6,7 @@ import (
 	"io"
 	"strings"
 	"testing"
+	"testing/synctest"
 
 	"github.com/Koki-Taniguchi/hive/internal/agent"
 	"github.com/Koki-Taniguchi/hive/internal/domain"
@@ -18,34 +19,36 @@ import (
 const labelled = "[#Image1:/t/a.png] use yellow"
 
 func TestPastedImagesInTheREPL(t *testing.T) {
-	const image = "\x1b[200~/t/a.png\x1b[201~"
-	var out, errOut bytes.Buffer
-	var sent []usecase.Submit
-	sh := &fakeShell{}
-	in := strings.NewReader(image + image + " compare\r" + "! open " + image + image + "\ry" +
-		"\x1b[A\x01! echo \rn/exit\r") // a recalled message is not a paste any more
-	c := Client{
-		Projects: fixtureProjects{}, API: shellStubHost(&sent), Shell: sh, Interactive: true, ANSI: true, DefaultDangerousPermission: true,
-		Raw:    func() (func(), error) { return func() {}, nil },
-		Width:  func() int { return 80 },
-		IsFile: func(path string) bool { return path == "/t/a.png" },
-		Out:    &out, Err: &errOut,
-	}
-	if err := c.repl(t.Context(), launch{dir: "/repo", provider: "codex"}, lineinput.New(in, c.Err)); err != nil {
-		t.Fatal(err)
-	}
-	if len(sent) != 2 || sent[0].Text != "[#Image1:/t/a.png][#Image2:/t/a.png] compare" || sent[1].Text != "!open /t/a.png /t/a.png" {
-		t.Fatalf("sent %+v", sent)
-	}
-	if !strings.Contains(out.String(), "› [#Image1][#Image2] compare") || strings.Contains(out.String(), "#Image1:") {
-		t.Fatalf("output %q", out.String())
-	}
-	if sh.count() != 1 || sh.calls[0].command != "open /t/a.png /t/a.png" {
-		t.Fatalf("shell %+v", sh.calls)
-	}
-	if n := strings.Count(errOut.String(), "approval required"); n != 2 {
-		t.Fatalf("asked %d times: %s", n, errOut.String())
-	}
+	synctest.Test(t, func(t *testing.T) {
+		const image = "\x1b[200~/t/a.png\x1b[201~"
+		var out, errOut bytes.Buffer
+		var sent []usecase.Submit
+		sh := &fakeShell{}
+		in := pausedKeys(image+image+" compare\r"+"! open "+image+image+"\r", "y"+
+			"\x1b[A\x01! echo \r", "n/exit\r") // a recalled message is not a paste any more
+		c := Client{
+			Projects: fixtureProjects{}, API: shellStubHost(&sent), Shell: sh, Interactive: true, ANSI: true, DefaultDangerousPermission: true,
+			Raw:    func() (func(), error) { return func() {}, nil },
+			Width:  func() int { return 80 },
+			IsFile: func(path string) bool { return path == "/t/a.png" },
+			Out:    &out, Err: &errOut,
+		}
+		if err := c.repl(t.Context(), launch{dir: "/repo", provider: "codex"}, lineinput.New(in, c.Err)); err != nil {
+			t.Fatal(err)
+		}
+		if len(sent) != 2 || sent[0].Text != "[#Image1:/t/a.png][#Image2:/t/a.png] compare" || sent[1].Text != "!open /t/a.png /t/a.png" {
+			t.Fatalf("sent %+v", sent)
+		}
+		if !strings.Contains(out.String(), "› [#Image1][#Image2] compare") || strings.Contains(out.String(), "#Image1:") {
+			t.Fatalf("output %q", out.String())
+		}
+		if sh.count() != 1 || sh.calls[0].command != "open /t/a.png /t/a.png" {
+			t.Fatalf("shell %+v", sh.calls)
+		}
+		if n := strings.Count(errOut.String(), "approval required"); n != 2 {
+			t.Fatalf("asked %d times: %s", n, errOut.String())
+		}
+	})
 }
 
 func TestQueuedImagesShowNumbers(t *testing.T) {

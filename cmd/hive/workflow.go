@@ -48,6 +48,9 @@ func manageWorkflows(ctx context.Context, home string, args []string, exec host.
 
 	switch args[0] {
 	case "list", "ls":
+		if _, err := parseArgs("workflow list", 0, 0, args[1:], out); err != nil {
+			return err
+		}
 		defs, err := store.ListDefinitions()
 		if err != nil {
 			return err
@@ -64,7 +67,7 @@ func manageWorkflows(ctx context.Context, home string, args []string, exec host.
 	case "add":
 		fs := flag.NewFlagSet("workflow add", flag.ContinueOnError)
 		filePath := fs.String("file", "", "path to workflow JSON definition")
-		if err := parseFlags(fs, args[1:], out); err != nil {
+		if err := parseOptions(fs, args[1:], out); err != nil {
 			return err
 		}
 		if strings.TrimSpace(*filePath) == "" {
@@ -89,32 +92,34 @@ func manageWorkflows(ctx context.Context, home string, args []string, exec host.
 		return nil
 
 	case "show":
-		if len(args) < 2 {
-			return errors.New("usage: hive workflow show <id>")
+		id, err := parseID("workflow show <id>", args[1:], out)
+		if err != nil {
+			return err
 		}
-		d, ok, err := store.GetDefinition(args[1])
+		d, ok, err := store.GetDefinition(id)
 		if err != nil {
 			return err
 		}
 		if !ok {
-			return fmt.Errorf("workflow %q not found", args[1])
+			return fmt.Errorf("workflow %q not found", id)
 		}
 		raw, _ := json.MarshalIndent(d, "", "  ")
 		fmt.Fprintln(out, string(raw))
 		return nil
 
 	case "delete", "rm":
-		if len(args) < 2 {
-			return errors.New("usage: hive workflow delete <id>")
+		id, err := parseID("workflow delete <id>", args[1:], out)
+		if err != nil {
+			return err
 		}
-		ok, err := store.DeleteDefinition(ctx, args[1])
+		ok, err := store.DeleteDefinition(ctx, id)
 		if err != nil {
 			return err
 		}
 		if !ok {
-			return fmt.Errorf("workflow %q not found", args[1])
+			return fmt.Errorf("workflow %q not found", id)
 		}
-		fmt.Fprintf(out, "Deleted workflow %s\n", args[1])
+		fmt.Fprintf(out, "Deleted workflow %s\n", id)
 		return nil
 
 	case "run":
@@ -125,7 +130,7 @@ func manageWorkflows(ctx context.Context, home string, args []string, exec host.
 		fs := flag.NewFlagSet("workflow run <workflow-id>", flag.ContinueOnError)
 		target := fs.String("target", "", "optional run target label")
 		stateJSON := fs.String("state", "", "optional initial shared state JSON object")
-		if err := parseFlags(fs, afterID(args[1:]), out); err != nil {
+		if err := parseOptions(fs, afterID(args[1:]), out); err != nil {
 			return err
 		}
 		var initState map[string]any
@@ -145,10 +150,11 @@ func manageWorkflows(ctx context.Context, home string, args []string, exec host.
 		return nil
 
 	case "runs":
-		wfID := ""
-		if len(args) >= 2 {
-			wfID = args[1]
+		ids, err := parseArgs("workflow runs [workflow-id]", 0, 1, args[1:], out)
+		if err != nil {
+			return err
 		}
+		wfID := strings.Join(ids, "")
 		runs, err := store.ListRuns(wfID)
 		if err != nil {
 			return err
@@ -163,15 +169,16 @@ func manageWorkflows(ctx context.Context, home string, args []string, exec host.
 		return nil
 
 	case "status":
-		if len(args) < 2 {
-			return errors.New("usage: hive workflow status <run-id>")
+		id, err := parseID("workflow status <run-id>", args[1:], out)
+		if err != nil {
+			return err
 		}
-		r, ok, err := store.GetRun(args[1])
+		r, ok, err := store.GetRun(id)
 		if err != nil {
 			return err
 		}
 		if !ok {
-			return fmt.Errorf("workflow run %q not found", args[1])
+			return fmt.Errorf("workflow run %q not found", id)
 		}
 		raw, _ := json.MarshalIndent(r, "", "  ")
 		fmt.Fprintln(out, string(raw))
@@ -185,7 +192,7 @@ func manageWorkflows(ctx context.Context, home string, args []string, exec host.
 		fs := flag.NewFlagSet("workflow approve <run-id>", flag.ContinueOnError)
 		reject := fs.Bool("reject", false, "reject approval step")
 		answer := fs.String("answer", "", "optional response stored in workflow state")
-		if err := parseFlags(fs, afterID(args[1:]), out); err != nil {
+		if err := parseOptions(fs, afterID(args[1:]), out); err != nil {
 			return err
 		}
 		run, err := runner.Approve(ctx, runID, !*reject, *answer)
@@ -196,10 +203,11 @@ func manageWorkflows(ctx context.Context, home string, args []string, exec host.
 		return nil
 
 	case "pause":
-		if len(args) < 2 {
-			return errors.New("usage: hive workflow pause <run-id>")
+		id, err := parseID("workflow pause <run-id>", args[1:], out)
+		if err != nil {
+			return err
 		}
-		run, err := runner.Pause(ctx, args[1])
+		run, err := runner.Pause(ctx, id)
 		if err != nil {
 			return err
 		}
@@ -207,10 +215,11 @@ func manageWorkflows(ctx context.Context, home string, args []string, exec host.
 		return nil
 
 	case "resume":
-		if len(args) < 2 {
-			return errors.New("usage: hive workflow resume <run-id>")
+		id, err := parseID("workflow resume <run-id>", args[1:], out)
+		if err != nil {
+			return err
 		}
-		run, err := runner.Resume(ctx, args[1])
+		run, err := runner.Resume(ctx, id)
 		if err != nil {
 			return err
 		}
@@ -218,10 +227,11 @@ func manageWorkflows(ctx context.Context, home string, args []string, exec host.
 		return nil
 
 	case "cancel":
-		if len(args) < 2 {
-			return errors.New("usage: hive workflow cancel <run-id>")
+		id, err := parseID("workflow cancel <run-id>", args[1:], out)
+		if err != nil {
+			return err
 		}
-		run, err := runner.Cancel(ctx, args[1])
+		run, err := runner.Cancel(ctx, id)
 		if err != nil {
 			return err
 		}

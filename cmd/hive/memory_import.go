@@ -52,7 +52,10 @@ func manageMemoryImport(ctx context.Context, args []string, exec host.Executor, 
 	fs.StringVar(&verifier, "verifier", "", "LLM verifier provider")
 	fs.StringVar(&model, "model", "", "LLM verifier model")
 	fs.BoolVar(&asJSON, "json", false, "JSON output")
-	if err := fs.Parse(args); err != nil {
+	if err := fs.Parse(args); errors.Is(err, flag.ErrHelp) {
+		_, err := io.WriteString(out, memoryImportHelp)
+		return err
+	} else if err != nil {
 		return fmt.Errorf("%w (run hive memory import --help)", err)
 	}
 	if fs.NArg() > 0 {

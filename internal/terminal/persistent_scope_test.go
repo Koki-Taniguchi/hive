@@ -123,3 +123,31 @@ func TestResumeKeepsEarlierRestrictions(t *testing.T) {
 		})
 	}
 }
+
+func TestCommandsRejectArgumentsTheyIgnore(t *testing.T) {
+	api := fakeAPI(func(_ context.Context, q host.Request, _ host.Events) (host.Response, error) {
+		switch q.Op {
+		case host.Send:
+			t.Error("sent", q.Submit)
+		case host.List:
+			return host.Response{Threads: []domain.Thread{{ID: "old", Project: testProject}}}, nil
+		case host.Context:
+			return host.Response{Timeline: &usecase.Timeline{Thread: domain.Thread{ID: "old", Project: testProject}}}, nil
+		case host.Status:
+			return host.Response{Status: &usecase.ThreadStatus{Thread: domain.Thread{ID: "old", Project: testProject}}}, nil
+		}
+		return host.Response{}, nil
+	})
+	_, out, logs := client(t, api, "/new bogus\n/scratch bogus\n/help bogus\n/status bogus\n/steps bogus\n/bg\n/global-memory bogus\n/resume old\n/stop\n/exit\n", true)
+	for _, want := range []string{
+		"/new [codex|claude|agy|pi]", "/scratch [codex|claude|agy|pi]", "/help takes no arguments", "/status takes no arguments", "/steps takes no arguments",
+		"/bg <text>", "/global-memory on|off|list|show", "No active run to stop",
+	} {
+		if !strings.Contains(logs, want) {
+			t.Errorf("missing %q", want)
+		}
+	}
+	if strings.Contains(out, "bogus") || t.Failed() {
+		t.Error(out, logs)
+	}
+}

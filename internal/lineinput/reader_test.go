@@ -463,3 +463,276 @@ func TestEndOfInputCompletesAPartialKey(t *testing.T) {
 type readerFunc func([]byte) (int, error)
 
 func (f readerFunc) Read(p []byte) (int, error) { return f(p) }
+
+func TestSplitPasteStartAndEnd(t *testing.T) {
+	const start, end = "\x1b[200~", "\x1b[201~"
+	for i := 1; i < len(start); i++ {
+		for j := 1; j < len(end); j++ {
+			for _, polled := range []bool{false, true} {
+				parts := []string{start[:i], start[i:] + "a" + end[:j], end[j:]}
+				in := New(readerFunc(func(p []byte) (int, error) {
+					if len(parts) == 0 {
+						return 0, io.EOF
+					}
+					n := copy(p, parts[0])
+					parts = parts[1:]
+					return n, nil
+				}), io.Discard)
+				d := (&Editor{Reader: in}).KeyDecoder()
+				ready := func() bool { return len(parts) > 0 }
+				for _, want := range []Key{{Kind: KeyPasteStart}, {Kind: KeyRune, Rune: 'a'}, {Kind: KeyPasteEnd}} {
+					k, ok, err := Key{}, false, error(nil)
+					if !polled {
+						k, err = d.Next(t.Context())
+					}
+					for polled && !ok && err == nil {
+						k, ok, err = d.Poll(ready)
+					}
+					if k != want || err != nil {
+						t.Fatalf("start=%d end=%d polled=%v: got %v/%v, want %v", i, j, polled, k, err, want)
+					}
+				}
+			}
+		}
+	}
+
+	// OneByteReader splits ESC from "[200~" and "[201~" on every byte boundary.
+	raw := start + "first\r!echo second" + end + "\r"
+	ed, _, _ := newTestEditor("")
+	ed.Reader = New(iotest.OneByteReader(strings.NewReader(raw)), io.Discard)
+	got, err := ed.Edit(t.Context(), "> ")
+	if err != nil || got != "first\n!echo second" || !ed.LastPasted() || ed.TypedPrefixBeforePaste() {
+		t.Fatalf("OneByteReader paste: got (%q, %v) pasted=%v typedPrefix=%v", got, err, ed.LastPasted(), ed.TypedPrefixBeforePaste())
+	}
+}
+
+func TestLoneEscapeReturnsPromptlyWithoutSwallowingNextKey(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r, w := io.Pipe()
+		defer w.Close()
+		in := New(r, io.Discard)
+		d := (&Editor{Reader: in}).KeyDecoder()
+
+		start := time.Now()
+		go func() {
+			_, _ = io.WriteString(w, "\x1b")
+		}()
+		k, err := d.Next(t.Context())
+		elapsed := time.Since(start)
+		if err != nil || k.Kind != KeyEscape || elapsed > 50*time.Millisecond {
+			t.Fatalf("lone escape: got (%v, %v) after %v", k, err, elapsed)
+		}
+
+		// A key pressed afterward arrives intact, without re-delivering Escape.
+		go func() {
+			_, _ = io.WriteString(w, "a")
+		}()
+		k2, err := d.Next(t.Context())
+		if err != nil || k2 != (Key{Kind: KeyRune, Rune: 'a'}) {
+			t.Fatalf("after lone escape: got (%v, %v)", k2, err)
+		}
+
+		// ReadLine after a timed-out lone Escape does not see a stale ESC byte.
+		go func() {
+			_, _ = io.WriteString(w, "\x1b")
+		}()
+		if k, err := d.Next(t.Context()); err != nil || k.Kind != KeyEscape {
+			t.Fatalf("second escape: got (%v, %v)", k, err)
+		}
+		go func() {
+			_, _ = io.WriteString(w, "hello\n")
+		}()
+		if line, err := in.ReadLine(t.Context()); err != nil || line != "hello" {
+			t.Fatalf("ReadLine after escape: got (%q, %v)", line, err)
+		}
+	})
+}
+
+func TestCancelledEscapeHoldHandover(t *testing.T) {
+	t.Run("next decoder delivers escape after remaining time and keeps next key", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			r, w := io.Pipe()
+			defer w.Close()
+			in := New(r, io.Discard)
+
+			d1 := (&Editor{Reader: in}).KeyDecoder()
+			ctx1, cancel1 := context.WithCancel(t.Context())
+			go func() {
+				_, _ = io.WriteString(w, "\x1b")
+			}()
+			time.AfterFunc(5*time.Millisecond, cancel1)
+			start := time.Now()
+			if k, err := d1.Next(ctx1); !errors.Is(err, context.Canceled) {
+				t.Fatalf("d1.Next: got (%v, %v), want context.Canceled", k, err)
+			}
+
+			// Write "x" after EscapeTimeout has elapsed so a broken takeover swallows it.
+			go func() {
+				time.Sleep(40 * time.Millisecond)
+				_, _ = io.WriteString(w, "x")
+			}()
+
+			d2 := (&Editor{Reader: in}).KeyDecoder()
+			ctx2, cancel2 := context.WithTimeout(t.Context(), 100*time.Millisecond)
+			defer cancel2()
+			k, err := d2.Next(ctx2)
+			elapsed := time.Since(start)
+			if err != nil || k.Kind != KeyEscape || elapsed != EscapeTimeout {
+				t.Fatalf("d2.Next escape: got (%v, %v) after %v, want KeyEscape after %v", k, err, elapsed, EscapeTimeout)
+			}
+			k2, err := d2.Next(ctx2)
+			if err != nil || k2 != (Key{Kind: KeyRune, Rune: 'x'}) {
+				t.Fatalf("d2.Next after escape: got (%v, %v), want 'x'", k2, err)
+			}
+		})
+	})
+
+	t.Run("next decoder after deadline already passed still delivers escape", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			r, w := io.Pipe()
+			defer w.Close()
+			in := New(r, io.Discard)
+
+			d1 := (&Editor{Reader: in}).KeyDecoder()
+			ctx1, cancel1 := context.WithCancel(t.Context())
+			go func() {
+				_, _ = io.WriteString(w, "\x1b")
+			}()
+			time.AfterFunc(5*time.Millisecond, cancel1)
+			if _, err := d1.Next(ctx1); !errors.Is(err, context.Canceled) {
+				t.Fatalf("d1.Next: got %v, want context.Canceled", err)
+			}
+
+			time.Sleep(30 * time.Millisecond)
+			d2 := (&Editor{Reader: in}).KeyDecoder()
+			ctx2, cancel2 := context.WithTimeout(t.Context(), 50*time.Millisecond)
+			defer cancel2()
+			if k, err := d2.Next(ctx2); err != nil || k.Kind != KeyEscape {
+				t.Fatalf("d2.Next expired escape: got (%v, %v)", k, err)
+			}
+			go func() {
+				_, _ = io.WriteString(w, "x")
+			}()
+			if k, err := d2.Next(ctx2); err != nil || k != (Key{Kind: KeyRune, Rune: 'x'}) {
+				t.Fatalf("d2.Next key after expired escape: got (%v, %v)", k, err)
+			}
+		})
+	})
+
+	t.Run("keys that arrive between two readers are not lost", func(t *testing.T) {
+		for _, tc := range []struct {
+			rest string
+			want []Key
+		}{
+			{"x", []Key{{Kind: KeyEscape}, {Kind: KeyRune, Rune: 'x'}}},
+			{"\u3042", []Key{{Kind: KeyEscape}, {Kind: KeyRune, Rune: '\u3042'}}},
+			{"\x1b[A", []Key{{Kind: KeyEscape}, {Kind: KeyUp}}},
+		} {
+			synctest.Test(t, func(t *testing.T) {
+				r, w := io.Pipe()
+				defer w.Close()
+				in := New(r, io.Discard)
+				ctx, cancel := context.WithTimeout(t.Context(), 5*time.Millisecond)
+				defer cancel()
+				if _, err := (&Editor{Reader: in}).KeyDecoder().Next(ctx); !errors.Is(err, context.DeadlineExceeded) {
+					t.Fatal(err)
+				}
+				go func() {
+					time.Sleep(5 * time.Millisecond)
+					_, _ = io.WriteString(w, "\x1b")
+					time.Sleep(40 * time.Millisecond)
+					_, _ = io.WriteString(w, tc.rest)
+				}()
+				time.Sleep(60 * time.Millisecond)
+				d := (&Editor{Reader: in}).KeyDecoder()
+				for _, want := range tc.want {
+					next, stop := context.WithTimeout(t.Context(), time.Second)
+					k, err := d.Next(next)
+					stop()
+					if err != nil || k != want {
+						t.Fatalf("%q: got %v (%v), want %v", tc.rest, k, err, want)
+					}
+				}
+			})
+		}
+	})
+
+	// Nobody reads while the next key arrives.
+	for _, tc := range []struct {
+		after time.Duration
+		rest  string
+		want  []Key
+	}{
+		{40 * time.Millisecond, "x", []Key{{Kind: KeyEscape}, {Kind: KeyRune, Rune: 'x'}}},
+		{40 * time.Millisecond, "[", []Key{{Kind: KeyEscape}, {Kind: KeyRune, Rune: '['}}},
+		{5 * time.Millisecond, "[A", []Key{{Kind: KeyUp}}},
+		{5 * time.Millisecond, "x", []Key{{Kind: KeyEscape}, {Kind: KeyRune, Rune: 'x'}}},
+		{0, "", []Key{{Kind: KeyEscape}}},
+	} {
+		for _, polled := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%q after %v, polled %t", tc.rest, tc.after, polled), func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					r, w := io.Pipe()
+					defer w.Close()
+					in := New(r, io.Discard)
+					ctx, cancel := context.WithCancel(t.Context())
+					go func() { _, _ = io.WriteString(w, "\x1b") }()
+					time.AfterFunc(5*time.Millisecond, cancel)
+					if _, err := (&Editor{Reader: in}).KeyDecoder().Next(ctx); !errors.Is(err, context.Canceled) {
+						t.Fatal(err)
+					}
+					if tc.rest != "" {
+						go func() {
+							time.Sleep(tc.after)
+							_, _ = io.WriteString(w, tc.rest)
+						}()
+					}
+					time.Sleep(60 * time.Millisecond)
+					synctest.Wait()
+					d := (&Editor{Reader: in}).KeyDecoder()
+					for _, want := range tc.want {
+						var k Key
+						var err error
+						if polled {
+							k, _, err = d.Poll(func() bool { return false })
+						} else {
+							next, stop := context.WithTimeout(t.Context(), time.Second)
+							k, err = d.Next(next)
+							stop()
+						}
+						if err != nil || k != want {
+							t.Fatalf("got %v (%v), want %v", k, err, want)
+						}
+					}
+				})
+			})
+		}
+	}
+
+	t.Run("split sequence arriving during takeover still decodes", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			r, w := io.Pipe()
+			defer w.Close()
+			in := New(r, io.Discard)
+
+			d1 := (&Editor{Reader: in}).KeyDecoder()
+			ctx1, cancel1 := context.WithCancel(t.Context())
+			go func() {
+				_, _ = io.WriteString(w, "\x1b")
+			}()
+			time.AfterFunc(5*time.Millisecond, cancel1)
+			if _, err := d1.Next(ctx1); !errors.Is(err, context.Canceled) {
+				t.Fatalf("d1.Next: got %v, want context.Canceled", err)
+			}
+
+			go func() {
+				time.Sleep(5 * time.Millisecond)
+				_, _ = io.WriteString(w, "[A")
+			}()
+			d2 := (&Editor{Reader: in}).KeyDecoder()
+			if k, err := d2.Next(t.Context()); err != nil || k.Kind != KeyUp {
+				t.Fatalf("d2.Next split CSI: got (%v, %v), want KeyUp", k, err)
+			}
+		})
+	})
+}

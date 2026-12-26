@@ -175,7 +175,7 @@ hive providers --models --provider codex --refresh --json
 - 対話画面以外（`hive "質問"` など）と `HIVE_COPY_ON_SELECT=0` では置き換えられないため、翻訳を `thinking (Japanese)` の見出しで後から表示します。返答の途中や後ろには出しません。
 - ターンが終わっても、残りの翻訳は裏で続けます。その間も次の依頼を入力でき、翻訳ができ次第、同じように原文と置き換えます。`Ctrl+C` での中断、ターンの失敗、`/clear`、hive の終了では、残りの翻訳をやめます。
 - 日本語など、文字の種類で見分けられる言語では、すでにその言語で書かれた部分を翻訳しません。スペイン語、フランス語、ドイツ語、ポルトガル語は見分けられないため、すべて翻訳します。
-- 翻訳には `fast` ロールのモデル（既定は `claude/haiku`）を使います。`/team set fast codex/gpt-6-luna low` のように変更できます。effort を指定しないか `low` にすると、CLI で指定できる最小の推論で翻訳します。Claude の新しいモデル（Opus 5.5、Sonnet 5.5、Haiku 5.5 以降）は、推論を完全には止められません。**作業を担当する CLI とは別のプロバイダに推論を送信する場合があります。** 認証情報を含むと判定した推論は送信しません。
+- 翻訳には `fast` ロールのモデル（既定は `claude/claude-haiku-5-5`）を使います。`/team set fast codex/gpt-6-luna low` のように変更できます。effort を指定しないか `low` にすると、CLI で指定できる最小の推論で翻訳します。Claude の新しいモデル（Opus 5.5、Sonnet 5.5、Haiku 5.5 以降）は、推論を完全には止められません。**作業を担当する CLI とは別のプロバイダに推論を送信する場合があります。** 認証情報を含むと判定した推論は送信しません。
 - トークンを消費します。使用量は `/usage` に含めません。
 - 翻訳に 2 回続けて失敗すると、そのターンでは翻訳をやめ、理由を表示します。
 - 常駐サーバーが古い版のままだと設定できません。サーバーは、実行中のターンがなくなった時点で新しい版に切り替わります。
@@ -379,7 +379,7 @@ Claude Code が確認を求めた理由を伝えてきたときは、`reason:` �
   - `hive` を `--provider` / `--model` / `--no-orch` なしで起動すると、t3code に倣ったロール別の自動ルーティング＆自律委任が既定で有効になります（`/model` で固定モデルを選んだ場合や `--no-orch` 指定時は固定モードに切り替わります）。
   - `/effort` または `--effort` の手動指定がロールの既定値に優先します。自動振り分けで非対応モデルが選ばれた回は、そのロールの設定を使います。Claude Code は `--effort`、Codex は `turn/start` の `effort`、Pi は `--thinking` を使います。Codex で対応するモデルには `ultra` や `persistent` も表示されます。
   - Antigravity はモデルと推論レベルを別々に指定します。以前の `gemini-4-carbon-high` も `gemini-4-carbon` と `high` として読み込めます。明示した推論レベルが優先されます。
-  - 既定の8ロールは `orchestrator`・`compactor`・`planner`・`review` が `codex/gpt-6.3-astra`（xhigh）、`coding` が `agy/gemini-4-neon`（high）、`writer` と `search` が `agy/gemini-4-hydrogen`（それぞれ medium と low）、`fast` が `claude/haiku`（low）です。
+  - 既定の8ロールは `orchestrator`・`compactor`・`planner`・`review` が `codex/gpt-6.3-astra`（xhigh）、`coding` が `agy/gemini-4-neon`（high）、`writer` と `search` が `agy/gemini-4-hydrogen`（それぞれ medium と low）、`fast` が `claude/claude-haiku-5-5`（low）です。
     `planner` は既定で `orchestrator` のモデル、推論レベル、フォールバックを継承し、`/team set planner claude/haiku low` のように個別に設定できます。
   - 利用枠が 95% 以上・上限停止中・未導入・無効な CLI は、送信前および実行時に自動でフォールバック先へ切り替わります。
     `search` と `fast` の最後のフォールバック先は `pi` です。モデルは指定せず、Pi が選ぶモデルを使います。
@@ -615,7 +615,7 @@ hive usage --provider codex --json     # 現在の設定で保存済みの値を
 
 ### 自動振り分けで利用枠を扱う方法
 
-Hive は、現在の CLI 設定ごとに利用枠の停止を記録します。親のモデル選択と子への委任の両方で、使用率が 95% 以上の枠や停止中の候補を避け、チームに設定した次の候補を使います。会話ごとの予算切れは他の会話に影響しません。
+Hive は、現在の CLI 設定ごとに利用枠の停止を記録します。親のモデル選択と子への委任の両方で、使用率が 95% 以上の枠や停止中の候補を避け、チームに設定した次の候補を使います。ロールの第1候補を避けたときは、代わりに使うモデルを表示します。Antigravity では Gemini とそれ以外のモデルの枠を別々に判定します。会話ごとの予算切れは他の会話に影響しません。
 
 - 解除時刻が分かる枠はその時刻まで待ちます。時刻が不明な場合、短時間のレート制限は 1 分、利用枠の上限は 5 分を再試行の目安にします。期限後に次の依頼で候補に戻ります。待機中の定期問い合わせや、止まった依頼の自動再送は行いません。
 - 子の CLI が上限の通知を通常の返答として返すことがあります。自動委任中の親モデルは、子が作業を始められなかったと判断した場合、`report_quota` で報告できます。Hive は実際に委任した子の記録を照合し、ツールを実行していない子のモデルだけを一時的に候補から外します。親モデルの判断は `supervisor report` と表示します。親がいない直接実行ではこの推定を行いません。
@@ -770,6 +770,8 @@ hive memory import --provider claude,codex --no-llm
 候補が多いときは、40件以下に分けて最大4つを並行して裏どりします。すべて終わってから保存するため、1つでも失敗すると何も保存しません。プロジェクトメモは128件、128 KiB までです。収まらなかったメモは、`[SKIPPED]` の行に理由を表示します。
 
 LLM による裏どりが失敗したときと、返答を読み取れなかったときは、1回だけやり直します。利用枠の上限に達した場合と、途中で止めた場合はやり直しません。
+
+`--no-llm` では、ローカル照合で裏づけの取れた候補だけを保存します。取れなかった候補は保存せず、`[UNVERIFIED]` の行に表示します。
 
 裏どりに使う CLI は `--verifier claude` のように選べます（`--provider` は取り込み元の指定です）。裏どり中は承認画面を出しません。権限の設定で自動的に許可される操作以外は断り、内蔵のファイル閲覧と検索の道具で調べるよう伝えます。
 
@@ -1144,7 +1146,7 @@ Claude Code の Cask と、導入先を特定できる Claude Code・Codex・Pi 
 
 ### 予約タスク（`hive schedule`）
 
-定期実行（5フィールド cron・`@hourly`/`@daily`/`@weekly`・`--interval`）と 1 回実行（`--at RFC3339`）に対応します。送り先は `new_thread`（毎回新規スレッド）、`reuse_thread`（同一スレッドで継続）、`fresh_session`（同一スレッドで毎回新しいセッション）の 3 種類、届け方は `queue` または `steer_or_start` を選べます。応答が空の成功時は通知せずに settle します（`--silent=true`）。
+定期実行（5フィールド cron・`@hourly`/`@daily`/`@weekly`・`--interval`）と 1 回実行（`--at RFC3339`）に対応します。送り先は `new_thread`（毎回新規スレッド）、`reuse_thread`（同一スレッドで継続）、`fresh_session`（同一スレッドで毎回新しいセッション）の 3 種類、届け方は `queue` または `steer_or_start` を選べます。応答が空の成功時は通知せずに settle します（`--silent=true`）。cron の時刻は、hive を動かしているマシンのタイムゾーンで解釈します。
 
 ```sh
 hive schedule add --name 'Daily triage' --cron '0 9 * * 1-5' --prompt 'Review open PRs' --target reuse_thread
@@ -1175,7 +1177,9 @@ hive pr unwatch <watch-id-or-url>
 
 ### Webhook（`hive webhook`）
 
-HMAC-SHA256 署名検証、JSON パスによるフィルタ、7 日間の重複排除、毎分 60 件（既定）の流量制限、10〜3,600 秒のまとめ（coalescing）、オフライン時の保持と自動再送、配達履歴の記録を備えています。プロンプトへ埋め込んだペイロード値は `<webhook_data>` タグで保護し、`$`・`@`・行頭の `/` を無害化します。シークレットは設定本体と分離して `~/.hive/userdata/webhook_secrets.json`（`0600`）に保存します。
+HMAC-SHA256 署名検証、JSON パスによるフィルタ、7 日間（直近 2,000 件まで）の重複排除、毎分 60 件（既定）の流量制限、10〜3,600 秒のまとめ（coalescing）、オフライン時の保持と自動再送、配達履歴の記録を備えています。プロンプトへ埋め込んだペイロード値は `<webhook_data>` タグで保護し、`$`・`@`・行頭の `/` を無害化します。シークレットは設定本体と分離して `~/.hive/userdata/webhook_secrets.json`（`0600`）に保存します。
+
+保持している分が合計約 1 MiB を超えるなどして保存できない配達には `503` を返すので、送信元から再送してください。`hive serve` と `hive webhook serve` を同時に動かしても、同じ配達を二重には処理しません。管理ポリシーで Webhook を禁止している間は、保持している分も処理しません。
 
 ```sh
 hive webhook add --name 'Issue triage' --prompt 'Triage {{event}}: {{issue.title}}' --filter 'action:equals:opened' --coalesce 30
@@ -1254,6 +1258,7 @@ hive workflow pause <run-id> | resume <run-id> | cancel <run-id>
 `allow_relay`、`allow_telemetry`、`allow_updates` と、`locked` のそれ以外の項目は、書式の検査と `hive policy` での表示だけに対応しています。
 
 `HIVE_MANAGED_POLICY`、`~/.hive/managed-policy.json`、`/etc/hive/managed-policy.json` の順に探索し、読めない・壊れたポリシーが存在する場合は起動を拒否します（fail-closed）。
+`hive service install` は、実行時の `HIVE_MANAGED_POLICY` をサービスにも設定します。
 
 ```sh
 hive policy templates strict > ~/.hive/managed-policy.json

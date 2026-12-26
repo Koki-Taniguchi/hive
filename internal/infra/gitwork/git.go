@@ -60,7 +60,11 @@ func git(ctx context.Context, dir, index string, args ...string) (string, error)
 		if ctx.Err() != nil {
 			return "", ctx.Err()
 		}
-		return "", fmt.Errorf("git %s: %w %s", args[0], err, strings.TrimSpace(log.buffer.String()))
+		text := ""
+		if exit, ok := errors.AsType[*exec.ExitError](err); ok && exit.ExitCode() == 1 {
+			text = out.buffer.String() // merge-tree lists the conflicts this way
+		}
+		return text, fmt.Errorf("git %s: %w %s", args[0], err, strings.TrimSpace(log.buffer.String()))
 	}
 	return strings.TrimSuffix(out.buffer.String(), "\n"), nil
 }
@@ -217,9 +221,7 @@ func (r Repository) Remove(ctx context.Context, t domain.Thread) error {
 	name := fmt.Sprintf("worktree-%x", sha256.Sum256([]byte(common)))
 	return private.Store{Dir: r.Home}.Locked(ctx, name, func(private.Document) error {
 		if _, err := os.Lstat(clean); err == nil {
-			if ws.Branch == usecase.CopyBranch(filepath.Base(clean)) {
-				makeDeletable(clean)
-			}
+			makeDeletable(clean)
 			if _, err := git(ctx, t.Project, "", "worktree", "remove", "--force", "--", clean); err != nil {
 				return err
 			}
@@ -230,6 +232,15 @@ func (r Repository) Remove(ctx context.Context, t domain.Thread) error {
 		}
 		return nil
 	})
+}
+
+// Untouched looks at the real index, too, and at ignored files.
+func (r Repository) Untouched(ctx context.Context, t domain.Thread) (bool, error) {
+	if err := top(ctx, t.Dir()); err != nil {
+		return false, err
+	}
+	out, err := git(ctx, t.Dir(), "", "status", "--porcelain", "--untracked-files=all", "--ignored")
+	return out == "", err
 }
 
 // Pruned counts the outcome of a cleanup.
@@ -288,9 +299,7 @@ func (r Repository) PruneChildWorktrees(ctx context.Context, force bool, active 
 			if !dropWorktree {
 				return nil
 			}
-			if copied {
-				makeDeletable(wtDir)
-			}
+			makeDeletable(wtDir)
 			if _, err := git(ctx, project, "", "worktree", "remove", "--force", "--", wtDir); err != nil {
 				return err
 			}
