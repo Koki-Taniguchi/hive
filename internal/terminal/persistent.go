@@ -19,6 +19,8 @@ type persistentGuardian struct {
 	goalCleared  bool
 	shownGoal    goalNotice
 	rules        []string // Explicit approval rules live for the interactive session.
+	resolve      func(path string) (string, bool)
+	restricted   func() // called when the user may have forbidden something
 	reviewer     *guardian.PersistentReviewer
 	seq          atomic.Uint64
 }
@@ -35,7 +37,14 @@ func (pg *persistentGuardian) initReviewer() {
 	if pg.reviewer != nil {
 		return
 	}
-	pg.reviewer = guardian.NewPersistentReviewer(guardian.NewHeuristicSession(), guardian.NewBoard(), guardian.DefaultThresholds())
+	session := guardian.NewHeuristicSession()
+	session.Resolve = func(path string) (string, bool) {
+		if pg.resolve == nil {
+			return path, true
+		}
+		return pg.resolve(path)
+	}
+	pg.reviewer = guardian.NewPersistentReviewer(session, guardian.NewBoard(), guardian.DefaultThresholds())
 	for _, rule := range pg.rules {
 		pg.reviewer.PostPolicyRule(rule)
 	}
@@ -57,11 +66,36 @@ func (pg *persistentGuardian) close() {
 	_ = pg.reviewer.Close()
 }
 
+// decides reports whether the user started hive with --persistent, which lets
+// the guardian answer clear approval requests.
+func (pg *persistentGuardian) decides() bool {
+	return pg != nil && pg.enabled && !pg.advisory
+}
+
 func (pg *persistentGuardian) recordUserPrompt(prompt string) {
 	if pg == nil || !pg.enabled || pg.reviewer == nil || strings.TrimSpace(prompt) == "" {
 		return
 	}
 	pg.reviewer.PostUserInstruction(prompt)
+	if guardian.StatesRestriction(prompt) {
+		pg.withdrawAllowances()
+	}
+}
+
+// withdrawAllowances ends each "always allow" of a time when the restriction
+// did not exist yet.
+func (pg *persistentGuardian) withdrawAllowances() {
+	if pg.decides() && pg.restricted != nil {
+		pg.restricted()
+	}
+}
+
+// recall restores what the user said earlier in a resumed conversation, since a
+// restriction in it still stands.
+func (pg *persistentGuardian) recall(prompts []string) {
+	for _, p := range prompts {
+		pg.recordUserPrompt(p)
+	}
 }
 
 func (pg *persistentGuardian) addRule(rule string) {
@@ -69,12 +103,16 @@ func (pg *persistentGuardian) addRule(rule string) {
 		return
 	}
 	pg.initReviewer()
-	pg.rules = append(pg.rules, pg.reviewer.PostPolicyRule(rule).Body)
+	pg.reviewer.PostPolicyRule(rule)
+	pg.rules = append(pg.rules, rule) // the board may shorten its copy
+	pg.withdrawAllowances()
 }
 
-func (c Client) evaluatePersistentApproval(ctx context.Context, pg *persistentGuardian, threadID string, a agent.Approval) (agent.Decision, bool) {
+// evaluatePersistentApproval also reports whether the user must answer, even if
+// they have allowed the tool for the session.
+func (c Client) evaluatePersistentApproval(ctx context.Context, pg *persistentGuardian, threadID string, a agent.Approval) (dec agent.Decision, handled, mustAsk bool) {
 	if pg == nil || !pg.enabled || pg.reviewer == nil {
-		return agent.Decision{}, false
+		return agent.Decision{}, false, false
 	}
 	st := c.style()
 	reviewID := fmt.Sprintf("rev-%d", pg.seq.Add(1))
@@ -83,23 +121,24 @@ func (c Client) evaluatePersistentApproval(ctx context.Context, pg *persistentGu
 		Action:   a.Action,
 		Details:  a.Details,
 		Thread:   threadID,
+		Dir:      a.Dir,
 	})
 	// Default shadow review never grants permission. Explicit --persistent
 	// retains the existing opt-in behavior for automatic approval decisions.
 	if pg.advisory {
 		fmt.Fprintf(c.Err, "  %s %s\n", st.dim("Guardian suggests "+string(res.Decision)), st.dim(field(res.Reason)))
-		return agent.Decision{}, false
+		return agent.Decision{}, false, false
 	}
 	switch res.Decision {
 	case guardian.DecisionAllow:
 		fmt.Fprintf(c.Err, "  %s %s\n", st.green("🛡"), st.dim(fmt.Sprintf("Guardian allowed (risk %d/100) · %s", res.Risk, field(res.Reason))))
-		return agent.Decision{Allow: true}, true
+		return agent.Decision{Allow: true}, true, false
 	case guardian.DecisionDeny:
 		fmt.Fprintf(c.Err, "  %s %s\n", st.red("🛡"), st.red(fmt.Sprintf("Guardian denied (risk %d/100) · %s", res.Risk, field(res.Reason))))
-		return agent.Decision{Allow: false, Message: "Guardian denied: " + res.Reason}, true
+		return agent.Decision{Allow: false, Message: "Guardian denied: " + res.Reason}, true, false
 	default:
 		fmt.Fprintf(c.Err, "  %s %s\n", st.yellow("🛡"), st.yellow(fmt.Sprintf("Guardian escalated (risk %d/100) · %s", res.Risk, field(res.Reason))))
-		return agent.Decision{}, false
+		return agent.Decision{}, false, res.Restricted
 	}
 }
 

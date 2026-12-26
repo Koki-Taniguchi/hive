@@ -28,10 +28,13 @@ func TestDelegateToAnotherCLI(t *testing.T) {
 			var child agent.Child
 			var late agent.Delegate
 			var calls, asks int
+			var childDir string
+			var askedIn []string
 			task := agent.ToolInput{Target: "claude/opus", Task: "review tests", Worktree: mode == "worktree" || mode == "scratch"}
 			s = open(t, fixture, func(run context.Context, r agent.Request, h agent.Hooks) (agent.Result, error) {
 				if r.Key != "root" {
 					calls++
+					childDir = r.Dir
 					if r.Delegate != nil || r.Prompt != task.Task || r.Model != "opus" || r.Context != "" || r.Grant.Secret != "" || r.ResumeID != "" {
 						t.Fatal("unexpected child access", r)
 					}
@@ -119,6 +122,7 @@ func TestDelegateToAnotherCLI(t *testing.T) {
 					return []string{"review"}
 				}, Confirm: func(a agent.Approval) agent.Decision {
 					asks++
+					askedIn = append(askedIn, a.Dir)
 					if a.Run != "root" || !strings.Contains(a.Action, "delegate_task claude/opus [child-") {
 						t.Fatal(a)
 					}
@@ -136,8 +140,8 @@ func TestDelegateToAnotherCLI(t *testing.T) {
 				}
 				return
 			}
-			if asks != 3 || calls != 1 {
-				t.Fatal(asks, calls)
+			if asks != 3 || calls != 1 || askedIn[1] != childDir || askedIn[0] == childDir != (mode == "shared" || mode == "fail") {
+				t.Fatal(asks, calls, askedIn, childDir)
 			}
 			line, err := another.Context(ctx, child.Thread)
 			if err != nil || line.Thread.Parent != "root" || line.Thread.DelegatedBy != "root" || line.Thread.Target.Provider != "claude" || line.Thread.Prefix != "" || len(line.Turns) != 1 {

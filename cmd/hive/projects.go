@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"unicode/utf8"
@@ -37,6 +38,22 @@ func (localProjects) Resolve(path string) (string, error) {
 		return "", errors.New("specify a valid project directory")
 	}
 	return abs, nil
+}
+
+// followLinks resolves the symlinks of a path whose last parts may not exist.
+func followLinks(path string) (string, bool) {
+	missing := ""
+	for {
+		real, err := filepath.EvalSymlinks(path)
+		if err == nil {
+			return filepath.Join(real, missing), true
+		}
+		// A link to a missing file fails, too, although the link exists.
+		if _, err := os.Lstat(path); !errors.Is(err, fs.ErrNotExist) || filepath.Dir(path) == path {
+			return "", false
+		}
+		path, missing = filepath.Dir(path), filepath.Join(filepath.Base(path), missing)
+	}
 }
 
 func canClearScreen(out io.Writer) bool {

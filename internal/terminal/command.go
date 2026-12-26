@@ -164,6 +164,7 @@ type Client struct {
 	Projects                   Projects
 	Branch                     func(dir string) string
 	Files                      mention.Reader
+	Resolve                    func(path string) (string, bool) // follows symlinks, also for a file to be created
 	ListFiles                  func(dir string) []string
 	SaveRole                   func(ctx context.Context, roleID string, spec *domain.MemberSpec) error
 	SaveLanguage               func(ctx context.Context, code string) error

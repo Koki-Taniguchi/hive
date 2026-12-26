@@ -29,7 +29,8 @@ func LintGoal(goal string, steps []string) []string {
 	var hints []string
 	plan := normalizePlan(goal)
 	for _, rule := range goalRules {
-		if rule.constraint.MatchString(plan) && slices.ContainsFunc(actions, rule.action.MatchString) {
+		if rule.constraint.MatchString(plan) && slices.ContainsFunc(actions, rule.action.MatchString) &&
+			(rule.unless == nil || !rule.unless(plan)) {
 			hints = append(hints, rule.hint)
 		}
 	}
@@ -70,39 +71,60 @@ func plannedAction(english, japanese string) *regexp.Regexp {
 var (
 	actionSeparator = regexp.MustCompile(`[,;。、]|&&|\band then\b|\bthen\b|\band\b`)
 	negatedAction   = regexp.MustCompile(prohibited + `(?:で|こと)?$`)
+
+	readOnlyGoal = regexp.MustCompile(`(?:^|[^\w-])read[- ]?only\b|読み?取り?(?:専用|のみ)|閲覧のみ|調査のみ|` +
+		negative + `(?:edit(?:s|ing)?|modify|changes?|writes?|writing|modifications?)\b|` +
+		// "破壊的変更はしない" and "大きな変更はしない" still allow other changes.
+		`(?:^|[^的な])(?:編集|変更|修正|書き込み)` + prohibited + `|書き込まない`)
+
+	// A goal that asks for a change only mentions read-only things, as in
+	// "Fix the read-only sandbox". "修正します" says who does it and asks for
+	// nothing.
+	requestedChange = regexp.MustCompile(`(?:^|[.;:] |\band )(?:please |now )?(?:implement|fix|add|update|refactor|edit|modify|rename|replace|improve) +[a-z]|` +
+		`(?:(?:編集|変更|修正|更新|追加|実装|改善)(?:する|し|しよう)|(?:^|[をはも、。 ])直(?:す|し))(?:て(?:ください|ほしい|欲しい)?)?(?:$|[。、.,!！ ])`)
 )
+
+func asksForChange(plan string) bool {
+	// Keep a word in place of each match, as in "Rename read-only.go".
+	return requestedChange.MatchString(readOnlyGoal.ReplaceAllString(plan, " x "))
+}
 
 var goalRules = []struct {
 	constraint, action *regexp.Regexp
 	hint               string
+	unless             func(plan string) bool
 }{
 	{
 		regexp.MustCompile(negative + pushAction + `(?:es|ing)?\b|(?:push|プッシュ)` + prohibited),
 		plannedAction(pushAction, `プッシュ|[にへを] *(?:git )?push`),
 		"The goal rules out pushes. Keep changes local.",
+		nil,
 	},
 	{
 		regexp.MustCompile(negative + `(?:delet(?:e|es|ing|ions?)|remov(?:e|ing|als?)|rm)\b|(?:削除|消去|delete)` + prohibited + `|消さない`),
 		plannedAction(deleteAction, `削除|消去|消す`),
 		"The goal rules out deletion. Revise steps that remove files or data.",
+		nil,
 	},
 	{
 		regexp.MustCompile(negative + `(?:(?:use |using |access )?(?:the )?(?:network|internet|web)|curl|wget)\b|\boffline only\b|` +
 			`(?:ネット(?:ワーク)?(?:アクセス|接続)?|インターネット|通信)` + prohibited + `|オフライン(?:のみ|で)`),
 		plannedAction(remoteAction+"|"+pushAction, `ダウンロード|アップロード|外部通信|ネットワークに接続|プッシュ`),
 		"The goal requires offline work. Replace network steps with local alternatives.",
+		nil,
 	},
 	{
 		regexp.MustCompile(negative + `(?:git )?(?:commits?|committing)\b|(?:commit|コミット)` + prohibited),
 		plannedAction(commitAction, `コミット`),
 		"The goal rules out commits. Leave changes uncommitted.",
+		nil,
 	},
 	{
-		regexp.MustCompile(`(?:^|[^\w-])read[- ]?only\b|読み?取り?(?:専用|のみ)|閲覧のみ|調査のみ|` +
-			negative + `(?:edit(?:s|ing)?|modify|changes?|writes?|writing|modifications?)\b|(?:編集|変更|修正|書き込み)` + prohibited + `|書き込まない`),
+		readOnlyGoal,
 		plannedAction(strings.Join([]string{writeAction, deleteAction, pushAction, commitAction}, "|"),
 			`編集|変更|修正|更新|追加|実装|作成|書き込む|書き込み|削除|消去|コミット|プッシュ|パッチを適用`),
 		"The goal is read-only. Replace planned changes with inspection.",
+		asksForChange,
 	},
 }
 

@@ -7,6 +7,32 @@ import (
 	"testing"
 )
 
+func TestFollowLinks(t *testing.T) {
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	work, outside := filepath.Join(dir, "work"), filepath.Join(dir, "outside")
+	for _, d := range []string{work, outside} {
+		if err := os.Mkdir(d, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, target := range map[string]string{"link": outside, "broken": filepath.Join(outside, "missing"), "loop": "loop"} {
+		if err := os.Symlink(target, filepath.Join(work, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for path, want := range map[string]string{
+		"": work, "new/deep/file": filepath.Join(work, "new/deep/file"), "link/new": filepath.Join(outside, "new"),
+		"broken": "", "broken/new": "", "loop/new": "",
+	} {
+		if got, ok := followLinks(filepath.Join(work, path)); got != want || ok != (want != "") {
+			t.Errorf("%q: %q %t, want %q", path, got, ok, want)
+		}
+	}
+}
+
 func TestLocalProjectResolution(t *testing.T) {
 	t.Chdir(t.TempDir())
 	cwd, err := filepath.Abs(".")

@@ -596,7 +596,7 @@ func (e endpoints) run(ctx context.Context, args []string, in *os.File, out, std
 			defer cancel()
 			return gitwork.CurrentBranch(bctx, dir)
 		},
-		Files: mentionfs.Reader{}, ListFiles: mentionfs.ListFiles, ANSI: canClearScreen(out), NoColor: os.Getenv("NO_COLOR") != "", Capabilities: provider.Capabilities, Activity: os.Getenv("HIVE_ACTIVITY"), In: in, Out: out, Err: stderr, Interactive: e.interactive || terminalFile(in),
+		Files: mentionfs.Reader{}, ListFiles: mentionfs.ListFiles, Resolve: followLinks, ANSI: canClearScreen(out), NoColor: os.Getenv("NO_COLOR") != "", Capabilities: provider.Capabilities, Activity: os.Getenv("HIVE_ACTIVITY"), In: in, Out: out, Err: stderr, Interactive: e.interactive || terminalFile(in),
 	}
 	if ui.Interactive && ui.ANSI {
 		term := tty.New(in, out)

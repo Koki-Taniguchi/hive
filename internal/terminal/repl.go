@@ -99,10 +99,16 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 	c.OnSteps = steps.set
 	pg := newPersistentGuardian(!initial.noPersistent)
 	pg.advisory = !initial.persistent
+	pg.resolve = c.Resolve
 	defer pg.close()
 	var startedThread atomic.Value
 	var allowMu sync.Mutex
 	sessionAllows := map[string]bool{}
+	pg.restricted = func() {
+		allowMu.Lock()
+		defer allowMu.Unlock()
+		clear(sessionAllows)
+	}
 	var resumer *resumeReporter
 	var resumeOrch atomic.Bool
 	var resumeBase dialogue
@@ -121,23 +127,28 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 		},
 		Input: func(ctx context.Context, q agent.Question) []string { return c.ask(ctx, in, q) },
 		Confirm: func(ctx context.Context, a agent.Approval) agent.Decision {
+			tid, _ := startedThread.Load().(string)
 			allowMu.Lock()
-			allowed := a.Action != "" && sessionAllows[a.Action]
+			allowed := a.Action != "" && sessionAllows[tid+"\x00"+a.Action]
 			allowMu.Unlock()
+			// "Always" answers for the user, but never overrides a restriction.
+			if !allowed || pg.decides() {
+				dec, handled, mustAsk := c.evaluatePersistentApproval(ctx, pg, tid, a)
+				if handled {
+					return dec
+				}
+				allowed = allowed && !mustAsk
+			}
 			if allowed {
 				if st.on {
 					fmt.Fprintf(c.Err, "  %s %s\n", st.dim("✓"), st.dim("Auto-allowed "+field(a.Action)+" (session)"))
 				}
 				return agent.Decision{Allow: true}
 			}
-			tid, _ := startedThread.Load().(string)
-			if dec, handled := c.evaluatePersistentApproval(ctx, pg, tid, a); handled {
-				return dec
-			}
 			dec, always := c.reviewWithSession(ctx, in, a)
 			if always && dec.Allow && a.Action != "" {
 				allowMu.Lock()
-				sessionAllows[a.Action] = true
+				sessionAllows[tid+"\x00"+a.Action] = true
 				allowMu.Unlock()
 			}
 			return dec
@@ -150,6 +161,7 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 		}
 		initial.selected = opened
 		resumedPrompts = prompts
+		pg.recall(prompts)
 	}
 	d := newDialogue(initial)
 	// A resumed thread keeps its stored mode even when --provider changes.
@@ -729,6 +741,7 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 			d.resume(t, initial.skip)
 			steps.clear()
 			pg.reset(t.Goal)
+			pg.recall(prompts)
 			if hasGoalState(t) {
 				c.showGoal(pg, t)
 			}
@@ -907,6 +920,7 @@ func (c Client) repl(ctx context.Context, initial launch, in lineReader) error {
 				fmt.Fprintln(c.Err, err)
 				continue
 			}
+			pg.recordUserPrompt(q.Submit.Text)
 		case "/usage":
 			q, _, err = usageRequest(strings.Fields(arg), d.id, true, d.provider)
 			if err != nil {

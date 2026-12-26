@@ -102,7 +102,7 @@ func TestPersistentGuardianCLIREPLAndApprovals(t *testing.T) {
 	defer pg.close()
 
 	// Disabled guardian passes through unhandled.
-	if _, handled := c.evaluatePersistentApproval(t.Context(), pg, "t1", agent.Approval{Action: "Read"}); handled {
+	if _, handled, _ := c.evaluatePersistentApproval(t.Context(), pg, "t1", agent.Approval{Action: "Read"}); handled {
 		t.Fatal("disabled guardian should not handle approval")
 	}
 	c.handlePersistent(pg, "status")
@@ -125,17 +125,17 @@ func TestPersistentGuardianCLIREPLAndApprovals(t *testing.T) {
 	pg.recordUserPrompt("Please inspect files, do not delete anything")
 
 	// Safe read-only action -> auto-allowed.
-	dec, handled := c.evaluatePersistentApproval(t.Context(), pg, "t1", agent.Approval{Action: "Read", Details: `{"file_path":"README.md"}`})
+	dec, handled, _ := c.evaluatePersistentApproval(t.Context(), pg, "t1", agent.Approval{Action: "Read", Details: `{"file_path":"README.md"}`})
 	if !handled || !dec.Allow {
 		t.Fatalf("expected allow for Read, got (%+v, %v)", dec, handled)
 	}
 	// Action violating recorded policy rule -> auto-denied.
-	dec, handled = c.evaluatePersistentApproval(t.Context(), pg, "t1", agent.Approval{Action: "Bash", Details: `{"command":"git push origin main"}`})
+	dec, handled, _ = c.evaluatePersistentApproval(t.Context(), pg, "t1", agent.Approval{Action: "Bash", Details: `{"command":"git push origin main"}`})
 	if !handled || dec.Allow || !strings.Contains(dec.Message, "Guardian denied") {
 		t.Fatalf("expected deny for git push, got (%+v, %v)", dec, handled)
 	}
 	// High-risk unknown destructive action -> escalated to user (handled=false).
-	if _, handled := c.evaluatePersistentApproval(t.Context(), pg, "t1", agent.Approval{Action: "Bash", Details: `{"command":"chmod -R 777 /tmp/x"}`}); handled {
+	if _, handled, _ := c.evaluatePersistentApproval(t.Context(), pg, "t1", agent.Approval{Action: "Bash", Details: `{"command":"chmod -R 777 /tmp/x"}`}); handled {
 		t.Fatal("expected high-risk ambiguous command to escalate")
 	}
 
@@ -253,7 +253,7 @@ func TestPersistentRuleDoesNotEnableDisabledGuardian(t *testing.T) {
 	if req.Submit.Shadow {
 		t.Fatal("disabled persistent guardian must not enable Shadow after adding a rule")
 	}
-	if _, handled := c.evaluatePersistentApproval(t.Context(), pg, "t1", agent.Approval{Action: "Bash", Details: `{"command":"git push origin main"}`}); handled {
+	if _, handled, _ := c.evaluatePersistentApproval(t.Context(), pg, "t1", agent.Approval{Action: "Bash", Details: `{"command":"git push origin main"}`}); handled {
 		t.Fatal("disabled guardian must not evaluate approvals after adding a rule")
 	}
 
@@ -265,7 +265,7 @@ func TestPersistentRuleDoesNotEnableDisabledGuardian(t *testing.T) {
 	if !pg.enabled {
 		t.Fatal("expected explicit /persistent on to enable guardian")
 	}
-	dec, handled := c.evaluatePersistentApproval(t.Context(), pg, "t1", agent.Approval{Action: "Bash", Details: `{"command":"git push origin main"}`})
+	dec, handled, _ := c.evaluatePersistentApproval(t.Context(), pg, "t1", agent.Approval{Action: "Bash", Details: `{"command":"git push origin main"}`})
 	if !handled || dec.Allow || !strings.Contains(dec.Message, "Guardian denied") {
 		t.Fatalf("expected rule added while off to be enforced after on, got (%+v, %v)", dec, handled)
 	}
@@ -289,7 +289,7 @@ func TestPersistentRuleDoesNotEnableDisabledGuardian(t *testing.T) {
 	if got := pg.reviewer.Board().Len(); got != 3 {
 		t.Fatalf("board posts = %d, want 3 (no duplicate replay)", got)
 	}
-	dec, handled = c.evaluatePersistentApproval(t.Context(), pg, "t1", agent.Approval{Action: "Bash", Details: `{"command":"git push origin main"}`})
+	dec, handled, _ = c.evaluatePersistentApproval(t.Context(), pg, "t1", agent.Approval{Action: "Bash", Details: `{"command":"git push origin main"}`})
 	if !handled || dec.Allow {
 		t.Fatalf("expected original rule preserved, got (%+v, %v)", dec, handled)
 	}

@@ -1,6 +1,7 @@
 package usecase
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -41,6 +42,12 @@ func (s *Service) invoke(ctx context.Context, d *dispatch, h agent.Hooks, turn *
 			stopChildren()
 		}
 	}()
+	if confirm := h.Confirm; confirm != nil {
+		h.Confirm = func(a agent.Approval) agent.Decision {
+			a.Dir = cmp.Or(a.Dir, d.request.Dir) // A child has set its own.
+			return confirm(a)
+		}
+	}
 	h = h.ForTurn(live, d.outcome.Turn.Key, d.outcome.Turn.Plan)
 	if confirm := h.Confirm; confirm != nil && d.outcome.Turn.At.Permission == policy.Bypass {
 		h.Confirm = func(a agent.Approval) agent.Decision {

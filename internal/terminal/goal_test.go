@@ -206,7 +206,7 @@ func TestExplicitGuardianRulesSurviveConversationReset(t *testing.T) {
 	pg.reset("No push")
 	pg.enable()
 	c := Client{Err: io.Discard}
-	dec, handled := c.evaluatePersistentApproval(t.Context(), pg, "t", agent.Approval{Action: "Edit", Details: "file.go"})
+	dec, handled, _ := c.evaluatePersistentApproval(t.Context(), pg, "t", agent.Approval{Action: "Edit", Details: "file.go"})
 	if !handled || dec.Allow || !strings.Contains(dec.Message, "Guardian denied") {
 		t.Fatal(handled, dec)
 	}

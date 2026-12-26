@@ -6,9 +6,11 @@ import (
 	"io"
 	"strings"
 
+	"github.com/Koki-Taniguchi/hive/internal/agent"
 	"github.com/Koki-Taniguchi/hive/internal/domain"
 	"github.com/Koki-Taniguchi/hive/internal/host"
 	"github.com/Koki-Taniguchi/hive/internal/lineinput"
+	"github.com/Koki-Taniguchi/hive/internal/shell"
 	"github.com/Koki-Taniguchi/hive/internal/usecase"
 )
 
@@ -59,10 +61,21 @@ func (c Client) openSelectedWithPrompts(ctx context.Context, t domain.Thread) (d
 		return domain.Thread{}, nil, err
 	}
 	var prompts []string
-	for _, turn := range v.Timeline.Turns {
-		if p := turn.Prompt; p != "" && !strings.HasPrefix(p, "!") {
-			prompts = append(prompts, p)
+	remember := func(turn domain.Turn) {
+		said := []string{turn.Prompt}
+		for _, step := range turn.Steers {
+			if step.Delivery != agent.Rejected {
+				said = append(said, step.Text)
+			}
 		}
+		for _, p := range said {
+			if p = shell.CleanText(p); strings.TrimSpace(p) != "" && !strings.HasPrefix(p, "!") {
+				prompts = append(prompts, p)
+			}
+		}
+	}
+	for _, turn := range v.Timeline.Turns {
+		remember(turn)
 	}
 	c.render(host.Context, v, "")
 	if p := v.Pending; p != nil {
@@ -74,6 +87,7 @@ func (c Client) openSelectedWithPrompts(ctx context.Context, t domain.Thread) (d
 			return domain.Thread{}, nil, err
 		}
 		turn := r.Outcome.Turn
+		remember(turn)
 		done, err := completedSelection(t, turn)
 		if err != nil || turn.GoalRevision <= t.GoalRevision {
 			return done, prompts, err

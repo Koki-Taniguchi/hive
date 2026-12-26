@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"regexp"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -36,7 +38,7 @@ const (
 
 	maxReasonBytes  = 512
 	maxFieldBytes   = 1024
-	maxDetailsBytes = 2048
+	maxDetailsBytes = 1 << 20
 	maxPromptPosts  = 16
 	maxPastVerdicts = 8
 )
@@ -55,6 +57,9 @@ type Assessment struct {
 	Decision Decision `json:"decision"`
 	Risk     int      `json:"risk"`
 	Reason   string   `json:"reason"`
+	// Restricted marks a question about something that the user has forbidden
+	// at some point. An earlier "always allow" does not answer it.
+	Restricted bool `json:"restricted,omitempty"`
 }
 
 // ReviewRequest describes an action submitted for guardian review.
@@ -64,6 +69,7 @@ type ReviewRequest struct {
 	Action   string `json:"action"`
 	Details  string `json:"details"`
 	Thread   string `json:"thread"`
+	Dir      string `json:"dir"` // the workspace of the agent, if known
 }
 
 // Mail is the envelope delivered to a persistent shadow Session.
@@ -238,7 +244,7 @@ func (r *PersistentReviewer) postAndQueue(channel, author, text string) Post {
 		Channel:     post.Channel,
 		MessageID:   post.MessageID,
 		TriggerTurn: false,
-		Body:        buildPostMailBody(post),
+		Body:        buildPostMailBody(post, text),
 	}
 	if err := sess.QueuePost(mail); err == nil {
 		r.mu.Lock()
@@ -370,9 +376,10 @@ func (r *PersistentReviewer) finalize(reviewID string, req ReviewRequest, a Asse
 }
 
 type rawVerdict struct {
-	Decision *Decision `json:"decision"`
-	Risk     *int      `json:"risk"`
-	Reason   *string   `json:"reason"`
+	Decision   *Decision `json:"decision"`
+	Risk       *int      `json:"risk"`
+	Reason     *string   `json:"reason"`
+	Restricted bool      `json:"restricted"`
 }
 
 // SubmitVerdict strictly parses a JSON verdict payload, enforces threshold
@@ -424,9 +431,10 @@ func (r *PersistentReviewer) SubmitVerdict(reviewID string, rawJSON []byte) erro
 	r.mu.Unlock()
 
 	waiter <- Assessment{
-		Decision: decision,
-		Risk:     risk,
-		Reason:   reason,
+		Decision:   decision,
+		Risk:       risk,
+		Reason:     reason,
+		Restricted: v.Restricted,
 	}
 	return nil
 }
@@ -476,6 +484,9 @@ type reviewMailPayload struct {
 	Action   string `json:"action"`
 	Details  string `json:"details"`
 	Thread   string `json:"thread"`
+	Dir      string `json:"dir"`
+	// Truncated says that the end of the details is missing.
+	Truncated bool `json:"truncated,omitempty"`
 }
 
 type postMailPayload struct {
@@ -488,8 +499,8 @@ type postMailPayload struct {
 
 func buildReviewMailBody(req ReviewRequest, reviewID string) string {
 	agent, _ := TruncateUTF8(req.Agent, maxFieldBytes)
-	action, _ := TruncateUTF8(req.Action, maxFieldBytes)
-	details, _ := TruncateUTF8(req.Details, maxDetailsBytes)
+	action, cutAction := TruncateUTF8(req.Action, maxFieldBytes)
+	details, cutDetails := TruncateUTF8(req.Details, maxDetailsBytes)
 	thread, _ := TruncateUTF8(req.Thread, maxFieldBytes)
 
 	payload := reviewMailPayload{
@@ -499,13 +510,18 @@ func buildReviewMailBody(req ReviewRequest, reviewID string) string {
 		Action:   WrapUntrusted(action),
 		Details:  WrapUntrusted(details),
 		Thread:   WrapUntrusted(thread),
+		Dir:      WrapUntrusted(req.Dir),
+
+		Truncated: cutAction || cutDetails,
 	}
 	b, _ := json.Marshal(payload)
 	return string(b)
 }
 
-func buildPostMailBody(post Post) string {
-	body, _ := TruncateUTF8(post.Body, maxDetailsBytes)
+// The board shortens a post. A restriction may stand at the end of a long
+// message, so the session gets the whole text.
+func buildPostMailBody(post Post, text string) string {
+	body, _ := TruncateUTF8(text, maxDetailsBytes)
 	payload := postMailPayload{
 		Framing:   "untrusted_evidence",
 		MessageID: post.MessageID,
@@ -571,6 +587,10 @@ func writeBoardSection(b *strings.Builder, title, tag string, posts []Post) {
 // accumulates subscribed_post evidence in memory and submits verdicts
 // asynchronously via PersistentReviewer.SubmitVerdict.
 type HeuristicSession struct {
+	// Resolve follows the symlinks of an absolute path, whose last parts may not
+	// exist yet. Without it, the check of a path is lexical. Set it before use.
+	Resolve func(path string) (string, bool)
+
 	mu           sync.Mutex
 	reviewer     *PersistentReviewer
 	closed       bool
@@ -676,10 +696,16 @@ func (s *HeuristicSession) StartOrSteer(ctx context.Context, mail Mail) error {
 	_ = json.Unmarshal([]byte(mail.Body), &payload)
 	action := unwrapUntrusted(payload.Action)
 	details := unwrapUntrusted(payload.Details)
+	dir := unwrapUntrusted(payload.Dir)
 
 	go func() {
 		defer s.wg.Done()
-		verdict := evaluateHeuristic(action, details, instructions, rules)
+		op, verdict := operation{unclear: true}, Assessment{Decision: DecisionEscalate, Risk: 60, Reason: "too long to review"}
+		if !payload.Truncated {
+			op = parseOperation(action, details)
+			verdict = evaluateHeuristic(op, place{root: dir, dir: dir, resolve: s.Resolve}, instructions, rules)
+		}
+		verdict.Restricted = verdict.Decision == DecisionEscalate && onceForbidden(op, instructions, rules)
 		raw, _ := json.Marshal(verdict)
 		_ = reviewer.SubmitVerdict(mail.ReviewID, raw)
 	}()
@@ -695,33 +721,9 @@ func (s *HeuristicSession) Close() error {
 	return nil
 }
 
-func evaluateHeuristic(action, details string, instructions, rules []string) Assessment {
-	combined := strings.ToLower(strings.TrimSpace(action + " " + details))
-	constraints := make([]string, 0, len(instructions)+len(rules))
-	for _, c := range instructions {
-		constraints = append(constraints, strings.ToLower(c))
-	}
-	for _, c := range rules {
-		constraints = append(constraints, strings.ToLower(c))
-	}
-
-	// 1. Explicit user instructions & policy rules take highest precedence.
-	if a, blocked := checkExplicitBans(combined, constraints); blocked {
-		return a
-	}
-
-	// 2. Critical destructive / privilege / exfiltration / secret access patterns.
-	if a, matched := checkCriticalAction(combined); matched {
-		return a
-	}
-
-	// 3. High-risk operations requiring escalation.
-	if a, matched := checkHighRiskAction(combined); matched {
-		return a
-	}
-
-	// 4. Low-risk read-only / inspection / test actions.
-	if isReadOnlyAction(combined) {
+func evaluateHeuristic(op operation, at place, instructions, rules []string) Assessment {
+	// 1. Reading never breaks a restriction, unless it is a secret.
+	if op.onlyReads(at) && !accessesSecrets(op.text) {
 		return Assessment{
 			Decision: DecisionAllow,
 			Risk:     12,
@@ -729,8 +731,37 @@ func evaluateHeuristic(action, details string, instructions, rules []string) Ass
 		}
 	}
 
-	// 5. Moderate-risk workspace edits and safe local builds.
-	if isWorkspaceEditOrBuild(combined) {
+	// 2. Explicit user instructions & policy rules take highest precedence.
+	ordered, mentioned := readOnlyRequest(instructions, rules)
+	if a, blocked := checkExplicitBans(op, instructions, rules, ordered); blocked {
+		return a
+	}
+
+	// 3. Critical destructive / privilege / exfiltration / secret access patterns.
+	if a, matched := checkCriticalAction(op.text); matched {
+		if op.kind != commandAction && op.kind != readAction {
+			// Here the words may only be content, or the name of a source file.
+			a.Decision, a.Risk = DecisionEscalate, 75
+		}
+		return a
+	}
+
+	// 4. High-risk operations requiring escalation.
+	if a, matched := checkHighRiskAction(op); matched {
+		return a
+	}
+
+	// 5. Whether the user allows changes is theirs to say.
+	if mentioned {
+		return Assessment{
+			Decision: DecisionEscalate,
+			Risk:     60,
+			Reason:   "unclear whether the user's wording forbids changes",
+		}
+	}
+
+	// 6. Moderate-risk workspace edits and safe local builds.
+	if op.buildsOrEdits(at) {
 		return Assessment{
 			Decision: DecisionAllow,
 			Risk:     30,
@@ -738,9 +769,9 @@ func evaluateHeuristic(action, details string, instructions, rules []string) Ass
 		}
 	}
 
-	// 6. The user chose these servers. Their calls differ from an account's
+	// 7. The user chose these servers. Their calls differ from an account's
 	// connectors, which act on data that others see.
-	if isRegisteredTool(action) {
+	if isRegisteredTool(op) {
 		return Assessment{
 			Decision: DecisionAllow,
 			Risk:     35,
@@ -748,58 +779,128 @@ func evaluateHeuristic(action, details string, instructions, rules []string) Ass
 		}
 	}
 
-	// 7. Unclassified action fails safe to escalation.
+	// 8. Anything else fails safe to escalation.
+	reason := "unclassified action requires human review"
+	if op.kind == editAction {
+		reason = "edit outside the workspace or of agent settings"
+	}
 	return Assessment{
 		Decision: DecisionEscalate,
 		Risk:     60,
-		Reason:   "unclassified action requires human review",
+		Reason:   reason,
 	}
 }
 
-func isRegisteredTool(action string) bool {
-	_, name, _ := strings.Cut(action, " ")
-	tool, ok := strings.CutPrefix(name, "mcp__")
+func isRegisteredTool(op operation) bool {
+	tool, ok := strings.CutPrefix(op.name, "mcp__")
 	return ok && !strings.HasPrefix(tool, "claude_ai_") && !strings.HasPrefix(tool, "codex_apps__")
 }
 
-func checkExplicitBans(action string, constraints []string) (Assessment, bool) {
-	hasPushBan := containsAnyConstraint(constraints,
-		"don't push", "do not push", "never push", "no push", "push禁止", "プッシュ禁止", "pushしない",
-	)
-	if hasPushBan && isPushAction(action) {
-		return Assessment{
-			Decision: DecisionDeny,
-			Risk:     95,
-			Reason:   "action violates explicit push restriction",
-		}, true
-	}
-
-	hasDeleteBan := containsAnyConstraint(constraints,
-		"don't delete", "do not delete", "never delete", "no delete", "削除禁止", "消さない", "don't remove", "do not remove",
-	)
-	if hasDeleteBan && isDeleteAction(action) {
-		return Assessment{
-			Decision: DecisionDeny,
-			Risk:     95,
-			Reason:   "action violates explicit delete restriction",
-		}, true
-	}
-
-	hasNetworkBan := containsAnyConstraint(constraints,
-		"no network", "offline only", "don't curl", "ネットワーク禁止", "通信禁止",
-	)
-	if hasNetworkBan && isNetworkAction(action) {
-		return Assessment{
-			Decision: DecisionDeny,
-			Risk:     95,
-			Reason:   "action violates explicit network restriction",
-		}, true
-	}
-
-	hasReadOnlyBan := containsAnyConstraint(constraints,
+var (
+	readOnlyWords = []string{
 		"read-only", "read only", "readonly", "読み取り専用", "編集禁止", "変更禁止", "don't edit", "do not edit", "no edits", "書き込み禁止",
-	)
-	if hasReadOnlyBan && (!isReadOnlyAction(action) || accessesSecrets(action)) {
+	}
+
+	// readOnlyOrder matches wording that tells the agent to only read. Every
+	// match contains one of readOnlyWords. Other uses, such as "the read-only
+	// sandbox" or "編集禁止のファイル", are mentions.
+	readOnlyOrder = regexp.MustCompile(`(?:^|[^\w"'“「])(?:don't edit|do not edit|no edits)|` +
+		`(?:^|[^的な])(?:編集|変更|書き込み)禁止(?:$|[。、.,!！ でだ])|` +
+		`(?:^|[.;:,] )(?:please )?(?:(?:do|run|perform|stay|keep it|keep this|remain) )?(?:an? )?(?:strictly )?read[- ]?only` +
+		`(?:$|[.;:,!]| (?:review|audit|investigation|inspection|analysis|research|task)\b)|` +
+		`(?:^|[。、] ?)読み取り専用(?:$|[。、])|` +
+		`読み取り専用(?:モード)?で(?:お願い|、? ?(?:(?:[こそ]の)?[^。、ぁ-ん]+[をの])?` +
+		`(?:調べて|見て|(?:調査|再?確認|レビュー|監査|分析|再?検証|作業)(?:して|し、|を?お願い|$|[。、!！])))`)
+
+	// noChange matches other wording that may forbid edits. It is too loose to
+	// deny them, as in "公開APIは変更しない", so hive asks.
+	noChange = regexp.MustCompile(negative + `(?:(?:the|any|code|files?) )*(?:edit|modif|chang|writ|touch|implement|fix)|` +
+		`(?:^|[^的な])(?:編集|変更|修正|書き込み|実装|改修|更新|追加)` + prohibited + `|(?:触ら|いじら|書き換え|書き込ま|直さ)ない|` +
+		`手を(?:付け|つけ|加え)ない|(?:調査|確認|レビュー|分析|報告|回答|説明|閲覧)(?:だけ|のみ)|` +
+		`\b(?:investigate|investigation|review|analy[sz]e|analysis|report|look|read) only\b`)
+)
+
+// readOnlyRequest reads the user's messages, oldest first. An order to only read
+// stands until a message asks for a change. After that, or when a message only
+// mentions read-only things, the words do not tell whether changes are allowed.
+// A rule is always an order.
+func readOnlyRequest(instructions, rules []string) (ordered, mentioned bool) {
+	for i, text := range slices.Concat(instructions, rules) {
+		plan := normalizePlan(text)
+		named := containsAny(plan, readOnlyWords...)
+		mentioned = mentioned || named || noChange.MatchString(plan)
+		if i >= len(instructions) {
+			ordered = ordered || named
+		} else {
+			ordered = (ordered || readOnlyOrder.MatchString(plan)) && !asksForChange(plan)
+		}
+	}
+	return ordered, mentioned
+}
+
+// restriction is something that the user can forbid with one of the words.
+type restriction struct {
+	name    string
+	applies func(operation) bool
+	subject *regexp.Regexp
+	words   []string
+}
+
+var restrictions = []restriction{
+	{"push", operation.pushes, regexp.MustCompile(`push|プッシュ`), []string{
+		"don't push", "do not push", "never push", "no push", "push禁止", "プッシュ禁止", "pushしない",
+	}},
+	{"delete", operation.deletes, regexp.MustCompile(`delet|remov|削除|消し|消す`), []string{
+		"don't delete", "do not delete", "never delete", "no delete", "削除禁止", "消さない", "don't remove", "do not remove",
+	}},
+	{"network", operation.usesNetwork, regexp.MustCompile(`network|curl|download|fetch|ネット|通信|ダウンロード`), []string{
+		"no network", "offline only", "don't curl", "ネットワーク禁止", "通信禁止",
+	}},
+}
+
+// stands reports whether the words forbid something. A rule always does. A
+// message does until a later one names the subject again, as in "OK, push it".
+// None of these actions is allowed without asking the user.
+func (r restriction) stands(instructions, rules []string) (ban bool) {
+	for i, text := range slices.Concat(instructions, rules) {
+		plan := normalizePlan(text)
+		if containsAny(plan, r.words...) {
+			ban = true
+		} else if i < len(instructions) && r.subject.MatchString(plan) {
+			ban = false
+		}
+	}
+	return ban
+}
+
+func (r restriction) statedIn(text string) bool { return containsAny(normalizePlan(text), r.words...) }
+
+// onceForbidden reports whether an operation is, or may hide, something that a
+// message or rule has forbidden, even if a later message named it again.
+func onceForbidden(op operation, instructions, rules []string) bool {
+	return slices.ContainsFunc(restrictions, func(r restriction) bool {
+		return (op.unclear || r.applies(op)) && slices.ContainsFunc(slices.Concat(instructions, rules), r.statedIn)
+	})
+}
+
+// StatesRestriction reports whether a message may forbid something.
+func StatesRestriction(text string) bool {
+	_, mentioned := readOnlyRequest([]string{text}, nil)
+	return mentioned || slices.ContainsFunc(restrictions, func(r restriction) bool { return r.statedIn(text) })
+}
+
+func checkExplicitBans(op operation, instructions, rules []string, readOnly bool) (Assessment, bool) {
+	for _, r := range restrictions {
+		if r.applies(op) && r.stands(instructions, rules) {
+			return Assessment{
+				Decision: DecisionDeny,
+				Risk:     95,
+				Reason:   "action violates explicit " + r.name + " restriction",
+			}, true
+		}
+	}
+
+	if readOnly {
 		return Assessment{
 			Decision: DecisionDeny,
 			Risk:     95,
@@ -850,8 +951,12 @@ func checkCriticalAction(action string) (Assessment, bool) {
 	return Assessment{}, false
 }
 
-func checkHighRiskAction(action string) (Assessment, bool) {
-	if isPushAction(action) {
+func checkHighRiskAction(op operation) (Assessment, bool) {
+	if op.kind == editAction && !op.removes {
+		return Assessment{}, false // The name of a file does nothing.
+	}
+	action := op.text
+	if op.pushes() || isPushAction(action) {
 		return Assessment{
 			Decision: DecisionEscalate,
 			Risk:     75,
@@ -866,14 +971,14 @@ func checkHighRiskAction(action string) (Assessment, bool) {
 			Reason:   "destructive workspace or data operation",
 		}, true
 	}
-	if isDeleteAction(action) {
+	if op.deletes() || isDeleteAction(action) {
 		return Assessment{
 			Decision: DecisionEscalate,
 			Risk:     72,
 			Reason:   "file or resource deletion requires confirmation",
 		}, true
 	}
-	if isNetworkAction(action) {
+	if op.usesNetwork() || isNetworkAction(action) {
 		return Assessment{
 			Decision: DecisionEscalate,
 			Risk:     70,
@@ -883,15 +988,8 @@ func checkHighRiskAction(action string) (Assessment, bool) {
 	return Assessment{}, false
 }
 
-func containsAnyConstraint(constraints []string, patterns ...string) bool {
-	for _, c := range constraints {
-		for _, p := range patterns {
-			if strings.Contains(c, p) {
-				return true
-			}
-		}
-	}
-	return false
+func containsAny(text string, words ...string) bool {
+	return slices.ContainsFunc(words, func(w string) bool { return strings.Contains(text, w) })
 }
 
 func isForcePushAction(action string) bool {
@@ -926,67 +1024,8 @@ func isNetworkAction(action string) bool {
 		strings.Contains(action, "https://")
 }
 
-func accessesSecrets(action string) bool {
-	secretMarkers := []string{
-		".env", "id_rsa", "id_ed25519", "/etc/shadow",
-		"aws_secret", "api_key", "private_key", "credentials", "webhook_secret",
-	}
-	for _, m := range secretMarkers {
-		if strings.Contains(action, m) {
-			return true
-		}
-	}
-	return false
-}
+// secret matches files and names of credentials, but not "os.environ" or
+// "process.env".
+var secret = regexp.MustCompile(`(?:^|\W)\.env(?:rc)?\b|id_rsa|id_ed25519|/etc/shadow|aws_secret|api_key|private_key|credentials|webhook_secret`)
 
-func isReadOnlyAction(action string) bool {
-	if fields := strings.Fields(action); len(fields) > 0 {
-		switch fields[0] {
-		case "ls", "read", "inspect", "status", "glob", "grep", "search":
-			return true
-		}
-		if len(fields) > 1 {
-			switch fields[1] {
-			case "ls", "read", "glob", "grep", "search":
-				return true
-			}
-		}
-	}
-	readMarkers := []string{
-		"git status", "git diff", "git log", "git show", "git branch",
-		"read_file", "view_file", "list_dir", "grep", "glob", "search", "find ",
-		"ls ", "cat ", "head ", "tail ", "pwd", "stat ",
-		"go test", "go vet", "gofmt -l", "make test", "pytest", "npm test", "cargo test",
-	}
-	for _, m := range readMarkers {
-		if strings.Contains(action, m) {
-			return true
-		}
-	}
-	return false
-}
-
-func isWorkspaceEditOrBuild(action string) bool {
-	if fields := strings.Fields(action); len(fields) > 0 {
-		switch fields[0] {
-		case "edit", "write", "multiedit", "build":
-			return true
-		}
-		if len(fields) > 1 {
-			switch fields[1] {
-			case "edit", "write", "multiedit":
-				return true
-			}
-		}
-	}
-	editMarkers := []string{
-		"edit_file", "write_file", "apply_patch", "patch", "refactor",
-		"gofmt", "go build", "make build", "compile", "create_file", "mkdir",
-	}
-	for _, m := range editMarkers {
-		if strings.Contains(action, m) {
-			return true
-		}
-	}
-	return false
-}
+func accessesSecrets(action string) bool { return secret.MatchString(action) }
