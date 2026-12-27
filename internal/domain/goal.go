@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -57,9 +58,6 @@ var (
 // ContainsSecret recognizes obvious raw credentials, not words about them. It
 // reduces accidental exposure and cannot prove that arbitrary prose is safe.
 func ContainsSecret(text string) bool {
-	if containsSecret(text) {
-		return true
-	}
 	// Invisible characters can separate a label from its value. Terminal
 	// output has already replaced some of them with U+FFFD.
 	plain := strings.Map(func(r rune) rune {
@@ -68,7 +66,7 @@ func ContainsSecret(text string) bool {
 		}
 		return r
 	}, text)
-	return containsSecret(plain)
+	return slices.ContainsFunc(slices.Compact([]string{text, plain}), containsSecret)
 }
 
 func containsSecret(text string) bool {

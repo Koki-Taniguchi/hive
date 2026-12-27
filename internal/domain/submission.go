@@ -2,6 +2,7 @@ package domain
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -72,11 +73,10 @@ func (c Submission) Validate() error {
 	if _, err := HistoryBudget(c.HistoryBudget); err != nil {
 		return err
 	}
-	if err := ValidatePrompt(c.Text); err != nil {
-		return err
-	}
-	if err := ValidatePrompt(c.Text + c.ShellContext); err != nil {
-		return err
+	for _, text := range slices.Compact([]string{c.Text, c.Text + c.ShellContext}) {
+		if err := ValidatePrompt(text); err != nil {
+			return err
+		}
 	}
 	if err := c.Effort.Validate(); err != nil {
 		return err
