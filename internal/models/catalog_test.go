@@ -129,4 +129,9 @@ func TestCatalogDoesNotShareEffortsWithTheSnapshot(t *testing.T) {
 	if s.Options[0].Efforts[0] != "low" {
 		t.Fatal(s)
 	}
+	shared := []string{"low", "other"}
+	s.Options = []Option{{ID: "a", Label: "A", Efforts: shared[:1]}, {ID: "a-high", Label: "A (High)"}}
+	if v := Build("agy", s, nil); !slices.Equal(v.Options[1].Efforts, []string{"low", "high"}) || shared[1] != "other" {
+		t.Fatal(v, shared)
+	}
 }
