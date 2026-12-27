@@ -132,6 +132,7 @@ func TestUsageRoutingKeepsAccountAndHistorySeparate(t *testing.T) {
 		want Response
 	}{
 		{"all", Request{Op: Usage, Refresh: true}, Response{Usage: []usecase.Observation{{Check: "account"}}}},
+		{"current profiles", Request{Op: Usage, CurrentProfiles: true}, Response{Usage: []usecase.Observation{{Check: "account"}}}},
 		{"cached", Request{Op: Usage, Provider: "codex"}, Response{Usage: []usecase.Observation{{Check: "account"}}}},
 		{"refresh", Request{Op: Usage, Provider: "pi", Refresh: true}, Response{Usage: []usecase.Observation{{Check: "account"}}}},
 		{"thread", Request{Op: Usage, Thread: "t"}, Response{Usage: []usecase.Observation{{Thread: "t"}}}},
@@ -142,8 +143,10 @@ func TestUsageRoutingKeepsAccountAndHistorySeparate(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, failure := range []error{nil, domain.ErrBusy} {
 				p := &routeRecorder{failure: failure}
+				sent := tc.q
+				sent.CurrentProfiles = false // selects the account usage, but is not passed on
 				r, err := New(Services{UsageQueries: p}).Call(t.Context(), tc.q, Events{})
-				if !errors.Is(err, failure) || !reflect.DeepEqual(p.calls, []Request{tc.q}) || err == nil && !reflect.DeepEqual(r, tc.want) {
+				if !errors.Is(err, failure) || !reflect.DeepEqual(p.calls, []Request{sent}) || err == nil && !reflect.DeepEqual(r, tc.want) {
 					t.Fatal(p.calls, r, err)
 				}
 			}
@@ -164,6 +167,44 @@ func TestInvalidOperationsDoNotReachServices(t *testing.T) {
 	} {
 		if v, e := New(Services{}).Call(t.Context(), q, Events{}); e == nil || !reflect.DeepEqual(v, Response{}) {
 			t.Fatal(q, e, v)
+		}
+	}
+}
+
+type compactor struct {
+	Threads
+	calls []string
+}
+
+func (c *compactor) Compact(_ context.Context, thread string) (int, error) {
+	c.calls = append(c.calls, "compact "+thread)
+	return 1, nil
+}
+
+type summarizingCompactor struct{ compactor }
+
+func (c *summarizingCompactor) CompactWithSummary(_ context.Context, thread, through, summary string) (int, error) {
+	c.calls = append(c.calls, "summarize "+thread+" "+through+" "+summary)
+	return 2, nil
+}
+
+func TestCompactRecordsASummaryOnlyWhenBothSidesHaveOne(t *testing.T) {
+	plain, full := &compactor{}, &summarizingCompactor{}
+	for _, tc := range []struct {
+		port    Threads
+		calls   *[]string
+		summary string
+		want    string
+		turns   int
+	}{
+		{full, &full.calls, "short", "summarize t run short", 2},
+		{full, &full.calls, "", "compact t", 1},
+		{plain, &plain.calls, "short", "compact t", 1},
+	} {
+		*tc.calls = nil
+		r, err := New(Services{Threads: tc.port}).Call(t.Context(), Request{Op: Compact, Thread: "t", Key: "run", Summary: tc.summary}, Events{})
+		if err != nil || r.Compacted != tc.turns || len(*tc.calls) != 1 || (*tc.calls)[0] != tc.want {
+			t.Errorf("%q: %v %+v %v", tc.want, *tc.calls, r, err)
 		}
 	}
 }

@@ -119,6 +119,9 @@ func TestAskCanBeWatched(t *testing.T) {
 	if _, err := l.Call(t.Context(), q, Events{Details: true}); err != nil || details {
 		t.Fatal(err, details)
 	}
+	if _, err := l.Call(t.Context(), q, Events{Activity: watch.Activity}); err != nil || details {
+		t.Fatal(err, details)
+	}
 }
 
 // event is what a run without details reports for a call.
@@ -174,6 +177,7 @@ func TestObservedProgress(t *testing.T) {
 			child(event(1001, activity.Read, activity.Completed, "Read", "/p/a.go")),
 			delegated(activity.Completed, ""),
 		}, nil, []string{"delegate claude: review the API: completed", "claude read a.go: completed"}},
+		{"a labeled delegate", []activity.Event{{Item: activity.Item{Number: 1, Kind: activity.Delegate, State: activity.Running}, Heading: activity.Heading{Tool: "Agent"}, Input: "a private prompt"}}, nil, []string{"delegate Agent: running"}},
 		{"the CLI's own delegate", []activity.Event{event(1, activity.Delegate, activity.Running, "Agent", "a private prompt")}, nil, []string{"delegate Agent: running"}},
 		{"numbers used again after a fallback", []activity.Event{command, event(1, activity.Command, activity.Running, "", "")}, nil, []string{"command: running"}},
 		{"command known at the end", []activity.Event{event(1, activity.Command, activity.Running, "Bash", ""), event(1, activity.Command, activity.Completed, "Bash", "go test ./...")}, nil, []string{"command Bash go test: completed"}},

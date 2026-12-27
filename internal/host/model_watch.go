@@ -66,8 +66,7 @@ func (w *modelWorker) watch(ctx context.Context, api Executor, q Request, change
 			previous, seen = v.At, true
 		}
 		select {
-		case <-ctx.Done():
-			return
+		case <-ctx.Done(): // ends the loop
 		case <-w.request:
 			q.Refresh = true
 		case <-ticker.C:

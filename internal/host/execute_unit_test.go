@@ -62,6 +62,10 @@ func TestSendBindsAfterStartAndReleasesOnEveryExit(t *testing.T) {
 				if s, _, _ := handle.stream.snapshot(); s != "firstsecond" {
 					t.Fatal(s)
 				}
+				h.Activity(activity.Reconnecting("lost"))
+				if v := handle.stream.notices[0]; v == nil || v.Output != "lost" {
+					t.Fatal("followers miss the reconnect notice", v)
+				}
 				return outcome, tc.failure
 			}}
 			l = New(Services{Turns: port})

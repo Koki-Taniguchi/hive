@@ -116,3 +116,52 @@ func TestModelWatchNoticesOtherClientsWithoutAnotherProbe(t *testing.T) {
 		}
 	})
 }
+
+func TestModelWatchKeepsARequestMadeDuringAFreshnessCheck(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ready := make(chan struct{})
+		var requests atomic.Int32
+		api := watchAPI(func(_ context.Context, q Request) (Response, error) {
+			if q.Refresh {
+				requests.Add(1)
+			} else {
+				<-ready
+			}
+			return Response{Models: &models.Catalog{Provider: q.Provider}}, nil
+		})
+		w := WatchModels(t.Context(), api, "/work")
+		defer w.Close()
+		synctest.Wait()
+		w.Request("agy")
+		close(ready)
+		synctest.Wait()
+		if requests.Load() != 1 {
+			t.Fatal(requests.Load())
+		}
+	})
+}
+
+func TestModelWatchIgnoresFailedAndForeignResults(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		api := watchAPI(func(_ context.Context, q Request) (Response, error) {
+			v := &models.Catalog{Provider: q.Provider, Refresh: "updated"}
+			switch q.Provider {
+			case "codex":
+				return Response{Models: v}, context.DeadlineExceeded
+			case "claude":
+				return Response{}, nil
+			case "agy":
+				v.Provider = "pi"
+			}
+			return Response{Models: v}, nil
+		})
+		w := WatchModels(t.Context(), api, "/work")
+		defer w.Close()
+		synctest.Wait()
+		for p, want := range map[string]uint64{"codex": 0, "claude": 0, "agy": 0, "pi": 1} {
+			if got := w.Generation(p); got != want {
+				t.Errorf("%s: %d, want %d", p, got, want)
+			}
+		}
+	})
+}
