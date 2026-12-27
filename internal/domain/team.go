@@ -449,7 +449,7 @@ func indexWord(lower, token string, start int) int {
 		if leftOK && rightOK {
 			return pos
 		}
-		start = pos + len(token)
+		start = pos + 1
 	}
 	return -1
 }
@@ -557,8 +557,8 @@ func requestsMatch(prose, name string) (string, bool) {
 		if pos < 0 {
 			return "", false
 		}
-		start = pos + len(name)
-		before, after := prose[:pos], prose[start:]
+		start = pos + 1
+		before, after := prose[:pos], prose[pos+len(name):]
 		// A cut end must not look like the start or the end of the prompt.
 		if cut := len(before) - maxLead; cut > 0 {
 			before = "x" + before[cut:]

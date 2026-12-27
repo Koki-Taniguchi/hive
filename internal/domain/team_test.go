@@ -780,3 +780,22 @@ func TestLongerModelNameIsNotTakenForAShorterOne(t *testing.T) {
 		}
 	}
 }
+
+func TestIndexWordFindsOverlappingAndEmptyWords(t *testing.T) {
+	for _, tc := range []struct {
+		text, word string
+		start, pos int
+	}{
+		{"xa-a-a", "a-a", 0, 3},
+		{"opus opus", "opus", 1, 5},
+		{"xopus opusx", "opus", 0, -1},
+		{"abc", "", 0, -1},
+	} {
+		if pos := indexWord(tc.text, tc.word, tc.start); pos != tc.pos {
+			t.Errorf("indexWord(%q, %q, %d) = %d, want %d", tc.text, tc.word, tc.start, pos, tc.pos)
+		}
+	}
+	if requests("、、", "") {
+		t.Error("an empty name was requested")
+	}
+}
