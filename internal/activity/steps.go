@@ -42,7 +42,7 @@ func normalizeStepTitle(raw string) (string, bool) {
 	// Replace control characters (including CR/LF/TAB and ANSI ESC) so step
 	// titles remain single-line and safe for terminal rendering.
 	clean := strings.Map(func(r rune) rune {
-		if r < 0x20 || r == 0x7f {
+		if r < '!' || r == 0x7f {
 			return ' '
 		}
 		return r
@@ -82,9 +82,6 @@ func EncodeSteps(steps []Step) string {
 }
 
 func DecodeSteps(raw string) ([]Step, bool) {
-	if strings.TrimSpace(raw) == "" {
-		return nil, false
-	}
 	var steps []Step
 	if json.Unmarshal([]byte(raw), &steps) != nil {
 		return nil, false

@@ -80,7 +80,7 @@ func ServiceTool(name string) bool {
 
 func sourceFile(raw string) string {
 	file := path.Base(strings.TrimSpace(raw))
-	if len(file) < 3 || len(file) > 64 || file[0] == '.' || file[0] == '-' {
+	if len(file) > 64 || file[0] == '.' || file[0] == '-' {
 		return ""
 	}
 	switch strings.ToLower(path.Ext(file)) {
@@ -127,8 +127,6 @@ func commandHeading(raw string) string {
 				return "cd"
 			}
 			line = strings.TrimLeft(args[i:], ";& \t\r\n")
-		default:
-			return operation(line)
 		}
 	}
 	return operation(line)
@@ -158,10 +156,8 @@ func operation(line string) string {
 	case "npm", "pnpm", "yarn", "bun":
 		sub = "test run build install lint dev"
 	case "cat", "head", "tail", "sed", "nl", "wc", "stat":
-		if len(words) > 1 {
-			if file := sourceFile(words[len(words)-1]); file != "" {
-				return name + " " + file
-			}
+		if file := sourceFile(words[len(words)-1]); file != "" {
+			return name + " " + file
 		}
 	case "rg", "grep", "find", "ls", "pwd", "diff", "awk", "sort", "cut", "test", "gofmt", "python", "python3", "node", "pytest", "docker", "curl", "mkdir", "cp", "mv", "rm", "touch", "du", "ps", "which", "date", "echo", "printf", "apply_patch":
 	default:
@@ -169,7 +165,7 @@ func operation(line string) string {
 	}
 	if len(words) > 1 && slices.Contains(strings.Fields(sub), words[1]) {
 		title := name + " " + words[1]
-		if name == "git" && len(words) >= 4 && words[len(words)-2] == "--" {
+		if words[len(words)-2] == "--" {
 			switch words[1] {
 			case "diff", "show", "add", "status", "restore", "log", "ls-files":
 				if file := sourceFile(words[len(words)-1]); file != "" {

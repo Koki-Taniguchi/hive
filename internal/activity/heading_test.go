@@ -103,3 +103,155 @@ func TestJournalHeadingsAreBoundedAndSeparateFromLiveDetails(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestHistoryHeadingKindsAndActions(t *testing.T) {
+	for _, tc := range []struct {
+		kind        Kind
+		name, input string
+		want        Heading
+	}{
+		{Edit, "MultiEdit", "dir/app.go", Heading{"MultiEdit", "app.go"}},
+		{Edit, "NotebookEdit", "dir/app.go", Heading{"NotebookEdit", "app.go"}},
+		{Read, "ImageView", "dir/app.go", Heading{"ImageView", "app.go"}},
+		{Read, "LS", "dir/app.go", Heading{"LS", "app.go"}},
+		{Delegate, "Agent", "prompt", Heading{Tool: "Agent"}},
+		{Other, "Sleep", "5s", Heading{Tool: "Sleep"}},
+	} {
+		if got := historyHeading(tc.kind, tc.name, tc.input); got != tc.want {
+			t.Errorf("historyHeading(%v, %q, %q) = %+v, want %+v", tc.kind, tc.name, tc.input, got, tc.want)
+		}
+	}
+
+	knownActions := []string{
+		"thread_list", "thread_read", "memory_read", "memory_search", "memory_write",
+		"service_tools", "service_call", "delegate_task", "spawn_agent", "wait_agents", "report_quota", "update_steps",
+		"pr_read", "pr_create", "pr_update", "pr_comment", "pr_merge",
+		"exec_command", "write_stdin", "apply_patch", "update_plan", "read_file", "list_files",
+		"search_files", "list_directory", "fetch", "search", "Agent", "Task",
+		"Script", "ImageGeneration", "Sleep", "ContextCompaction",
+	}
+	for _, op := range knownActions {
+		if got := actionName(op); got != op {
+			t.Errorf("actionName(%q) = %q, want %q", op, got, op)
+		}
+		hiveName := "mcp__hive__" + op
+		if got := actionName(hiveName); got != hiveName {
+			t.Errorf("actionName(%q) = %q, want %q", hiveName, got, hiveName)
+		}
+		if got := actionName("mcp__ext__" + op); got != op {
+			t.Errorf("actionName(%q) = %q, want %q", "mcp__ext__"+op, got, op)
+		}
+	}
+	for _, unknown := range []string{"", "custom", "foo__Agent", "mcp__hive__unknown", "mcp__ext__unknown"} {
+		if got := actionName(unknown); got != "" {
+			t.Errorf("actionName(%q) = %q, want empty", unknown, got)
+		}
+	}
+}
+
+func TestServiceTool(t *testing.T) {
+	for name, want := range map[string]bool{
+		"mcp__hive__service_tools": true,
+		"mcp__hive__service_call":  true,
+		"mcp__hive__memory_read":   false,
+		"service_tools":            false,
+		"":                         false,
+	} {
+		if got := ServiceTool(name); got != want {
+			t.Errorf("ServiceTool(%q) = %v, want %v", name, got, want)
+		}
+	}
+}
+
+func TestSourceFileBoundaries(t *testing.T) {
+	maxName := strings.Repeat("a", 61) + ".go"
+	tooLong := strings.Repeat("a", 62) + ".go"
+	for raw, want := range map[string]string{
+		"  dir/app.go  ": "app.go",
+		"a.c":            "a.c",
+		maxName:          maxName,
+		tooLong:          "",
+		"-flag.go":       "",
+		".hidden.go":     "",
+		"Makefile":       "Makefile",
+		"Dockerfile":     "Dockerfile",
+		"Justfile":       "Justfile",
+		"a-z_A-Z_09.go":  "a-z_A-Z_09.go",
+		"bad{file.go":    "",
+		"bad[file.go":    "",
+		"bad:file.go":    "",
+		"noext":          "",
+	} {
+		if got := sourceFile(raw); got != want {
+			t.Errorf("sourceFile(%q) = %q, want %q", raw, got, want)
+		}
+	}
+}
+
+func TestCommandHeadingWrappersAndOperations(t *testing.T) {
+	atLimit := "cat " + strings.Repeat(" ", MaxDetail-len("cat ")-len("a.go")) + "a.go"
+	overLimit := "cat " + strings.Repeat(" ", MaxDetail+1-len("cat ")-len("a.go")) + "a.go"
+
+	for command, want := range map[string]string{
+		"  rtk go test":              "go test",
+		atLimit:                      "cat a.go",
+		overLimit:                    "cat",
+		"rtk rtk rtk go test":        "go test",
+		"rtk rtk rtk rtk go test":    "",
+		"fish -c 'go test'":          "go test",
+		"sh  -c 'go test'":           "go test",
+		"sh -c  'go test'":           "go test",
+		"rtk  rtk go test":           "go test",
+		"cd && go test":              "go test",
+		"cat a.go | head | tail":     "cat a.go",
+		";/bin/ls":                   "",
+		"npm test":                   "npm test",
+		"yarn build":                 "yarn build",
+		"bun dev":                    "bun dev",
+		"cat":                        "cat",
+		"head a.go":                  "head a.go",
+		"tail a.go":                  "tail a.go",
+		"wc a.go":                    "wc a.go",
+		"stat a.go":                  "stat a.go",
+		"git diff -- dir/app.go":     "git diff app.go",
+		"git show -- dir/app.go":     "git show app.go",
+		"git add -- dir/app.go":      "git add app.go",
+		"git status -- dir/app.go":   "git status app.go",
+		"git restore -- dir/app.go":  "git restore app.go",
+		"git log -- dir/app.go":      "git log app.go",
+		"git ls-files -- dir/app.go": "git ls-files app.go",
+		"git diff dir/app.go":        "git diff",
+		"git diff HEAD dir/app.go":   "git diff",
+		"git checkout -- dir/app.go": "git checkout",
+	} {
+		if got := commandHeading(command); got != want {
+			t.Errorf("commandHeading(%q) = %q, want %q", command, got, want)
+		}
+	}
+
+	for _, cmd := range []string{
+		"rg", "grep", "find", "ls", "pwd", "diff", "awk", "sort", "cut", "test",
+		"gofmt", "python", "python3", "node", "pytest", "docker", "curl", "mkdir",
+		"cp", "mv", "rm", "touch", "du", "ps", "which", "date", "echo", "printf",
+		"apply_patch",
+	} {
+		if got := commandHeading(cmd + " secret-arg"); got != cmd {
+			t.Errorf("commandHeading(%q) = %q, want %q", cmd+" secret-arg", got, cmd)
+		}
+	}
+}
+
+var headingSink Heading
+
+func TestHistoryHeadingDetachesInputBuffers(t *testing.T) {
+	if allocs := testing.AllocsPerRun(10, func() {
+		headingSink = historyHeading(Read, "Write", "")
+	}); allocs == 0 {
+		t.Fatalf("expected Tool copy allocation, got %v", allocs)
+	}
+	if allocs := testing.AllocsPerRun(10, func() {
+		headingSink = historyHeading(Read, "Read", "app.go")
+	}); allocs == 0 {
+		t.Fatalf("expected Subject copy allocation, got %v", allocs)
+	}
+}

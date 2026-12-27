@@ -373,6 +373,7 @@ func TestHistoryBudgetsRespectJSONEncodedSizeAndRuneBoundaries(t *testing.T) {
 		"<script>&</script>",
 		"sep\u2028and\u2029",
 		"日本語🍎",
+		"literal\ufffdreplacement",
 		"bad\xff\x80utf8",
 	}
 	for _, s := range samples {
@@ -381,7 +382,7 @@ func TestHistoryBudgetsRespectJSONEncodedSizeAndRuneBoundaries(t *testing.T) {
 			t.Fatal(err)
 		}
 		got, used, clipped := fitJSON(s, len(encoded)+10)
-		if got != s || clipped || used < len(encoded) {
+		if got != s || clipped || used != len(encoded) {
 			t.Fatalf("sample %q: got=%q used=%d encoded=%d clipped=%v", s, got, used, len(encoded), clipped)
 		}
 	}
@@ -634,12 +635,397 @@ func TestAppendBudgetsOnlyWhatItStores(t *testing.T) {
 }
 
 func TestReconnectingIsOnlyTheLiveNotice(t *testing.T) {
-	if !Reconnecting("").Reconnecting() {
-		t.Fatal("not recognized")
+	got := Reconnecting("retrying")
+	want := Event{Item: Item{Kind: Other, State: Running}, Tool: reconnectTool, Delta: true, Output: "retrying"}
+	if got != want || !got.Reconnecting() {
+		t.Fatalf("got %+v, want %+v", got, want)
 	}
 	for _, e := range []Event{{Tool: "reconnect", Item: Item{Kind: Other}}, {Tool: "reconnect", Delta: true, Item: Item{Kind: MCP}}, {Delta: true, Item: Item{Kind: Other}}} {
 		if e.Reconnecting() {
 			t.Fatal(e)
 		}
+	}
+}
+
+func TestClipToolNameAndDetailBounds(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		in   string
+		want string
+	}{
+		{"below", strings.Repeat("a", 63), strings.Repeat("a", 63)},
+		{"exact", strings.Repeat("a", 64), strings.Repeat("a", 64)},
+		{"above", strings.Repeat("a", 65), strings.Repeat("a", 64)},
+		{"rune_boundary", strings.Repeat("a", 63) + "🍎", strings.Repeat("a", 63)},
+		{"continuation_bytes", strings.Repeat("\x80", 65), ""},
+	} {
+		t.Run("tool_"+tc.name, func(t *testing.T) {
+			if got := clipToolName(tc.in); got != tc.want {
+				t.Fatalf("got len %d (%q), want len %d", len(got), got, len(tc.want))
+			}
+		})
+	}
+	for _, tc := range []struct {
+		name    string
+		in      string
+		want    string
+		wantCut bool
+	}{
+		{"below", strings.Repeat("a", MaxDetail-1), strings.Repeat("a", MaxDetail-1), false},
+		{"exact", strings.Repeat("a", MaxDetail), strings.Repeat("a", MaxDetail), false},
+		{"above", strings.Repeat("a", MaxDetail+1), strings.Repeat("a", MaxDetail), true},
+		{"rune_boundary", strings.Repeat("a", MaxDetail-1) + "🍎", strings.Repeat("a", MaxDetail-1), true},
+		{"continuation_bytes", strings.Repeat("\x80", MaxDetail+1), "", true},
+	} {
+		t.Run("detail_"+tc.name, func(t *testing.T) {
+			got, cut := clipDetail(tc.in)
+			if got != tc.want || cut != tc.wantCut {
+				t.Fatalf("got (len %d, %v), want (len %d, %v)", len(got), cut, len(tc.want), tc.wantCut)
+			}
+		})
+	}
+}
+
+func TestFitJSONBounds(t *testing.T) {
+	for _, tc := range []struct {
+		in      string
+		budget  int
+		want    string
+		used    int
+		clipped bool
+	}{
+		{"", 1, "", 0, false},
+		{"a", 1, "", 0, true},
+		{"", 2, "", 2, false},
+		{"a", 2, "", 2, true},
+		{"a", 3, "a", 3, false},
+		{"\xff", 4, "", 2, true},
+		{"\xff", 5, "\xff", 5, false},
+	} {
+		got, used, clipped := fitJSON(tc.in, tc.budget)
+		if got != tc.want || used != tc.used || clipped != tc.clipped {
+			t.Fatalf("fitJSON(%q, %d) = (%q, %d, %v), want (%q, %d, %v)", tc.in, tc.budget, got, used, clipped, tc.want, tc.used, tc.clipped)
+		}
+	}
+}
+
+func TestThinkBudgetBoundaries(t *testing.T) {
+	t.Run("exact_limit", func(t *testing.T) {
+		exact := strings.Repeat("a", MaxHistory-2)
+		var tr Trace
+		tr.Think(exact)
+		if log := tr.Close(); log.Clipped || len(log.Thoughts) != 1 || log.Thoughts[0].Text != exact {
+			t.Fatalf("exact fit failed: clipped=%v thoughts=%d", log.Clipped, len(log.Thoughts))
+		}
+		var over Trace
+		over.Think(exact + "b")
+		if log := over.Close(); !log.Clipped || len(log.Thoughts) != 1 || log.Thoughts[0].Text != exact {
+			t.Fatalf("over limit failed: clipped=%v thoughts=%d", log.Clipped, len(log.Thoughts))
+		}
+	})
+
+	t.Run("overflow_blocks_following_deltas_and_thoughts", func(t *testing.T) {
+		tr := Trace{thoughtsUsed: MaxHistory - 12}
+		tr.Think("<<")
+		tr.Think("a")
+		log := tr.Close()
+		if !log.Clipped || !slices.Equal(log.Thoughts, []Thought{{Text: "<"}}) {
+			t.Fatalf("got %+v", log)
+		}
+
+		tr2 := Trace{thoughtsUsed: MaxHistory - 5}
+		tr2.Think("<")
+		tr2.Start("c1", Read, "")
+		tr2.Think("a")
+		log2 := tr2.Close()
+		if !log2.Clipped || len(log2.Thoughts) != 0 {
+			t.Fatalf("got %+v", log2)
+		}
+	})
+
+	t.Run("multi_thought_accounting", func(t *testing.T) {
+		run := func(texts ...string) Log {
+			var tr Trace
+			for i, text := range texts {
+				if i > 0 {
+					tr.Start(fmt.Sprint(i), Read, "")
+				}
+				tr.Think(text)
+			}
+			return tr.Close()
+		}
+		// "ab" uses 4 JSON bytes, leaving MaxHistory-6 content bytes for the second thought.
+		if log := run("ab", strings.Repeat("x", MaxHistory-6)); log.Clipped {
+			t.Fatal("exact two-thought budget clipped")
+		}
+		if log := run("ab", strings.Repeat("x", MaxHistory-5)); !log.Clipped {
+			t.Fatal("two-thought overflow not clipped")
+		}
+		// "abcd" (6) + "ef" (4) = 10 JSON bytes, leaving MaxHistory-12 content bytes.
+		if log := run("abcd", "ef", strings.Repeat("x", MaxHistory-12)); log.Clipped {
+			t.Fatal("exact three-thought budget clipped")
+		}
+		if log := run("abcd", "ef", strings.Repeat("x", MaxHistory-11)); !log.Clipped {
+			t.Fatal("three-thought overflow not clipped")
+		}
+	})
+
+	t.Run("whitespace_after_thought_and_before_overflow", func(t *testing.T) {
+		var tr Trace
+		tr.Think("real")
+		tr.Start("c1", Read, "")
+		tr.Think(strings.Repeat(" ", MaxHistory+10))
+		log := tr.Close()
+		if log.Clipped || !slices.Equal(log.Thoughts, []Thought{{After: 0, Text: "real"}}) {
+			t.Fatalf("got %+v", log)
+		}
+
+		tr2 := Trace{thoughtsUsed: MaxHistory - 10}
+		tr2.Think("   ")
+		tr2.Think("<")
+		log2 := tr2.Close()
+		if !log2.Clipped || len(log2.Thoughts) != 0 {
+			t.Fatalf("got %+v", log2)
+		}
+	})
+}
+
+func TestScriptBudgetBoundaries(t *testing.T) {
+	t.Run("whitespace_and_exact_limit", func(t *testing.T) {
+		exact := strings.Repeat("a", MaxHistory-2)
+		var tr Trace
+		tr.Start("ws", Command, "   ")
+		tr.Start("big", Command, exact)
+		log := tr.Close()
+		if log.Clipped || log.Scripts[2] != exact || len(log.Scripts) != 1 {
+			t.Fatalf("clipped=%v len=%d", log.Clipped, len(log.Scripts))
+		}
+	})
+
+	t.Run("full_blocks_smaller_script", func(t *testing.T) {
+		tr := Trace{scriptsUsed: MaxHistory - 5}
+		tr.Start("c1", Command, "<")
+		tr.Start("c2", Command, "a")
+		log := tr.Close()
+		if !log.Clipped || len(log.Scripts) != 0 {
+			t.Fatalf("got %+v", log)
+		}
+	})
+
+	t.Run("multi_script_accounting", func(t *testing.T) {
+		run := func(cmds ...string) Log {
+			var tr Trace
+			for i, cmd := range cmds {
+				tr.Start(fmt.Sprint(i), Command, cmd)
+			}
+			return tr.Close()
+		}
+		if log := run("abcd", "ef", strings.Repeat("x", MaxHistory-12)); log.Clipped {
+			t.Fatal("exact three-script budget clipped")
+		}
+		if log := run("abcd", "ef", strings.Repeat("x", MaxHistory-11)); !log.Clipped {
+			t.Fatal("three-script overflow not clipped")
+		}
+	})
+
+	t.Run("whitespace_prefix_before_overflow", func(t *testing.T) {
+		tr := Trace{scriptsUsed: MaxHistory - 10}
+		tr.Start("c1", Command, "   <")
+		log := tr.Close()
+		if !log.Clipped || len(log.Scripts) != 0 {
+			t.Fatalf("got %+v", log)
+		}
+	})
+}
+
+func TestServiceToolsEndNamedAndEmitSubjects(t *testing.T) {
+	var events []Event
+	tr := Trace{Details: true, Observe: func(e Event) { events = append(events, e) }}
+	tr.StartNamed("s1", MCP, "mcp__hive__service_call", "Drive: search")
+	tr.StartNamed("s2", MCP, "mcp__hive__service_tools", "Slack: list")
+	tr.StartNamed("m1", MCP, "other", "secret")
+	tr.EndNamed("s1", MCP, "mcp__hive__service_call", Completed, nil, "ignored", "ok")
+	tr.EndNamed("s2", MCP, "mcp__hive__service_tools", Completed, nil, "ignored", "ok")
+	tr.EndNamed("m1", MCP, "other", Completed, nil, "ignored", "ok")
+	if events[3].Input != "Drive: search" || events[4].Input != "Slack: list" || events[5].Input != "" {
+		t.Fatalf("service inputs = %q, %q, %q", events[3].Input, events[4].Input, events[5].Input)
+	}
+
+	// Tool name fallback on EndNamed and preservation of existing StartNamed tool.
+	longTool := strings.Repeat("a", 63) + "🍎"
+	tr.Start("t1", Command, "pwd")
+	tr.EndNamed("t1", Command, longTool, Completed, new(0), "", "")
+	if got := events[len(events)-1].Tool; got != strings.Repeat("a", 63) {
+		t.Fatalf("fallback tool = %q", got)
+	}
+	tr.StartNamed("t2", Read, "Read", "a.go")
+	tr.EndNamed("t2", Read, "Other", Completed, nil, "", "")
+	if got := events[len(events)-1].Tool; got != "Read" {
+		t.Fatalf("overwrote tool = %q", got)
+	}
+
+	// Heading preservation across EndNamed.
+	tr.StartNamed("r1", Read, "LS", "ignored")
+	tr.EndNamed("r1", Read, "LS", Completed, nil, "main.go", "")
+	tr.StartNamed("c1", Command, "Bash", "customcmd")
+	tr.EndNamed("c1", Command, "Bash", Completed, new(0), "git status", "")
+	tr.StartNamed("c2", Command, "Bash", "git status")
+	tr.EndNamed("c2", Command, "Bash", Completed, new(0), "pwd", "")
+	if got := events[len(events)-1]; got.Subject != "" {
+		t.Fatalf("unexpected subject on end event: %+v", got)
+	}
+	tr.Start("ws", Command, "   ")
+	if got := events[len(events)-1]; got.Input != "" || got.Truncated {
+		t.Fatalf("whitespace command event = %+v", got)
+	}
+	tr.StartNamed("e1", Edit, "Edit", "main.go, "+strings.Repeat("x", MaxDetail))
+	if got := events[len(events)-1]; !got.Truncated || got.Subject != "" {
+		t.Fatalf("truncated edit event = %+v", got)
+	}
+	log := tr.Close()
+	if log.Headings[6] != (Heading{Tool: "LS"}) || log.Headings[7] != (Heading{Tool: "Bash"}) || log.Headings[8] != (Heading{Tool: "Bash", Subject: "git status"}) {
+		t.Fatalf("headings = %#v", log.Headings)
+	}
+
+	// Exhausted scripts prevent EndNamed from overwriting a Command heading.
+	trFull := Trace{scriptsFull: true}
+	trFull.StartNamed("c1", Command, "Bash", "customcmd")
+	trFull.EndNamed("c1", Command, "Bash", Completed, new(0), "git status", "")
+	if got := trFull.Close().Headings[1]; got != (Heading{Tool: "Bash"}) {
+		t.Fatalf("full scripts heading = %+v", got)
+	}
+
+	// Subject fallback triggers strictly when len(e.Input) < len(Subject).
+	for _, tc := range []struct {
+		name        string
+		scriptsUsed int
+		wantInput   string
+		wantSubject string
+	}{
+		{"equal_len", MaxHistory - 12, "git status", ""},
+		{"shorter_len", MaxHistory - 11, "git statu", "git status"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var got Event
+			trSub := Trace{Details: true, scriptsUsed: tc.scriptsUsed, Observe: func(e Event) { got = e }}
+			trSub.StartNamed("c1", Command, "Bash", "git status --short")
+			if got.Input != tc.wantInput || !got.Truncated || got.Subject != tc.wantSubject {
+				t.Fatalf("got %+v, want input=%q subject=%q", got, tc.wantInput, tc.wantSubject)
+			}
+		})
+	}
+}
+
+func TestAppendBoundariesAndFlags(t *testing.T) {
+	// Empty receiver returns next directly without adding thoughtFields overhead.
+	twoThoughts := Log{Thoughts: []Thought{{Text: strings.Repeat("a", MaxHistory-10)}, {Text: "123456"}}}
+	if got := (Log{}).Append(twoThoughts); got.Clipped || len(got.Thoughts) != 2 {
+		t.Fatalf("empty append clipped: %v len=%d", got.Clipped, len(got.Thoughts))
+	}
+
+	// Limited and Clipped flags combine with OR.
+	base := Log{Items: []Item{{Number: 1, Kind: Read, State: Completed}}}
+	for _, tc := range []struct {
+		aLim, bLim, aClip, bClip bool
+	}{
+		{true, false, false, false},
+		{false, true, false, false},
+		{false, false, true, false},
+		{false, false, false, true},
+	} {
+		a := base
+		a.Limited, a.Clipped = tc.aLim, tc.aClip
+		b := Log{Limited: tc.bLim, Clipped: tc.bClip}
+		got := a.Append(b)
+		if got.Limited != (tc.aLim || tc.bLim) || got.Clipped != (tc.aClip || tc.bClip) {
+			t.Fatalf("%+v -> limited=%v clipped=%v", tc, got.Limited, got.Clipped)
+		}
+	}
+
+	// Deep-copies ExitCode, preserves existing maps, and omits absent headings/clipped scripts.
+	first := Log{
+		Items:    []Item{{Number: 1, Kind: Command, State: Completed}},
+		Headings: map[int]Heading{1: {Tool: "Bash"}},
+		Scripts:  map[int]string{1: "ls"},
+	}
+	next := Log{
+		Items: []Item{{Number: 1, Kind: Command, State: Completed, ExitCode: new(7)}, {Number: 2, Kind: Read, State: Completed}},
+		Headings: map[int]Heading{
+			1: {Tool: "Bash"},
+		},
+		Scripts: map[int]string{1: "pwd"},
+	}
+	got := first.Append(next)
+	*got.Items[1].ExitCode = 99
+	if *next.Items[0].ExitCode != 7 {
+		t.Fatal("Append aliased next ExitCode")
+	}
+	if got.Headings[1] != (Heading{Tool: "Bash"}) || got.Scripts[1] != "ls" {
+		t.Fatalf("existing maps overwritten: %#v %#v", got.Headings, got.Scripts)
+	}
+	if _, ok := got.Headings[3]; ok {
+		t.Fatalf("unexpected empty heading inserted: %#v", got.Headings)
+	}
+
+	// Break on first item past MaxCalls and drop empty clipped script key.
+	var almostFull Log
+	for i := range MaxCalls - 1 {
+		almostFull.Items = append(almostFull.Items, Item{Number: i + 1, Kind: Read, State: Completed})
+	}
+	almostFull.Scripts = map[int]string{1: strings.Repeat("x", MaxHistory-4)}
+	gotClip := almostFull.Append(Log{
+		Items:   []Item{{Number: 1, Kind: Command, State: Completed}},
+		Scripts: map[int]string{1: "pwd"},
+	})
+	if _, ok := gotClip.Scripts[MaxCalls]; ok || !gotClip.Clipped {
+		t.Fatalf("expected clipped script key absent, got %#v clipped=%v", gotClip.Scripts, gotClip.Clipped)
+	}
+	gotBreak := almostFull.Append(Log{
+		Items: []Item{{Number: 2, Kind: Read, State: Completed}, {Number: 1, Kind: Read, State: Completed}},
+	})
+	if !gotBreak.Limited || len(gotBreak.Items) != MaxCalls-1 {
+		t.Fatalf("got len=%d limited=%v", len(gotBreak.Items), gotBreak.Limited)
+	}
+
+	// Once clipped by a multi-byte escape, later small entries are still dropped.
+	clippedHead := Log{
+		Items:    []Item{{Number: 1, Kind: Command, State: Completed}},
+		Scripts:  map[int]string{1: strings.Repeat("<", MaxHistory/2)},
+		Thoughts: []Thought{{Text: strings.Repeat("<", MaxHistory/2)}},
+	}
+	gotFull := clippedHead.Append(Log{
+		Items:    []Item{{Number: 1, Kind: Command, State: Completed}},
+		Scripts:  map[int]string{1: "a"},
+		Thoughts: []Thought{{Text: "a"}},
+	})
+	if _, ok := gotFull.Scripts[2]; ok || len(gotFull.Thoughts) != 1 || !gotFull.Clipped {
+		t.Fatalf("allowed small entry after clip: scripts=%d thoughts=%d", len(gotFull.Scripts), len(gotFull.Thoughts))
+	}
+
+	// Exact script and thought budgets (including thoughtFields = 32 on both existing and appended thoughts).
+	if got := base.Append(Log{
+		Items:   []Item{{Number: 1, Kind: Command, State: Completed}},
+		Scripts: map[int]string{1: strings.Repeat("x", MaxHistory-1)},
+	}); !got.Clipped || len(got.Scripts[2]) != MaxHistory-2 {
+		t.Fatalf("script over limit: clipped=%v len=%d", got.Clipped, len(got.Scripts[2]))
+	}
+	if got := base.Append(Log{Thoughts: []Thought{{Text: strings.Repeat("x", MaxHistory-2)}}}); got.Clipped {
+		t.Fatal("exact single appended thought clipped")
+	}
+	if got := base.Append(Log{Thoughts: []Thought{{Text: strings.Repeat("x", MaxHistory-1)}}}); !got.Clipped {
+		t.Fatal("over-limit single appended thought did not clip")
+	}
+	withOne := Log{Thoughts: []Thought{{Text: strings.Repeat("a", 100)}}}
+	if got := withOne.Append(Log{Thoughts: []Thought{{Text: strings.Repeat("b", MaxHistory-136)}}}); got.Clipped {
+		t.Fatal("exact existing+appended thought budget clipped")
+	}
+	if got := withOne.Append(Log{Thoughts: []Thought{{Text: strings.Repeat("b", MaxHistory-135)}}}); !got.Clipped {
+		t.Fatal("over-limit existing+appended thought did not clip")
+	}
+	if got := base.Append(Log{Thoughts: []Thought{{Text: strings.Repeat("a", 100)}, {Text: strings.Repeat("b", MaxHistory-136)}}}); got.Clipped {
+		t.Fatal("exact two appended thoughts clipped")
+	}
+	if got := base.Append(Log{Thoughts: []Thought{{Text: strings.Repeat("a", 100)}, {Text: strings.Repeat("b", MaxHistory-135)}}}); !got.Clipped {
+		t.Fatal("over-limit two appended thoughts did not clip")
 	}
 }

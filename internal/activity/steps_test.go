@@ -22,7 +22,7 @@ func TestValidStepStatus(t *testing.T) {
 func TestValidateStepsNormalizationAndBounds(t *testing.T) {
 	in := []Step{
 		{Title: "  Inspect\tcodebase\n", Status: StepDone},
-		{Title: "\x1b[31mImplement\x7f tool", Status: StepInProgress},
+		{Title: "\x1b[31mImplement\x7f tool\x1f!", Status: StepInProgress},
 		{Title: strings.Repeat("あ", MaxStepTitleSize), Status: StepPending},
 		{Title: "Optional step", Status: StepSkipped},
 		{Title: "Retry check", Status: StepFailed},
@@ -33,7 +33,7 @@ func TestValidateStepsNormalizationAndBounds(t *testing.T) {
 	}
 	want := []Step{
 		{Title: "Inspect codebase", Status: StepDone},
-		{Title: "[31mImplement tool", Status: StepInProgress},
+		{Title: "[31mImplement tool !", Status: StepInProgress},
 		{Title: strings.Repeat("あ", MaxStepTitleSize), Status: StepPending},
 		{Title: "Optional step", Status: StepSkipped},
 		{Title: "Retry check", Status: StepFailed},
@@ -70,6 +70,16 @@ func TestValidateStepsNormalizationAndBounds(t *testing.T) {
 	} {
 		if got, ok := ValidateSteps(bad); ok || got != nil {
 			t.Fatalf("expected invalid for %+v, got %+v", bad, got)
+		}
+	}
+	for _, raw := range []string{
+		"bad\xffutf8",
+		"",
+		"   \x1f\x7f",
+		strings.Repeat("x", MaxStepTitleSize+1),
+	} {
+		if title, ok := normalizeStepTitle(raw); ok || title != "" {
+			t.Fatalf("normalizeStepTitle(%q) = (%q, %v), want empty false", raw, title, ok)
 		}
 	}
 }
@@ -142,5 +152,11 @@ func TestStepGap(t *testing.T) {
 	}
 	if StepGap(prev, []Step{{"verify", StepSkipped}, {"write", StepDone}}) != "" || StepGap(nil, prev) != "" {
 		t.Fatal("explicit or initial plan change warned")
+	}
+	if StepGap([]Step{{"write", StepInProgress}}, []Step{{"write", StepDone}}) != "" {
+		t.Fatal("retained step warned")
+	}
+	if StepGap([]Step{{"write", StepInProgress}}, []Step{{"other", StepDone}}) == "" {
+		t.Fatal("replaced step was ignored")
 	}
 }

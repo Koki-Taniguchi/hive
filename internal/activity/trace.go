@@ -87,20 +87,25 @@ func (l Log) Append(next Log) Log {
 	l = l.Clone()
 	base := len(l.Items)
 	l.Limited, l.Clipped = l.Limited || next.Limited, l.Clipped || next.Clipped
-	scripts, thoughts := 0, 0
-	fit := func(text string, used *int) string {
+	var scripts, thoughts int
+	var scriptsFull, thoughtsFull bool
+	fit := func(text string, used *int, full *bool) string {
+		if *full {
+			return ""
+		}
 		kept, n, clipped := fitJSON(text, MaxHistory-*used)
-		*used += n
 		if clipped {
-			l.Clipped, *used = true, MaxHistory
+			l.Clipped, *full = true, true
+		} else {
+			*used += n
 		}
 		return kept
 	}
 	for _, text := range l.Scripts {
-		fit(text, &scripts)
+		fit(text, &scripts, &scriptsFull)
 	}
 	for _, v := range l.Thoughts {
-		fit(v.Text, &thoughts)
+		fit(v.Text, &thoughts, &thoughtsFull)
 		thoughts += thoughtFields
 	}
 	for _, v := range next.Items {
@@ -122,13 +127,13 @@ func (l Log) Append(next Log) Log {
 			if l.Scripts == nil {
 				l.Scripts = make(map[int]string)
 			}
-			if text := fit(script, &scripts); text != "" {
+			if text := fit(script, &scripts, &scriptsFull); text != "" {
 				l.Scripts[v.Number] = text
 			}
 		}
 	}
 	for _, v := range next.Thoughts {
-		if text := fit(v.Text, &thoughts); text != "" {
+		if text := fit(v.Text, &thoughts, &thoughtsFull); text != "" {
 			l.Thoughts = append(l.Thoughts, Thought{After: min(base+v.After, len(l.Items)), Text: text, Narration: v.Narration})
 			thoughts += thoughtFields
 		}
@@ -227,7 +232,7 @@ func clipToolName(name string) string {
 // rune (or one invalid UTF-8 byte coerced to U+FFFD) inside a JSON string.
 // Measuring JSON-encoded size keeps saved turns well under the journal's
 // 16 MiB transaction limit even for HTML/control-heavy scripts or reasoning.
-func jsonRuneSize(r rune, width int) int {
+func jsonRuneSize(r rune) int {
 	switch r {
 	case '\\', '"', '\n', '\r', '\t':
 		return 2
@@ -237,10 +242,7 @@ func jsonRuneSize(r rune, width int) int {
 	if r < 0x20 {
 		return 6
 	}
-	if r == utf8.RuneError && width == 1 {
-		return 3
-	}
-	return width
+	return utf8.RuneLen(r)
 }
 
 // fitJSON keeps the longest UTF-8 rune-boundary prefix of s whose JSON-encoded
@@ -250,19 +252,17 @@ func fitJSON(s string, budget int) (string, int, bool) {
 		return "", 0, s != ""
 	}
 	used := 2
-	for i := 0; i < len(s); {
-		r, w := utf8.DecodeRuneInString(s[i:])
-		n := jsonRuneSize(r, w)
+	for i, r := range s {
+		n := jsonRuneSize(r)
 		if used+n > budget {
 			return s[:i], used, true
 		}
 		used += n
-		i += w
 	}
 	return s, used, false
 }
 
-func (t *Trace) locate(id string, k Kind) (int, bool) {
+func (t *Trace) locate(id string, k Kind, tool string) (int, bool) {
 	if t.closed || id == "" || len(id) > 256 {
 		return -1, false
 	}
@@ -285,39 +285,31 @@ func (t *Trace) locate(id string, k Kind) (int, bool) {
 	}
 	t.slots[id] = n
 	t.log.Items = append(t.log.Items, Item{Number: n + 1, Kind: k, State: Running})
-	t.names = append(t.names, "")
+	t.names = append(t.names, clipToolName(tool))
 	return n, true
 }
 
 // Think appends a reasoning delta to the pending thought, merging consecutive
 // deltas until the next call starts or Close is called.
 func (t *Trace) Think(text string) {
-	if t.closed || text == "" || t.thoughtsFull {
+	if t.closed || t.thoughtsFull {
 		return
 	}
-	if !t.thoughtHasText && strings.TrimSpace(text) != "" {
+	if strings.TrimSpace(text) != "" {
 		t.thoughtHasText = true
 	}
 	if t.thoughtOverflow {
 		return
 	}
 	contentBudget := MaxHistory - t.thoughtsUsed - 2
-	if contentBudget < 0 {
-		t.thoughtOverflow = true
-		return
-	}
-	for i := 0; i < len(text); {
-		r, w := utf8.DecodeRuneInString(text[i:])
-		n := jsonRuneSize(r, w)
+	for i, r := range text {
+		n := jsonRuneSize(r)
 		if t.thoughtJSON+n > contentBudget {
-			if i > 0 {
-				t.thought.WriteString(text[:i])
-			}
+			t.thought.WriteString(text[:i])
 			t.thoughtOverflow = true
 			return
 		}
 		t.thoughtJSON += n
-		i += w
 	}
 	t.thought.WriteString(text)
 }
@@ -334,10 +326,6 @@ func (t *Trace) Narrate(text string) {
 }
 
 func (t *Trace) flushThought() {
-	if t.thought.Len() == 0 && !t.thoughtOverflow {
-		t.thoughtHasText = false
-		return
-	}
 	text := t.thought.String()
 	used := t.thoughtJSON + 2
 	overflow := t.thoughtOverflow
@@ -352,7 +340,6 @@ func (t *Trace) flushThought() {
 	if overflow {
 		t.log.Clipped = true
 		t.thoughtsFull = true
-		t.thoughtsUsed = MaxHistory
 	} else {
 		t.thoughtsUsed += used
 	}
@@ -366,8 +353,7 @@ func (t *Trace) Start(id string, k Kind, input string) {
 }
 
 func (t *Trace) StartNamed(id string, k Kind, tool, input string) {
-	if i, created := t.locate(id, k); created {
-		t.names[i] = clipToolName(tool)
+	if i, created := t.locate(id, k, tool); created {
 		if ServiceTool(tool) {
 			if t.services == nil {
 				t.services = make(map[int]string)
@@ -404,7 +390,6 @@ func (t *Trace) recordScript(num int, input string) {
 	if clipped {
 		t.log.Clipped = true
 		t.scriptsFull = true
-		t.scriptsUsed = MaxHistory
 	} else {
 		t.scriptsUsed += used
 	}
@@ -429,7 +414,7 @@ func (t *Trace) EndNamed(id string, k Kind, tool string, state State, code *int,
 	default:
 		return
 	}
-	i, created := t.locate(id, k)
+	i, created := t.locate(id, k, tool)
 	if i < 0 {
 		return
 	}
@@ -437,10 +422,10 @@ func (t *Trace) EndNamed(id string, k Kind, tool string, state State, code *int,
 	if v.State != Running || k != "" && k != v.Kind {
 		return
 	}
-	if created || t.names[i] == "" && tool != "" {
+	if t.names[i] == "" {
 		t.names[i] = clipToolName(tool)
 	}
-	if _, ok := t.log.Headings[v.Number]; !ok || (v.Kind == Command && t.log.Headings[v.Number].Subject == "" && t.log.Scripts[v.Number] == "" && !t.scriptsFull) {
+	if _, ok := t.log.Headings[v.Number]; !ok || (v.Kind == Command && t.log.Scripts[v.Number] == "" && !t.scriptsFull) {
 		t.remember(i, input)
 	}
 	if v.Kind == Command {
@@ -510,12 +495,8 @@ func (t *Trace) emit(i int, input, output string, delta bool) {
 		var a, b bool
 		if e.Item.Kind == Command {
 			if strings.TrimSpace(input) != "" {
-				if script, ok := t.log.Scripts[e.Item.Number]; ok {
-					e.Input = script
-					a = len(script) < len(input)
-				} else {
-					a = true
-				}
+				e.Input = t.log.Scripts[e.Item.Number]
+				a = len(e.Input) < len(input)
 			}
 		} else {
 			e.Input, a = clipDetail(input)
