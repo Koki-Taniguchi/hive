@@ -45,7 +45,8 @@ func (l Language) CheckableScript() bool { return len(l.scripts) > 0 }
 // full of paths and Latin identifiers, so code tokens count as a single Latin
 // letter rather than dominating the script ratio.
 func (l Language) Wrote(text string) bool {
-	var native, kana, other int
+	var native, other int
+	var hasKana bool
 	countLatin := func(n int) {
 		if l.Code == "en" {
 			native += n
@@ -53,97 +54,103 @@ func (l Language) Wrote(text string) bool {
 			other += n
 		}
 	}
-	for i := 0; i < len(text); {
-		if text[i] == '`' {
-			if end := asciiBacktickEnd(text, i); end > i {
-				if asciiLetterCount(text[i+1:end]) > 0 {
-					countLatin(1)
-				}
-				i = end + 1
-				continue
+	var tok []byte
+	flushIdent := func() {
+		s := string(tok)
+		tok = tok[:0]
+		if letters := asciiLetterCount(s); letters > 0 {
+			if isCodeToken(s) {
+				countLatin(1)
+			} else {
+				countLatin(letters)
 			}
 		}
-		if isIdentByte(text[i]) {
-			j := i
-			for j < len(text) && isIdentByte(text[j]) {
-				j++
+	}
+	open := false
+	parts := strings.Split(text, "`")
+	for i, part := range parts {
+		if open && i < len(parts)-1 && isASCIIInline(part) {
+			if asciiLetterCount(part) > 0 {
+				countLatin(1)
 			}
-			tok := strings.TrimRight(text[i:j], ".:-")
-			if letters := asciiLetterCount(tok); letters > 0 {
-				if isCodeToken(tok) {
-					countLatin(1)
-				} else {
-					countLatin(letters)
-				}
-			}
-			i = j
+			open = false
 			continue
 		}
-		r, size := utf8.DecodeRuneInString(text[i:])
-		i += size
-		switch {
-		case r == 'ー':
-			kana++
-			if l.Code == "ja" {
+		open = true
+		for _, r := range part {
+			if isIdentRune(r) {
+				tok = append(tok, byte(r))
+				continue
+			}
+			flushIdent()
+			switch {
+			case r == 'ー':
+				hasKana = true
+				if l.Code == "ja" {
+					native++
+				} else {
+					other++
+				}
+			case r == '々':
+				if l.Code == "ja" || l.Code == "zh" {
+					native++
+				} else {
+					other++
+				}
+			case !unicode.IsLetter(r):
+			case unicode.In(r, l.scripts...):
 				native++
-			} else {
+				if unicode.In(r, unicode.Hiragana, unicode.Katakana) {
+					hasKana = true
+				}
+			case unicode.In(r, unicode.Hiragana, unicode.Katakana):
+				hasKana = true
+				other++
+			default:
 				other++
 			}
-		case r == '々':
-			if l.Code == "ja" || l.Code == "zh" {
-				native++
-			} else {
-				other++
-			}
-		case !unicode.IsLetter(r):
-		case unicode.In(r, l.scripts...):
-			native++
-			if unicode.In(r, unicode.Hiragana, unicode.Katakana) {
-				kana++
-			}
-		case unicode.In(r, unicode.Hiragana, unicode.Katakana):
-			kana++
-			other++
-		default:
-			other++
 		}
+		flushIdent()
 	}
 	if native+other == 0 {
 		return true // only symbols and numbers
 	}
 	switch l.Code {
 	case "ja":
-		return kana > 0 && native*3 >= other
+		return hasKana && native*3 >= other
 	case "en":
 		return native >= other*3
 	case "zh":
-		return kana == 0 && native > 0 && native*3 >= other
+		return !hasKana && native*3 >= other
 	}
-	return native > 0 && native*3 >= other
+	return native*3 >= other
 }
 
-func asciiBacktickEnd(s string, open int) int {
-	for i := open + 1; i < len(s); i++ {
-		b := s[i]
-		if b == '`' {
-			return i
-		}
-		if b == '\n' || b >= utf8.RuneSelf {
-			return -1
+func isASCIIInline(s string) bool {
+	for i := range len(s) {
+		if s[i] == '\n' || s[i] >= utf8.RuneSelf {
+			return false
 		}
 	}
-	return -1
+	return true
 }
 
-func isIdentByte(b byte) bool {
-	return b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' ||
-		b == '_' || b == '/' || b == '.' || b == ':' || b == '-'
+func isASCIILetter(r rune) bool {
+	return r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z'
+}
+
+func isASCIIAlnum(r rune) bool {
+	return isASCIILetter(r) || r >= '0' && r <= '9'
+}
+
+func isIdentRune(r rune) bool {
+	return isASCIIAlnum(r) || r == '_' || r == '/' || r == '.' || r == ':' || r == '-'
 }
 
 func asciiLetterCount(s string) int {
 	n := 0
 	for i := range len(s) {
-		if s[i] >= 'a' && s[i] <= 'z' || s[i] >= 'A' && s[i] <= 'Z' {
+		if isASCIILetter(rune(s[i])) {
 			n++
 		}
 	}
@@ -157,7 +164,7 @@ func isCodeToken(tok string) bool {
 		switch {
 		case b == '/' || b == '_':
 			return true
-		case b == '.' && i > 0 && i+1 < len(tok) && isASCIIAlnum(tok[i-1]) && isASCIIAlnum(tok[i+1]):
+		case b == '.' && i > 0 && i+1 < len(tok) && isASCIIAlnum(rune(tok[i-1])) && isASCIIAlnum(rune(tok[i+1])):
 			return true
 		case b >= '0' && b <= '9':
 			hasDigit = true
@@ -170,8 +177,4 @@ func isCodeToken(tok string) bool {
 		}
 	}
 	return hasDigit
-}
-
-func isASCIIAlnum(b byte) bool {
-	return b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9'
 }
