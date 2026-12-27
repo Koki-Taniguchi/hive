@@ -170,6 +170,13 @@ func TestApply(t *testing.T) {
 	if err != nil || len(got) != 1 || got[0].State != OK || !strings.Contains(got[0].Reason, "in use") || !slices.Equal(f.events, []string{"install codex", "lock codex", "inspect codex", "run codex", "end codex"}) {
 		t.Fatal(got, err, f)
 	}
+	for _, cause := range []string{"missing", "run"} {
+		held := &fake{held: true, fault: cause}
+		got, err = Service{Inspect: held, Run: held, Locks: held}.Apply(ctx, []string{"codex"}, false, nil)
+		if err != nil || len(got) != 1 || got[0].State == OK || got[0].Reason == "" || strings.Contains(got[0].Reason, "in use") {
+			t.Fatal(cause, got, err)
+		}
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	f.fault = ""
