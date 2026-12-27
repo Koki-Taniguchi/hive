@@ -84,7 +84,6 @@ func (s Service) one(ctx context.Context, name string, dry bool, progress func(P
 		v.State, v.Reason = Failed, err.Error()
 		return v
 	}
-	inUse := false
 	// Take the leases *before* inspecting mutable links. Plan-only mode never
 	// starts a child or creates a file, including a lock file.
 	if !dry {
@@ -105,8 +104,9 @@ func (s Service) one(ctx context.Context, name string, dry bool, progress func(P
 		}
 		if ok {
 			defer alone()
+		} else {
+			v.Reason = "in use by hive; running turns keep the old version" // unless it fails
 		}
-		inUse = !ok
 	}
 	plan, err := s.Inspect.Inspect(name)
 	v.Plan = plan
@@ -131,9 +131,6 @@ func (s Service) one(ctx context.Context, name string, dry bool, progress func(P
 		return fail(err)
 	}
 	v.State = OK
-	if inUse {
-		v.Reason = "in use by hive; running turns keep the old version"
-	}
 	return v
 }
 

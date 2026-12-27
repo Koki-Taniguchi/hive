@@ -154,7 +154,7 @@ func TestApply(t *testing.T) {
 	}
 	f.events = nil
 	got, err := s.Apply(ctx, []string{"antigravity", "agy", "pi", "pi"}, false, func(p Plan) { f.events = append(f.events, "start "+p.Provider) })
-	if err != nil || len(got) != 2 || got[0].State != OK || got[1].State != OK || !slices.Equal(f.events, []string{"install agy", "lock agy", "inspect agy", "start agy", "run agy", "release agy", "end agy", "install pi", "lock pi", "inspect pi", "start pi", "run pi", "release pi", "end pi"}) {
+	if err != nil || len(got) != 2 || got[0].State != OK || got[0].Reason != "" || got[1].State != OK || !slices.Equal(f.events, []string{"install agy", "lock agy", "inspect agy", "start agy", "run agy", "release agy", "end agy", "install pi", "lock pi", "inspect pi", "start pi", "run pi", "release pi", "end pi"}) {
 		t.Fatal(got, err, f)
 	}
 	for cause, want := range map[string]State{"busy": Busy, "unknown": Unsupported, "missing": Missing, "broken": Failed, "install": Failed, "lock": Failed, "run": Failed} {
