@@ -181,15 +181,17 @@ verify-tool: verify-go
 	@go version -m "$(GOMUTATOR)" | grep -F 'github.com/Koki-Taniguchi/gomutator' | grep -Fq '$(GOMUTATOR_VERSION)'
 
 # Run a single test package for each source package. Replays and diff
-# reports cannot replace the last complete report in the same cache.
+# reports cannot replace the last complete report in the same cache. A failed
+# package does not hide the results of the others.
 STRICT_MUTATIONS := $(addprefix ./internal/,activity policy upgrade queue catalog memory meter mcpconfig models domain gitview mcp host)
 REVIEW_MUTATIONS := $(addprefix ./internal/,history provider transcript)
 define run_mutations
-	@set -eu; for name in $(patsubst ./internal/%,%,$(1)); do \
+	@set -eu; failed=; for name in $(patsubst ./internal/%,%,$(1)); do \
 		cache="$(MUTATE_CACHE)/unit/$$name"; \
 		echo "Mutation tests for ./internal/$$name"; \
-		"$(GOMUTATOR)" $(MUTATE_FLAGS) --cache-dir "$$cache" $(2) "./internal/$$name"; \
-	done
+		"$(GOMUTATOR)" $(MUTATE_FLAGS) --cache-dir "$$cache" $(2) "./internal/$$name" || failed="$$failed $$name"; \
+	done; \
+	test -z "$$failed" || { echo "Mutation tests failed for:$$failed" >&2; exit 1; }
 endef
 
 mutate: verify-unit verify-tool
