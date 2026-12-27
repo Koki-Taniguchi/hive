@@ -9,8 +9,8 @@ var agyLevels = []string{"low", "medium", "high", "xhigh", "max"}
 
 // AgyVariant splits old wire IDs. Only Antigravity uses this convention.
 func AgyVariant(id string) (string, string) {
-	if i := strings.LastIndexByte(id, '-'); i > 0 && slices.Contains(agyLevels, id[i+1:]) && id[:i] != Default && ValidID(id[:i]) {
-		return id[:i], id[i+1:]
+	if base, level, _ := strings.CutLast(id, "-"); slices.Contains(agyLevels, level) && base != Default && ValidID(base) {
+		return base, level
 	}
 	return id, ""
 }
@@ -29,14 +29,13 @@ func agyFamilies(raw []Option, labels map[string]string) []Option {
 			o.ID, o.Efforts = base, []string{level}
 		}
 		if i, found := index[o.ID]; found {
-			out[i].Efforts = append(out[i].Efforts, o.Efforts...)
+			out[i].Efforts = slices.Concat(out[i].Efforts, o.Efforts)
 			if level == "" {
 				out[i].Label = o.Label
 			}
 			continue
 		}
 		index[o.ID] = len(out)
-		o.Efforts = slices.Clone(o.Efforts)
 		out = append(out, o)
 	}
 	for i, o := range out {

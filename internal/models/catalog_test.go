@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -114,4 +115,18 @@ func TestEveryIDOccursOnceRegardlessOfOverrideOrderProperty(t *testing.T) {
 		return len(want) == 0
 	}
 	testprop.Config{Cases: 160, Seed: 7}.Check(t, prop)
+}
+
+func TestProvidersInPickerOrder(t *testing.T) {
+	if v := Providers(); !slices.Equal(v, []string{"codex", "claude", "agy", "pi"}) {
+		t.Fatal(v)
+	}
+}
+
+func TestCatalogDoesNotShareEffortsWithTheSnapshot(t *testing.T) {
+	s := Snapshot{At: time.Unix(1, 0), Options: []Option{{ID: "a", Label: "A", Efforts: []string{"low"}}}}
+	Build("codex", s, nil).Options[1].Efforts[0] = "high"
+	if s.Options[0].Efforts[0] != "low" {
+		t.Fatal(s)
+	}
 }

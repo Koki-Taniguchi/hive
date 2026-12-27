@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"reflect"
 	"slices"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -39,9 +41,34 @@ func TestAgyCatalogCoalescesVariantsAndPreservesLabels(t *testing.T) {
 	if !reflect.DeepEqual(other.Options[1:], raw.Options) {
 		t.Fatal(other)
 	}
-	for _, id := range []string{"gemini-pro-orchestrator", "custom-low-latency", "custom-ultrahigh", "-max", "Default-high"} {
+	for _, id := range []string{"gemini-pro-orchestrator", "custom-low-latency", "custom-ultrahigh", "-max", "max", "Default-high"} {
 		if base, e := AgyVariant(id); base != id || e != "" {
 			t.Fatal(id, base, e)
+		}
+	}
+	for _, level := range []string{"low", "medium", "high", "xhigh", "max"} {
+		if base, e := AgyVariant("x-" + level); base != "x" || e != level {
+			t.Fatal(level, base, e)
+		}
+	}
+}
+
+func TestAgyFamilyLabels(t *testing.T) {
+	for _, tc := range []struct {
+		want string
+		raw  []Option
+	}{
+		{"New (Beta)", []Option{{ID: "a-high", Label: "New (Beta) (High)"}}},
+		{"N", []Option{{ID: "a-high", Label: "N (High)"}}},
+		{" (High)", []Option{{ID: "a-high", Label: " (High)"}}},
+		{"New (Low)", []Option{{ID: "a-high", Label: "New (Low)"}}},
+		{"New", []Option{{ID: "a-high", Label: "New"}}},
+		{"Family", []Option{{ID: "a-high", Label: "Variant (High)"}, {ID: "a", Label: "Family"}}},
+		{"First", []Option{{ID: "a-high", Label: "First (High)"}, {ID: "a-low", Label: "Second (Low)"}}},
+	} {
+		v := agyFamilies(tc.raw, nil)
+		if len(v) != 1 || v[0].ID != "a" || v[0].Label != tc.want {
+			t.Errorf("%+v, want %q", v, tc.want)
 		}
 	}
 }
@@ -55,7 +82,15 @@ func TestEffortMetadataSurvivesCacheRoundTrip(t *testing.T) {
 			t.Fatal(string(b), read)
 		}
 	}
-	for _, levels := range [][]string{{""}, {"high", "high"}, {"--bad\n"}, {"non ascii"}, {"\x1b[0m"}, slices.Repeat([]string{"tier"}, 33)} {
+	tiers := make([]string, 33)
+	for i := range tiers {
+		tiers[i] = "tier" + strconv.Itoa(i)
+	}
+	long := strings.Repeat("x", 33)
+	if !(Option{ID: "v", Label: "V", Efforts: tiers[:32]}).Valid() || !(Option{ID: "v", Label: "V", Efforts: []string{long[:32]}}).Valid() {
+		t.Fatal("rejected the largest list or name")
+	}
+	for _, levels := range [][]string{tiers, {long}, {""}, {"high", "high"}, {"--bad\n"}, {"non ascii"}, {"\x1b[0m"}, slices.Repeat([]string{"tier"}, 33)} {
 		if (Option{ID: "v", Label: "V", Efforts: levels}).Valid() {
 			t.Fatal(levels)
 		}
