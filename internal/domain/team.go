@@ -2,6 +2,7 @@ package domain
 
 import (
 	"fmt"
+	"iter"
 	"regexp"
 	"slices"
 	"strings"
@@ -203,20 +204,11 @@ func IsInternalRole(id string) bool {
 // either user defaults or the given project's team configuration.
 func (s Settings) HasRoleOverride(project, roleID string) bool {
 	hasValid := func(cfg TeamConfig) bool {
-		r, ok := cfg.Roles[roleID]
-		if !ok {
-			return false
-		}
+		r := cfg.Roles[roleID]
 		r.ID = roleID
 		return r.Valid()
 	}
-	if hasValid(s.Defaults.Team) {
-		return true
-	}
-	if local, ok := s.Projects[project]; ok && hasValid(local.Team) {
-		return true
-	}
-	return false
+	return hasValid(s.Defaults.Team) || hasValid(s.Projects[project].Team)
 }
 
 // Team merges user/project overrides onto the bundled default team in stable order.
@@ -265,12 +257,10 @@ func (s Settings) Team(project string) []RoleSpec {
 		}
 	}
 	apply(s.Defaults.Team)
-	if local, ok := s.Projects[project]; ok {
-		apply(local.Team)
-	}
+	apply(s.Projects[project].Team)
 	// Apply inheritance after both scopes so map iteration order cannot
 	// influence a helper's primary or its chain of fallback models.
-	lead := base[byID["orchestrator"]]
+	lead, _ := RoleByID(base, "orchestrator")
 	for _, id := range []string{"compactor", "planner"} {
 		role := &base[byID[id]]
 		custom := s.HasRoleOverride(project, id)
@@ -328,14 +318,16 @@ var (
 // ClassifyRole selects the entry role for the user prompt and planning flag
 // using supervisor-first orchestration by default.
 func ClassifyRole(prompt string, plan bool) (roleID, reason string) {
-	return ClassifyRoleInContext(DefaultTeam(), prompt, plan, "", false)
+	var noPrevious string
+	return ClassifyRoleInContext(DefaultTeam(), prompt, plan, noPrevious, false)
 }
 
 // ClassifyRoleInContext selects the entry role taking into account explicit
 // model/role requests and whether the prompt continues an active thread,
 // using supervisor-first orchestration by default.
 func ClassifyRoleInContext(roles []RoleSpec, prompt string, plan bool, prevRole string, continuing bool) (roleID, reason string) {
-	return ClassifyRoleWithMode(roles, prompt, plan, prevRole, continuing, OrchSupervisor)
+	role, reason := routeRole(roles, prompt, plan, prevRole, continuing, false)
+	return role.ID, reason
 }
 
 // ClassifyRoleWithMode selects the entry role using the requested orchestration
@@ -349,6 +341,10 @@ func ClassifyRoleWithMode(roles []RoleSpec, prompt string, plan bool, prevRole s
 // names a model or provider listed as a fallback, promotes that member to
 // Primary on a copy of the matched role.
 func RouteRoleWithMode(roles []RoleSpec, prompt string, plan bool, prevRole string, continuing bool, mode string) (RoleSpec, string) {
+	return routeRole(roles, prompt, plan, prevRole, continuing, strings.EqualFold(strings.TrimSpace(mode), OrchDirect))
+}
+
+func routeRole(roles []RoleSpec, prompt string, plan bool, prevRole string, continuing, direct bool) (RoleSpec, string) {
 	resolve := func(id string) RoleSpec {
 		if r, ok := RoleByID(roles, id); ok {
 			return r
@@ -363,7 +359,7 @@ func RouteRoleWithMode(roles []RoleSpec, prompt string, plan bool, prevRole stri
 	if role, reason, ok := matchRequestedRole(roles, lower); ok {
 		return role, reason
 	}
-	if strings.EqualFold(strings.TrimSpace(mode), OrchDirect) {
+	if direct {
 		id, reason := classifyDirect(lower, prevRole, continuing)
 		return resolve(id), reason
 	}
@@ -425,7 +421,7 @@ func containsAnyWord(s string, words []string) bool {
 }
 
 func isSimpleWebLookup(trimmed, lower string) bool {
-	if trimmed == "" || utf8.RuneCountInString(trimmed) > 120 || strings.Contains(trimmed, "\n") {
+	if utf8.RuneCountInString(trimmed) > 120 || strings.Contains(trimmed, "\n") {
 		return false
 	}
 	if !containsAny(lower, simpleSearchSubstrings) && !containsAnyWord(lower, simpleSearchWords) {
@@ -434,24 +430,28 @@ func isSimpleWebLookup(trimmed, lower string) bool {
 	return !containsAny(lower, nonLookupSubstrings) && !containsAnyWord(lower, nonLookupWords)
 }
 
-func containsWord(lower, token string) bool { return indexWord(lower, token, 0) >= 0 }
-
-func indexWord(lower, token string, start int) int {
-	for start < len(lower) {
-		idx := strings.Index(lower[start:], token)
-		if idx < 0 {
-			return -1
-		}
-		pos := start + idx
-		end := pos + len(token)
-		leftOK := pos == 0 || !isASCIIWord(lower[pos-1])
-		rightOK := end == len(lower) || !isASCIIWord(lower[end])
-		if leftOK && rightOK {
-			return pos
-		}
-		start = pos + 1
+func containsWord(lower, token string) bool {
+	for range wordPositions(lower, token) {
+		return true
 	}
-	return -1
+	return false
+}
+
+// wordPositions yields each position where token is a word of its own.
+func wordPositions(lower, token string) iter.Seq[int] {
+	return func(yield func(int) bool) {
+		first := strings.Index(lower, token)
+		if first < 0 || token == "" {
+			return
+		}
+		for i := range lower[first:] {
+			pos := first + i
+			after, ok := strings.CutPrefix(lower[pos:], token)
+			if ok && (pos == 0 || !isASCIIWord(lower[pos-1])) && (after == "" || !isASCIIWord(after[0])) && !yield(pos) {
+				return
+			}
+		}
+	}
 }
 
 func isASCIIWord(b byte) bool {
@@ -505,42 +505,26 @@ var (
 // stripSingleQuoted removes single-quoted spans while leaving English
 // contractions like "let's" and "don't" intact.
 func stripSingleQuoted(s string) string {
-	if !strings.ContainsRune(s, '\'') {
-		return s
-	}
 	var b strings.Builder
-	pos := 0
-	for pos < len(s) {
-		i := strings.IndexByte(s[pos:], '\'')
-		if i < 0 {
-			b.WriteString(s[pos:])
-			break
-		}
-		open := pos + i
-		if open > 0 && isASCIIWord(s[open-1]) {
-			b.WriteString(s[pos : open+1])
-			pos = open + 1
-			continue
-		}
-		closeIdx := -1
-		for j := open + 1; j < len(s); j++ {
-			if s[j] == '\n' {
-				break
-			}
-			if s[j] == '\'' && (j+1 == len(s) || !isASCIIWord(s[j+1])) {
-				closeIdx = j
-				break
+	var written, open int
+	var inQuote bool
+	for i := range len(s) {
+		switch s[i] {
+		case '\n':
+			inQuote = false
+		case '\'':
+			if !inQuote {
+				if i == 0 || !isASCIIWord(s[i-1]) {
+					open, inQuote = i, true
+				}
+			} else if i+1 == len(s) || !isASCIIWord(s[i+1]) {
+				b.WriteString(s[written:open])
+				b.WriteString("…")
+				written, inQuote = i+1, false
 			}
 		}
-		if closeIdx < 0 {
-			b.WriteString(s[pos : open+1])
-			pos = open + 1
-			continue
-		}
-		b.WriteString(s[pos:open])
-		b.WriteString("…")
-		pos = closeIdx + 1
 	}
+	b.WriteString(s[written:])
 	return b.String()
 }
 
@@ -552,29 +536,26 @@ func requests(prose, name string) bool {
 }
 
 func requestsMatch(prose, name string) (string, bool) {
-	for start := 0; ; {
-		pos := indexWord(prose, name, start)
-		if pos < 0 {
-			return "", false
-		}
-		start = pos + 1
-		before, after := prose[:pos], prose[pos+len(name):]
+	for pos := range wordPositions(prose, name) {
 		// A cut end must not look like the start or the end of the prompt.
-		if cut := len(before) - maxLead; cut > 0 {
-			before = "x" + before[cut:]
+		leadStart := max(0, pos-maxLead)
+		before := prose[leadStart:pos]
+		if leadStart > 0 {
+			before = "x" + before
 		}
-		if len(after) > maxTail {
-			after = after[:maxTail] + "x"
+		tailStart := pos + len(name)
+		tailEnd := min(len(prose), tailStart+maxTail)
+		after := prose[tailStart:tailEnd]
+		if tailEnd < len(prose) {
+			after += "x"
 		}
 		// The name can be a part of a model ID, such as claude-haiku-5-5, or of
 		// something else, such as ~/.codex.
-		provider := ""
-		if !strings.Contains(name, "/") && (strings.HasSuffix(before, "-") || strings.HasSuffix(before, "/")) {
-			sub := modelIDStart.FindStringSubmatchIndex(before)
-			if sub[2] >= 0 {
-				provider = policy.CanonicalProvider(before[sub[2]:sub[3]])
-			}
-			before = before[:sub[0]]
+		var provider string
+		if !strings.Contains(name, "/") {
+			m := modelIDStart.FindStringSubmatch(before)
+			provider = policy.CanonicalProvider(m[1])
+			before = strings.TrimSuffix(before, m[0])
 		}
 		if before != "" && strings.ContainsRune("-./", rune(before[len(before)-1])) {
 			continue
@@ -593,6 +574,7 @@ func requestsMatch(prose, name string) (string, bool) {
 			return provider, true
 		}
 	}
+	return "", false
 }
 
 func requestsTarget(prose string, m MemberSpec) bool {
@@ -637,11 +619,10 @@ func findRoleByMember(roles []RoleSpec, matches func(MemberSpec) bool, fallbackR
 			return r, true
 		}
 	}
-	if r, ok := RoleByID(roles, fallbackRole); ok && !IsInternalRole(r.ID) {
-		for _, m := range r.Fallback {
-			if matches(m) {
-				return promoteMember(r, m), true
-			}
+	r, _ := RoleByID(roles, fallbackRole)
+	for _, m := range r.Fallback {
+		if matches(m) {
+			return promoteMember(r, m), true
 		}
 	}
 	for _, r := range roles {
@@ -660,7 +641,7 @@ func findRoleByMember(roles []RoleSpec, matches func(MemberSpec) bool, fallbackR
 // findLongestModel looks for a member by its full model name. A name in the
 // prose also matches a member with only the start of it.
 func findLongestModel(roles []RoleSpec, matches func(MemberSpec) bool, fallbackRole string) (RoleSpec, bool) {
-	longest := 0
+	var longest int
 	for _, r := range roles {
 		if IsInternalRole(r.ID) {
 			continue
@@ -675,17 +656,15 @@ func findLongestModel(roles []RoleSpec, matches func(MemberSpec) bool, fallbackR
 }
 
 func findRoleByModel(roles []RoleSpec, prose, provider, needle, fallbackRole string) RoleSpec {
-	if provider != "" {
-		if r, ok := findLongestModel(roles, func(m MemberSpec) bool {
-			return policy.CanonicalProvider(m.Provider) == provider && requestsTarget(prose, m)
-		}, fallbackRole); ok {
-			return r
-		}
-		if r, ok := findRoleByMember(roles, func(m MemberSpec) bool {
-			return policy.CanonicalProvider(m.Provider) == provider && strings.Contains(strings.ToLower(m.Model), needle)
-		}, fallbackRole); ok {
-			return r
-		}
+	if r, ok := findLongestModel(roles, func(m MemberSpec) bool {
+		return policy.CanonicalProvider(m.Provider) == provider && requestsTarget(prose, m)
+	}, fallbackRole); ok {
+		return r
+	}
+	if r, ok := findRoleByMember(roles, func(m MemberSpec) bool {
+		return policy.CanonicalProvider(m.Provider) == provider && strings.Contains(strings.ToLower(m.Model), needle)
+	}, fallbackRole); ok {
+		return r
 	}
 	if r, ok := findLongestModel(roles, func(m MemberSpec) bool {
 		model := strings.ToLower(m.Model)
@@ -716,11 +695,10 @@ func findRoleByProvider(roles []RoleSpec, provider, fallbackRole string) RoleSpe
 			return r
 		}
 	}
-	if r, ok := RoleByID(roles, fallbackRole); ok && !IsInternalRole(r.ID) {
-		for _, m := range r.Fallback {
-			if matches(m) {
-				return promoteMember(r, m)
-			}
+	r, _ := RoleByID(roles, fallbackRole)
+	for _, m := range r.Fallback {
+		if matches(m) {
+			return promoteMember(r, m)
 		}
 	}
 	for _, r := range roles {
@@ -733,14 +711,13 @@ func findRoleByProvider(roles []RoleSpec, provider, fallbackRole string) RoleSpe
 			}
 		}
 	}
-	if r, ok := RoleByID(roles, "fast"); ok {
-		if matches(r.Primary) {
-			return r
-		}
-		for _, m := range r.Fallback {
-			if matches(m) {
-				return promoteMember(r, m)
-			}
+	r, _ = RoleByID(roles, "fast")
+	if matches(r.Primary) {
+		return r
+	}
+	for _, m := range r.Fallback {
+		if matches(m) {
+			return promoteMember(r, m)
 		}
 	}
 	if r, ok := RoleByID(roles, fallbackRole); ok {
@@ -774,7 +751,8 @@ func matchRequestedRole(roles []RoleSpec, lower string) (RoleSpec, string, bool)
 			return findRoleByModel(roles, prose, provider, alias.needle, alias.fallback), "requested " + alias.token, true
 		}
 	}
-	if r, ok := findLongestModel(roles, func(m MemberSpec) bool { return requestsTarget(prose, m) }, ""); ok {
+	var noFallback string
+	if r, ok := findLongestModel(roles, func(m MemberSpec) bool { return requestsTarget(prose, m) }, noFallback); ok {
 		return r, "requested " + r.Primary.Target(), true
 	}
 	providerAliases := []struct {
@@ -800,7 +778,7 @@ func matchRequestedRole(roles []RoleSpec, lower string) (RoleSpec, string, bool)
 		return RoleSpec{ID: "orchestrator"}, "requested オーケストレーター", true
 	}
 	for _, r := range roles {
-		if IsInternalRole(r.ID) || r.ID == "" {
+		if IsInternalRole(r.ID) {
 			continue
 		}
 		if id := strings.ToLower(r.ID); requests(prose, id) && (id == "orchestrator" || namesRole(prose, id)) {
@@ -812,9 +790,6 @@ func matchRequestedRole(roles []RoleSpec, lower string) (RoleSpec, string, bool)
 
 func isTrivialFastPrompt(lower string) bool {
 	cleaned := strings.TrimSpace(strings.TrimRight(lower, "!?.,。！？、 "))
-	if cleaned == "" {
-		return false
-	}
 	trivial := []string{
 		"hi", "hello", "hey", "yo", "ping", "thanks", "thank you", "thx", "ty", "bye", "goodbye",
 		"こんにちは", "こんばんは", "おはよう", "おはようございます",

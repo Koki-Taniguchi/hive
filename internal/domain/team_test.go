@@ -59,6 +59,12 @@ func TestDefaultTeamAndOverrides(t *testing.T) {
 	if m2.Target() != "claude/opus" || m2.String() != "claude/opus (xhigh)" {
 		t.Fatalf("member2 = %q / %q", m2.Target(), m2.String())
 	}
+	if model, effort := ModelEffort("pi", "gemini-4-neon-high", ""); model != "gemini-4-neon-high" || effort != "" {
+		t.Fatalf("ModelEffort non-agy = (%q, %q)", model, effort)
+	}
+	if (MemberSpec{Provider: "claude", Model: "-bad"}).Valid() || (MemberSpec{Provider: "codex", Effort: policy.Effort("bogus")}).Valid() {
+		t.Fatal("invalid member accepted")
+	}
 	if (RoleSpec{ID: "", Primary: m}).Valid() || (RoleSpec{ID: "x", Primary: m, Fallback: []MemberSpec{{Provider: "bad"}}}).Valid() {
 		t.Fatal("invalid role accepted")
 	}
@@ -91,9 +97,15 @@ func TestDefaultTeamAndOverrides(t *testing.T) {
 		t.Fatalf("valid settings rejected: %v", err)
 	}
 	merged := s.Team("/work/repo")
+	if len(merged) != 9 {
+		t.Fatalf("expected 9 roles after adding custom, got %d", len(merged))
+	}
+	if _, ok := RoleByID(merged, "orchestrator"); !ok {
+		t.Fatal("orchestrator lost after adding custom role")
+	}
 	cRole, _ := RoleByID(merged, "coding")
-	if cRole.Primary.Provider != "agy" || cRole.Label == "" {
-		t.Fatalf("coding override lost label or provider: %+v", cRole)
+	if cRole.Primary.Provider != "agy" || cRole.Label != "Coding / Implementation" || cRole.Summary == "" || cRole.Instructions == "" || len(cRole.Fallback) != 2 {
+		t.Fatalf("coding override lost defaults: %+v", cRole)
 	}
 	rRole, _ := RoleByID(merged, "review")
 	if rRole.Primary.Effort != policy.EffortMax {
@@ -237,6 +249,8 @@ func TestClassifyRoleSupervisorDefault(t *testing.T) {
 		{"look up USD JPY exchange rate", false, "search", "research & web"},
 		{"search AI news", false, "search", "research & web"},
 		{"Kubernetesとは？", false, "search", "research & web"},
+		{"\n今日の東京の天気は？\n", false, "search", "research & web"},
+		{strings.Repeat("あ", 116) + "ニュース", false, "search", "research & web"},
 		// Disqualified web lookups (coding, debug, review, writing, repo, multi-step, long, multiline) -> orchestrator.
 		{"search latest Go release", false, "orchestrator", "supervisor"},
 		{"Goのスライスとは？", false, "orchestrator", "supervisor"},
@@ -250,6 +264,7 @@ func TestClassifyRoleSupervisorDefault(t *testing.T) {
 		{"fix the bug and search docs", false, "orchestrator", "supervisor"},
 		{"refactor and implement search", false, "orchestrator", "supervisor"},
 		{"最新のニュースを調べて\nさらに整理して", false, "orchestrator", "supervisor"},
+		{strings.Repeat("あ", 117) + "ニュース", false, "orchestrator", "supervisor"},
 		{strings.Repeat("あ", 115) + "のニュース教えて", false, "orchestrator", "supervisor"},
 	} {
 		role, reason := ClassifyRole(tc.prompt, tc.plan)
@@ -287,6 +302,7 @@ func TestClassifyRoleSupervisorDefault(t *testing.T) {
 		{"すすめて", "search", true, "orchestrator", "supervisor"},
 		{"すすめて", "planner", true, "orchestrator", "supervisor"},
 		{"すすめて", "compactor", true, "orchestrator", "supervisor"},
+		{"すすめて", "coding", false, "orchestrator", "supervisor"},
 		{"すすめて", "", true, "orchestrator", "supervisor"},
 		{"すすめて", "", false, "orchestrator", "supervisor"},
 		{"1", "fast", true, "orchestrator", "supervisor"},
@@ -354,6 +370,7 @@ func TestModelMentionIsNotARequest(t *testing.T) {
 		"limits  claude 5h 83%(2h24m) · codex 7d 56%(127h02m)＜ーlimitsの単位は最大単位を日数にして欲しい。",
 		"● Bash(git diff) · claude/opus＜ーこういうのbashの全スクリプトを履歴側で保持してみれるようにして欲しいな。",
 		"codexを使ってみたけど遅い", "haikuにして大丈夫？", "haikuを使って翻訳する処理を直して", "opusに任せてよかった",
+		"ask opus.", `"a note" opus`, "use claude/claude/claude-opus-5-6", "plannerに任せて", "compactorに任せて",
 	} {
 		if role, reason := ClassifyRoleInContext(roles, prompt, false, "coding", true); role != "coding" || reason != "continuing coding" {
 			t.Errorf("%q switched to %s (%s)", prompt, role, reason)
@@ -420,6 +437,8 @@ func TestModelMentionIsNotARequest(t *testing.T) {
 		"can you ask opus to check it":              "requested opus",
 		"hand this off to neon, then report back":   "requested neon",
 		"delegate it to agy":                        "requested agy",
+		"```\nfoo\n```\n  haiku":                    "requested haiku",
+		"hello\n```\ncode\n``` use opus":            "requested opus",
 	} {
 		if _, reason := ClassifyRoleInContext(roles, prompt, false, "search", true); reason != want {
 			t.Errorf("%q = %q, want %q", prompt, reason, want)
@@ -430,9 +449,13 @@ func TestModelMentionIsNotARequest(t *testing.T) {
 // The longest accepted prompt can repeat a name on one line.
 func TestModelRequestInALongPaste(t *testing.T) {
 	roles := DefaultTeam()
+	size := 120_000
+	if testing.Short() {
+		size = 3_000 // the result is the same, only the time is not worth checking
+	}
 	start := time.Now()
 	for _, text := range []string{"haiku ", "use haiku x ", "haikuを使ってx"} {
-		long := strings.Repeat(text, 120_000/len(text))
+		long := strings.Repeat(text, size/len(text))
 		if _, reason := ClassifyRoleInContext(roles, long, false, "coding", true); reason != "continuing coding" {
 			t.Errorf("%q repeated: %s", text, reason)
 		}
@@ -440,8 +463,24 @@ func TestModelRequestInALongPaste(t *testing.T) {
 	if took := time.Since(start); took > 30*time.Second { // under a second without -race
 		t.Errorf("took %v", took)
 	}
-	if _, reason := ClassifyRoleInContext(roles, strings.Repeat("説明。", 5000)+"opusに任せて", false, "coding", true); reason != "requested opus" {
+	if _, reason := ClassifyRoleInContext(roles, strings.Repeat("説明。", size/24)+"opusに任せて", false, "coding", true); reason != "requested opus" {
 		t.Error("missed the request after a long text:", reason)
+	}
+	if _, reason := ClassifyRoleInContext(roles, "~/.codex を読んで。codexに任せて", false, "coding", true); reason != "requested codex" {
+		t.Error("missed the request after a path with the same name:", reason)
+	}
+}
+
+func TestSimpleWebLookupWords(t *testing.T) {
+	for _, word := range []string{"news", "weather", "price", "lookup", "search", "web"} {
+		if text := "tokyo " + word + " today"; !isSimpleWebLookup(text, text) {
+			t.Errorf("%q is a lookup", text)
+		}
+	}
+	for word := range strings.FieldsSeq("go git test tests pr ci error errors bug bugs fix implement refactor review audit build deploy release commit push diff debug code file files repo readme doc docs markdown changelog write edit patch run cmd cli make") {
+		if text := "news " + word + " today"; isSimpleWebLookup(text, text) {
+			t.Errorf("%q is work on the project", text)
+		}
 	}
 }
 
@@ -464,10 +503,15 @@ func TestClassifyRoleWithModeDirect(t *testing.T) {
 		{"最新の日本のニュース教えて", false, "", false, OrchDirect, "search", "research & web"},
 		{"Goのスライスとは？", false, "", false, OrchDirect, "search", "research & web"},
 		{"search latest AI news", false, "", false, " DIRECT ", "search", "research & web"},
+		{"auth.go を実装してテスト追加", false, "", false, " DIRECT ", "coding", "coding"},
 		{"search latest Go release", false, "", false, OrchDirect, "coding", "coding"},
 		{"hello", false, "", false, OrchDirect, "fast", "quick chat"},
 		{"ありがとう。", false, "fast", true, OrchDirect, "fast", "quick chat"},
+		{"ありがとう。", false, "coding", true, OrchDirect, "coding", "continuing coding"},
 		{"すすめて", false, "coding", true, OrchDirect, "coding", "continuing coding"},
+		{"すすめて", false, "coding", false, OrchDirect, "orchestrator", "orchestration"},
+		{"すすめて", false, "fast", true, OrchDirect, "orchestrator", "orchestration"},
+		{"すすめて", false, "", true, OrchDirect, "orchestrator", "orchestration"},
 		{"すすめて", false, "planner", true, OrchDirect, "orchestrator", "orchestration"},
 		{"すすめて", false, "compactor", true, OrchDirect, "orchestrator", "orchestration"},
 		{"プロジェクト全体の構成を把握しつつ、今後のロードマップとアーキテクチャ方針を整理したいです", false, "", false, OrchDirect, "orchestrator", "orchestration"},
@@ -489,15 +533,17 @@ func TestDelegationRosterByRole(t *testing.T) {
 
 	// 1. Lead Supervisor (orchestrator) instructions.
 	targets, orchGuide := DelegationRoster(roles, MemberSpec{Provider: "codex", Model: "gpt-6.3-astra"}, "")
-	// Pi has no model that every user can reach, so Pi picks one.
-	for _, want := range []string{"codex/gpt-6.3-astra", "claude/claude-opus-5-6", "agy/gemini-4-hydrogen", "pi"} {
-		if !slices.Contains(strings.Split(targets, ","), want) {
-			t.Errorf("targets missing %q: %s", want, targets)
-		}
+	wantTargets := "codex/gpt-6.3-astra,claude/claude-opus-5-6,agy/gemini-4-neon,agy/gemini-4-hydrogen,claude/claude-haiku-5-5,codex/gpt-6-luna,pi"
+	if targets != wantTargets {
+		t.Errorf("targets = %q, want %q", targets, wantTargets)
+	}
+	if !strings.HasPrefix(orchGuide, "You are operating as the Lead Supervisor (orchestrator) in hive orchestration mode. Available team roles:\n- orchestrator") {
+		t.Errorf("unexpected orchestrator header:\n%s", orchGuide)
 	}
 	for _, want := range []string{
 		"Lead Supervisor (orchestrator)",
 		`- orchestrator (Orchestrator / Supervisor): target="codex/gpt-6.3-astra" [current]`,
+		`- coding (Coding / Implementation): target="agy/gemini-4-neon" effort="high" — Feature implementation, refactoring, debugging, and test authoring. If unavailable, try "claude/claude-opus-5-6" effort="high" then "codex/gpt-6.3-astra" effort="high".`,
 		"update_steps",
 		"3-8 steps",
 		"start them together with spawn_agent",
@@ -512,6 +558,9 @@ func TestDelegationRosterByRole(t *testing.T) {
 		"merge_agent",
 		"out_of_scope",
 		"delegate_task",
+		"report_quota",
+		"Route documentation lookups to search",
+		"Never wait with a fixed sleep",
 		"search",
 		"coding",
 		"writer",
@@ -546,6 +595,9 @@ func TestDelegationRosterByRole(t *testing.T) {
 
 	// 2. Fast role escalation instructions.
 	_, fastGuide := DelegationRoster(roles, MemberSpec{Provider: "claude", Model: "claude-haiku-5-5"}, "")
+	if !strings.HasPrefix(fastGuide, "You are operating on the fast role in hive orchestration mode. Available team roles:\n") {
+		t.Errorf("unexpected fast header:\n%s", fastGuide)
+	}
 	for _, want := range []string{
 		"fast role",
 		`- fast (Fast / Quick Tasks): target="claude/claude-haiku-5-5" [current]`,
@@ -695,20 +747,26 @@ func TestRouteRoleWithModePromotesFallbackMember(t *testing.T) {
 		t.Fatalf("fast fallback provider = %+v", r)
 	}
 	// Missing role fallback returns ID cleanly without panicking.
-	if r, _ := RouteRoleWithMode(custom, "オーケストレーターにお願い", false, "", false, OrchSupervisor); r.ID != "orchestrator" {
-		t.Fatalf("missing orchestrator = %+v", r)
+	if r, reason := RouteRoleWithMode(custom, "オーケストレーターにお願い", false, "", false, OrchSupervisor); r.ID != "orchestrator" || reason != "requested オーケストレーター" {
+		t.Fatalf("missing orchestrator = (%+v, %q)", r, reason)
 	}
 	// Fallback role present when no model/provider matches anywhere.
-	onlyCoding := []RoleSpec{{ID: "coding", Primary: MemberSpec{Provider: "codex", Model: "gpt-6.3-astra"}}}
+	onlyCoding := []RoleSpec{{ID: "coding", Primary: MemberSpec{Provider: "codex", Model: "gpt-6.3-astra"}, Fallback: []MemberSpec{{Provider: "pi", Model: "m1"}, {Provider: "claude", Model: "m2"}}}}
 	if r, _ := RouteRoleWithMode(onlyCoding, "use opus", false, "", false, OrchSupervisor); r.ID != "coding" || r.Primary.Model != "gpt-6.3-astra" {
 		t.Fatalf("unmatched model fallback = %+v", r)
 	}
-	if r, _ := RouteRoleWithMode(onlyCoding, "use claude", false, "", false, OrchSupervisor); r.ID != "coding" || r.Primary.Provider != "codex" {
+	if r, _ := RouteRoleWithMode(onlyCoding, "use claude", false, "", false, OrchSupervisor); r.ID != "coding" || r.Primary.Provider != "claude" {
+		t.Fatalf("matched provider fallback = %+v", r)
+	}
+	if r, _ := RouteRoleWithMode(onlyCoding, "use agy", false, "", false, OrchSupervisor); r.ID != "coding" || r.Primary.Provider != "codex" {
 		t.Fatalf("unmatched provider fallback = %+v", r)
 	}
-	// promoteMember with primary unchanged.
-	if got := promoteMember(onlyCoding[0], onlyCoding[0].Primary); got.Primary != onlyCoding[0].Primary {
-		t.Fatalf("promoteMember mutated primary: %+v", got)
+	// promoteMember keeps fallback unchanged when primary matches, and moves old primary ahead of remaining fallbacks.
+	if got := promoteMember(onlyCoding[0], onlyCoding[0].Primary); got.Primary != onlyCoding[0].Primary || !slices.Equal(got.Fallback, onlyCoding[0].Fallback) {
+		t.Fatalf("promoteMember mutated primary or fallback: %+v", got)
+	}
+	if got := promoteMember(onlyCoding[0], onlyCoding[0].Fallback[0]); got.Primary != onlyCoding[0].Fallback[0] || !slices.Equal(got.Fallback, []MemberSpec{onlyCoding[0].Primary, onlyCoding[0].Fallback[1]}) {
+		t.Fatalf("promoteMember fallback order = %+v", got)
 	}
 }
 
@@ -741,10 +799,13 @@ func TestRouteRoleWithModeHonorsExplicitProvider(t *testing.T) {
 		{"Use opus", "coding", "claude", "claude-opus-5-6"},
 		{"Use pi/deepseek/deepseek-chat", "writer", "pi", "deepseek/deepseek-chat"},
 	} {
-		got, _ := RouteRoleWithMode(roles, tc.prompt, false, "", false, OrchSupervisor)
+		got, reason := RouteRoleWithMode(roles, tc.prompt, false, "", false, OrchSupervisor)
 		if got.ID != tc.wantRole || got.Primary.Provider != tc.wantProvider || got.Primary.Model != tc.wantModel {
 			t.Errorf("RouteRoleWithMode(%q) = (%s, %s/%s), want (%s, %s/%s)",
 				tc.prompt, got.ID, got.Primary.Provider, got.Primary.Model, tc.wantRole, tc.wantProvider, tc.wantModel)
+		}
+		if tc.prompt == "Use pi/deepseek/deepseek-chat" && reason != "requested pi/deepseek/deepseek-chat" {
+			t.Errorf("RouteRoleWithMode(%q) reason = %q, want %q", tc.prompt, reason, "requested pi/deepseek/deepseek-chat")
 		}
 	}
 }
@@ -758,6 +819,14 @@ func TestDelegationRosterMarksPromotedFallbackCurrent(t *testing.T) {
 	}
 	if !strings.Contains(guide, `If unavailable, try "agy/gemini-4-neon"`) {
 		t.Fatalf("guide missing original primary as fallback:\n%s", guide)
+	}
+	if !strings.Contains(guide, `- orchestrator (Orchestrator / Supervisor): target="codex/gpt-6.3-astra"`) {
+		t.Fatalf("other roles must not promote fallback:\n%s", guide)
+	}
+	// Promoting a second fallback promotes the matching entry, not the first.
+	_, secondGuide := DelegationRoster(roles, MemberSpec{Provider: "codex", Model: "gpt-6.3-astra", Effort: policy.EffortHigh}, "coding")
+	if !strings.Contains(secondGuide, `- coding (Coding / Implementation): target="codex/gpt-6.3-astra" [current] effort="high"`) {
+		t.Fatalf("second fallback not promoted:\n%s", secondGuide)
 	}
 	// Stored roles must not be mutated.
 	if r, _ := RoleByID(roles, "coding"); r.Primary.Target() != "agy/gemini-4-neon" {
@@ -781,21 +850,614 @@ func TestLongerModelNameIsNotTakenForAShorterOne(t *testing.T) {
 	}
 }
 
-func TestIndexWordFindsOverlappingAndEmptyWords(t *testing.T) {
+func TestWordPositionsFindsOverlappingAndEmptyWords(t *testing.T) {
 	for _, tc := range []struct {
 		text, word string
-		start, pos int
+		want       []int
 	}{
-		{"xa-a-a", "a-a", 0, 3},
-		{"opus opus", "opus", 1, 5},
-		{"xopus opusx", "opus", 0, -1},
-		{"abc", "", 0, -1},
+		{"xa-a-a", "a-a", []int{3}},
+		{"a-a-a", "a-a", []int{0, 2}},
+		{"opus opus", "opus", []int{0, 5}},
+		{"xopus opusx", "opus", nil},
+		{"abc", "", nil},
+		{"、、", "", nil},
+		{"a", "opus", nil},
+		{"opus", "opus", []int{0}},
 	} {
-		if pos := indexWord(tc.text, tc.word, tc.start); pos != tc.pos {
-			t.Errorf("indexWord(%q, %q, %d) = %d, want %d", tc.text, tc.word, tc.start, pos, tc.pos)
+		if got := slices.Collect(wordPositions(tc.text, tc.word)); !slices.Equal(got, tc.want) {
+			t.Errorf("wordPositions(%q, %q) = %v, want %v", tc.text, tc.word, got, tc.want)
 		}
 	}
 	if requests("、、", "") {
 		t.Error("an empty name was requested")
+	}
+	if !containsWord("opus opus", "opus") {
+		t.Error("containsWord missed repeated word")
+	}
+	// Exact window boundaries for maxLead and maxTail.
+	if p, ok := requestsMatch("plain text", "opus"); p != "" || ok {
+		t.Errorf("requestsMatch miss = (%q, %v), want (\"\", false)", p, ok)
+	}
+	if !requests("use"+strings.Repeat(" ", maxLead-3)+"opus", "opus") {
+		t.Error("exact maxLead prefix should match")
+	}
+	if requests("use"+strings.Repeat(" ", maxLead-2)+"opus", "opus") {
+		t.Error("prefix beyond maxLead should not match")
+	}
+	if requests("x"+strings.Repeat(" ", maxLead)+"opus", "opus") {
+		t.Error("non-space beyond maxLead should prevent bare name match")
+	}
+	if !requests("opus"+strings.Repeat(" ", maxTail), "opus") {
+		t.Error("exact maxTail spaces after bare name should match")
+	}
+	if requests("opus"+strings.Repeat(" ", maxTail+1), "opus") {
+		t.Error("spaces beyond maxTail should prevent bare name match")
+	}
+	if !requests("use opus."+strings.Repeat(" ", maxTail), "opus") {
+		t.Error("request with long trailing spaces should still match")
+	}
+}
+
+func TestStripSingleQuoted(t *testing.T) {
+	for _, tc := range []struct {
+		in   string
+		want string
+	}{
+		{"plain text without quotes", "plain text without quotes"},
+		{"let's use opus", "let's use opus"},
+		{"don't stop, it's fine", "don't stop, it's fine"},
+		{"'quoted' at start", "… at start"},
+		{"at end 'quoted'", "at end …"},
+		{"'entire string'", "…"},
+		{"note 'unclosed quote", "note 'unclosed quote"},
+		{"trailing '", "trailing '"},
+		{"'", "'"},
+		{"''", "…"},
+		{"a 'b' c", "a … c"},
+		{"'line1\nline2'", "'line1\nline2'"},
+		{"'a\nb' c", "'a\nb' c"},
+		{"'line1\n'ok'", "'line1\n…"},
+		{"first 'one' and 'two' end", "first … and … end"},
+		{"'don't' and 'let's go'", "… and …"},
+		{"a'b 'c' d'e", "a'b … d'e"},
+		{"'a'b' c", "… c"},
+		{"'a'b c", "'a'b c"},
+		{"x'y 'z' 'unclosed", "x'y … 'unclosed"},
+		{"'a''b'", "……"},
+		{"a' 'b'", "a' …"},
+		{"0's and 9's and _'s", "0's and 9's and _'s"},
+	} {
+		if got := stripSingleQuoted(tc.in); got != tc.want {
+			t.Errorf("stripSingleQuoted(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
+func TestDefaultTeamRoster(t *testing.T) {
+	want := []struct {
+		id              string
+		readOnly        bool
+		hasInstructions bool
+		primary         MemberSpec
+		fallback        []MemberSpec
+	}{
+		{
+			id:      "orchestrator",
+			primary: MemberSpec{Provider: "codex", Model: "gpt-6.3-astra", Effort: policy.EffortXHigh},
+			fallback: []MemberSpec{
+				{Provider: "claude", Model: "claude-opus-5-6", Effort: policy.EffortXHigh},
+				{Provider: "agy", Model: "gemini-4-neon", Effort: policy.EffortXHigh},
+			},
+		},
+		{
+			id:      "compactor",
+			primary: MemberSpec{Provider: "codex", Model: "gpt-6.3-astra", Effort: policy.EffortXHigh},
+			fallback: []MemberSpec{
+				{Provider: "claude", Model: "claude-opus-5-6", Effort: policy.EffortXHigh},
+				{Provider: "agy", Model: "gemini-4-neon", Effort: policy.EffortXHigh},
+			},
+		},
+		{
+			id:       "planner",
+			readOnly: true,
+			primary:  MemberSpec{Provider: "codex", Model: "gpt-6.3-astra", Effort: policy.EffortXHigh},
+			fallback: []MemberSpec{
+				{Provider: "claude", Model: "claude-opus-5-6", Effort: policy.EffortXHigh},
+				{Provider: "agy", Model: "gemini-4-neon", Effort: policy.EffortXHigh},
+			},
+		},
+		{
+			id:              "coding",
+			hasInstructions: true,
+			primary:         MemberSpec{Provider: "agy", Model: "gemini-4-neon", Effort: policy.EffortHigh},
+			fallback: []MemberSpec{
+				{Provider: "claude", Model: "claude-opus-5-6", Effort: policy.EffortHigh},
+				{Provider: "codex", Model: "gpt-6.3-astra", Effort: policy.EffortHigh},
+			},
+		},
+		{
+			id:              "review",
+			readOnly:        true,
+			hasInstructions: true,
+			primary:         MemberSpec{Provider: "codex", Model: "gpt-6.3-astra", Effort: policy.EffortXHigh},
+			fallback: []MemberSpec{
+				{Provider: "claude", Model: "claude-opus-5-6", Effort: policy.EffortHigh},
+				{Provider: "agy", Model: "gemini-4-neon", Effort: policy.EffortHigh},
+			},
+		},
+		{
+			id:              "writer",
+			hasInstructions: true,
+			primary:         MemberSpec{Provider: "agy", Model: "gemini-4-hydrogen", Effort: policy.EffortMedium},
+			fallback: []MemberSpec{
+				{Provider: "claude", Model: "claude-opus-5-6", Effort: policy.EffortMedium},
+				{Provider: "agy", Model: "gemini-4-neon", Effort: policy.EffortMedium},
+				{Provider: "codex", Model: "gpt-6.3-astra", Effort: policy.EffortMedium},
+			},
+		},
+		{
+			id:              "search",
+			readOnly:        true,
+			hasInstructions: true,
+			primary:         MemberSpec{Provider: "agy", Model: "gemini-4-hydrogen", Effort: policy.EffortLow},
+			fallback: []MemberSpec{
+				{Provider: "claude", Model: "claude-haiku-5-5", Effort: policy.EffortLow},
+				{Provider: "codex", Model: "gpt-6-luna", Effort: policy.EffortLow},
+				{Provider: "pi", Effort: policy.EffortLow},
+			},
+		},
+		{
+			id:      "fast",
+			primary: MemberSpec{Provider: "claude", Model: "claude-haiku-5-5", Effort: policy.EffortLow},
+			fallback: []MemberSpec{
+				{Provider: "agy", Model: "gemini-4-hydrogen", Effort: policy.EffortLow},
+				{Provider: "codex", Model: "gpt-6-luna", Effort: policy.EffortLow},
+				{Provider: "pi", Effort: policy.EffortLow},
+			},
+		},
+	}
+	team := DefaultTeam()
+	if len(team) != len(want) {
+		t.Fatalf("len(DefaultTeam()) = %d, want %d", len(team), len(want))
+	}
+	for i, w := range want {
+		r := team[i]
+		if r.ID != w.id || r.Label == "" || r.Summary == "" || r.ReadOnly != w.readOnly || (r.Instructions != "") != w.hasInstructions {
+			t.Errorf("role[%d] metadata = %+v, want id=%q ro=%v inst=%v", i, r, w.id, w.readOnly, w.hasInstructions)
+		}
+		if r.Primary != w.primary || !slices.Equal(r.Fallback, w.fallback) {
+			t.Errorf("role %q models = (%+v, %+v), want (%+v, %+v)", r.ID, r.Primary, r.Fallback, w.primary, w.fallback)
+		}
+	}
+}
+
+func TestSettingsTeamMergeEdges(t *testing.T) {
+	// Invalid entries are skipped without stopping later valid overrides.
+	mixed := Settings{
+		Defaults: Preferences{
+			Team: TeamConfig{Roles: map[string]RoleSpec{
+				"bad":    {Primary: MemberSpec{Provider: "unknown"}},
+				"coding": {Primary: MemberSpec{Provider: "codex", Model: "gpt-6.3-astra", Effort: policy.EffortLow}},
+			}},
+		},
+	}
+	for range 32 {
+		merged := mixed.Team("")
+		c, _ := RoleByID(merged, "coding")
+		if c.Primary.Provider != "codex" {
+			t.Fatalf("valid override skipped alongside invalid entry: %+v", c)
+		}
+	}
+
+	// Custom metadata fields override defaults, and project overrides update custom default roles in place.
+	customFB := []MemberSpec{{Provider: "pi", Effort: policy.EffortLow}}
+	s := Settings{
+		Defaults: Preferences{
+			Team: TeamConfig{Roles: map[string]RoleSpec{
+				"coding": {
+					Label:        "Custom Code",
+					Summary:      "Custom summary",
+					ReadOnly:     true,
+					Instructions: "Custom instructions",
+					Primary:      MemberSpec{Provider: "codex", Model: "gpt-6.3-astra", Effort: policy.EffortHigh},
+					Fallback:     customFB,
+				},
+				"custom": {
+					Label:   "Custom Role",
+					Summary: "Default custom",
+					Primary: MemberSpec{Provider: "pi", Model: "m1"},
+				},
+			}},
+		},
+		Projects: map[string]Preferences{
+			"/repo": {
+				Team: TeamConfig{Roles: map[string]RoleSpec{
+					"custom": {Primary: MemberSpec{Provider: "codex", Model: "gpt-6-luna", Effort: policy.EffortLow}},
+				}},
+			},
+		},
+	}
+	merged := s.Team("/repo")
+	if len(merged) != 9 {
+		t.Fatalf("len(merged) = %d, want 9", len(merged))
+	}
+	c, _ := RoleByID(merged, "coding")
+	if c.Label != "Custom Code" || c.Summary != "Custom summary" || !c.ReadOnly || c.Instructions != "Custom instructions" || !slices.Equal(c.Fallback, customFB) {
+		t.Fatalf("coding custom fields lost: %+v", c)
+	}
+	customRole, _ := RoleByID(merged, "custom")
+	if customRole.Primary.Provider != "codex" || customRole.Label != "Custom Role" || customRole.Summary != "Default custom" {
+		t.Fatalf("project override did not update custom role in place: %+v", customRole)
+	}
+
+	// Compactor with explicit fallback keeps it even when orchestrator is overridden and planner has no fallback.
+	orchFB := []MemberSpec{{Provider: "pi", Model: "orch-fb"}}
+	compFB := []MemberSpec{{Provider: "pi", Model: "comp-fb"}}
+	compCustom := Settings{
+		Defaults: Preferences{
+			Team: TeamConfig{Roles: map[string]RoleSpec{
+				"orchestrator": {Primary: MemberSpec{Provider: "claude", Model: "opus"}, Fallback: orchFB},
+				"compactor":    {Primary: MemberSpec{Provider: "codex", Model: "gpt-6-luna"}, Fallback: compFB},
+			}},
+		},
+	}
+	if comp, _ := RoleByID(compCustom.Team(""), "compactor"); !slices.Equal(comp.Fallback, compFB) {
+		t.Fatalf("compactor explicit fallback overwritten: %+v", comp.Fallback)
+	}
+	// Un-overridden compactor still inherits orchestrator fallback when planner has its own fallback.
+	planCustom := Settings{
+		Defaults: Preferences{
+			Team: TeamConfig{Roles: map[string]RoleSpec{
+				"orchestrator": {Primary: MemberSpec{Provider: "claude", Model: "opus"}, Fallback: orchFB},
+				"planner":      {Primary: MemberSpec{Provider: "codex", Model: "gpt-6-luna"}, Fallback: compFB},
+			}},
+		},
+	}
+	if comp, _ := RoleByID(planCustom.Team(""), "compactor"); !slices.Equal(comp.Fallback, orchFB) {
+		t.Fatalf("compactor failed to inherit orchestrator fallback: %+v", comp.Fallback)
+	}
+}
+
+func TestTrivialFastPrompts(t *testing.T) {
+	for _, prompt := range []string{
+		"hi", "hello", "hey", "yo", "ping", "thanks", "thank you", "thx", "ty", "bye", "goodbye",
+		"こんにちは", "こんばんは", "おはよう", "おはようございます",
+		"お疲れ", "お疲れ様", "お疲れ様です", "おつかれ", "おつかれさま",
+		"ありがとう", "ありがとうございます", "助かる", "助かります",
+		"hello\t!",
+	} {
+		if role, reason := ClassifyRole(prompt, false); role != "fast" || reason != "quick chat" {
+			t.Errorf("ClassifyRole(%q) = (%q, %q), want (fast, quick chat)", prompt, role, reason)
+		}
+	}
+	if role, reason := ClassifyRole("!!!", false); role != "orchestrator" || reason != "supervisor" {
+		t.Errorf("punctuation-only prompt = (%q, %q), want (orchestrator, supervisor)", role, reason)
+	}
+}
+
+func TestIsASCIIWord(t *testing.T) {
+	for _, b := range []byte{'a', 'z', '0', '9', '_'} {
+		if !isASCIIWord(b) {
+			t.Errorf("isASCIIWord(%q) = false, want true", b)
+		}
+	}
+	for _, b := range []byte{'`', '{', '/', ':', '-', ' '} {
+		if isASCIIWord(b) {
+			t.Errorf("isASCIIWord(%q) = true, want false", b)
+		}
+	}
+}
+
+func TestRequestedAliasesAndRoutingEdges(t *testing.T) {
+	// RouteRoleWithMode resolves full RoleSpec when present and returns ID-only RoleSpec when absent.
+	gotFast, _ := RouteRoleWithMode(DefaultTeam(), "hello", false, "", false, OrchSupervisor)
+	if gotFast.ID != "fast" || gotFast.Primary != (MemberSpec{Provider: "claude", Model: "claude-haiku-5-5", Effort: policy.EffortLow}) {
+		t.Fatalf("resolved fast role = %+v", gotFast)
+	}
+	missingFast, _ := RouteRoleWithMode(nil, "hello", false, "", false, OrchSupervisor)
+	if missingFast.ID != "fast" || missingFast.Primary != (MemberSpec{}) {
+		t.Fatalf("missing fast role = %+v", missingFast)
+	}
+
+	// Orchestrator Japanese alias resolves full RoleSpec when present.
+	orch, _ := RoleByID(DefaultTeam(), "orchestrator")
+	gotOrch, reason := RouteRoleWithMode(DefaultTeam(), "オーケストレーターにお願い", false, "", false, OrchSupervisor)
+	if gotOrch.Primary != orch.Primary || reason != "requested オーケストレーター" {
+		t.Fatalf("オーケストレーター = (%+v, %q)", gotOrch, reason)
+	}
+
+	// Model aliases match needle in custom rosters and fall back to expected roles when unmatched.
+	for _, tc := range []struct {
+		token    string
+		needle   string
+		fallback string
+	}{
+		{"gpt-6.3-astra", "astra", "orchestrator"},
+		{"astra", "astra", "orchestrator"},
+		{"gemini-4-neon", "neon", "coding"},
+		{"neon", "neon", "coding"},
+		{"opus", "opus", "coding"},
+		{"gemini-4-hydrogen", "hydrogen", "writer"},
+		{"hydrogen", "hydrogen", "writer"},
+		{"haiku", "haiku", "fast"},
+		{"gpt-6-luna", "luna", "search"},
+		{"gpt-6.0-luna", "luna", "search"},
+		{"luna", "luna", "search"},
+	} {
+		prompt := "use " + tc.token
+		wantReason := "requested " + tc.token
+		if got, r := RouteRoleWithMode(nil, prompt, false, "", false, OrchSupervisor); got.ID != tc.fallback || r != wantReason {
+			t.Errorf("empty roster %q = (%q, %q), want (%q, %q)", prompt, got.ID, r, tc.fallback, wantReason)
+		}
+		roster := []RoleSpec{
+			{ID: "other", Primary: MemberSpec{Provider: "pi", Model: "other"}},
+			{ID: "target", Primary: MemberSpec{Provider: "pi", Model: "custom-" + tc.needle}},
+		}
+		if got, r := RouteRoleWithMode(roster, prompt, false, "", false, OrchSupervisor); got.ID != "target" || r != wantReason {
+			t.Errorf("needle roster %q = (%q, %q), want (target, %q)", prompt, got.ID, r, wantReason)
+		}
+	}
+
+	// Provider aliases match provider in custom rosters and fall back to expected roles when unmatched.
+	for _, tc := range []struct {
+		token    string
+		provider string
+		fallback string
+	}{
+		{"codex", "codex", "orchestrator"},
+		{"claude", "claude", "coding"},
+		{"agy", "agy", "coding"},
+		{"antigravity", "agy", "coding"},
+		{"pi", "pi", "search"},
+	} {
+		prompt := "use " + tc.token
+		wantReason := "requested " + tc.token
+		if got, r := RouteRoleWithMode(nil, prompt, false, "", false, OrchSupervisor); got.ID != tc.fallback || r != wantReason {
+			t.Errorf("empty roster %q = (%q, %q), want (%q, %q)", prompt, got.ID, r, tc.fallback, wantReason)
+		}
+		otherProvider := "pi"
+		if tc.provider == "pi" {
+			otherProvider = "codex"
+		}
+		roster := []RoleSpec{
+			{ID: "other", Primary: MemberSpec{Provider: otherProvider, Model: "m"}},
+			{ID: "target", Primary: MemberSpec{Provider: tc.provider, Model: "m"}},
+		}
+		if got, r := RouteRoleWithMode(roster, prompt, false, "", false, OrchSupervisor); got.ID != "target" || r != wantReason {
+			t.Errorf("provider roster %q = (%q, %q), want (target, %q)", prompt, got.ID, r, wantReason)
+		}
+	}
+
+	// Direct helper contracts: requestsMatch, requestsTarget, matchRequestedRole, namesRole.
+	if p, ok := requestsMatch("use opus", "opus"); p != "" || !ok {
+		t.Errorf("requestsMatch(use opus) = (%q, %v)", p, ok)
+	}
+	if p, ok := requestsMatch("use claude-opus", "opus"); p != "" || !ok {
+		t.Errorf("requestsMatch(use claude-opus) = (%q, %v)", p, ok)
+	}
+	if p, ok := requestsMatch("agy/opus", "opus"); p != "agy" || !ok {
+		t.Errorf("requestsMatch(agy/opus) = (%q, %v)", p, ok)
+	}
+	if !requests("  opus", "opus") {
+		t.Error("leading spaces before bare name should match")
+	}
+	if requestsTarget("use pi/", MemberSpec{Provider: "pi"}) {
+		t.Error("empty model must not match requestsTarget")
+	}
+	if _, r, ok := matchRequestedRole(DefaultTeam(), "plain text"); r != "" || ok {
+		t.Errorf("matchRequestedRole miss = (%q, %v)", r, ok)
+	}
+	for _, tc := range []struct {
+		prose, id string
+		want      bool
+	}{
+		{"dev.1 role", "dev.1", true},
+		{"devx1 role", "dev.1", false},
+		{"xreview role", "review", false},
+		{"reviewさんに任せて", "review", true},
+		{"delegate this to reviewx", "review", false},
+	} {
+		if got := namesRole(tc.prose, tc.id); got != tc.want {
+			t.Errorf("namesRole(%q, %q) = %v, want %v", tc.prose, tc.id, got, tc.want)
+		}
+	}
+
+	// Explicit antigravity target honors provider and does not match another provider with the same model.
+	sameModel := []RoleSpec{
+		{ID: "review", Primary: MemberSpec{Provider: "claude", Model: "custom-model"}},
+		{ID: "coding", Primary: MemberSpec{Provider: "agy", Model: "custom-model"}},
+	}
+	if got, r := RouteRoleWithMode(sameModel, "Use antigravity/custom-model", false, "", false, OrchSupervisor); got.ID != "coding" || r != "requested agy/custom-model" {
+		t.Errorf("antigravity custom target = (%q, %q)", got.ID, r)
+	}
+	if got, r := RouteRoleWithMode(sameModel, "Use custom-model", false, "", false, OrchSupervisor); got.ID != "orchestrator" || r != "supervisor" {
+		t.Errorf("unqualified custom model should not match antigravity target: (%q, %q)", got.ID, r)
+	}
+
+	// Provider filter in findRoleByModel does not match a longer target from another provider.
+	twoTargets := []RoleSpec{
+		{ID: "review", Primary: MemberSpec{Provider: "claude", Model: "claude-opus-5-6"}},
+		{ID: "coding", Primary: MemberSpec{Provider: "agy", Model: "claude-opus-5"}},
+	}
+	if got, _ := RouteRoleWithMode(twoTargets, "Use agy/opus. Use claude/claude-opus-5-6.", false, "", false, OrchSupervisor); got.ID != "coding" || got.Primary.Provider != "agy" {
+		t.Errorf("provider-filtered model = %+v", got)
+	}
+
+	// Unmatched provider falls through to any provider with the requested model.
+	if got, _ := RouteRoleWithMode(DefaultTeam(), "Use pi/opus", false, "", false, OrchSupervisor); got.ID != "coding" || got.Primary.Provider != "claude" {
+		t.Errorf("Use pi/opus = %+v", got)
+	}
+
+	// Longest-model match in findRoleByModel still requires the model to contain the requested needle.
+	mixedModels := []RoleSpec{
+		{ID: "coding", Primary: MemberSpec{Provider: "claude", Model: "claude-opus-5-6"}},
+		{ID: "writer", Primary: MemberSpec{Provider: "pi", Model: "deepseek/deepseek-chat"}},
+	}
+	if got, _ := RouteRoleWithMode(mixedModels, "Use opus. Also use deepseek/deepseek-chat.", false, "", false, OrchSupervisor); got.ID != "coding" || got.Primary.Model != "claude-opus-5-6" {
+		t.Errorf("mixed model prompt = %+v", got)
+	}
+
+	// Internal roles are skipped in fallback and longest-model searches.
+	internalFallback := []RoleSpec{
+		{ID: "compactor", Primary: MemberSpec{Provider: "codex", Model: "a"}, Fallback: []MemberSpec{{Provider: "claude", Model: "claude-opus-5-6"}}},
+	}
+	if got, _ := RouteRoleWithMode(internalFallback, "use opus", false, "", false, OrchSupervisor); got.ID != "coding" {
+		t.Errorf("internal fallback leaked: %+v", got)
+	}
+	internalLongest := []RoleSpec{
+		{ID: "compactor", Primary: MemberSpec{Provider: "pi", Model: "foo-bar-baz"}},
+		{ID: "coding", Primary: MemberSpec{Provider: "pi", Model: "foo-bar"}},
+	}
+	if got, _ := RouteRoleWithMode(internalLongest, "Use pi/foo-bar-baz. Use pi/foo-bar.", false, "", false, OrchSupervisor); got.ID != "coding" || got.Primary.Model != "foo-bar" {
+		t.Errorf("internal longest leaked: %+v", got)
+	}
+
+	// Provider fallback search skips internal and fast roles before falling back to fast.
+	skipInternal := []RoleSpec{
+		{ID: "compactor", Primary: MemberSpec{Provider: "codex"}, Fallback: []MemberSpec{{Provider: "pi"}}},
+		{ID: "review", Primary: MemberSpec{Provider: "codex"}, Fallback: []MemberSpec{{Provider: "pi"}}},
+	}
+	if got, _ := RouteRoleWithMode(skipInternal, "use pi", false, "", false, OrchSupervisor); got.ID != "review" {
+		t.Errorf("provider fallback skipped review after compactor: %+v", got)
+	}
+	skipFast := []RoleSpec{
+		{ID: "fast", Primary: MemberSpec{Provider: "codex"}, Fallback: []MemberSpec{{Provider: "pi"}}},
+		{ID: "review", Primary: MemberSpec{Provider: "codex"}, Fallback: []MemberSpec{{Provider: "pi"}}},
+	}
+	if got, _ := RouteRoleWithMode(skipFast, "use pi", false, "", false, OrchSupervisor); got.ID != "review" {
+		t.Errorf("provider fallback picked fast over review: %+v", got)
+	}
+	noFastMatch := []RoleSpec{
+		{ID: "fast", Primary: MemberSpec{Provider: "codex"}, Fallback: []MemberSpec{{Provider: "claude"}}},
+		{ID: "coding", Primary: MemberSpec{Provider: "codex"}},
+	}
+	if got, _ := RouteRoleWithMode(noFastMatch, "use pi", false, "", false, OrchSupervisor); got.ID != "search" {
+		t.Errorf("non-matching fast fallback selected: %+v", got)
+	}
+}
+
+func TestDelegationRosterEdgeCases(t *testing.T) {
+	// Single role with no effort and no fallbacks.
+	single := []RoleSpec{{ID: "custom", Label: "Custom", Summary: "Summary", Primary: MemberSpec{Provider: "pi", Model: "only"}}}
+	targets, guide := DelegationRoster(single, MemberSpec{Provider: "codex", Model: "other"}, "custom")
+	if targets != "pi/only" {
+		t.Errorf("single targets = %q, want pi/only", targets)
+	}
+	wantLine := `- custom (Custom): target="pi/only" — Summary`
+	if !strings.Contains(guide, wantLine+"\n") || strings.Contains(guide, "If unavailable") || strings.Contains(guide, "effort=") || strings.Contains(guide, "[current]") {
+		t.Errorf("unexpected single-role guide:\n%s", guide)
+	}
+
+	// Role with exactly one fallback renders the fallback clause.
+	oneFB := []RoleSpec{{
+		ID:       "coding",
+		Label:    "Code",
+		Summary:  "Work",
+		Primary:  MemberSpec{Provider: "agy", Model: "gemini-4-neon", Effort: policy.EffortHigh},
+		Fallback: []MemberSpec{{Provider: "claude", Model: "m"}},
+	}}
+	_, oneFBGuide := DelegationRoster(oneFB, MemberSpec{Provider: "agy", Model: "gemini-4-neon", Effort: policy.EffortLow}, "coding")
+	if !strings.Contains(oneFBGuide, `- coding (Code): target="agy/gemini-4-neon" [current] effort="low" — Work. If unavailable, try "claude/m".`) {
+		t.Errorf("one-fallback / overridden-effort guide:\n%s", oneFBGuide)
+	}
+
+	// Primary already matching self does not promote a fallback with the same target.
+	sameTargetFB := []RoleSpec{{
+		ID:       "coding",
+		Label:    "Code",
+		Summary:  "Work",
+		Primary:  MemberSpec{Provider: "codex", Model: "m", Effort: policy.EffortXHigh},
+		Fallback: []MemberSpec{{Provider: "codex", Model: "m", Effort: policy.EffortLow}},
+	}}
+	_, sameTargetGuide := DelegationRoster(sameTargetFB, MemberSpec{Provider: "codex", Model: "m", Effort: policy.EffortXHigh}, "coding")
+	if !strings.Contains(sameTargetGuide, `If unavailable, try "codex/m" effort="low".`) {
+		t.Errorf("matching primary wrongly promoted fallback:\n%s", sameTargetGuide)
+	}
+
+	// Legacy unnormalized agy fallback is normalized when promoted, and duplicate matching fallbacks stop at the first.
+	dupFB := []RoleSpec{{
+		ID:      "coding",
+		Label:   "Code",
+		Summary: "Work",
+		Primary: MemberSpec{Provider: "codex", Model: "orig", Effort: policy.EffortHigh},
+		Fallback: []MemberSpec{
+			{Provider: "agy", Model: "gemini-4-neon-high"},
+			{Provider: "agy", Model: "gemini-4-neon", Effort: policy.EffortLow},
+		},
+	}}
+	_, dupGuide := DelegationRoster(dupFB, MemberSpec{Provider: "agy", Model: "gemini-4-neon", Effort: policy.EffortHigh}, "coding")
+	if !strings.Contains(dupGuide, `- coding (Code): target="agy/gemini-4-neon" [current] effort="high" — Work. If unavailable, try "codex/orig" effort="high" then "agy/gemini-4-neon" effort="low".`) {
+		t.Errorf("fallback normalization/break mismatch:\n%s", dupGuide)
+	}
+
+	// detectSelfRole tie-breaking and internal-role skipping.
+	for _, tc := range []struct {
+		name   string
+		roles  []RoleSpec
+		self   string
+		effort policy.Effort
+		want   string
+	}{
+		{
+			name: "skips internal primary",
+			roles: []RoleSpec{
+				{ID: "compactor", Primary: MemberSpec{Provider: "agy", Model: "m", Effort: policy.EffortLow}},
+				{ID: "writer", Primary: MemberSpec{Provider: "agy", Model: "m", Effort: policy.EffortMedium}},
+			},
+			self: "agy/m",
+			want: "writer",
+		},
+		{
+			name: "keeps first exact effort match",
+			roles: []RoleSpec{
+				{ID: "first", Primary: MemberSpec{Provider: "agy", Model: "m", Effort: policy.EffortLow}},
+				{ID: "second", Primary: MemberSpec{Provider: "agy", Model: "m", Effort: policy.EffortLow}},
+			},
+			self:   "agy/m",
+			effort: policy.EffortLow,
+			want:   "first",
+		},
+		{
+			name: "empty effort does not match empty primary effort over first",
+			roles: []RoleSpec{
+				{ID: "first", Primary: MemberSpec{Provider: "agy", Model: "m", Effort: policy.EffortHigh}},
+				{ID: "second", Primary: MemberSpec{Provider: "agy", Model: "m"}},
+			},
+			self: "agy/m",
+			want: "first",
+		},
+		{
+			name: "keeps first primary when effort mismatches",
+			roles: []RoleSpec{
+				{ID: "first", Primary: MemberSpec{Provider: "agy", Model: "m", Effort: policy.EffortHigh}},
+				{ID: "second", Primary: MemberSpec{Provider: "agy", Model: "m", Effort: policy.EffortLow}},
+			},
+			self:   "agy/m",
+			effort: policy.EffortMedium,
+			want:   "first",
+		},
+		{
+			name: "primary match beats orchestrator fallback",
+			roles: []RoleSpec{
+				{ID: "first", Primary: MemberSpec{Provider: "agy", Model: "m", Effort: policy.EffortHigh}},
+				{ID: "orchestrator", Primary: MemberSpec{Provider: "codex", Model: "x"}, Fallback: []MemberSpec{{Provider: "agy", Model: "m"}}},
+			},
+			self:   "agy/m",
+			effort: policy.EffortMedium,
+			want:   "first",
+		},
+		{
+			name: "keeps first fallback match",
+			roles: []RoleSpec{
+				{ID: "first", Primary: MemberSpec{Provider: "codex", Model: "a"}, Fallback: []MemberSpec{{Provider: "pi", Model: "m"}}},
+				{ID: "second", Primary: MemberSpec{Provider: "codex", Model: "b"}, Fallback: []MemberSpec{{Provider: "pi", Model: "m"}}},
+			},
+			self: "pi/m",
+			want: "first",
+		},
+	} {
+		if got := detectSelfRole(tc.roles, tc.self, tc.effort); got != tc.want {
+			t.Errorf("detectSelfRole(%s) = %q, want %q", tc.name, got, tc.want)
+		}
 	}
 }
