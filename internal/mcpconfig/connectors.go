@@ -21,6 +21,8 @@ type ConnectorChoice struct {
 	On   bool   `json:"on"`
 }
 
+var errConnector = errors.New("invalid connector")
+
 func (c Connectors) Validate() error {
 	for project, choices := range c.Projects {
 		if !validProject(project) {
@@ -36,8 +38,8 @@ func (c Connectors) Validate() error {
 func (c ConnectorChoices) validate() error {
 	for provider, choices := range c {
 		for id, v := range choices {
-			if err := validConnector(provider, id, v.Name); err != nil {
-				return err
+			if !validConnector(provider, id, v.Name) {
+				return errConnector
 			}
 		}
 	}
@@ -45,20 +47,17 @@ func (c ConnectorChoices) validate() error {
 }
 
 // A Claude connector is allowed by address, where a wildcard would allow more.
-func validConnector(provider, id, name string) error {
-	ok := id != "" && clean(id) && clean(name)
+func validConnector(provider, id, name string) bool {
+	if !clean(id) || !clean(name) {
+		return false
+	}
 	switch provider {
 	case "claude":
-		ok = ok && strings.HasPrefix(id, "https://") && !strings.Contains(id, "*")
+		return strings.HasPrefix(id, "https://") && !strings.Contains(id, "*")
 	case "codex":
-		ok = ok && id != "_default"
-	default:
-		ok = false
+		return id != "" && id != "_default"
 	}
-	if !ok {
-		return errors.New("invalid connector")
-	}
-	return nil
+	return false
 }
 
 // Effective returns the allowed connectors of a provider, by ID.
@@ -73,8 +72,8 @@ func (c Connectors) Effective(project, provider string) map[string]ConnectorChoi
 // Set allows or blocks a connector for one project, or for all projects. The
 // latter also drops the choice of the given project, so that it applies there.
 func (c *Connectors) Set(project string, all bool, provider, id string, v ConnectorChoice) error {
-	if err := validConnector(provider, id, v.Name); err != nil {
-		return err
+	if !validConnector(provider, id, v.Name) {
+		return errConnector
 	}
 	if !validProject(project) {
 		return errors.New("invalid connector project")
