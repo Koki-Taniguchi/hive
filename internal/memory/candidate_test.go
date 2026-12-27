@@ -167,3 +167,14 @@ func TestDeduplicationPreservesCaseAndIndependentRules(t *testing.T) {
 		t.Fatalf("stray colon in extracted candidate: ok=%v cand=%+v", ok, c)
 	}
 }
+
+func TestCoversWholeNotesAndTheirItems(t *testing.T) {
+	for note, want := range map[string]bool{
+		"use tabs": true, "use\n  tabs.": true, "other\n  -   use tabs。\nlast": true, "* use tabs": true, "• use tabs": true, "・use tabs": true,
+		"other": false, "- use tabs and spaces": false,
+	} {
+		if covers(note, "use tabs") != want {
+			t.Errorf("%q", note)
+		}
+	}
+}

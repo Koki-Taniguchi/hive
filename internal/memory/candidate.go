@@ -32,7 +32,7 @@ func stripBullet(line string) string {
 	s := strings.TrimSpace(line)
 	for _, prefix := range []string{"- ", "* ", "• ", "・"} {
 		if rest, ok := strings.CutPrefix(s, prefix); ok {
-			return strings.TrimSpace(rest)
+			return rest
 		}
 	}
 	return s

@@ -51,20 +51,11 @@ func Secret(s string) bool {
 			return true
 		}
 	}
-	for rest := s; ; {
-		m := labeled.FindStringSubmatchIndex(rest)
-		if m == nil {
-			break
-		}
-		group := func(i int) string { return rest[max(m[2*i], 0):max(m[2*i+1], 0)] }
-		value := strings.TrimRight(group(5), ".)]}*")
-		if !ordinary.MatchString(value) && assigned(group(1) != "", group(2) == "", group(3) == "=", group(4) != "", value) {
-			return true
-		}
-		rest = rest[m[10]:] // the value can be another label
+	if labeledSecret(s) {
+		return true
 	}
 	for _, m := range bearer.FindAllStringSubmatch(s, -1) {
-		if !ordinary.MatchString(m[1]) && !isName(m[1]) {
+		if v := m[1]; !ordinary.MatchString(v) && !isName(v) {
 			return true
 		}
 	}
@@ -77,6 +68,19 @@ func Secret(s string) bool {
 		}
 	}
 	return false
+}
+
+func labeledSecret(s string) bool {
+	m := labeled.FindStringSubmatch(s)
+	if m == nil {
+		return false
+	}
+	value := strings.TrimRight(m[5], ".)]}*")
+	if !ordinary.MatchString(value) && assigned(m[1] != "", m[2] == "", m[3] == "=", m[4] != "", value) {
+		return true
+	}
+	end := labeled.FindStringIndex(s)[1]
+	return labeledSecret(s[end-len(m[5]):]) // the value can be another label
 }
 
 // assigned judges a value by its label. People choose passwords that look like

@@ -21,7 +21,7 @@ func TestSecretFindsValuesNotMentions(t *testing.T) {
 		"", "The password is stored in the Keychain.", "パスワードは 1Password に保存する", "パスワードは 8〜64 文字で、argon2id でハッシュ化する",
 		"password: argon2id", "password: required", "password_policy=required", "PASSWORD_STORE=keychain", "password_file=config/defaults.yml", "if token==expectedToken", "TOKEN=your-token-here", "Authorization: Basic auth", "Authorization: Bearer token を付ける", "Authorization: Basic 認証を使う", "/tmp/Build-01a2a884-487b-79b0-988a-891f683db1e2/docs", "password: ***", "**token**: `~/.netrc`", "`token`（JWT）は 15 分で失効する", "PASSWORD=$DB_PASSWORD", "password=<your password>", "パスワード変更: 2026-12-25",
 		"トークンは Keychain に保存し、15 分で失効する", "max_tokens: 128000", "access token: base64-encoded, HS256", "secret: prod/cerberus-db1/password",
-		"cookie: SameSite=Lax; HttpOnly", "token: ~/.config/app2/token.json", "Authorization: Bearer <token>", "bearer authentication-required",
+		"cookie: SameSite=Lax; HttpOnly", "token: ~/.config/app2/token.json", "Authorization: Bearer <token>", "Authorization: Bearer <your-own-token>", "bearer authentication-required",
 		"秘密鍵は AWS KMS で管理する", "会話 ID は 20261225 で始まる。問い合わせは dev@example.com、https://example.com/docs?id=1234567",
 		"postgres://app:<password>@db/app", "postgres://app:${DB_PASSWORD}@db/app", "http://localhost:8080/@scope", "commit be447cf0d1e2f3a4b5c6d7e8f90a1b2c3d4e5f60 で直した", "/Users/dev/work/hive/internal/terminal/translate_replace_test.go",
 		"TestMemoryWriteReturnsTypedValidationSensitiveAndFullErrors404", "uuid 01a2a884-487b-79b0-988a-891f683db1e2", "CLAUDE_CODE_DISABLE_AUTO_MEMORY_2026_12_25", "DeepSeek-4.1-Flash-0731-AtomicChat-Uncensored-Q4_K-Fast",
@@ -33,6 +33,29 @@ func TestSecretFindsValuesNotMentions(t *testing.T) {
 	// One secret among many harmless lines is enough.
 	if !Secret(strings.Repeat("token: Keychain\n", 100) + "token: 8f3a9c2d1e5b") {
 		t.Error("missed the last line")
+	}
+}
+
+func TestSecretLimits(t *testing.T) {
+	const filler = "-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	for _, tc := range []struct {
+		text string
+		want bool
+	}{
+		// A password needs 4 characters, without the punctuation after it.
+		{"password: abc1", true}, {"password: ab1", false}, {"password: ab1.", false}, {"password=abcd", true}, {"password=abc", false},
+		// Any other value needs 8, and a plain word needs the whole label and "=".
+		{"token: a1b2c3d4", true}, {"token: a1b2c3d", false}, {"token=abcdefgh", true}, {"token=abcdefg", false},
+		{"token: abcdefgh", false}, {"token_type=abcdefgh", false}, {"token=token: hunter2 password: hunter2", true}, {"token: password: hunter2", true},
+		{"トークンis-x12345678 is ：", true}, // the value decides where the name of the label ends
+		{"send bearer 9f8e7d6c5b4a3210", true}, {"send bearer production-server-name", false}, {"send bearer ~/9f8e7d6c5b4a3210", false},
+		// A long run needs a part of 12 characters with 4 digits and both cases.
+		{"aB1c2D3e4fGh" + filler, true}, {"aB1c2D3e4fG" + filler, false}, {"aB1c2D3eXfGh" + filler, false},
+		{"ab1c2d3e4fgh" + filler, false}, {"AB1C2D3E4FGH" + filler, false},
+	} {
+		if got := Secret(tc.text); got != tc.want {
+			t.Errorf("%q: %v", tc.text, got)
+		}
 	}
 }
 
