@@ -1,6 +1,8 @@
 name: Mutation Tests
 
 on:
+  push:
+    branches: [main]
   pull_request:
     branches: [main]
   schedule:
@@ -84,7 +86,7 @@ jobs:
             echo "- \`$pkg\`: completed" >> "$GITHUB_STEP_SUMMARY"
           done
 
-      - name: Run scheduled or manual mutation tests
+      - name: Run push, scheduled or manual mutation tests
         if: github.event_name != 'pull_request'
         env:
           MODE: ${{ inputs.mode || 'strict' }}
