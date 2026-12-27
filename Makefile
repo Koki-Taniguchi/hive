@@ -8,7 +8,7 @@ GOMUTATOR ?= $(CURDIR)/.tools/gomutator
 MUTATE_JOBS ?= 3
 COVERAGE_MIN ?= 95
 UNIT_TAG := hiveunit
-MUTATE_FLAGS := --tags $(UNIT_TAG) -j $(MUTATE_JOBS) --test-cpu 1 --short --reporter text --reporter json
+MUTATE_FLAGS := --tags $(UNIT_TAG) -j $(MUTATE_JOBS) --test-cpu 1 --reporter text --reporter json
 MUTATE_CACHE ?= $(CURDIR)/.gomutator
 UNIT_PACKAGES := $(addprefix ./internal/,acpclient activity agent catalog check domain domain/repository domain/tx extmcp gitview guardian history host lineinput managed mcp mcpconfig memimport memory mention meter models policy provider prwatch queue remote schedule service shell skills terminal transcript upgrade usecase webhook workflow)
 STORE_PACKAGES := ./internal/teststore ./internal/usecase ./internal/host
@@ -195,7 +195,7 @@ define run_mutations
 endef
 
 mutate: verify-unit verify-tool
-	$(call run_mutations,$(STRICT_MUTATIONS),--fail-on-survived)
+	$(call run_mutations,$(STRICT_MUTATIONS),--fail-on-survived --short)
 	@HIVE_MUTATION_REPORTS="$(abspath $(MUTATE_CACHE))/unit" HIVE_MUTATION_PACKAGES="$(STRICT_MUTATIONS)" \
 		go test -count=1 -v -run '^TestStrictMutations$$' ./internal/architecture
 
