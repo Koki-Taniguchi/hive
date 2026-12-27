@@ -17,11 +17,11 @@ var (
 		"\\bauthorization[\"'`*]*\\s*[:=：]\\s*[\"'`]?(?:basic\\s+([a-z0-9+/=_-]{4,})|(?:bearer|token)\\s+([!#-&(-+\\--:<-_a-~]{8,}))")
 	// labeled finds "password: x", "API_TOKEN=x" and "トークンは x" up to the first
 	// character of x, which run completes. Its groups are a password label, the
-	// rest of the name, the separator and a quote.
+	// rest of the name, the separator, a quote and that character.
 	labeled = regexp.MustCompile("(?i)(?:(password|passwd|passphrase|\\botp\\b|パスワード|パスフレーズ|暗証番号|認証コード)|" +
 		"(?:token|secret|credential|cookie|(?:api|access|private)[ _-]?key|トークン|シークレット|秘密鍵|(?:api|アクセス) ?キー))" +
-		"([a-z0-9_-]*)[\"'`*」]*\\s*(?:[(（][^)）\\n]{0,40}[)）]\\s*)?([:=：]|は|\\bis\\b)\\s*([\"'`*「]*)[!#-&(-+\\--:<-_a-~]")
-	run    = regexp.MustCompile(`^[!#-&(-+\--:<-_a-~]+`)
+		"([a-z0-9_-]*)[\"'`*」]*\\s*(?:[(（][^)）\\n]{0,40}[)）]\\s*)?([:=：]|は|\\bis\\b)\\s*([\"'`*「]*)([!#-&(-+\\--:<-_a-~])")
+	run    = regexp.MustCompile(`(?i)^[!#-&(-+\--:<-_a-~]+`)
 	bearer = regexp.MustCompile(`(?i)\bbearer\s+([a-z0-9._~+/=-]{16,})`)
 	long   = regexp.MustCompile(`[A-Za-z0-9_+=-]{32,}`)
 	digit  = regexp.MustCompile(`\d`)
@@ -72,8 +72,8 @@ func Secret(s string) bool {
 	return false
 }
 
-// maxValue bounds the time spent on one value. Nothing but a path or a
-// credential fills it without a space.
+// maxValue bounds the time spent on one value. A credential does not start
+// with this many bytes of plain words.
 const maxValue = 1024
 
 func labeledSecret(s string) bool {
@@ -81,10 +81,9 @@ func labeledSecret(s string) bool {
 	if m == nil {
 		return false
 	}
-	rest := s[labeled.FindStringIndex(s)[1]-1:] // the value can be another label
-	long := run.FindString(rest[:min(len(rest), maxValue)])
-	value := strings.TrimRight(long, ".)]}*")
-	if !ordinary.MatchString(value) && (len(long) == maxValue || assigned(m[1] != "", m[2] == "", m[3] == "=", m[4] != "", value)) {
+	rest := s[labeled.FindStringIndex(s)[1]-len(m[5]):] // the value can be another label
+	value := strings.TrimRight(run.FindString(rest[:min(len(rest), maxValue)]), ".)]}*")
+	if !ordinary.MatchString(value) && assigned(m[1] != "", m[2] == "", m[3] == "=", m[4] != "", value) {
 		return true
 	}
 	return labeledSecret(rest)

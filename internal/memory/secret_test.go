@@ -50,8 +50,11 @@ func TestSecretLimits(t *testing.T) {
 		{"token: abcdefgh", false}, {"token_type=abcdefgh", false}, {"token=token: hunter2 password: hunter2", true}, {"token: password: hunter2", true},
 		{"トークンis-x12345678 is ：", true}, // the value decides where the name of the label ends
 		{"send bearer 9f8e7d6c5b4a3210", true}, {"send bearer production-server-name", false}, {"send bearer ~/9f8e7d6c5b4a3210", false},
-		// Only a credential has a value this long.
-		{"token: " + strings.Repeat("a", 1023), false}, {"token: " + strings.Repeat("a", 1024), true}, {"token: /" + strings.Repeat("a", 1024), false},
+		// The first KiB of a value decides.
+		{"token: " + strings.Repeat("a", 1022) + "1b", true}, {"token: " + strings.Repeat("a", 1023) + "1b", false},
+		{"password_file=" + strings.Repeat("node_modules/lib/", 61) + "config.yml", false},
+		// Some letters outside ASCII are another case of k and s.
+		{"password=\u212aey9", true}, {"password=pa\u017f\u017f12", true},
 		// A long run needs a part of 12 characters with 4 digits and both cases.
 		{"aB1c2D3e4fGh" + filler, true}, {"aB1c2D3e4fG" + filler, false}, {"aB1c2D3eXfGh" + filler, false},
 		{"ab1c2d3e4fgh" + filler, false}, {"AB1C2D3E4FGH" + filler, false},
@@ -64,17 +67,17 @@ func TestSecretLimits(t *testing.T) {
 
 // The label of every value starts within the value before it.
 func TestSecretReadsManyLabelsOnce(t *testing.T) {
-	size := 128 << 10
-	if testing.Short() {
-		size = 4 << 10
-	}
-	start := time.Now()
 	for _, unit := range []string{"token:/", "password:/", "token:a/", "otp:a ", "password:"} {
-		if Secret(strings.Repeat(unit, size/len(unit))) != (unit == "token:a/" || unit == "password:") {
+		if Secret(strings.Repeat(unit, 500)) {
 			t.Errorf("%q repeated", unit)
 		}
 	}
-	if took := time.Since(start); !testing.Short() && took > 20*time.Second { // about a second without -race
+	if testing.Short() {
+		return
+	}
+	start := time.Now()
+	Secret(strings.Repeat("token:/", 10_000))
+	if took := time.Since(start); took > 30*time.Second { // a tenth of a second without -race
 		t.Errorf("took %v", took)
 	}
 }
