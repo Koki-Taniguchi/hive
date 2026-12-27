@@ -2,6 +2,7 @@ package activity
 
 import (
 	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -241,17 +242,15 @@ func TestCommandHeadingWrappersAndOperations(t *testing.T) {
 	}
 }
 
-var headingSink Heading
-
+// A label must not keep the text around it in memory.
 func TestHistoryHeadingDetachesInputBuffers(t *testing.T) {
-	if allocs := testing.AllocsPerRun(10, func() {
-		headingSink = historyHeading(Read, "Write", "")
-	}); allocs == 0 {
-		t.Fatalf("expected Tool copy allocation, got %v", allocs)
+	command := strings.Repeat("x", MaxDetail) + "make"
+	name := command[MaxDetail:]
+	if h := historyHeading(Command, "Bash", name); h.Subject != "make" || reflect.ValueOf(h.Subject).Pointer() == reflect.ValueOf(name).Pointer() {
+		t.Fatal(h)
 	}
-	if allocs := testing.AllocsPerRun(10, func() {
-		headingSink = historyHeading(Read, "Read", "app.go")
-	}); allocs == 0 {
-		t.Fatalf("expected Subject copy allocation, got %v", allocs)
+	tool := (command + "Write")[len(command):]
+	if h := historyHeading(Edit, tool, ""); h.Tool != "Write" || reflect.ValueOf(h.Tool).Pointer() == reflect.ValueOf(tool).Pointer() {
+		t.Fatal(h)
 	}
 }
