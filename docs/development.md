@@ -38,6 +38,8 @@ make race           # race 検出時のみ cgo と C ツールチェーンが必
 
 `make check` に含める `make mutate` の対象は `activity`、`policy`、`upgrade`、`queue`、`catalog`、`memory`、`meter`、`mcpconfig`、`models`、`domain`、`gitview`、`mcp`、`host` です。各 JSON レポートが空の場合、他のパッケージのテストが混じった場合、タイムアウトを含む `Killed` 以外の結果があった場合は失敗します。`Killed` でも検出したテスト名を記録できない場合があり、集計の `without a named test` にその件数が出ます。`coveredBy` は調査の手がかりです。そのテストが検出したことまでは示しません。
 
+`make mutate` は見逃しのあるパッケージがあっても残りを続け、最後に失敗したパッケージ名を表示します。速さだけを確かめるテストは、`-short` を付けて省きます。
+
 `make mutate-all` は実行文を持つ UT 対象を一巡します。インターフェースだけの `domain/repository` とトランザクションの型を定義する `domain/tx`、テスト専用の `teststore` と `testprop`、結合テストは集計の対象外です。`make verify-unit` はコアに追加したパッケージの登録漏れも検出します。
 
 一覧の分母は生成した全変異で、分子は `Killed` の件数です。実行が時間切れになった `timeout`、テストを通過した `survived`、行を通ったテストがない `uncovered` を別々に表示します。`make mutate-all` は見逃しの調査用です。集計には単独での検出を求め、他のパッケージのテストが混じったレポートやコンパイル失敗はエラーにします。
