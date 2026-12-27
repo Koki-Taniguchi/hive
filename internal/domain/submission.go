@@ -75,10 +75,8 @@ func (c Submission) Validate() error {
 	if err := ValidatePrompt(c.Text); err != nil {
 		return err
 	}
-	if c.ShellContext != "" {
-		if err := ValidatePrompt(c.Text + c.ShellContext); err != nil {
-			return err
-		}
+	if err := ValidatePrompt(c.Text + c.ShellContext); err != nil {
+		return err
 	}
 	if err := c.Effort.Validate(); err != nil {
 		return err

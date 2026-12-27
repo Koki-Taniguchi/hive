@@ -100,6 +100,35 @@ func TestFinishClearsOnlyLiveStateAndResolvesPendingSteers(t *testing.T) {
 	}
 }
 
+func TestFinishKeepsArchivedSectionAndWakesActiveLayout(t *testing.T) {
+	end := time.Unix(7, 0).UTC()
+	for _, tc := range []struct {
+		name   string
+		before catalog.Layout
+		want   catalog.Layout
+	}{
+		{
+			name:   "archived",
+			before: catalog.Layout{Position: catalog.Position{Pinned: true, Section: catalog.Archived}, Previous: catalog.Position{Section: catalog.Active}, UndoUntil: end},
+			want:   catalog.Layout{Position: catalog.Position{Pinned: true, Section: catalog.Archived}, Previous: catalog.Position{Section: catalog.Active}, UndoUntil: end},
+		},
+		{
+			name:   "active-with-undo",
+			before: catalog.Layout{Position: catalog.Position{Pinned: true, Section: catalog.Active}, Previous: catalog.Position{Section: catalog.Snoozed}, UndoUntil: end},
+			want:   catalog.Layout{Position: catalog.Position{Pinned: true}},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			th, turn := reservation()
+			th.Layout = tc.before
+			got, err := th.Finish(turn, end)
+			if err != nil || got.Thread.Layout != tc.want {
+				t.Fatalf("got (%+v, %v), want %+v", got.Thread.Layout, err, tc.want)
+			}
+		})
+	}
+}
+
 func TestFinishDoesNotCarryPermissionIntoAnotherTurn(t *testing.T) {
 	for _, tc := range []struct {
 		name   string

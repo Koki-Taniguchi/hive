@@ -18,9 +18,10 @@ var ErrGoalChanged = errors.New("goal changed; read its current revision before 
 
 // ValidateGoal accepts an empty goal, which means that none is pinned.
 func ValidateGoal(text string) error {
-	switch {
-	case text == "":
+	if text == "" {
 		return nil
+	}
+	switch {
 	case len(text) > MaxGoalBytes:
 		return fmt.Errorf("goal exceeds %d bytes", MaxGoalBytes)
 	case !utf8.ValidString(text):
@@ -67,7 +68,7 @@ func ContainsSecret(text string) bool {
 		}
 		return r
 	}, text)
-	return plain != text && containsSecret(plain)
+	return containsSecret(plain)
 }
 
 func containsSecret(text string) bool {

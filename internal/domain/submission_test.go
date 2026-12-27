@@ -3,6 +3,8 @@ package domain
 import (
 	"strings"
 	"testing"
+
+	"github.com/Koki-Taniguchi/hive/internal/policy"
 )
 
 func TestProjectIdentityIsACleanAbsolutePath(t *testing.T) {
@@ -28,7 +30,9 @@ func TestSubmitBoundaries(t *testing.T) {
 	for _, v := range []Submission{
 		{Key: key, Project: "/案件", Model: model, Text: text},
 		{Key: "0", Thread: key, Text: "x", HistoryBudget: 1024},
-		{Key: "_", Project: "/", Text: "x", HistoryBudget: 64_000},
+		{Key: "_", Project: "/", Text: "x", HistoryBudget: 64_000, Effort: policy.EffortHigh},
+		{Key: "tmp", Project: "/p", Text: "ok", Temporary: true},
+		{Key: "sh", Project: "/p", Text: strings.Repeat("界", 100_000), ShellContext: strings.Repeat("a", 20_000)},
 	} {
 		if err := v.Validate(); err != nil {
 			t.Fatal(err)
@@ -39,6 +43,10 @@ func TestSubmitBoundaries(t *testing.T) {
 		{Project: "relative"}, {Project: "/invalid\xff"}, {Project: "/bad\x00dir"},
 		{HistoryBudget: -1}, {HistoryBudget: 1023}, {HistoryBudget: 64001},
 		{Text: "\t \n　"}, {Text: "\xff"}, {Text: text + "!"},
+		{Text: "   ", ShellContext: "output"},
+		{Text: "ok", ShellContext: "\xff"},
+		{Text: text, ShellContext: "!"},
+		{Effort: "invalid"},
 		{Model: "--bad"}, {Model: "bad\r"}, {Model: "bad\n"}, {Model: "bad\x00"}, {Model: "\xff"}, {Model: model + "x"},
 	} {
 		if invalid.Key == "" {

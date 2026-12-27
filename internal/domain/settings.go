@@ -60,8 +60,8 @@ func (v Preferences) valid() bool {
 	if len(text) > 8192 || !utf8.ValidString(text) || strings.ContainsRune(text, 0) || v.Provider != "" && !known(v.Provider) {
 		return false
 	}
-	if v.Language != "" && v.Language != "none" {
-		if lang, ok := LanguageByCode(v.Language); !ok || lang.Code != v.Language {
+	if v.Language != "none" {
+		if lang, _ := LanguageByCode(v.Language); lang.Code != v.Language {
 			return false
 		}
 	}
@@ -158,9 +158,6 @@ func (s Settings) Language(project string) (Language, bool) {
 	code := s.Defaults.Language
 	if local := s.Projects[project].Language; local != "" {
 		code = local
-	}
-	if code == "" || code == "none" {
-		return Language{}, false
 	}
 	return LanguageByCode(code)
 }

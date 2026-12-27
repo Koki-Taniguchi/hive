@@ -2,7 +2,9 @@ package domain
 
 import (
 	"testing"
+	"time"
 
+	"github.com/Koki-Taniguchi/hive/internal/agent"
 	"github.com/Koki-Taniguchi/hive/internal/policy"
 )
 
@@ -52,5 +54,62 @@ func TestNextPermission(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func TestQuotaSnapshotValidationAndStorageKeys(t *testing.T) {
+	now := time.Unix(42, 0).UTC()
+	resets := int64(99)
+	allowed := true
+	base := QuotaSnapshot{Provider: "agy", Profile: "test", At: now, Value: agent.Allowance{Allowed: &allowed}}
+
+	for _, tc := range []struct {
+		name string
+		snap QuotaSnapshot
+		want bool
+	}{
+		{"valid-allowed", base, true},
+		{"valid-window", QuotaSnapshot{Provider: "agy", Profile: "test", At: now, Value: agent.Allowance{Windows: []agent.Quota{{}}}}, true},
+		{"valid-resets", QuotaSnapshot{Provider: "agy", Profile: "test", At: now, Value: agent.Allowance{Resets: &resets}}, true},
+		{"valid-control-byte", QuotaSnapshot{Provider: "a\x01b", Profile: "test", At: now, Value: agent.Allowance{Allowed: &allowed}}, true},
+		{"empty-provider", QuotaSnapshot{Provider: "", Profile: "test", At: now, Value: base.Value}, false},
+		{"empty-profile", QuotaSnapshot{Provider: "agy", Profile: "", At: now, Value: base.Value}, false},
+		{"nul-in-provider", QuotaSnapshot{Provider: "a\x00b", Profile: "test", At: now, Value: base.Value}, false},
+		{"nul-in-profile", QuotaSnapshot{Provider: "agy", Profile: "t\x00st", At: now, Value: base.Value}, false},
+		{"zero-time", QuotaSnapshot{Provider: "agy", Profile: "test", Value: base.Value}, false},
+		{"unmeasured", QuotaSnapshot{Provider: "agy", Profile: "test", At: now}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := tc.snap.Valid(); got != tc.want {
+				t.Fatalf("Valid() = %v, want %v (%+v)", got, tc.want, tc.snap)
+			}
+		})
+	}
+
+	for _, tc := range []struct {
+		pause QuotaPause
+		want  string
+	}{
+		{QuotaPause{}, "agy\x00test"},
+		{QuotaPause{Kind: agent.UsageLimit, Until: now}, "agy\x00test\x00stop\x00usage_limit"},
+		{QuotaPause{Kind: agent.RateLimit, Until: now, Inferred: true, Model: "m1"}, "agy\x00test\x00model\x00m1"},
+	} {
+		snap := QuotaSnapshot{Provider: "agy", Profile: "test", At: now, Pause: tc.pause}
+		if got := snap.StorageKey(); got != tc.want {
+			t.Fatalf("StorageKey() = %q, want %q", got, tc.want)
+		}
+	}
+}
+
+func TestTurnUserTextAndWithoutVerbatim(t *testing.T) {
+	turn := Turn{Prompt: "fix the build", ShellContext: "\n$ go test", Reply: agent.Result{Text: "done"}}
+	turn.Reply.Activity.Scripts = map[int]string{1: "go test ./..."}
+	turn.Reply.Activity.Clipped = true
+	if got := turn.UserText(); got != "fix the build\n$ go test" {
+		t.Fatalf("UserText() = %q", got)
+	}
+	clean := turn.WithoutVerbatim()
+	if clean.Prompt != "fix the build" || clean.ShellContext != "" || clean.Reply.Text != "done" || clean.Reply.Activity.Scripts != nil || clean.Reply.Activity.Clipped {
+		t.Fatalf("WithoutVerbatim() = %+v", clean)
 	}
 }

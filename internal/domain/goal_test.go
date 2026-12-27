@@ -16,6 +16,9 @@ func TestValidateGoalAcceptsProse(t *testing.T) {
 		"Explain HTTP Basic authentication and Bearer tokens", "Document the 'Authorization: Basic' header format",
 		"Support X-API-Key headers", "Cookie: support multiple values", "Test if token==expected",
 		"Rename TestCompactAndInheritVisibleHistoryAcrossForks2",
+		"Basic dTpwA",
+		"token: ab12c", "token: 123456", "token: abcdef",
+		"AbcdefghIjklmnopQrstuvwxYzabc123", "ABCDEFGHIJKLMNOPQRSTUVWXYZ123456",
 	} {
 		if err := ValidateGoal(text); err != nil {
 			t.Errorf("%q: %v", text, err)
@@ -29,6 +32,7 @@ func TestContainsSecretChecksHeadersAndLiteralValues(t *testing.T) {
 		"Authorization: Basic " + basic,
 		"Proxy-Authorization: bAsIc " + basic,
 		"Basic " + base64.StdEncoding.EncodeToString([]byte("demo:dummy")),
+		"Basic " + base64.RawStdEncoding.EncodeToString([]byte(":secret")),
 		`{"authorization":"Bearer ` + "dummy" + `"}`,
 		"curl -H 'Authorization: token " + "dummy'",
 		"Authorization: Digest username=" + `"demo", response="dummy"`,
@@ -55,22 +59,41 @@ func TestContainsSecretChecksHeadersAndLiteralValues(t *testing.T) {
 		"API_KEY=\ufffd" + `"dummyvalue"`,
 		"API_KEY=\u200b" + "dummyvalue",
 		"redis://:" + "dummy@localhost",
+		"redis://:\ufffd@localhost",
 		"ghp_" + strings.Repeat("a", 36),
 		"sk-proj-" + strings.Repeat("a", 24),
+		"sk-custom-token-value-1",
 		"Bearer " + strings.Repeat("a", 20),
+		"Bearer token-with-dots.v1-abc",
+		"トークン＝dummyvalue",
+		"token: a12345",
+		"token: abcde1",
+		"AbcdefghIjklmnopQrstuvwxYzab1234",
 	} {
 		if !ContainsSecret("Please diagnose this request:\n"+text+"\nThanks") || ValidateGoal(text) == nil {
 			t.Errorf("missed credential in %q", text)
+		}
+	}
+	for _, tc := range []struct {
+		text string
+		want bool
+	}{
+		{"API_KEY=\x00dummyvalue", true},
+		{"pass\nword=dummyvalue", false},
+		{"pass\tword=dummyvalue", false},
+	} {
+		if got := ContainsSecret(tc.text); got != tc.want {
+			t.Errorf("ContainsSecret(%q) = %v, want %v", tc.text, got, tc.want)
 		}
 	}
 }
 
 func TestValidateGoalRejectsUnsafeText(t *testing.T) {
 	for want, items := range map[string][]string{
-		"exceeds": {strings.Repeat("x", MaxGoalBytes+1), strings.Repeat("界", 683)},
-		"UTF-8":   {"bad\xff"},
-		"blank":   {" ", "　"},
-		"one line": {"two\nlines", "tab\there", "esc\x1b[31m", "c1\u0085", "nul\x00", "bidi\u202e", "mark\u200f",
+		"exceeds 2048 bytes": {strings.Repeat("x", MaxGoalBytes+1), strings.Repeat("界", 683)},
+		"UTF-8":              {"bad\xff"},
+		"blank":              {" ", "　"},
+		"one line": {"\x00a", "two\nlines", "tab\there", "esc\x1b[31m", "c1\u0085", "nul\x00", "bidi\u202e", "mark\u200f",
 			"isolate\u2066", "line\u2028", "paragraph\u2029"},
 		"credential": {
 			"use sk-" + "proj-abcdefgh12345678", "use sk_" + "live_abcdefgh12345678", "push with ghp_" + strings.Repeat("a1", 12),
@@ -121,6 +144,11 @@ func TestGoalRevisionNeverRepeats(t *testing.T) {
 	th.DropGoal()
 	if th != (Thread{GoalRevision: 2}) || th.ShadowGoal(true) != 0 {
 		t.Fatal(th)
+	}
+	proposalOnly := Thread{GoalProposal: "Pending", GoalReason: "Why", GoalRevision: 1}
+	proposalOnly.DropGoal()
+	if proposalOnly != (Thread{GoalRevision: 2}) {
+		t.Fatal(proposalOnly)
 	}
 }
 
@@ -205,7 +233,7 @@ func TestGoalResolutionTracksDeliveredReminder(t *testing.T) {
 	if th.GoalDelivered != 2 || th.GoalRevision != 2 {
 		t.Fatal(th)
 	}
-	if err := th.ResolveGoal(false, 2); err != nil || th.Goal != "Original" || th.GoalDelivered != 3 || th.GoalRevision != 3 {
+	if err := th.ResolveGoal(false, 2); err != nil || th.Goal != "Original" || th.GoalProposal != "" || th.GoalReason != "" || th.GoalDelivered != 3 || th.GoalRevision != 3 {
 		t.Fatal(th, err)
 	}
 	th.ApplyGoalDraft("Second proposal", "Second change")
@@ -214,5 +242,14 @@ func TestGoalResolutionTracksDeliveredReminder(t *testing.T) {
 	}
 	if err := th.ResolveGoal(true, 4); err != nil || th.Goal != "Second proposal" || th.GoalDelivered != 4 || th.GoalRevision != 5 {
 		t.Fatal(th, err)
+	}
+	// Undelivered and stale delivered revisions must not advance on proposal edits.
+	undelivered := Thread{Goal: "Manual"}
+	if !undelivered.ApplyGoalDraft("Proposed", "Reason") || undelivered.GoalDelivered != 0 || undelivered.GoalRevision != 1 {
+		t.Fatal(undelivered)
+	}
+	stale := Thread{Goal: "Second", GoalRevision: 2, GoalDelivered: 1}
+	if !stale.ApplyGoalDraft("Proposed", "Reason") || stale.GoalDelivered != 1 || stale.GoalRevision != 3 {
+		t.Fatal(stale)
 	}
 }

@@ -203,24 +203,21 @@ func (m Memory) apply(name string, body *string, replaces []string, by Author, u
 		return Memory{}, ErrProtectedNote
 	}
 	var removed []PreviousNote
-	if len(replaces) > 0 {
-		seen := make(map[string]bool, len(replaces))
-		removed = make([]PreviousNote, 0, len(replaces))
-		for _, old := range replaces {
-			if old == name || seen[old] || !validNoteName(old) {
-				return Memory{}, fmt.Errorf("%w: replaced note", ErrInvalidNoteName)
-			}
-			seen[old] = true
-			val, ok := m.Notes[old]
-			if !ok {
-				return Memory{}, ErrNoteMissing
-			}
-			author := m.Authors[old]
-			if !author.Automated() {
-				return Memory{}, ErrProtectedNote
-			}
-			removed = append(removed, PreviousNote{Name: old, Value: val, By: author})
+	seen := make(map[string]bool, len(replaces))
+	for _, old := range replaces {
+		if old == name || seen[old] || !validNoteName(old) {
+			return Memory{}, fmt.Errorf("%w: replaced note", ErrInvalidNoteName)
 		}
+		seen[old] = true
+		val, ok := m.Notes[old]
+		if !ok {
+			return Memory{}, ErrNoteMissing
+		}
+		author := m.Authors[old]
+		if !author.Automated() {
+			return Memory{}, ErrProtectedNote
+		}
+		removed = append(removed, PreviousNote{Name: old, Value: val, By: author})
 	}
 	next := m.Clone()
 	next.Previous = PreviousNote{}

@@ -146,10 +146,9 @@ func TestMemorySizeLimitCountsAllKeysAndValues(t *testing.T) {
 		if !errors.As(err, &mf) || mf.Bytes != 8193 || mf.ByteLimit != 8192 || mf.Notes != 2 || mf.NoteLimit != 128 {
 			t.Fatalf("unexpected MemoryFullError: %+v (%v)", mf, err)
 		}
-		for _, want := range []string{"8193", "8192", "2", "128"} {
-			if !strings.Contains(err.Error(), want) {
-				t.Fatalf("error %q missing %q", err.Error(), want)
-			}
+		wantErr := "notes would use 8193/8192 bytes and 2/128 entries in this scope"
+		if err.Error() != wantErr {
+			t.Fatalf("error %q, want %q", err.Error(), wantErr)
 		}
 	}
 }
@@ -214,6 +213,20 @@ func TestProjectMemoryLimitAndOverLimitOperations(t *testing.T) {
 	deleted, err := oversized.Change("big", nil, agentBy, false)
 	if err != nil || len(deleted.Notes) != 1 || deleted.Notes["other"] == "" {
 		t.Fatalf("over-limit delete failed: %v", err)
+	}
+	// Deleting a note when remaining entries still exceed the limit must also succeed.
+	stillOver := Memory{
+		Project: "/app",
+		Notes: map[string]string{
+			"big":   strings.Repeat("a", 80000),
+			"other": strings.Repeat("b", 80000),
+			"extra": strings.Repeat("c", 80000),
+		},
+		Authors: map[string]Author{"big": agentBy, "other": agentBy, "extra": agentBy},
+	}
+	deletedStillOver, err := stillOver.Change("big", nil, agentBy, false)
+	if err != nil || len(deletedStillOver.Notes) != 2 || deletedStillOver.UsedBytes() <= ProjectMemoryLimit {
+		t.Fatalf("over-limit delete leaving over-limit scope failed: %+v (%v)", deletedStillOver, err)
 	}
 	// Consolidate that retires enough bytes to land within the limit succeeds.
 	merged, err := oversized.Consolidate("merged", strings.Repeat("c", 1000), []string{"big", "other"}, agentBy)
@@ -293,7 +306,8 @@ func TestConsolidateAndUndo(t *testing.T) {
 	autoBy := Author{FromPrompt: true, Provider: "codex", Thread: "t1", Run: "r1", At: now}
 	agentBy := Author{Provider: "claude", Thread: "t1", Run: "r2", At: now}
 	userBy := Author{At: now}
-	if (Author{}).Automated() || userBy.Automated() || !autoBy.Automated() || !agentBy.Automated() ||
+	if (Author{}).Automated() || userBy.Automated() ||
+		!(Author{FromPrompt: true}).Automated() || !(Author{Provider: "codex"}).Automated() ||
 		!(Author{Thread: "t1"}).Automated() || !(Author{Run: "r1"}).Automated() {
 		t.Fatal("unexpected Automated classification")
 	}
@@ -450,7 +464,8 @@ func TestConsolidateRejectsProtectedAndInvalidInputs(t *testing.T) {
 			t.Fatalf("user delete %s kept note", key)
 		}
 	}
-	// A previously automated note edited by a user becomes protected from automated overwrite and removal.
+	// A previously automated note edited by a user becomes protected from automated overwrite and removal,
+	// while undoing that user edit restores the original automated note and author.
 	edited, err := m.Change("auto", &editedBody, userBy, false)
 	if err != nil {
 		t.Fatal(err)
@@ -461,6 +476,17 @@ func TestConsolidateRejectsProtectedAndInvalidInputs(t *testing.T) {
 	if _, err := edited.Consolidate("topic", "body", []string{"auto"}, autoBy); !errors.Is(err, ErrProtectedNote) {
 		t.Fatalf("user-edited note should be protected from replace: %v", err)
 	}
+	undoneUserEdit, err := edited.Change("", nil, Author{}, true)
+	if err != nil || undoneUserEdit.Notes["auto"] != "from prompt" || undoneUserEdit.Authors["auto"] != autoBy {
+		t.Fatalf("undoing user edit over automated note failed: %+v (%v)", undoneUserEdit, err)
+	}
+	clearedAuthor, err := m.Change("auto", &editedBody, Author{}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, exists := clearedAuthor.Authors["auto"]; exists {
+		t.Fatalf("overwriting authored note with zero author kept stale author: %+v", clearedAuthor.Authors)
+	}
 	// Missing replaced note returns ErrNoteMissing.
 	if _, err := m.Consolidate("topic", "body", []string{"missing"}, autoBy); !errors.Is(err, ErrNoteMissing) {
 		t.Fatalf("missing: got %v, want ErrNoteMissing", err)
@@ -469,20 +495,21 @@ func TestConsolidateRejectsProtectedAndInvalidInputs(t *testing.T) {
 	for _, tc := range []struct {
 		name, body string
 		replaces   []string
+		want       error
 	}{
-		{"", "body", []string{"auto"}},
-		{strings.Repeat("k", 129), "body", []string{"auto"}},
-		{"bad\nkey", "body", []string{"auto"}},
-		{"\xff", "body", []string{"auto"}},
-		{"topic", "   ", []string{"auto"}},
-		{"topic", "\xff", []string{"auto"}},
-		{"auto", "body", []string{"auto"}},
-		{"topic", "body", []string{"auto", "auto"}},
-		{"topic", "body", []string{""}},
-		{"topic", "body", []string{"bad\nkey"}},
+		{"", "body", []string{"auto"}, ErrInvalidNoteName},
+		{strings.Repeat("k", 129), "body", []string{"auto"}, ErrInvalidNoteName},
+		{"bad\nkey", "body", []string{"auto"}, ErrInvalidNoteName},
+		{"\xff", "body", []string{"auto"}, ErrInvalidNoteName},
+		{"topic", "   ", []string{"auto"}, ErrInvalidNoteBody},
+		{"topic", "\xff", []string{"auto"}, ErrInvalidNoteBody},
+		{"auto", "body", []string{"auto"}, ErrInvalidNoteName},
+		{"topic", "body", []string{"auto", "auto"}, ErrInvalidNoteName},
+		{"topic", "body", []string{""}, ErrInvalidNoteName},
+		{"topic", "body", []string{"bad\nkey"}, ErrInvalidNoteName},
 	} {
-		if _, err := m.Consolidate(tc.name, tc.body, tc.replaces, autoBy); err == nil {
-			t.Fatalf("expected error for %+v", tc)
+		if _, err := m.Consolidate(tc.name, tc.body, tc.replaces, autoBy); !errors.Is(err, tc.want) {
+			t.Fatalf("for %+v: got %v, want %v", tc, err, tc.want)
 		}
 	}
 	// Undoing a consolidation that created a new note still enforces total byte limits.
