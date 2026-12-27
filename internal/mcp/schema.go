@@ -180,9 +180,6 @@ func parseCall(data []byte, tools []tool) (string, agent.ToolInput, bool) {
 		if a.Role != "" && !slices.Contains(input.Properties["role"]["enum"].([]string), a.Role) {
 			return "", a, false
 		}
-		if a.Target == "" && a.Role == "" {
-			return "", a, false
-		}
 		if fields["paths"] != nil && len(a.Paths) == 0 {
 			return "", a, false
 		}

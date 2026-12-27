@@ -2,12 +2,19 @@ package mcp
 
 import (
 	"fmt"
-	"github.com/Koki-Taniguchi/hive/internal/policy"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/Koki-Taniguchi/hive/internal/policy"
 )
 
 func TestReportQuotaOnlyForAutomaticDelegation(t *testing.T) {
+	v := byName(t, policy.Tools{AutoDelegate: true, Targets: "agy"})["report_quota"]
+	if want := (map[string]object{"thread": {"type": "string"}, "kind": {"type": "string", "enum": []string{"usage_limit", "rate_limit"}}}); !reflect.DeepEqual(v.Properties, want) || !slices.Equal(v.Required, []string{"thread", "kind"}) {
+		t.Fatal(v)
+	}
 	id := "child-" + strings.Repeat("a", 32)
 	for _, access := range []policy.Tools{{}, {AutoDelegate: true}, {Targets: "agy"}, {AutoDelegate: true, Targets: "agy"}} {
 		for _, tc := range []struct {

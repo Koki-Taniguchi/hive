@@ -243,7 +243,7 @@ func TestRequiredAndNullableFieldsCannotReachBackend(t *testing.T) {
 }
 
 func TestInvalidCallReturnsNoSelectedTool(t *testing.T) {
-	tools := available(policy.Tools{Enabled: true, Global: true, Targets: "pi", Services: "Drive"})
+	tools := available(policy.Tools{Enabled: true, Global: true, Targets: "pi", Services: "Drive", AutoDelegate: true})
 	for _, data := range []string{
 		"[", `{"name":"unknown"}`, `{"name":"memory_search","arguments":null}`, `{"name":"memory_search","arguments":[]}`,
 		`{"name":"memory_search","arguments":{"query":null}}`, `{"name":"memory_search","arguments":{"scope":"project"}}`,
@@ -252,6 +252,10 @@ func TestInvalidCallReturnsNoSelectedTool(t *testing.T) {
 		`{"name":"spawn_agent","arguments":{"task":"task","target":"pi","effort":"bogus"}}`,
 		`{"name":"spawn_agent","arguments":{"task":"task","target":"pi","paths":["../escape"]}}`,
 		`{"name":"spawn_agent","arguments":{"task":"task","target":"pi","paths":[]}}`,
+		`{"name":"delegate_task","arguments":{"task":"task"}}`,
+		`{"name":"delegate_task","arguments":{"task":"task","role":"planner"}}`,
+		`{"name":"spawn_agent","arguments":{"task":"task","target":"pi","role":"unknown"}}`,
+		`{"name":"report_quota","arguments":{"thread":"child-1","kind":"usage_limit"}}`,
 		`{"name":"service_tools","arguments":{"service":"drive"}}`,
 		`{"name":"service_call","arguments":{"service":"Drive","tool":"x","arguments":[]}}`,
 		`{"name":"service_call","arguments":{"service":"Mail","tool":"x","arguments":{}}}`,
