@@ -17,6 +17,9 @@ func TestEffortValidationAndName(t *testing.T) {
 		if err := valid.Validate(); err != nil {
 			t.Errorf("valid effort %q failed: %v", valid, err)
 		}
+		if err := valid.ValidateFor("claude"); err != nil {
+			t.Errorf("valid effort %q failed for claude: %v", valid, err)
+		}
 	}
 	for _, extra := range []Effort{EffortUltra, EffortPersistent} {
 		if extra.ValidateFor("codex") != nil || extra.ValidateFor("agy") == nil {
@@ -26,6 +29,9 @@ func TestEffortValidationAndName(t *testing.T) {
 	for _, bad := range []Effort{"turbo", "HIGH", "--effort", "none"} {
 		if err := bad.Validate(); err == nil {
 			t.Errorf("invalid effort %q accepted", bad)
+		}
+		if err := bad.ValidateFor("codex"); err == nil {
+			t.Errorf("invalid effort %q accepted for codex", bad)
 		}
 	}
 }

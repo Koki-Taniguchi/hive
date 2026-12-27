@@ -71,7 +71,7 @@ func SelectPermission(from, to Target, saved, requested Permission, queued bool)
 // downgrades to Default when unsupported or when auto-delegation is off, and
 // is always capped to Default (empty effective mode) when readOnly is true.
 func CapChildPermission(autoDelegate bool, parent Permission, childProvider string, readOnly bool) Permission {
-	if !autoDelegate || readOnly || parent == "" || parent == Default {
+	if !autoDelegate || readOnly || parent == Default {
 		return ""
 	}
 	if parent.Validate(childProvider) == nil {
