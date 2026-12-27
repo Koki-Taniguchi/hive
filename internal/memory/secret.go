@@ -15,11 +15,13 @@ var (
 	// sent finds the password of a URL and the value of an authorization header.
 	sent = regexp.MustCompile("(?i)\\b[a-z][a-z0-9+.-]*://[^/\\s:@]*:([^/\\s@]+)@|" +
 		"\\bauthorization[\"'`*]*\\s*[:=：]\\s*[\"'`]?(?:basic\\s+([a-z0-9+/=_-]{4,})|(?:bearer|token)\\s+([!#-&(-+\\--:<-_a-~]{8,}))")
-	// labeled finds "password: x", "API_TOKEN=x" and "トークンは x". Its groups are
-	// a password label, the rest of the name, the separator, a quote and x.
+	// labeled finds "password: x", "API_TOKEN=x" and "トークンは x" up to the first
+	// character of x, which run completes. Its groups are a password label, the
+	// rest of the name, the separator and a quote.
 	labeled = regexp.MustCompile("(?i)(?:(password|passwd|passphrase|\\botp\\b|パスワード|パスフレーズ|暗証番号|認証コード)|" +
 		"(?:token|secret|credential|cookie|(?:api|access|private)[ _-]?key|トークン|シークレット|秘密鍵|(?:api|アクセス) ?キー))" +
-		"([a-z0-9_-]*)[\"'`*」]*\\s*(?:[(（][^)）\\n]{0,40}[)）]\\s*)?([:=：]|は|\\bis\\b)\\s*([\"'`*「]*)([!#-&(-+\\--:<-_a-~]+)")
+		"([a-z0-9_-]*)[\"'`*」]*\\s*(?:[(（][^)）\\n]{0,40}[)）]\\s*)?([:=：]|は|\\bis\\b)\\s*([\"'`*「]*)[!#-&(-+\\--:<-_a-~]")
+	run    = regexp.MustCompile(`^[!#-&(-+\--:<-_a-~]+`)
 	bearer = regexp.MustCompile(`(?i)\bbearer\s+([a-z0-9._~+/=-]{16,})`)
 	long   = regexp.MustCompile(`[A-Za-z0-9_+=-]{32,}`)
 	digit  = regexp.MustCompile(`\d`)
@@ -70,17 +72,22 @@ func Secret(s string) bool {
 	return false
 }
 
+// maxValue bounds the time spent on one value. Nothing but a path or a
+// credential fills it without a space.
+const maxValue = 1024
+
 func labeledSecret(s string) bool {
 	m := labeled.FindStringSubmatch(s)
 	if m == nil {
 		return false
 	}
-	value := strings.TrimRight(m[5], ".)]}*")
-	if !ordinary.MatchString(value) && assigned(m[1] != "", m[2] == "", m[3] == "=", m[4] != "", value) {
+	rest := s[labeled.FindStringIndex(s)[1]-1:] // the value can be another label
+	long := run.FindString(rest[:min(len(rest), maxValue)])
+	value := strings.TrimRight(long, ".)]}*")
+	if !ordinary.MatchString(value) && (len(long) == maxValue || assigned(m[1] != "", m[2] == "", m[3] == "=", m[4] != "", value)) {
 		return true
 	}
-	end := labeled.FindStringIndex(s)[1]
-	return labeledSecret(s[end-len(m[5]):]) // the value can be another label
+	return labeledSecret(rest)
 }
 
 // assigned judges a value by its label. People choose passwords that look like
