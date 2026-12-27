@@ -162,7 +162,7 @@ func Summarize(now time.Time, period, model string, prices Prices, records []Rec
 		return Report{}, err
 	}
 	out := Report{Period: period, Until: now.UTC(), Rows: []Group{}}
-	if d > 0 {
+	if d != 0 {
 		out.From = now.Add(-d).UTC()
 	}
 	type identity struct{ project, session, provider, model, profile string }
