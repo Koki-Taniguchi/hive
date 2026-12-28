@@ -40,7 +40,8 @@ var _ = leanstep.NotCompared("they do not change the goal", domain.Thread.Anchor
 	(*domain.Thread).Finish, domain.Thread.OwnsTurn, domain.Thread.ShadowGoal)
 
 func TestGoal(t *testing.T) {
-	events := []any{"drop"}
+	// The third text is for a draft that comes while another one is pending.
+	events := []any{"drop", goalEvent{Draft: &draft{new(3), true}}}
 	for _, text := range []*int{nil, new(1), new(2)} {
 		events = append(events, goalEvent{Pin: &pin{text}}, goalEvent{Draft: &draft{text, false}}, goalEvent{Draft: &draft{text, true}})
 	}
@@ -53,16 +54,20 @@ func TestGoal(t *testing.T) {
 func replayGoal(events []any) (out []goal, err error) {
 	var s domain.Thread
 	for _, event := range events {
+		revision := s.GoalRevision
 		switch e, _ := event.(goalEvent); {
 		case e.Draft != nil:
 			reason := ""
 			if e.Draft.Reason {
 				reason = "The scope changed"
 			}
-			s.ApplyGoalDraft(goalText(e.Draft.Text), reason)
+			if changed := s.ApplyGoalDraft(goalText(e.Draft.Text), reason); changed != (s.GoalRevision != revision) {
+				return out, fmt.Errorf("ApplyGoalDraft returned %t, the revision went from %d to %d", changed, revision, s.GoalRevision)
+			}
 		case e.Resolve != nil:
-			// An answer that is late changes nothing, which the goal shows.
-			_ = s.ResolveGoal(e.Resolve.Accept, e.Resolve.Expected)
+			if err := s.ResolveGoal(e.Resolve.Accept, e.Resolve.Expected); (err == nil) != (s.GoalRevision != revision) {
+				return out, fmt.Errorf("ResolveGoal returned %v, the revision went from %d to %d", err, revision, s.GoalRevision)
+			}
 		case e.Pin != nil:
 			s.PinGoal(goalText(e.Pin.Text))
 		default:
@@ -81,9 +86,12 @@ func goalText(n *int) string {
 }
 
 func goalNumber(text string) *int {
-	var n int
-	if _, err := fmt.Sscanf(text, "Goal number %d", &n); err != nil {
+	if text == "" {
 		return nil
+	}
+	var n int
+	if _, err := fmt.Sscanf(text, "Goal number %d", &n); err != nil || text != goalText(&n) {
+		n = -1 // no text of the spec
 	}
 	return &n
 }
