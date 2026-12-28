@@ -456,6 +456,12 @@ def Goal.resolve (s : Goal) (accept : Bool) (expected : Nat) : Goal :=
   else if accept then s.pin s.proposal false
   else s.propose none
 
+-- A conversation that starts over has no goal, and a draft may set one again.
+def Goal.drop (s : Goal) : Goal :=
+  if s.text.isSome || s.cleared || s.proposal.isSome then
+    { s.pin none false with cleared := false }
+  else s
+
 theorem draft_keeps_user_goal (s : Goal) (text : Option Nat) (reason : Bool)
     (own : s.auto = false) (set : s.text.isSome = true) :
     (s.draft text reason).text = s.text ∧ (s.draft text reason).auto = false := by
@@ -490,16 +496,19 @@ theorem answer_once (s : Goal) (accept again : Bool) (expected : Nat) :
     have open' : s.proposal ≠ none := fun e => h (Or.inr e)
     cases accept <;> simp [Goal.resolve, Goal.pin, Goal.propose, same, open']
 
--- Everything that can happen to a goal: drafts, answers and user edits.
+-- Everything that can happen to a goal: drafts, answers, user edits and a
+-- conversation that starts over.
 inductive GoalEvent where
   | draft (text : Option Nat) (reason : Bool)
   | resolve (accept : Bool) (expected : Nat)
   | pin (text : Option Nat)
+  | drop
 
 def Goal.apply (s : Goal) : GoalEvent → Goal
   | .draft text reason => s.draft text reason
   | .resolve accept expected => s.resolve accept expected
   | .pin text => s.pin text false
+  | .drop => s.drop
 
 theorem revision_monotone (s : Goal) (e : GoalEvent) :
     s.revision ≤ (s.apply e).revision := by
@@ -513,6 +522,9 @@ theorem revision_monotone (s : Goal) (e : GoalEvent) :
     repeat' split
     all_goals simp [Goal.pin, Goal.propose]
   | pin text => simp [Goal.apply, Goal.pin]
+  | drop =>
+    simp only [Goal.apply, Goal.drop]
+    split <;> simp [Goal.pin]
 
 theorem trace_monotone (es : List GoalEvent) (s : Goal) :
     s.revision ≤ (es.foldl Goal.apply s).revision := by
