@@ -133,6 +133,22 @@ func TestMarkdownCodeBlockCopyable(t *testing.T) {
 	}
 }
 
+func TestQuoteCopiesAsMarkdownWithoutWrapBreaks(t *testing.T) {
+	const width = 30
+	long := "> " + strings.Repeat("長い引用は画面の幅で折り返します。", 5)
+	doc := "> 見出し\n>\n" + long + "\n>> nested"
+	want := "> 見出し\n>\n" + long + "\n> > nested"
+
+	c := Client{ANSI: true, Width: func() int { return width }}
+	rows := wrapLinesForSelection(c.renderMarkdown(doc), width)
+	if len(rows) <= 4 {
+		t.Fatalf("expected the long quote to soft-wrap: %+v", rows)
+	}
+	if got := selectedText(rows, width, screenPoint{0, 0}, screenPoint{width - 1, len(rows) - 1}); got != want {
+		t.Fatalf("got  %q\nwant %q", got, want)
+	}
+}
+
 func TestActivityCommandInputCopyableParentAndNested(t *testing.T) {
 	const width = 36
 	parentMulti := "for i in 1 2; do\n  echo \"$i │ keep\" \x1b[31mred\x1b[0m\n\n│ bar-start\ndone\n"

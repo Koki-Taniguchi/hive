@@ -144,9 +144,9 @@ func (m *markdownStream) formatBlockLine(line string) string {
 			return m.formatInlineStyled(title, "1")
 		}
 	}
-	// Blockquote.
+	// Blockquote. The marker stays as is, so a copied quote is still Markdown.
 	if quote, ok := strings.CutPrefix(trimmed, ">"); ok {
-		return m.st.dim("┃ ") + m.st.dim(m.formatInline(strings.TrimSpace(quote)))
+		return m.st.dim("> ") + m.st.dim(m.formatInline(strings.TrimSpace(quote)))
 	}
 	// Task list / unordered list / ordered list with clean left margin.
 	// Level 1 uses cyan bullets; level 2 and deeper share magenta sub-bullets

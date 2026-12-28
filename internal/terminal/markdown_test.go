@@ -79,7 +79,7 @@ func TestMarkdownRendererFullElements(t *testing.T) {
 		"\033[1;36mSub Title\033[0m",
 		"\033[1m",
 		"────",
-		"┃ ",
+		"\033[2m> \033[0m",
 		"\033[3mitalic\033[0m",
 		"\033[9mold\033[0m",
 		"\033[36m`code`\033[0m",
