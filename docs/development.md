@@ -25,7 +25,7 @@ make probe         # インストール済みの CLI で一時セッションの
 ```sh
 make tools          # 指定版の gomutator を .tools にインストール
 make check          # vet、coverage、contract、spec、mutate を実行
-make spec           # Lean の証明と Go の判断表を照合
+make spec           # Lean の証明、Go の判断表、更新ロックの手順を照合
 make mutate         # 判断ロジックとサーバーの13パッケージで全件検出を確認
 make mutate-unit    # usecase と host のみ。見逃しを調べるための検査
 make mutate-all     # UT の対象を全パッケージ単独で検査し、タイムアウトと見逃しを集計

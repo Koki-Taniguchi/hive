@@ -5,6 +5,7 @@ export GOTOOLCHAIN := local
 GO_VERSION := go1.27.5
 GOMUTATOR_VERSION := v0.0.0-20261207001618-f165e8904c72
 GOMUTATOR ?= $(CURDIR)/.tools/gomutator
+LEANSTEP_VERSION := v0.1.0
 MUTATE_JOBS ?= 3
 COVERAGE_MIN ?= 95
 UNIT_TAG := hiveunit
@@ -161,6 +162,7 @@ spec:
 		lake env lean --run ExportRules.lean "$${table##*/}" > "$$temp/rules"; \
 		cmp "../internal/$${table%/*}/testdata/$${table##*/}.txt" "$$temp/rules"; \
 	done
+	go run github.com/Koki-Taniguchi/leanstep/cmd/leanstep@$(LEANSTEP_VERSION)
 
 fuzz: verify-go
 	go test -run='^$$' -fuzz=FuzzBuild -fuzztime=20s -parallel=2 ./internal/history
