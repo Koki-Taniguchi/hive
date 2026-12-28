@@ -1,0 +1,19 @@
+none escalate
+allow 0 allow
+allow 35 allow
+allow 36 escalate
+allow 79 escalate
+allow 80 deny
+allow 100 deny
+escalate 0 escalate
+escalate 35 escalate
+escalate 36 escalate
+escalate 79 escalate
+escalate 80 deny
+escalate 100 deny
+deny 0 deny
+deny 35 deny
+deny 36 deny
+deny 79 deny
+deny 80 deny
+deny 100 deny

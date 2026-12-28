@@ -150,6 +150,42 @@ private def replace : IO Unit := do
         for o in bits do
           IO.println s!"paint {row [l, v, u, o]} {bit (mayRepaint l v u o)}"
 
+private def limit : IO Unit := do
+  for limit in [0, 1, 2, 3] do
+    for active in [0, 1, 2, 3, 4] do
+      IO.println s!"{limit} {active} {bit (mayStartRun limit active)}"
+
+private def verdict : Verdict → String
+  | .allow => "allow"
+  | .escalate => "escalate"
+  | .deny => "deny"
+
+private def judgeTable : IO Unit := do
+  let mut line := ""
+  for i in [:1024] do
+    let b := i.testBit
+    let facts : Facts := ⟨b 0, b 1, b 2, b 3, b 4, b 5, b 6, b 7, b 8, b 9⟩
+    line := line ++ (verdict (judge facts)).take 1
+    if i % 64 == 63 then
+      IO.println line
+      line := ""
+
+private def sayings : Nat → List (List Said × String)
+  | 0 => [([], "")]
+  | n + 1 => sayings n ++ ((sayings n).filter (·.1.length == n)).flatMap fun (xs, name) =>
+      [(xs ++ [.forbids], name ++ "f"), (xs ++ [.names], name ++ "n"), (xs ++ [.other], name ++ "o")]
+
+private def standsTable : IO Unit := do
+  for (messages, said) in sayings 4 do
+    for (rules, ruled) in sayings 1 do
+      IO.println s!"{said}/{ruled} {bit (stands messages rules)}"
+
+private def settleTable : IO Unit := do
+  IO.println s!"none {verdict (settle 35 80 none)}"
+  for said in [Verdict.allow, .escalate, .deny] do
+    for risk in [0, 35, 36, 79, 80, 100] do
+      IO.println s!"{verdict said} {risk} {verdict (settle 35 80 (some (said, risk)))}"
+
 def main : List String → IO UInt32
   | ["start"] => do start; return 0
   | ["reconnect"] => do reconnect; return 0
@@ -167,4 +203,8 @@ def main : List String → IO UInt32
   | ["fallback"] => do fallback; return 0
   | ["quota"] => do quota; return 0
   | ["replace"] => do replace; return 0
+  | ["limit"] => do limit; return 0
+  | ["judge"] => do judgeTable; return 0
+  | ["stands"] => do standsTable; return 0
+  | ["settle"] => do settleTable; return 0
   | _ => do IO.eprintln "unknown table"; return 1
