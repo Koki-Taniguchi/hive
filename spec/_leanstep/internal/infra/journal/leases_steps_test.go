@@ -68,7 +68,9 @@ func replay(t *testing.T, user, updater *journal.DB, name string, events []strin
 		case "upgrade": // the order of upgrade.Service
 			if end, ok, err = updater.TryInstall(t.Context(), name); ok {
 				install = end
-				alone, _, err = updater.TryUpgrade(t.Context(), name)
+				if end, ok, err = updater.TryUpgrade(t.Context(), name); ok {
+					alone = end
+				}
 			}
 		case "unlock":
 			unlock()
