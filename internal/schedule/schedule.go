@@ -35,6 +35,7 @@ const (
 	StatusOK            = "ok"
 	StatusSilentSettled = "silent_settled"
 	StatusFailed        = "failed"
+	StatusSent          = "sent" // to an existing conversation, which shows the result
 	StatusRunning       = "running"
 )
 
@@ -235,16 +236,22 @@ type RunOutcome struct {
 	ThreadID string
 	Reply    string
 	Err      string
+	Sent     bool      // the prompt waits in a conversation or joined its turn
 	Slot     time.Time // the planned time, or zero for a run on request
+	Planned  time.Time // NextRun when the run began
 }
 
 // ApplyOutcome updates a Task after an execution completes and advances NextRun.
 // Per CFG-09, a reply-less success with SilentSettle marks status "silent_settled".
+// If the user has moved the task during the run, the new time stays.
 func ApplyOutcome(t Task, out RunOutcome, now time.Time) (Task, error) {
 	t = t.Normalize()
+	moved := !t.NextRun.Equal(out.Planned)
 	t.LastRun = now
 	t.Updated = now
-	t.RunCount++
+	if !moved || t.Kind != KindOnce { // else its run is still to come
+		t.RunCount++
+	}
 	if out.ThreadID != "" {
 		t.LastThread = out.ThreadID
 		if (t.Target == TargetReuseThread || t.Target == TargetFreshSession) && t.ThreadID == "" {
@@ -255,12 +262,18 @@ func ApplyOutcome(t Task, out RunOutcome, now time.Time) (Task, error) {
 	case strings.TrimSpace(out.Err) != "":
 		t.LastStatus = StatusFailed
 		t.LastError = strings.TrimSpace(out.Err)
+	case out.Sent:
+		t.LastStatus = StatusSent
+		t.LastError = ""
 	case strings.TrimSpace(out.Reply) == "" && t.SilentSettle:
 		t.LastStatus = StatusSilentSettled
 		t.LastError = ""
 	default:
 		t.LastStatus = StatusOK
 		t.LastError = ""
+	}
+	if moved {
+		return t, nil
 	}
 	if t.Kind == KindOnce {
 		t.NextRun = time.Time{}

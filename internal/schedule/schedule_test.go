@@ -207,13 +207,13 @@ func TestDueTasksPlanOutcomeAndPatch(t *testing.T) {
 	}
 
 	// Non-empty reply notifies.
-	updated, err = ApplyOutcome(updated, RunOutcome{ThreadID: "thr-1", Reply: "Found 2 failures"}, now.Add(time.Minute))
+	updated, err = ApplyOutcome(updated, RunOutcome{ThreadID: "thr-1", Reply: "Found 2 failures", Planned: updated.NextRun}, now.Add(time.Minute))
 	if err != nil || updated.LastStatus != StatusOK || !ShouldNotify(updated, updated.LastStatus) {
 		t.Fatalf("unexpected ok outcome: %+v err=%v", updated, err)
 	}
 
 	// Failure notifies and records LastError.
-	updated, err = ApplyOutcome(updated, RunOutcome{Err: "provider timeout"}, now.Add(2*time.Minute))
+	updated, err = ApplyOutcome(updated, RunOutcome{Err: "provider timeout", Planned: updated.NextRun}, now.Add(2*time.Minute))
 	if err != nil || updated.LastStatus != StatusFailed || updated.LastError != "provider timeout" {
 		t.Fatalf("unexpected failed outcome: %+v err=%v", updated, err)
 	}
@@ -291,5 +291,33 @@ func TestDueTasksPlanOutcomeAndPatch(t *testing.T) {
 	badTask := Task{ID: "x", Name: "x", Project: "/p", Prompt: "x", Kind: "bogus"}
 	if _, err := ApplyOutcome(badTask, RunOutcome{Reply: "ok"}, now); err == nil {
 		t.Fatal("expected ApplyOutcome on invalid task to fail")
+	}
+}
+
+func TestTaskMovedDuringARunKeepsItsNewTime(t *testing.T) {
+	now := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+	later := now.Add(3 * time.Hour)
+	base := Task{ID: "t", Name: "n", Project: "/p", Prompt: "x", Kind: KindOnce, RunAt: now, NextRun: now}
+	for _, slot := range []time.Time{now, {}} { // by the plan, or on request
+		moved, err := ApplyPatch(base, Patch{RunAt: &later}, now.Add(time.Minute))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := ApplyOutcome(moved, RunOutcome{Reply: "ok", Slot: slot, Planned: base.NextRun}, now.Add(time.Hour))
+		if err != nil || !got.NextRun.Equal(later) || got.Paused || got.RunCount != 0 || got.LastStatus != StatusOK {
+			t.Errorf("slot %v: %+v %v", slot, got, err)
+		}
+	}
+
+	repeated := base
+	repeated.Kind, repeated.IntervalSeconds, repeated.RunAt = KindInterval, 60, time.Time{}
+	every := int64(7200)
+	moved, err := ApplyPatch(repeated, Patch{IntervalSeconds: &every}, now.Add(time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := ApplyOutcome(moved, RunOutcome{Reply: "ok", Slot: now, Planned: now}, now.Add(time.Hour))
+	if err != nil || !got.NextRun.Equal(now.Add(2*time.Hour+time.Minute)) || got.RunCount != 1 {
+		t.Errorf("%+v %v", got, err)
 	}
 }

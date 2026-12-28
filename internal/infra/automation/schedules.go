@@ -246,11 +246,16 @@ func (s *Scheduler) Tick(ctx context.Context) (int, error) {
 		if !s.claim(task.ID) {
 			continue
 		}
-		ran++
-		func(t schedule.Task) {
-			defer s.release(t.ID)
+		func(id string) {
+			defer s.release(id)
+			// The user may have changed it during the runs before it.
+			t, ok, err := s.Store.Get(id)
+			if err != nil || !ok || !schedule.IsDue(t, now) {
+				return
+			}
+			ran++
 			_, _, _ = s.execute(ctx, t, t.NextRun)
-		}(task)
+		}(task.ID)
 	}
 	return ran, nil
 }
@@ -299,7 +304,10 @@ func (s *Scheduler) execute(ctx context.Context, task schedule.Task, slot time.T
 	outcome := schedule.RunOutcome{
 		ThreadID: res.ThreadID,
 		Reply:    res.Reply,
+		Err:      res.Failure,
+		Sent:     res.Enqueued || res.Steered,
 		Slot:     slot,
+		Planned:  task.NextRun,
 	}
 	if dispatchErr != nil {
 		outcome.Err = dispatchErr.Error()

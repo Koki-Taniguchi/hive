@@ -74,7 +74,7 @@ func TestClockStepDoesNotRepeatASlot(t *testing.T) {
 		// A run on request leaves the planned slot alone.
 		{"on request", daily, time.Time{}, back, slot},
 	} {
-		got, err := ApplyOutcome(tc.task, RunOutcome{Reply: "ok", Slot: tc.slot}, tc.now)
+		got, err := ApplyOutcome(tc.task, RunOutcome{Reply: "ok", Slot: tc.slot, Planned: tc.task.NextRun}, tc.now)
 		if err != nil || !got.NextRun.Equal(tc.want) || !got.LastRun.Equal(tc.now) {
 			t.Errorf("%s: next run %v, want %v (%v)", tc.name, got.NextRun, tc.want, err)
 		}

@@ -1148,6 +1148,8 @@ Claude Code の Cask と、導入先を特定できる Claude Code・Codex・Pi 
 
 定期実行（5フィールド cron・`@hourly`/`@daily`/`@weekly`・`--interval`）と 1 回実行（`--at RFC3339`）に対応します。送り先は `new_thread`（毎回新規スレッド）、`reuse_thread`（同一スレッドで継続）、`fresh_session`（同一スレッドで毎回新しいセッション）の 3 種類、届け方は `queue` または `steer_or_start` を選べます。応答が空の成功時は通知せずに settle します（`--silent=true`）。cron の時刻は、hive を動かしているマシンのタイムゾーンで解釈します。
 
+実行中に時刻や間隔を変えると、変更後の予定が残ります。ターンが失敗または中断した場合は、状態を `failed` と記録します。`hive serve` が既存の会話に依頼を渡した場合（`reuse_thread` と `fresh_session` の2回目以降）は `sent` と記録します。応答の結果は会話で確認してください。
+
 ```sh
 hive schedule add --name 'Daily triage' --cron '0 9 * * 1-5' --prompt 'Review open PRs' --target reuse_thread
 hive schedule list
