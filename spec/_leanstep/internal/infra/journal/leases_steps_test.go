@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/Koki-Taniguchi/hive/internal/domain/repository"
+	"github.com/Koki-Taniguchi/hive/internal/domain/tx"
 	"github.com/Koki-Taniguchi/hive/internal/infra/journal"
 	"github.com/Koki-Taniguchi/leanstep"
 )
@@ -14,6 +16,11 @@ type leases struct {
 	Updating bool `json:"updating"`
 	Alone    bool `json:"alone"`
 }
+
+var _ = leanstep.NotCompared("the store and the locks on threads and directories are not part of the update lock",
+	(*tx.Runner)(nil), (*tx.Locker)(nil), (*journal.DB).TryWorkspace,
+	(*repository.Threads)(nil), (*repository.Conversation)(nil), (*repository.Sessions)(nil), (*repository.Receipts)(nil),
+	(*repository.Outbox)(nil), (*repository.Quotas)(nil), (*repository.Memories)(nil), (*repository.Queues)(nil))
 
 func TestLeases(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "hive")
