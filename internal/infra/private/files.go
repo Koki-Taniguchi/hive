@@ -61,8 +61,9 @@ func (d Document) file(name string, flags int) (*os.File, error) {
 	if err != nil {
 		return nil, err
 	}
+	// A file without a link has just been replaced or removed by its owner.
 	st, err := f.Stat()
-	if err != nil || !st.Mode().IsRegular() || st.Mode().Perm()&0077 != 0 || st.Sys().(*syscall.Stat_t).Uid != uint32(os.Geteuid()) || st.Sys().(*syscall.Stat_t).Nlink != 1 {
+	if err != nil || !st.Mode().IsRegular() || st.Mode().Perm()&0077 != 0 || st.Sys().(*syscall.Stat_t).Uid != uint32(os.Geteuid()) || st.Sys().(*syscall.Stat_t).Nlink > 1 {
 		f.Close()
 		return nil, ErrUnsafe
 	}
@@ -140,6 +141,9 @@ func (s Store) TryLock(name string) (release func(), err error) {
 		return nil, err
 	}
 	lock, err := d.lockFile()
+	if errors.Is(err, fs.ErrNotExist) { // the holder has just removed it
+		err = ErrLocked
+	}
 	if err != nil {
 		d.root.Close()
 		return nil, err

@@ -101,8 +101,12 @@ func TestTryLockHasOneHolder(t *testing.T) {
 		workers.Go(func() {
 			for range 200 {
 				release, err := s.TryLock("job")
-				if err != nil {
+				if errors.Is(err, ErrLocked) {
 					continue
+				}
+				if err != nil {
+					t.Error(err)
+					return
 				}
 				if holders.Add(1) != 1 {
 					t.Error("two holders")
@@ -117,6 +121,41 @@ func TestTryLockHasOneHolder(t *testing.T) {
 	if taken.Load() == 0 {
 		t.Error("nobody got the lock")
 	}
+}
+
+func TestReadersDoNotNoticeWriters(t *testing.T) {
+	s := testStore(t)
+	write := func(n int) error {
+		return s.Locked(t.Context(), "doc.json", func(d Document) error { return d.Write(n) })
+	}
+	if err := write(0); err != nil {
+		t.Fatal(err)
+	}
+	written := make(chan struct{})
+	var readers sync.WaitGroup
+	for range 4 {
+		readers.Go(func() {
+			for {
+				select {
+				case <-written:
+					return
+				default:
+				}
+				var n int
+				if err := s.Read("doc.json", &n); err != nil {
+					t.Error(err)
+					return
+				}
+			}
+		})
+	}
+	for n := range 50 {
+		if err := write(n); err != nil {
+			t.Error(err)
+		}
+	}
+	close(written)
+	readers.Wait()
 }
 
 func TestInvalidDocumentsAndLinks(t *testing.T) {
