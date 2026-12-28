@@ -160,6 +160,9 @@ func (s *Service) execute(ctx context.Context, c Submit, h agent.Hooks, d dispat
 		d.selectUpstreams = s.Upstreams.Snapshot()
 	}
 	err = s.Tx.RunReadOnly(ctx, func(r tx.ReadOnlyTx) error { return s.prepare(ctx, r, c, held, &d) })
+	if err == nil && held && d.outcome.Replayed && d.outcome.Turn.Status == domain.Running {
+		err = s.abandon(ctx, &d.outcome.Turn)
+	}
 	if err != nil || d.outcome.Replayed {
 		return d.outcome, err
 	}

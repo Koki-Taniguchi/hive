@@ -310,7 +310,7 @@ func (r Remote) Call(ctx context.Context, q host.Request, h host.Events) (host.R
 			if errors.Is(err, io.EOF) {
 				err = io.ErrUnexpectedEOF
 			}
-			return host.Response{}, fmt.Errorf("server connection lost, inspect thread before retrying: %w", err)
+			return host.Response{}, fmt.Errorf("%w: %w", host.ErrLost, err)
 		}
 		switch {
 		case m.Error != "":
@@ -322,8 +322,8 @@ func (r Remote) Call(ctx context.Context, q host.Request, h host.Events) (host.R
 					return host.Response{}, errors.New("server cannot apply goal settings. Retry after the server updates")
 				}
 			}
-			// Only the text crosses the socket. Callers act on these two.
-			for _, known := range []error{domain.ErrStale, domain.ErrMissing} {
+			// Only the text crosses the socket. Callers act on these.
+			for _, known := range []error{domain.ErrStale, domain.ErrMissing, domain.ErrBusy} {
 				if m.Error == known.Error() {
 					return host.Response{}, known
 				}

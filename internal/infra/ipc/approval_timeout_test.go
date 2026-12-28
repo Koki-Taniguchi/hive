@@ -183,7 +183,7 @@ func TestFailedReplyWriteWrapsConnectionLost(t *testing.T) {
 				},
 			})
 			wg.Wait()
-			if err == nil || !strings.Contains(err.Error(), "server connection lost, inspect thread before retrying") {
+			if !errors.Is(err, host.ErrLost) || !strings.Contains(err.Error(), "server connection lost, inspect thread before retrying") {
 				t.Fatalf("err = %v, want wrapped connection lost error", err)
 			}
 		})

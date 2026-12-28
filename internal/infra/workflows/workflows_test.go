@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -92,7 +93,7 @@ func TestWorkflowStoreRunnerApprovalAndRestartRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.SaveRun(ctx, pending); err != nil {
+	if _, err := store.AddRun(ctx, def2.ID, func(int) (workflow.Run, error) { return pending, nil }); err != nil {
 		t.Fatal(err)
 	}
 	recovered, err := runner.RecoverInterrupted(ctx)
@@ -148,12 +149,13 @@ func TestStoppingARunDuringAStep(t *testing.T) {
 	}
 }
 
-// The run that was resumed owns the step. The result of the first attempt
-// must not advance it as well.
+// The runner that executes the step keeps the run, so resuming it does not
+// repeat the step.
 func TestResumingDuringAStepLeavesOneRunner(t *testing.T) {
 	store := NewStore(t.TempDir())
 	def := steps(t, store, workflow.Step{ID: "one", Kind: workflow.StepCode, Command: "one"}, workflow.Step{ID: "two", Kind: workflow.StepCode, Command: "two"})
 	var ran []string
+	var resumed sync.WaitGroup
 	runner := Runner{Store: store}
 	runner.ExecCode = func(ctx context.Context, _, command string, _ []string, _ []byte) ([]byte, error) {
 		if ran = append(ran, command); len(ran) > 1 {
@@ -163,15 +165,21 @@ func TestResumingDuringAStepLeavesOneRunner(t *testing.T) {
 		if _, err := runner.Pause(ctx, id); err != nil {
 			t.Error(err)
 		}
-		if _, err := runner.Resume(ctx, id); err != nil {
-			t.Error(err)
+		resumed.Go(func() {
+			if run, err := runner.Resume(t.Context(), id); err != nil || run.Status != workflow.RunCompleted {
+				t.Errorf("resume returned %s: %v", run.Status, err)
+			}
+		})
+		for onlyRun(t, store).Status == workflow.RunPaused {
+			time.Sleep(time.Millisecond)
 		}
 		return nil, nil
 	}
 	if _, err := runner.Start(t.Context(), def.ID, "", nil); err != nil {
 		t.Fatal(err)
 	}
-	if run := onlyRun(t, store); run.Status != workflow.RunCompleted || len(run.StepRuns) != 2 || strings.Join(ran, " ") != "one one two" {
+	resumed.Wait()
+	if run := onlyRun(t, store); run.Status != workflow.RunCompleted || len(run.StepRuns) != 2 || strings.Join(ran, " ") != "one two" {
 		t.Fatalf("ran %v: %+v", ran, run)
 	}
 }

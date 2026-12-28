@@ -4,6 +4,7 @@
 package automation
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -39,6 +40,8 @@ type DispatchResult struct {
 	Reply    string
 	Steered  bool
 	Enqueued bool
+	Failure  string // why a turn that was sent did not complete
+	Running  bool   // the turn has not ended, or nobody knows if it has
 }
 
 // Dispatcher executes automated turns against a hive host or test double.
@@ -95,7 +98,7 @@ func (d HostDispatcher) Dispatch(ctx context.Context, req DispatchRequest) (Disp
 			return DispatchResult{}, err
 		}
 		if res.Outcome != nil {
-			return DispatchResult{ThreadID: key, Reply: res.Outcome.Turn.Reply.Text}, nil
+			return turnResult(key, res.Outcome.Turn), nil
 		}
 	}
 	// TargetFreshSession resets the provider session while keeping the same
@@ -132,7 +135,7 @@ func (d HostDispatcher) Dispatch(ctx context.Context, req DispatchRequest) (Disp
 				Key:    st.Status.Thread.Active,
 				Submit: submit,
 			}, host.Events{})
-			if steerErr == nil && res.Steered != nil {
+			if steerErr == nil && res.Steered != nil && !res.Steered.Rejected() {
 				return DispatchResult{ThreadID: req.ThreadID, Steered: true}, nil
 			}
 		}
@@ -151,16 +154,22 @@ func (d HostDispatcher) Dispatch(ctx context.Context, req DispatchRequest) (Disp
 
 	res, err := d.Host.Call(ctx, host.Request{Op: host.Send, Submit: submit}, host.Events{})
 	if err != nil {
-		return DispatchResult{}, err
+		// Only an earlier try can be busy with a conversation named after the key.
+		busy := req.ThreadID == "" && errors.Is(err, domain.ErrBusy)
+		return DispatchResult{Running: busy || errors.Is(err, host.ErrLost)}, err
 	}
-	out := DispatchResult{ThreadID: submit.ThreadID()}
-	if res.Outcome != nil {
-		if res.Outcome.Turn.At.Thread != "" {
-			out.ThreadID = res.Outcome.Turn.At.Thread
-		}
-		out.Reply = res.Outcome.Turn.Reply.Text
+	if res.Outcome == nil {
+		return DispatchResult{ThreadID: submit.ThreadID()}, nil
 	}
-	return out, nil
+	return turnResult(cmp.Or(res.Outcome.Turn.At.Thread, submit.ThreadID()), res.Outcome.Turn), nil
+}
+
+func turnResult(thread string, t domain.Turn) DispatchResult {
+	out := DispatchResult{ThreadID: thread, Reply: t.Reply.Text, Running: t.Status == domain.Running}
+	if t.Status == domain.Failed || t.Status == domain.Interrupted {
+		out.Failure = cmp.Or(t.Failure, string(t.Status))
+	}
+	return out
 }
 
 func parseMode(raw string) (policy.Permission, bool) {

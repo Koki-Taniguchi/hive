@@ -8,9 +8,12 @@ import (
 	"fmt"
 	"os/exec"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Koki-Taniguchi/hive/internal/infra/automation"
+	"github.com/Koki-Taniguchi/hive/internal/infra/private"
 	"github.com/Koki-Taniguchi/hive/internal/shell"
 	"github.com/Koki-Taniguchi/hive/internal/workflow"
 )
@@ -18,6 +21,7 @@ import (
 const (
 	maxStepOutput = 256 << 10 // each of stdout and stderr
 	saveTimeout   = 10 * time.Second
+	lookInterval  = 500 * time.Millisecond // at a run or a turn of somebody else
 )
 
 // errChanged means that somebody else changed the run in the meantime.
@@ -93,37 +97,70 @@ func (r Runner) Start(ctx context.Context, workflowID, target string, initialSta
 	if !ok {
 		return workflow.Run{}, ErrNotFound
 	}
-	active, err := r.Store.ActiveRunCount(workflowID)
+	run, err := r.Store.AddRun(ctx, workflowID, func(active int) (workflow.Run, error) {
+		return workflow.StartRun(def, randomID("wfr"), target, initialState, active, r.now())
+	})
 	if err != nil {
-		return workflow.Run{}, err
-	}
-	run, err := workflow.StartRun(def, randomID("wfr"), target, initialState, active, r.now())
-	if err != nil {
-		return workflow.Run{}, err
-	}
-	if err := r.Store.SaveRun(ctx, run); err != nil {
 		return workflow.Run{}, err
 	}
 	return r.Advance(ctx, run.ID)
 }
 
-// Advance executes ready steps of runID, saving after each step transition.
-func (r Runner) Advance(ctx context.Context, runID string) (workflow.Run, error) {
+func (r Runner) load(runID string) (workflow.Run, workflow.Definition, error) {
 	run, ok, err := r.Store.GetRun(runID)
 	if err != nil {
-		return workflow.Run{}, err
+		return workflow.Run{}, workflow.Definition{}, err
 	}
 	if !ok {
-		return workflow.Run{}, ErrNotFound
+		return workflow.Run{}, workflow.Definition{}, ErrNotFound
 	}
 	def, ok, err := r.Store.GetDefinition(run.WorkflowID)
+	if err == nil && !ok {
+		err = ErrNotFound
+	}
+	return run, def, err
+}
+
+// Advance executes the steps of runID until it has to wait or ends. While
+// another runner has the run, it waits, and takes over if that one stops.
+func (r Runner) Advance(ctx context.Context, runID string) (workflow.Run, error) {
+	for {
+		release, err := r.Store.claim(runID)
+		if err == nil {
+			defer release()
+			return r.drive(ctx, runID)
+		}
+		if !errors.Is(err, private.ErrLocked) {
+			return workflow.Run{}, err
+		}
+		run, def, err := r.load(runID)
+		if err != nil {
+			return run, err
+		}
+		if _, _, action := workflow.NextAction(def, run); action != workflow.ActionExecute {
+			return run, nil
+		}
+		if err := lookLater(ctx); err != nil {
+			return run, err
+		}
+	}
+}
+
+func lookLater(ctx context.Context) error {
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(lookInterval):
+		return nil
+	}
+}
+
+// drive executes the steps of a claimed run and saves after each one.
+func (r Runner) drive(ctx context.Context, runID string) (workflow.Run, error) {
+	run, def, err := r.load(runID)
 	if err != nil {
 		return run, err
 	}
-	if !ok {
-		return run, ErrNotFound
-	}
-
 	for {
 		if ctx.Err() != nil {
 			return run, ctx.Err()
@@ -147,10 +184,13 @@ func (r Runner) Advance(ctx context.Context, runID string) (workflow.Run, error)
 				return run, err
 			}
 		}
-		res := r.executeStep(ctx, run, step)
-		if ctx.Err() != nil && res.Err != "" {
-			// The step was interrupted, so a restarted server repeats it.
+		res, err := r.executeStep(ctx, run, step)
+		if ctx.Err() != nil && (err != nil || res.Err != "") {
+			// The step was interrupted, so a restarted server tries it again.
 			return run, ctx.Err()
+		}
+		if err != nil {
+			return run, err
 		}
 		run, err = r.finishStep(ctx, def, run, idx, res)
 		if errors.Is(err, errChanged) {
@@ -162,15 +202,16 @@ func (r Runner) Advance(ctx context.Context, runID string) (workflow.Run, error)
 	}
 }
 
-// finishStep records the result of a step, unless the run was cancelled, paused
-// or taken over by another runner while the step was running.
+// finishStep records the result of a step, unless the run is paused or
+// cancelled. A run that was paused and resumed in the meantime is still on the
+// same attempt, because only its one runner records results.
 func (r Runner) finishStep(ctx context.Context, def workflow.Definition, run workflow.Run, idx int, res workflow.StepResult) (workflow.Run, error) {
 	save := func(edit func(workflow.Run) (workflow.Run, error)) (workflow.Run, error) {
 		// The step is done. Record that even when the server is stopping.
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), saveTimeout)
 		defer cancel()
 		return r.Store.UpdateRun(ctx, run.ID, func(stored workflow.Run) (workflow.Run, error) {
-			if stored.Status != run.Status || !stored.UpdatedAt.Equal(run.UpdatedAt) {
+			if stored.Status != workflow.RunRunning {
 				return stored, errChanged
 			}
 			return edit(stored)
@@ -192,31 +233,53 @@ func (r Runner) finishStep(ctx context.Context, def workflow.Definition, run wor
 	return failed, failErr
 }
 
-func (r Runner) executeStep(ctx context.Context, run workflow.Run, step workflow.Step) workflow.StepResult {
+// turn returns when the turn of an attempt has ended. A runner that is gone may
+// have started it.
+func (r Runner) turn(ctx context.Context, req automation.DispatchRequest) (automation.DispatchResult, error) {
+	for begun := false; ; begun = true {
+		out, err := r.Dispatch.Dispatch(ctx, req)
+		if err != nil || !out.Running {
+			out.Running = err != nil && (begun || out.Running)
+			return out, err
+		}
+		if err := lookLater(ctx); err != nil {
+			return out, err
+		}
+	}
+}
+
+// executeStep returns an error if it cannot tell how the attempt ends.
+func (r Runner) executeStep(ctx context.Context, run workflow.Run, step workflow.Step) (workflow.StepResult, error) {
 	switch step.Kind {
 	case workflow.StepAgent:
 		if r.Dispatch == nil {
-			return workflow.StepResult{Err: "agent dispatcher unavailable"}
+			return workflow.StepResult{Err: "agent dispatcher unavailable"}, nil
 		}
 		prompt := workflow.RenderTemplate(step.Prompt, run.State)
-		out, err := r.Dispatch.Dispatch(ctx, automation.DispatchRequest{
+		req := automation.DispatchRequest{
 			Project:  run.Project,
 			Prompt:   prompt,
 			Provider: step.Provider,
 			Model:    step.Model,
 			Effort:   step.Effort,
 			Mode:     step.Mode,
-			Key:      fmt.Sprintf("%s_%s_%d", run.ID, step.ID, r.now().UnixNano()),
-		})
+			// The journal starts one turn for each key. A try after a crash
+			// finds the turn of this attempt and starts none.
+			Key: fmt.Sprintf("%s_%s_%d", run.ID, step.ID, workflow.Attempt(run, step.ID)),
+		}
+		out, err := r.turn(ctx, req)
+		if out.Running {
+			return workflow.StepResult{}, err
+		}
 		if err != nil {
-			return failedStep(err)
+			return failedStep(err), nil
 		}
-		return workflow.StepResult{
-			Output: map[string]any{
-				"reply":     out.Reply,
-				"thread_id": out.ThreadID,
-			},
+		var res workflow.StepResult
+		if out.Failure != "" {
+			res = failedStep(errors.New(out.Failure))
 		}
+		res.Output = map[string]any{"reply": out.Reply, "thread_id": out.ThreadID}
+		return res, nil
 
 	case workflow.StepCode:
 		renderedArgs := make([]string, len(step.Args))
@@ -232,20 +295,20 @@ func (r Runner) executeStep(ctx context.Context, run workflow.Run, step workflow
 		})
 		stdout, err := r.runCode(ctx, run.Project, step.Command, renderedArgs, inputJSON)
 		if err != nil {
-			return failedStep(err)
+			return failedStep(err), nil
 		}
 		trimmed := bytes.TrimSpace(stdout)
 		if len(trimmed) == 0 {
-			return workflow.StepResult{Output: ""}
+			return workflow.StepResult{Output: ""}, nil
 		}
 		var decoded any
 		if json.Unmarshal(trimmed, &decoded) == nil {
-			return workflow.StepResult{Output: decoded}
+			return workflow.StepResult{Output: decoded}, nil
 		}
-		return workflow.StepResult{Output: string(trimmed)}
+		return workflow.StepResult{Output: string(trimmed)}, nil
 
 	default:
-		return workflow.StepResult{Err: fmt.Sprintf("unsupported executable step kind %q", step.Kind)}
+		return workflow.StepResult{Err: fmt.Sprintf("unsupported executable step kind %q", step.Kind)}, nil
 	}
 }
 
@@ -258,19 +321,9 @@ func failedStep(err error) workflow.StepResult {
 
 // Approve resolves a RunWaitingApproval run and continues executing remaining steps if approved.
 func (r Runner) Approve(ctx context.Context, runID string, approved bool, answer string) (workflow.Run, error) {
-	run, ok, err := r.Store.GetRun(runID)
-	if err != nil {
-		return workflow.Run{}, err
-	}
-	if !ok {
-		return workflow.Run{}, ErrNotFound
-	}
-	def, ok, err := r.Store.GetDefinition(run.WorkflowID)
+	run, def, err := r.load(runID)
 	if err != nil {
 		return run, err
-	}
-	if !ok {
-		return run, ErrNotFound
 	}
 	run, err = r.Store.UpdateRun(ctx, runID, func(stored workflow.Run) (workflow.Run, error) {
 		return workflow.ResolveApproval(def, stored, approved, answer, r.now())
@@ -309,16 +362,15 @@ func (r Runner) RecoverInterrupted(ctx context.Context) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	resumable := workflow.ResumableRuns(runs)
-	count := 0
-	for _, run := range resumable {
-		if ctx.Err() != nil {
-			return count, ctx.Err()
-		}
-		if _, advErr := r.Advance(ctx, run.ID); advErr != nil && !errors.Is(advErr, ErrNotFound) {
-			continue
-		}
-		count++
+	var all sync.WaitGroup
+	var count atomic.Int32
+	for _, run := range workflow.ResumableRuns(runs) {
+		all.Go(func() { // one may have to wait for the process that has it
+			if _, err := r.Advance(ctx, run.ID); err == nil || errors.Is(err, ErrNotFound) {
+				count.Add(1)
+			}
+		})
 	}
-	return count, nil
+	all.Wait()
+	return int(count.Load()), ctx.Err()
 }

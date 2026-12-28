@@ -219,3 +219,33 @@ func TestRecoveryRejectsInconsistentTurnBeforeWriting(t *testing.T) {
 		})
 	}
 }
+
+// The owner of a running turn has the lock of its thread. Whoever repeats the
+// request and gets that lock knows that the owner is gone.
+func TestRepeatedRequestEndsATurnWithoutOwner(t *testing.T) {
+	ctx, calls := t.Context(), 0
+	s := open(t, newStore(t), func(context.Context, agent.Request, agent.Hooks) (agent.Result, error) {
+		calls++
+		return agent.Result{Text: "finished"}, nil
+	})
+	if _, err := inject(s, "retire", 1).Send(ctx, first("id"), agent.Hooks{}); !errors.Is(err, errStorage) {
+		t.Fatal(err)
+	}
+	free, held, err := s.Locks.TryThreadLock(ctx, "id")
+	if err != nil || !held {
+		t.Fatal(held, err)
+	}
+	if o := send(t, s, first("id")); !o.Replayed || o.Turn.Status != domain.Running {
+		t.Fatal(o)
+	}
+	free()
+	if _, err := inject(s, "retire", 1).Send(ctx, first("id"), agent.Hooks{}); !errors.Is(err, errStorage) {
+		t.Fatal(err)
+	}
+	if o := send(t, s, first("id")); !o.Replayed || o.Turn.Status != domain.Interrupted || !strings.Contains(o.Turn.Failure, "not reissued") || calls != 1 {
+		t.Fatal(o, calls)
+	}
+	if o := send(t, s, usecase.Submit{Key: "next", Thread: "id", Text: "again"}); o.Turn.Status != domain.Completed {
+		t.Fatal(o)
+	}
+}

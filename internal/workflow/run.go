@@ -21,6 +21,11 @@ const (
 	RunCancelled       RunStatus = "cancelled"
 )
 
+// Finished reports whether nothing can change the run any more.
+func (s RunStatus) Finished() bool {
+	return s == RunCompleted || s == RunFailed || s == RunCancelled
+}
+
 // ActionKind tells the caller what to do next with a run.
 type ActionKind string
 
@@ -108,7 +113,8 @@ func NextAction(def Definition, run Run) (step Step, idx int, action ActionKind)
 		return Step{}, -1, ActionDone
 	}
 	step = def.Steps[run.CurrentStep]
-	if step.Kind == StepApproval {
+	// The definition may have changed since the run began to wait.
+	if step.Kind == StepApproval || run.Status == RunWaitingApproval {
 		return step, run.CurrentStep, ActionWaitApproval
 	}
 	return step, run.CurrentStep, ActionExecute
@@ -134,7 +140,7 @@ func ApplyStepResult(def Definition, run Run, stepIdx int, res StepResult, now t
 	if step.Kind == StepApproval {
 		return run, fmt.Errorf("%w: step %q waits for approval", ErrInvalidRun, step.ID)
 	}
-	n := attempt(run, step.ID)
+	n := Attempt(run, step.ID)
 	sr := StepRun{StepID: step.ID, Attempt: n, Status: RunCompleted, Output: res.Output, Error: res.Err}
 	if res.Err == "" {
 		run = record(run, sr, now)
@@ -177,7 +183,7 @@ func ResolveApproval(def Definition, run Run, approved bool, answer string, now 
 	if approved && len(step.Options) > 0 && !slices.Contains(step.Options, answer) {
 		return run, fmt.Errorf("%w: answer %q is not one of %q", ErrInvalidRun, answer, step.Options)
 	}
-	sr := StepRun{StepID: step.ID, Attempt: attempt(run, step.ID), Status: RunCompleted, Answer: answer}
+	sr := StepRun{StepID: step.ID, Attempt: Attempt(run, step.ID), Status: RunCompleted, Answer: answer}
 	if !approved {
 		sr.Status, sr.Error = RunFailed, "approval rejected"
 		run = record(run, sr, now)
@@ -253,9 +259,10 @@ func current(def Definition, run Run) (Step, error) {
 	return def.Steps[run.CurrentStep], nil
 }
 
-// attempt numbers attempts of a step from 1. Steps never repeat, so every
-// earlier record of the step is an earlier attempt.
-func attempt(run Run, stepID string) int {
+// Attempt numbers the attempts of a step from 1. Steps never repeat, so every
+// earlier record of the step is an earlier attempt. The number stays the same
+// until a result is recorded.
+func Attempt(run Run, stepID string) int {
 	n := 1
 	for _, sr := range run.StepRuns {
 		if sr.StepID == stepID {

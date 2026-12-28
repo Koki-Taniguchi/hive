@@ -168,29 +168,45 @@ func (s Store) GetRun(runID string) (workflow.Run, bool, error) {
 	return workflow.Run{}, false, nil
 }
 
-func (s Store) SaveRun(ctx context.Context, run workflow.Run) error {
-	return s.store.Locked(ctx, runsFile, func(d private.Document) error {
+// AddRun saves the run that start makes from the number of unfinished runs of
+// the workflow. Both happen under one lock, so that two starts cannot take the
+// same place. A full list drops its oldest finished runs.
+func (s Store) AddRun(ctx context.Context, workflowID string, start func(active int) (workflow.Run, error)) (workflow.Run, error) {
+	var run workflow.Run
+	err := s.store.Locked(ctx, runsFile, func(d private.Document) error {
 		var doc runsDoc
 		if err := d.Read(&doc); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
+		active := 0
+		for _, r := range doc.Runs {
+			if r.WorkflowID == workflowID && !r.Status.Finished() {
+				active++
+			}
+		}
+		var err error
+		if run, err = start(active); err != nil {
+			return err
+		}
 		doc.Version = 1
-		replaced := false
-		for i, existing := range doc.Runs {
-			if existing.ID == run.ID {
-				doc.Runs[i] = run
-				replaced = true
-				break
+		excess := len(doc.Runs) + 1 - maxSavedRuns
+		doc.Runs = slices.DeleteFunc(doc.Runs, func(r workflow.Run) bool {
+			drop := excess > 0 && r.Status.Finished()
+			if drop {
+				excess--
 			}
-		}
-		if !replaced {
-			doc.Runs = append(doc.Runs, run)
-			if len(doc.Runs) > maxSavedRuns {
-				doc.Runs = doc.Runs[len(doc.Runs)-maxSavedRuns:]
-			}
-		}
+			return drop
+		})
+		doc.Runs = append(doc.Runs, run)
 		return d.Write(doc)
 	})
+	return run, err
+}
+
+// claim makes the caller the only one, also among other processes, who
+// executes steps of the run until release.
+func (s Store) claim(runID string) (release func(), err error) {
+	return s.store.TryLock("workflow_" + runID)
 }
 
 // UpdateRun changes the stored run under the lock, so no other change is lost.
@@ -219,21 +235,6 @@ func (s Store) UpdateRun(ctx context.Context, runID string, edit func(workflow.R
 		return nil
 	})
 	return run, err
-}
-
-func (s Store) ActiveRunCount(workflowID string) (int, error) {
-	runs, err := s.ListRuns(workflowID)
-	if err != nil {
-		return 0, err
-	}
-	n := 0
-	for _, r := range runs {
-		switch r.Status {
-		case workflow.RunPending, workflow.RunRunning, workflow.RunWaitingApproval, workflow.RunPaused:
-			n++
-		}
-	}
-	return n, nil
 }
 
 func randomID(prefix string) string {

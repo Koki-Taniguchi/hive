@@ -323,7 +323,7 @@ func TestUnknownSteeringOutcomeClosesOnlyABrokenChannel(t *testing.T) {
 			}}
 			res, err := l.Call(t.Context(), Request{Op: Steer, Key: "running", Submit: usecase.Submit{Thread: "t", Key: "steer", Text: "wait"}}, Events{})
 			expected := SteerResult{Thread: "t", Run: "running", Key: "steer", Delivery: tc.delivery}
-			if !errors.Is(err, tc.err) || res.Steered == nil || *res.Steered != expected || (l.sender(effect, false) != nil) != tc.open {
+			if !errors.Is(err, tc.err) || res.Steered == nil || *res.Steered != expected || res.Steered.Rejected() != (tc.name == "rejected") || (l.sender(effect, false) != nil) != tc.open {
 				t.Fatal(res.Steered, err)
 			}
 		})

@@ -351,6 +351,7 @@ func TestNextAction(t *testing.T) {
 		{RunRunning, 1, "check", 1, ActionExecute},
 		{RunRunning, 2, "ok", 2, ActionWaitApproval},
 		{RunWaitingApproval, 2, "ok", 2, ActionWaitApproval},
+		{RunWaitingApproval, 1, "check", 1, ActionWaitApproval}, // was an approval step
 		{RunRunning, 4, "", -1, ActionDone},
 		{RunCompleted, 4, "", -1, ActionDone},
 		{RunCompleted, 1, "", -1, ActionDone},

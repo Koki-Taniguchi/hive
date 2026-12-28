@@ -73,9 +73,15 @@ func (s *Service) recoverOne(ctx context.Context, e domain.Effect) error {
 	if turn.Key == "" {
 		return nil
 	}
+	return s.abandon(ctx, &turn)
+}
+
+// abandon ends a running turn of a thread that the caller has locked. Its owner
+// would still have that lock.
+func (s *Service) abandon(ctx context.Context, turn *domain.Turn) error {
 	turn.Status = domain.Interrupted
 	turn.Failure = "provider process lost; external outcome unknown, not reissued"
-	return s.finish(ctx, &turn)
+	return s.finish(ctx, turn)
 }
 
 func (s *Service) resolve(thread domain.Thread, provider, model string) (agent.Connection, error) {

@@ -15,6 +15,9 @@ import (
 	"github.com/Koki-Taniguchi/hive/internal/usecase"
 )
 
+// ErrLost means that a server took a request and nobody knows what became of it.
+var ErrLost = errors.New("server connection lost, inspect thread before retrying")
+
 type Op string
 
 const (
@@ -133,6 +136,9 @@ type SteerResult struct {
 	Key      string         `json:"key"`
 	Delivery agent.Delivery `json:"delivery"`
 }
+
+// Rejected means that the text did not reach the turn and can be sent again.
+func (r SteerResult) Rejected() bool { return r.Delivery == agent.Rejected }
 
 // All callbacks are synchronous, serial and scoped to a single call.
 type Events struct {
