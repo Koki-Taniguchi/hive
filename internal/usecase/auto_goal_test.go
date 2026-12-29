@@ -177,7 +177,9 @@ func TestAutoGoalSteersAndCompaction(t *testing.T) {
 	var last agent.Request
 	steersDone := make(chan struct{})
 	s := open(t, fixture, func(ctx context.Context, r agent.Request, h agent.Hooks) (agent.Result, error) {
-		last = r
+		if r.Key == "next" { // the planner runs at the same time
+			last = r
+		}
 		if r.Key == "root" {
 			h.Steering(func(_ context.Context, key, text string) (agent.Delivery, error) { return agent.Delivery(key), nil })
 		}
