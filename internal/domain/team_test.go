@@ -460,7 +460,7 @@ func TestModelRequestInALongPaste(t *testing.T) {
 			t.Errorf("%q repeated: %s", text, reason)
 		}
 	}
-	if took := time.Since(start); !testing.Short() && took > 30*time.Second { // under a second without -race
+	if took := time.Since(start); !testing.Short() && took > 2*time.Minute { // under a second without -race, half a minute with it on CI
 		t.Errorf("took %v", took)
 	}
 	if _, reason := ClassifyRoleInContext(roles, strings.Repeat("説明。", size/24)+"opusに任せて", false, "coding", true); reason != "requested opus" {
